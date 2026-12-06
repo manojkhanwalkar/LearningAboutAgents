@@ -2142,7 +2142,8 @@ log.
   - **READ** runs.
   - **WRITE** records a dry-run preview ("would set T-1 from done to closed"), then applies with an idempotency key
     built from the tool and argument. The tracker stores each key's result, so a repeat with the same key returns
-    the first result without applying again. `MAX_WRITES` (5) caps new writes per run; replays don't count.
+    the first result without applying again. `MAX_WRITES` (5) caps new writes per run; replays don't count, and
+    neither does a write whose dry run finds no task, which is refused without being sent.
   - **DESTRUCTIVE** asks an injected `Predicate<String>` approver, with a plain description of the effect. `main`
     asks on the console, reusing chapter 9's `consoleReviewer`; tests pass a fixed answer. A refusal goes back to
     the model as `DENIED: ...`, so it can carry on or explain.
