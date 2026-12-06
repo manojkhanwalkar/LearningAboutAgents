@@ -77,10 +77,14 @@ public class MultiHopRagGraph {
   private MultiHopRagGraph() {}
 
   /**
-   * Builds the graph around a pluggable LLM and retriever, so tests need no model.
+   * Builds the graph around a pluggable LLM, so tests need no model. Each hop searches {@code docs}
+   * with a {@link KeywordRetriever} built here.
    *
    * @param llm maps a prompt to a reply
-   * @param docs the documents the retriever searches, also used to show their text to the reader
+   * @param docs the documents the retriever searches, also used to show their text to the reader;
+   *     ids must be unique
+   * @return the compiled graph; invoke it with {@link MultiHopState#QUESTION} set
+   * @throws GraphStateException if LangGraph4j rejects the graph definition
    */
   public static CompiledGraph<MultiHopState> build(Function<String, String> llm, List<Doc> docs)
       throws GraphStateException {
@@ -155,7 +159,10 @@ public class MultiHopRagGraph {
    * are done or {@code q} repeats an earlier sub-question. {@code DONE} (also as {@code NEXT:
    * DONE}, which models write when they copy the reply template), or a reply with neither, stops.
    *
+   * @param reply the reader's reply, with an optional {@code NEXT:} line
    * @param hops every hop so far, including the one just read
+   * @return the next sub-question, or empty with the stop reason ({@code done}, {@code hop limit}
+   *     or {@code repeated query})
    */
   static Decision decide(String reply, List<Hop> hops) {
     Optional<String> next =
@@ -188,6 +195,11 @@ public class MultiHopRagGraph {
         PromptText.escape(question));
   }
 
+  /**
+   * The reader's prompt: the original question, the facts so far in a {@code <facts>} fence, the
+   * sub-question and the retrieved documents in {@code <doc id>} tags, all escaped, then the {@code
+   * FACT:} and {@code NEXT:}/{@code DONE} reply format.
+   */
   static String readPrompt(String question, String subQuestion, List<Doc> docs, List<Hop> hops) {
     return String.format(
         Locale.ROOT,
@@ -212,6 +224,10 @@ public class MultiHopRagGraph {
             .collect(Collectors.joining("\n")));
   }
 
+  /**
+   * The final prompt: answer the original question from the fenced facts only, citing their doc
+   * ids, or say "don't know".
+   */
   static String answerPrompt(String question, List<Hop> hops) {
     return String.format(
         Locale.ROOT,
@@ -248,7 +264,7 @@ public class MultiHopRagGraph {
 
   /**
    * The baseline: one search on the original question and one answer from what it found. Returns
-   * the doc ids searched and the answer.
+   * the ids of the documents found and the answer.
    */
   static Map.Entry<List<String>, String> singleShot(
       Function<String, String> llm, List<Doc> docs, String question) {
