@@ -65,6 +65,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   40. [Multi-hop RAG](#40-multi-hop-rag--ragmultihopraggraph)
 - Safer actions
   41. [Tool permissions](#41-tool-permissions--toolstoolpermissionsagent)
+- Testing
+  42. [Record and replay](#42-record-and-replay--opsrecordreplayllm)
 - [Glossary](#glossary)
 
 ---
@@ -225,9 +227,9 @@ LangGraph4j features you reach for once your graphs grow: parallel branches, sub
 and streaming.
 *Check:* when do branches really run in parallel, and why does chapter 9 already need a checkpointer?
 
-**Stage 8: running agents for real.** Read [29](#29-evaluating-agents--opsevalharness) → [31](#31-observability-and-token-budgets--opsobservedllm) → [30](#30-model-cascade-and-resilience--opsmodelcascade) → [32](#32-semantic-caching--opssemanticcache).
-Measure quality first, then watch cost and latency, then make calls resilient and cheaper. Evaluation comes first
-because every other change needs a way to tell whether it helped.
+**Stage 8: running agents for real.** Read [29](#29-evaluating-agents--opsevalharness) → [31](#31-observability-and-token-budgets--opsobservedllm) → [30](#30-model-cascade-and-resilience--opsmodelcascade) → [32](#32-semantic-caching--opssemanticcache) → [42](#42-record-and-replay--opsrecordreplayllm).
+Measure quality first, then watch cost and latency, then make calls resilient and cheaper, and finally test against
+recorded real replies. Evaluation comes first because every other change needs a way to tell whether it helped.
 *Check:* how would you know that a prompt change made your agent better and not just different?
 
 **Stage 9: managing context.** Read [33](#33-context-compaction--contextcontextcompactionagent) → [37](#37-skills-and-progressive-disclosure--contextskillsagent) → [34](#34-sub-agents-as-tools--multiagentsubagentastool).
@@ -2172,6 +2174,64 @@ log.
 - Approvals that name the concrete effect, and approval records kept with the action.
 - Keep audit logs outside the agent's reach, so a compromised agent can't edit its own trail.
 
+## 42. Record and replay — `ops.RecordReplayLlm`
+
+**The idea.** Every test in this repository runs against a hand-written `ScriptedLlm`. That keeps tests fast and
+offline, but the canned replies are what *you* think a model says, not what it does say. *Record and replay* closes
+the gap: run once against a real model and save its replies in a *cassette* file, then replay that file in tests.
+The tests stay fast and offline, yet they exercise real model output. And when a prompt changes, its recording is
+missing, so the test fails loudly instead of passing on stale replies.
+
+**How the sample does it.**
+- `RecordReplayLlm` is a decorator, like chapter 31's `ObservedLlm`: it wraps any `Function<String, String>` and
+  has three modes:
+  - **RECORD** calls the real model and saves every reply;
+  - **REPLAY** never calls the model, and throws `MissingRecordingException` when a prompt has no reply left;
+  - **AUTO** replays what is recorded and records what is missing.
+- Each entry is keyed by the SHA-256 of the prompt, after turning CRLF and CR line endings into LF. Each key keeps a *list* of
+  replies, replayed in order, so a prompt asked five times (chapter 14's self-consistency votes) replays five
+  different answers. Asking once more than recorded also throws.
+- The cassette is JSON: a version, the model name, and entries holding the key, a 200-character prompt preview and
+  the replies. It is written to a temporary file and then moved into place after every recorded reply, so a crash
+  can't leave a half-written file. RECORD starts a new cassette, though, so a re-recording that fails partway leaves
+  the replies recorded so far: restore the old cassette from version control, or record again. REPLAY refuses a
+  missing or malformed cassette up front. The wrapper is thread-safe, and it calls the model outside its lock; give
+  each cassette file to one wrapper only, because two wrappers on one file overwrite each other.
+- The exception names the key and the prompt preview and says to re-record. That is how a prompt change is caught.
+- `main` runs chapter 6's `RouterGraph` twice. The first run is RECORD, through `LlmProvider.resolve`, so with
+  `LLM_BACKEND=ollama` it records real replies into `target/cassettes/router.json`. The second run is REPLAY, with
+  a delegate that throws if it is ever called. It prints both runs and their delegate call counts: 6, then 0.
+  Pass a question as the argument to route it instead of the three default queries.
+
+**Going deeper.**
+- *What it catches, and what it doesn't.* Replay catches changes on *your* side: a reworded prompt, a new step, a
+  changed order of calls. It can't catch *model drift*, because a replayed test never asks the model again. Pair it
+  with chapter 29's evaluations, which do ask the model, on a schedule.
+- *Exact keys are strict on purpose.* Any change to a prompt, even a space, is a new key. That is noisy, but it is
+  honest: the model might well answer the new prompt differently. Fuzzy matching would hide exactly the changes you
+  want to see.
+- *Cassettes are fixtures.* Review them like code. A recorded reply can be wrong, and the test will then lock in that
+  wrong behaviour. Read a new cassette before you trust it.
+- *Privacy.* A cassette holds prompts and replies. Never record real user data, and treat a cassette like any other
+  file that might contain it.
+
+**What to look for.**
+- `RECORD (delegate calls: 6)` then `REPLAY (delegate calls: 0)`, and "Replay matches the recording."
+- Open `target/cassettes/router.json`: six entries, each with a key, a preview and one reply.
+
+**Try this.**
+- Copy `target/cassettes/router.json` into `src/test/resources`, and write a test that replays it through a REPLAY
+  `RecordReplayLlm` and `RouterGraph`. Then change one word in `RouterGraph`'s classify prompt and run the test.
+  Read the exception.
+- Record with `LLM_BACKEND=ollama` and copy that cassette instead: the test now runs without Ollama, against real
+  replies.
+- Use AUTO in a test and add a new query: only the new prompts call the model.
+
+**In production.**
+- Re-record cassettes on a schedule, and diff them: a changed reply is a signal of model drift worth reading.
+- Keep cassettes small and focused, one per scenario, so a re-record touches one file.
+- Scrub or synthesize any personal data before recording, and review cassettes in pull requests.
+
 ---
 
 ## Glossary
@@ -2183,6 +2243,7 @@ log.
 | **Temperature** | Randomness of sampling: low is focused and repeatable, high is varied |
 | **Tool / function calling** | The model asks your code to run a function and uses the result |
 | **State / node / edge** | A graph's shared data, its steps, and the links that decide which step runs next |
+| **Cassette** | A file of recorded model replies, keyed by prompt, replayed in tests instead of calling the model |
 | **Checkpointer** | Saves graph state after each step, so a run can pause, resume or be inspected |
 | **Embedding** | A vector representing text, where similar texts have nearby vectors |
 | **Reranking** | Re-scoring a few retrieved candidates with a slower, more accurate judge (here, the LLM) |
