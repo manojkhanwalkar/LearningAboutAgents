@@ -22,7 +22,16 @@ class SqlAgentTest {
             "-- SELECT\nDELETE FROM orders",
             "SELECT 1 /* ; */; DELETE FROM orders",
             "",
-            "selectx FROM orders")) {
+            "selectx FROM orders",
+            // comment markers inside string literals must not hide a second statement
+            "SELECT '--'; DELETE FROM orders",
+            "SELECT '/*'; DELETE FROM orders; SELECT '*/'",
+            "SELECT 1 // ; comment\n; DELETE FROM orders",
+            "SELECT 'unterminated",
+            "SELECT 1 /* unterminated",
+            // H2 reads a$$ as a name, and nests block comments
+            "SELECT 1 AS a$$; DELETE FROM orders; SELECT 'x' -- $$",
+            "SELECT 1 /* /* */ ' */ ; DELETE FROM orders; -- '")) {
       assertTrue(SqlAgent.check(sql).isPresent(), sql);
     }
   }
@@ -34,7 +43,12 @@ class SqlAgentTest {
             "SELECT 1;",
             "  select name from customers -- note",
             "WITH x AS (SELECT 1 AS n) SELECT * FROM x",
-            "/* top spenders */ SELECT * FROM orders")) {
+            "/* top spenders */ SELECT * FROM orders",
+            "SELECT ';' AS s, '--' AS t, 'it''s' AS u",
+            "SELECT \"a;b\".x FROM (SELECT 1 AS x) \"a;b\"",
+            "SELECT $$;$$ AS s",
+            "SELECT 1 AS a$b",
+            "SELECT 1 /* /* nested */ ; */")) {
       assertTrue(SqlAgent.check(sql).isEmpty(), sql);
     }
   }
@@ -77,6 +91,21 @@ class SqlAgentTest {
 
       // header + 50 rows inside the result tags
       assertEquals(SqlAgent.MAX_ROWS + 1, rows.lines().count() - 2);
+    }
+  }
+
+  @Test
+  void hugeResultsAndErrorsAreCappedBeforeTheyReachThePrompt() throws Exception {
+    try (var agent = new SqlAgent(p -> "")) {
+      String rows = agent.execute("SELECT REPEAT('x', 1000000) AS big");
+
+      assertTrue(rows.length() < SqlAgent.MAX_RESULT_CHARS + 100, "rows: " + rows.length());
+      assertTrue(rows.contains("(truncated)"), rows.substring(rows.length() - 40));
+      assertTrue(rows.endsWith("</result>"));
+
+      String error = agent.execute("SELECT CAST(REPEAT('x', 1000000) AS INT)");
+      assertTrue(error.startsWith("ERROR:"), error.substring(0, 40));
+      assertTrue(error.length() < SqlAgent.MAX_RESULT_CHARS + 100, "error: " + error.length());
     }
   }
 

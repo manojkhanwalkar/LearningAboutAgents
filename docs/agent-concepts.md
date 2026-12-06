@@ -2326,9 +2326,11 @@ query can't change anything. A query check in code is a useful second layer, nev
 - The question: "Which 3 customers spent the most in 2025, and how much did each spend?" The model replies
   `SQL: <one query>` or `ANSWER:`, with at most `MAX_ATTEMPTS` (4) queries.
 - Before running, code checks the query: after stripping comments, it must be one statement starting with `SELECT`
-  or `WITH`. Anything else comes back as `REFUSED: <reason>`.
+  or `WITH`. Anything else comes back as `REFUSED: <reason>`. The check reads quotes and comments left to right, as
+  the database does, so `SELECT '--'; DELETE ...` can't hide its second statement inside what looks like a comment.
 - Queries run with `setQueryTimeout(5)` and `setMaxRows(50)`. Rows come back as a small text table, fenced with
-  `PromptText.escape`, with numbers formatted with `Locale.ROOT`. Database errors come back as `ERROR:` with the
+  `PromptText.escape`, with numbers formatted with `Locale.ROOT`, and cut at 4,000 characters (`MAX_RESULT_CHARS`):
+  50 rows can still hold one enormous value. Database errors come back as `ERROR:` with the
   database's own message.
 - The placeholder's first query uses `orders.total`, which doesn't exist; the total must be computed from
   `order_items`. H2 answers `Column "O.TOTAL" not found`, the second query joins `order_items` and sums
@@ -2345,7 +2347,7 @@ query can't change anything. A query check in code is a useful second layer, nev
   Novak (who spent 2,400 in 2024) tops the list. No error will warn you. Showing users the SQL behind an answer,
   and testing common questions against known results, are the defenses.
 - *Limits protect the database too.* A model can write a cross join of every table. The timeout and the row cap
-  bound what one query costs.
+  bound what one query costs, and the character cap bounds what it adds to the prompt.
 
 **What to look for.**
 - Query 1 ends `ERROR: <result>Column "O.TOTAL" not found</result>`.

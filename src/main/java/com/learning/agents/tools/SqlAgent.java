@@ -36,14 +36,15 @@ public class SqlAgent implements AutoCloseable {
   static final int MAX_ROWS = 50;
   static final int SAMPLE_ROWS = 3;
 
+  /** Cap on the text one query sends back: 50 rows can still hold one enormous value. */
+  static final int MAX_RESULT_CHARS = 4_000;
+
   static final String DEFAULT_QUESTION =
       "Which 3 customers spent the most in 2025, and how much did each spend?";
 
   private static final List<String> TABLES =
       List.of("CUSTOMERS", "PRODUCTS", "ORDERS", "ORDER_ITEMS");
 
-  private static final Pattern LINE_COMMENT = Pattern.compile("--[^\\n]*");
-  private static final Pattern BLOCK_COMMENT = Pattern.compile("/\\*.*?\\*/", Pattern.DOTALL);
   private static final Pattern READ_ONLY_START =
       Pattern.compile("(?i)(SELECT|WITH)\\b.*", Pattern.DOTALL);
 
@@ -112,8 +113,11 @@ public class SqlAgent implements AutoCloseable {
    * SELECT} or {@code WITH}. Returns why the query is refused, or empty when it may run.
    */
   static Optional<String> check(String sql) {
-    String code = LINE_COMMENT.matcher(BLOCK_COMMENT.matcher(sql).replaceAll(" ")).replaceAll(" ");
-    code = code.strip();
+    Optional<String> stripped = codeOnly(sql);
+    if (stripped.isEmpty()) {
+      return Optional.of("unterminated quote or comment");
+    }
+    String code = stripped.get().strip();
     if (code.endsWith(";")) {
       code = code.substring(0, code.length() - 1).strip();
     }
@@ -124,6 +128,80 @@ public class SqlAgent implements AutoCloseable {
       return Optional.of("only SELECT or WITH queries are allowed");
     }
     return Optional.empty();
+  }
+
+  /**
+   * The query with comments ({@code --}, {@code //} and nested block comments) turned into spaces
+   * and the contents of quoted strings and identifiers ({@code '...'}, {@code "..."}, {@code
+   * $$...$$}) removed, read left to right as H2's tokenizer does. Stripping comments with a regex
+   * first would treat the {@code --} in {@code '--'} as a comment and hide whatever follows it.
+   * Empty when a quote or comment is never closed.
+   */
+  static Optional<String> codeOnly(String sql) {
+    var out = new StringBuilder(sql.length());
+    int i = 0;
+    while (i < sql.length()) {
+      char c = sql.charAt(i);
+      int end;
+      if (sql.startsWith("--", i) || sql.startsWith("//", i)) {
+        int nl = sql.indexOf('\n', i);
+        end = nl < 0 ? sql.length() : nl;
+        out.append(' ');
+      } else if (sql.startsWith("/*", i)) {
+        end = blockCommentEnd(sql, i);
+        if (end < 0) {
+          return Optional.empty();
+        }
+        out.append(' ');
+      } else if (sql.startsWith("$$", i) && (i == 0 || !isNameChar(sql.charAt(i - 1)))) {
+        // After a name character, $$ is part of the name (a$$), not the start of a string.
+        int at = sql.indexOf("$$", i + 2);
+        if (at < 0) {
+          return Optional.empty();
+        }
+        end = at + 2;
+        out.append("''");
+      } else if (c == '\'' || c == '"') {
+        // A doubled quote inside is an escaped quote: it closes and reopens, which ends up the
+        // same.
+        int at = sql.indexOf(c, i + 1);
+        if (at < 0) {
+          return Optional.empty();
+        }
+        end = at + 1;
+        out.append(c).append(c);
+      } else {
+        out.append(c);
+        end = i + 1;
+      }
+      i = end;
+    }
+    return Optional.of(out.toString());
+  }
+
+  /** The index just past the block comment starting at {@code from}; H2 nests them. -1 if open. */
+  private static int blockCommentEnd(String sql, int from) {
+    int depth = 0;
+    int i = from;
+    while (i < sql.length() - 1) {
+      if (sql.startsWith("/*", i)) {
+        depth++;
+        i += 2;
+      } else if (sql.startsWith("*/", i)) {
+        depth--;
+        i += 2;
+        if (depth == 0) {
+          return i;
+        }
+      } else {
+        i++;
+      }
+    }
+    return -1;
+  }
+
+  private static boolean isNameChar(char c) {
+    return Character.isLetterOrDigit(c) || c == '_' || c == '$';
   }
 
   /** Checks and runs one query as the reader; returns the fenced feedback for the model. */
@@ -144,11 +222,18 @@ public class SqlAgent implements AutoCloseable {
         return "ROWS: <result>(statement ran, no rows)</result>";
       }
       try (ResultSet rs = st.getResultSet()) {
-        return "ROWS: <result>\n" + PromptText.escape(table(rs)) + "\n</result>";
+        return "ROWS: <result>\n" + PromptText.escape(capped(table(rs))) + "\n</result>";
       }
     } catch (SQLException e) {
-      return "ERROR: <result>" + PromptText.escape(firstLine(e.getMessage())) + "</result>";
+      return "ERROR: <result>" + PromptText.escape(capped(firstLine(e.getMessage()))) + "</result>";
     }
+  }
+
+  /** {@code text} cut to {@link #MAX_RESULT_CHARS}, with a note when anything was cut. */
+  static String capped(String text) {
+    return text.length() <= MAX_RESULT_CHARS
+        ? text
+        : text.substring(0, MAX_RESULT_CHARS) + "... (truncated)";
   }
 
   private static String firstLine(String message) {
