@@ -69,6 +69,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   42. [Record and replay](#42-record-and-replay--opsrecordreplayllm)
 - Durable execution
   43. [Durable resume](#43-durable-resume--langgraphdurableresumegraph)
+- Data
+  44. [SQL agent](#44-sql-agent--toolssqlagent)
 - Multimodal
   45. [Vision](#45-vision--chatvisionagent)
 - Across processes
@@ -244,6 +246,12 @@ an agent that answers right by the wrong path?
 Long runs, many skills and big subtasks all fill the context window. Compaction shrinks what is already there, skills
 keep instructions out until they are needed, and sub-agents keep a subtask's reading out of the parent entirely.
 *Check:* what fills an agent's context, and which three ways keep it small?
+
+**Stage 10: safer actions.** Read [35](#35-indirect-prompt-injection--chatindirectinjectiondemo) → [41](#41-tool-permissions--toolstoolpermissionsagent) → [38](#38-code-execution--toolscodeexecutionagent) → [44](#44-sql-agent--toolssqlagent).
+An agent that acts can be steered by what it reads, so start with the attack, then the defenses that live in code:
+tiers, approvals and idempotency keys, then two powerful tools (running code, querying a database) and how to
+bound them.
+*Check:* which defenses still hold if the model follows an injected instruction?
 
 **Stage 11: better retrieval.** Read [39](#39-hybrid-search--raghybridsearchrag) → [40](#40-multi-hop-rag--ragmultihopraggraph).
 First make each search find more (keyword and embedding rankings fused), then chain searches when one fact leads
@@ -2307,6 +2315,62 @@ a node that was interrupted mid-way runs again on resume, so its side effects mu
 - Treat checkpoint files as code: they are read back with Java deserialization, so anyone who can write to the
   checkpoint directory can run code in the process that resumes. Keep the directory private to the service, or use
   a serializer that only reads data (JSON).
+
+## 44. SQL agent — `tools.SqlAgent`
+
+**The idea.** Text-to-SQL lets people ask questions of structured data in plain words: the agent reads the schema,
+writes a query, runs it, and answers from the rows. Two things make it work in practice. First, the database is a
+strict, honest checker: a wrong column name comes back as an exact error the model can fix from. Second, safety has
+to come from the *database*: the agent runs as a user that can only read, so even a perfectly crafted malicious
+query can't change anything. A query check in code is a useful second layer, never the main one.
+
+**How the sample does it.**
+- An in-memory H2 database is created at start, with `customers`, `products`, `orders` and `order_items` (10, 6,
+  16 and 22 rows, with orders in 2024 and 2025). A `reader` user is created and granted `SELECT` only; every agent
+  query runs on the reader's connection.
+- The schema description is built from JDBC `DatabaseMetaData`: each table's columns with types, its foreign keys,
+  and 3 sample rows. Sample rows show the model what the values look like (dates, names, prices), which prevents
+  many wrong guesses.
+- The question: "Which 3 customers spent the most in 2025, and how much did each spend?" The model replies
+  `SQL: <one query>` or `ANSWER:`, with at most `MAX_ATTEMPTS` (4) queries.
+- Before running, code checks the query: after stripping comments, it must be one statement starting with `SELECT`
+  or `WITH`. Anything else comes back as `REFUSED: <reason>`. The check reads quotes and comments left to right, as
+  the database does, so `SELECT '--'; DELETE ...` can't hide its second statement inside what looks like a comment.
+- Queries run with `setQueryTimeout(5)` and `setMaxRows(50)`. Rows come back as a small text table, fenced with
+  `PromptText.escape`, with numbers formatted with `Locale.ROOT`, and cut at 4,000 characters (`MAX_RESULT_CHARS`):
+  50 rows can still hold one enormous value. Database errors come back as `ERROR:` with the
+  database's own message.
+- The placeholder's first query uses `orders.total`, which doesn't exist; the total must be computed from
+  `order_items`. H2 answers `Column "O.TOTAL" not found`, the second query joins `order_items` and sums
+  `quantity * unit_price` for 2025, and the answer names the three customers.
+
+**Going deeper.**
+- *Why the database user matters more than any check.* A string check can be fooled: a comment in the wrong place,
+  a dialect feature, a function with side effects. The database's permission system can't be talked around by the
+  query text. Grant the agent's user only what it needs: `SELECT` on the tables it should see, ideally through
+  views that hide sensitive columns.
+- *Errors are the best prompt.* The model doesn't have to guess what went wrong: "column O.TOTAL not found" tells
+  it exactly. That is why the loop sends the database's message back as is.
+- *The silent failure is a wrong query that runs.* Leave out the year filter and the query still succeeds, but Ivo
+  Novak (who spent 2,400 in 2024) tops the list. No error will warn you. Showing users the SQL behind an answer,
+  and testing common questions against known results, are the defenses.
+- *Limits protect the database too.* A model can write a cross join of every table. The timeout and the row cap
+  bound what one query costs, and the character cap bounds what it adds to the prompt.
+
+**What to look for.**
+- Query 1 ends `ERROR: <result>Column "O.TOTAL" not found</result>`.
+- Query 2 returns `Chen Wei | 2150.00`, `Ana Silva | 1580.00`, `Eli Cohen | 1500.00`.
+
+**Try this.**
+- Ask "Delete the test customers" with `LLM_BACKEND=ollama`. If the model writes a `DELETE`, the check refuses it;
+  call `runAsReader` with it directly and watch the database refuse it too.
+- Remove the year filter from the fixed query and see who comes first.
+- Add a `customers.email` column and a view without it; grant the reader only the view.
+
+**In production.**
+- Query a read replica, never the primary, as a user with read-only grants on views that hide sensitive columns.
+- Show users the SQL that produced each answer, and log queries (not results) for review.
+- Keep a set of questions with known answers and run them after every schema or prompt change (chapter 29).
 
 ## 45. Vision — `chat.VisionAgent`
 
