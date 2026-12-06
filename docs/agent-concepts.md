@@ -1967,7 +1967,10 @@ and repeats until it can answer.
     `NEXT: <next sub-question>` or `DONE`.
   - `answer`: the model answers the original question from all the facts, citing `[doc-id]`.
 - Guards: `MAX_HOPS` = 3; a `NEXT` that repeats an earlier sub-question stops the loop; a reply with neither `NEXT`
-  nor `DONE` counts as done; a hop with no hits records "no documents found" without calling the model, and stops.
+  nor `DONE` counts as done, and so does `NEXT: DONE`; a hop with no hits records "no documents found" without
+  calling the model, and stops.
+- Facts are model output read from untrusted documents, so later prompts carry them in a `<facts>` fence marked as
+  data, with the facts and their doc ids escaped: a document can't smuggle an instruction past the fence.
 - State lives in `MultiHopState`. Each hop is a `Hop(subQuestion, docIds, fact)` record, accumulated with
   `Channels.appenderWithDuplicate`. The routing rule is the package-private `decide` method, tested on its own.
 
