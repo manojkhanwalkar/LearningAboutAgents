@@ -45,6 +45,7 @@ Read from environment variables in `com.learning.agents.OllamaConfig`:
 | `OLLAMA_MODEL` | `llama3.1` |
 | `LLM_BACKEND` | `placeholder`, read by `com.learning.agents.llm.LlmProvider`; `ollama` switches the agent-pattern samples to a real model |
 | `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text`, used by `OllamaConfig.embeddingModel()` |
+| `OLLAMA_VISION_MODEL` | `gemma3`, used by `OllamaConfig.visionModel()` (a model that accepts images) |
 
 Two samples read their own variables: `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL` and `CASCADE_FALLBACK_MODEL`
 (`ops.ModelCascade`, default `OLLAMA_MODEL`) and `AGENT_MEMORY_FILE` (`memory.LongTermMemoryAgent`); see `README.md`.

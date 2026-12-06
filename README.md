@@ -110,6 +110,12 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `context.ContextCompactionAgent` | **Context compaction**: clears stale tool results, summarizes old steps and keeps a notes scratchpad so a long run stays under a token budget | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.context.ContextCompactionAgent` |
 | `context.SkillsAgent` | **Skills**: the model sees only skill descriptions, loads a skill's instructions when needed and reads its extra files on demand (progressive disclosure) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.context.SkillsAgent` |
 
+**Multimodal**
+
+| Example | Concept | Run |
+|---|---|---|
+| `chat.VisionAgent` | **Vision**: sends a generated chart image to a vision model, parses the values it reads and measures them against the true numbers | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.chat.VisionAgent` |
+
 **Production concerns**
 
 | Example | Concept | Run |
@@ -140,6 +146,7 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `OLLAMA_MODEL` | `llama3.1` |
 | `LLM_BACKEND` | `placeholder` (the agent-pattern samples only; `ollama` uses the settings above) |
 | `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` (embedding samples, with `LLM_BACKEND=ollama`; `ollama pull nomic-embed-text`) |
+| `OLLAMA_VISION_MODEL` | `gemma3` (`VisionAgent`, with `LLM_BACKEND=ollama`; needs a model that accepts images, such as `gemma3` 4B+ or `llava`) |
 | `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL`, `CASCADE_FALLBACK_MODEL` | `OLLAMA_MODEL` (`ModelCascade` tiers, with `LLM_BACKEND=ollama`) |
 | `AGENT_MEMORY_FILE` | a temporary file (`LongTermMemoryAgent`; set it to keep memory between runs) |
 
