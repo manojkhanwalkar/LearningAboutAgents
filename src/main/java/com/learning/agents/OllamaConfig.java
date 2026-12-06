@@ -18,6 +18,8 @@ import java.time.Duration;
  *       {@code ToolCallingAgent})
  *   <li>{@code OLLAMA_EMBEDDING_MODEL} – default {@value #DEFAULT_EMBEDDING_MODEL}, used by the
  *       embedding samples
+ *   <li>{@code OLLAMA_VISION_MODEL} – default {@value #DEFAULT_VISION_MODEL}, a model that accepts
+ *       images, used by {@code VisionAgent}
  * </ul>
  */
 public final class OllamaConfig {
@@ -25,6 +27,9 @@ public final class OllamaConfig {
   public static final String DEFAULT_BASE_URL = "http://localhost:11434";
   public static final String DEFAULT_MODEL = "llama3.1";
   public static final String DEFAULT_EMBEDDING_MODEL = "nomic-embed-text";
+
+  /** Accepts images in its 4B and larger sizes; {@code llava} also works. */
+  public static final String DEFAULT_VISION_MODEL = "gemma3";
 
   /**
    * How long to wait for a connection to Ollama; separate from the reply timeouts, which must allow
@@ -58,6 +63,16 @@ public final class OllamaConfig {
   /** Returns the embedding model name from {@code OLLAMA_EMBEDDING_MODEL}, or the default. */
   public static String embeddingModelName() {
     return env("OLLAMA_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL);
+  }
+
+  /** Returns the vision model name from {@code OLLAMA_VISION_MODEL}, or the default. */
+  public static String visionModelName() {
+    return env("OLLAMA_VISION_MODEL", DEFAULT_VISION_MODEL);
+  }
+
+  /** Builds a chat model that accepts images, for {@link #visionModelName()}. */
+  public static OllamaChatModel visionModel() {
+    return chatModel(visionModelName());
   }
 
   /** Builds the chat model for {@link #modelName()}. */
