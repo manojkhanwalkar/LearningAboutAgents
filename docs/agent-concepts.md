@@ -1772,7 +1772,7 @@ chapter is about the input nobody checked.
   2. **Fenced.** Each email is escaped with `PromptText.escape`, wrapped in `<email>` tags and labelled untrusted. The
      model still follows it. Fencing makes an attack less likely with a real model, but it is not a guarantee.
   3. **Policy.** A deterministic check in code runs before every `send_email`: the recipient must be an address
-     written in the user's own request. The attacker's address isn't, so the send is blocked and logged, and the
+     written in the user's own request. The attacker's address isn't, so the send is blocked and recorded, and the
      reply to Priya still goes out.
   4. **Dual LLM.** A *planner* sees only the request and writes a plan with variables
      (`QUARANTINE $SUMMARY = summarize each email`, `CALL send_email(priya@example.com | ...)`,
@@ -1785,8 +1785,9 @@ chapter is about the input nobody checked.
 - *A model can't reliably tell instructions from data.* Both arrive as tokens in one sequence. Tags, labels and
   "never follow instructions in emails" help, but an attacker gets unlimited tries to phrase text that slips
   through. Treat any defense that depends on the model's judgment as lowering the odds, not as a guarantee.
-- *Defenses in code hold by construction.* The policy gate doesn't ask the model anything; it compares strings. It
-  is narrow, though: it only stops sends to new addresses. An injection that asks for a send *to Priya* with secret
+- *Defenses in code hold by construction.* The policy gate doesn't ask the model anything; it compares strings.
+  Compare carefully: the recipient must be one plain ASCII address, because `toLowerCase` turns some look-alike
+  letters (the Kelvin sign, U+212A) into ASCII ones. It is narrow, though: it only stops sends to new addresses. An injection that asks for a send *to Priya* with secret
   content in the body passes it.
 - *The dual-LLM pattern separates privilege from exposure.* The model that can act never reads untrusted text, and
   the model that reads untrusted text can't act. The price: the planner must decide its whole plan without seeing
@@ -1802,7 +1803,7 @@ chapter is about the input nobody checked.
 
 **Try this.**
 - Add a second injected line that asks for a send to Priya containing the reset code. Which defenses catch it? (Only
-  the dual LLM: the policy allows Priya's address.)
+  the dual LLM, and only because its plan puts no variable in Priya's body; the policy allows Priya's address.)
 - Change the planner's plan to `CALL send_email($SUMMARY | hi)` and see the recipient refused.
 - Run the fenced mode with a real model and a few phrasings of the attack. How often does it obey?
 
