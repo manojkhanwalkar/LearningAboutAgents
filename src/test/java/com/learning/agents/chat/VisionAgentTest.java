@@ -39,6 +39,7 @@ class VisionAgentTest {
   void comparisonFlagsTheMisreadValue() {
     var report = VisionAgent.run(VisionAgent.placeholder(), VisionAgent.TRUE_SALES);
 
+    assertEquals(VisionAgent.drawChart(VisionAgent.TRUE_SALES).length, report.chartBytes());
     var wrong = report.comparisons().stream().filter(c -> c.error() != 0).toList();
     assertEquals(1, wrong.size());
     assertEquals("Q3", wrong.getFirst().quarter());
@@ -68,6 +69,7 @@ class VisionAgentTest {
     assertTrue(prompts.get(1).contains("Your previous reply was invalid: not valid JSON"));
     assertEquals(0.0, report.meanAbsoluteError());
     assertEquals("Q2", report.growthAnswer(), "a wrong growth answer is reported, not fixed");
+    assertEquals("WRONG", report.growthVerdict());
   }
 
   @Test
@@ -87,6 +89,44 @@ class VisionAgentTest {
     assertTrue(report.read().isEmpty());
     assertEquals(VisionAgent.MAX_ATTEMPTS, report.attempts().size());
     assertTrue(Double.isNaN(report.meanAbsoluteError()));
+  }
+
+  @Test
+  void growthReplyWithPunctuationIsJudgedByTheQuarterItNames() {
+    var values = "{\"Q1\": 120, \"Q2\": 145, \"Q3\": 98, \"Q4\": 170}";
+    VisionAgent.VisionLlm llm =
+        (prompt, png) -> prompt.equals(VisionAgent.GROWTH_PROMPT) ? "**Q4.**" : values;
+
+    var report = VisionAgent.run(llm, VisionAgent.TRUE_SALES);
+
+    assertEquals("**Q4.**", report.growthAnswer());
+    assertEquals(java.util.Optional.of("Q4"), report.growthQuarter());
+    assertEquals("correct", report.growthVerdict());
+  }
+
+  @Test
+  void growthReplyNamingSeveralOrNoQuartersIsUnclear() {
+    assertEquals(java.util.Optional.of("Q2"), VisionAgent.quarterIn("q2"));
+    assertTrue(VisionAgent.quarterIn("Q4, because it grew more than Q3").isEmpty());
+    assertTrue(VisionAgent.quarterIn("the last one").isEmpty());
+    assertTrue(VisionAgent.quarterIn("Q44").isEmpty());
+
+    VisionAgent.VisionLlm llm =
+        (prompt, png) ->
+            prompt.equals(VisionAgent.GROWTH_PROMPT)
+                ? "Q4 over Q3"
+                : "{\"Q1\": 120, \"Q2\": 145, \"Q3\": 98, \"Q4\": 170}";
+    assertEquals("unclear reply", VisionAgent.run(llm, VisionAgent.TRUE_SALES).growthVerdict());
+  }
+
+  @Test
+  void nonFiniteNumberIsReportedAsInvalid() {
+    var e =
+        assertThrows(
+            IllegalArgumentException.class,
+            () -> VisionAgent.parse("{\"Q1\": 1e400, \"Q2\": 2, \"Q3\": 3, \"Q4\": 4}"));
+
+    assertEquals("missing or non-numeric quarter(s): [Q1]", e.getMessage());
   }
 
   @Test

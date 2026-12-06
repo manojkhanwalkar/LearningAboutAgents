@@ -26,7 +26,10 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.regex.Pattern;
 import javax.imageio.ImageIO;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Vision: send an image with the prompt and check what the model reads from it against the truth.
@@ -52,6 +55,12 @@ public class VisionAgent {
   static final int HEIGHT = 320;
   static final int MAX_ATTEMPTS = 3;
   static final List<String> QUARTERS = List.of("Q1", "Q2", "Q3", "Q4");
+
+  private static final Logger log = LoggerFactory.getLogger(VisionAgent.class);
+
+  /** A quarter label as a whole word, so "Q4.", "**Q4**" and "q4" all count. */
+  private static final Pattern QUARTER =
+      Pattern.compile("\\bQ([1-4])\\b", Pattern.CASE_INSENSITIVE);
 
   /** Quarterly sales in thousands of euros: the truth the model's reading is scored against. */
   static final Map<String, Integer> TRUE_SALES = values(120, 145, 98, 170);
@@ -81,7 +90,9 @@ public class VisionAgent {
       Optional<Map<String, Double>> read,
       List<String> attempts,
       List<Comparison> comparisons,
+      int chartBytes,
       String growthAnswer,
+      Optional<String> growthQuarter,
       String growthTruth) {
 
     /** Mean absolute error over the quarters read, or NaN when nothing parsed. */
@@ -90,6 +101,13 @@ public class VisionAgent {
           .mapToDouble(c -> Math.abs(c.error()))
           .average()
           .orElse(Double.NaN);
+    }
+
+    /** "correct" or "WRONG" for the quarter the growth reply names, "unclear reply" without one. */
+    String growthVerdict() {
+      return growthQuarter
+          .map(q -> q.equals(growthTruth) ? "correct" : "WRONG")
+          .orElse("unclear reply");
     }
   }
 
@@ -168,7 +186,7 @@ public class VisionAgent {
     var missing = new ArrayList<String>();
     for (String q : QUARTERS) {
       JsonNode v = node.get(q);
-      if (v == null || !v.isNumber()) {
+      if (v == null || !v.isNumber() || !Double.isFinite(v.asDouble())) {
         missing.add(q);
       } else {
         read.put(q, v.asDouble());
@@ -178,6 +196,15 @@ public class VisionAgent {
       throw new IllegalArgumentException("missing or non-numeric quarter(s): " + missing);
     }
     return read;
+  }
+
+  /**
+   * The one quarter label a free-text reply names, or empty when it names none or several. Models
+   * add punctuation and markdown ("Q4.", "**Q4**") even when told to reply with the label only.
+   */
+  static Optional<String> quarterIn(String reply) {
+    var found = QUARTER.matcher(reply).results().map(m -> "Q" + m.group(1)).distinct().toList();
+    return found.size() == 1 ? Optional.of(found.getFirst()) : Optional.empty();
   }
 
   /** The quarter with the largest increase over the one before it. */
@@ -218,7 +245,8 @@ public class VisionAgent {
     read.ifPresent(r ->
         truth.forEach((q, v) -> comparisons.add(new Comparison(q, v, r.get(q), r.get(q) - v))));
     String growth = llm.ask(GROWTH_PROMPT, png).strip();
-    return new Report(read, attempts, comparisons, growth, largestGrowth(truth));
+    return new Report(
+        read, attempts, comparisons, png.length, growth, quarterIn(growth), largestGrowth(truth));
   }
 
   /** The Ollama vision model, sending the prompt and the image (base64 PNG) in one user message. */
@@ -239,14 +267,20 @@ public class VisionAgent {
    */
   static VisionLlm placeholder() {
     return (prompt, png) ->
-        prompt.startsWith("The image is a bar chart of quarterly sales in thousands")
+        prompt.startsWith(VALUES_PROMPT)
             ? "{\"Q1\": 120, \"Q2\": 145, \"Q3\": 89, \"Q4\": 170}"
             : "Q4";
   }
 
   /** Runs the sample and prints the per-quarter error, the mean error and the growth check. */
   public static void main(String[] args) {
-    var llm = LlmProvider.resolveBackend(placeholder(), () -> ollama(OllamaConfig.visionModel()));
+    var llm =
+        LlmProvider.resolveBackend(
+            placeholder(),
+            () -> {
+              log.info("Vision model: {}", OllamaConfig.visionModelName());
+              return ollama(OllamaConfig.visionModel());
+            });
     var report = run(llm, TRUE_SALES);
 
     System.out.printf(
@@ -254,7 +288,7 @@ public class VisionAgent {
         "Chart: %dx%d PNG, %d bytes, true values %s%n",
         WIDTH,
         HEIGHT,
-        drawChart(TRUE_SALES).length,
+        report.chartBytes(),
         TRUE_SALES);
     if (report.read().isEmpty()) {
       System.out.println("The model never gave valid JSON: " + report.attempts());
@@ -275,8 +309,8 @@ public class VisionAgent {
     System.out.printf(
         Locale.ROOT,
         "Largest growth: model says %s, truth is %s (%s)%n",
-        report.growthAnswer(),
+        report.growthQuarter().orElse("no single quarter"),
         report.growthTruth(),
-        report.growthAnswer().equalsIgnoreCase(report.growthTruth()) ? "correct" : "WRONG");
+        report.growthVerdict());
   }
 }

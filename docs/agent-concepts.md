@@ -2322,7 +2322,8 @@ chart, so it knows the true numbers and can score every value the model reads.
   not ignored.
 - Each value is compared with the truth, and the error is printed per quarter and as a mean absolute error,
   formatted with `Locale.ROOT`. A second question, "which quarter grew most?", is checked against the answer
-  computed from the true values.
+  computed from the true values. The reply is judged by the one quarter label it names, so `Q4.` or `**Q4**`
+  count as Q4, and a reply that names none or several is reported as unclear rather than guessed at.
 - The placeholder reads Q3 as 89 instead of 98, so the comparison has something to show.
 - `OllamaConfig.visionModel()` reads `OLLAMA_VISION_MODEL` (default `gemma3`, which accepts images in its 4B and
   larger sizes; `llava` also works).
