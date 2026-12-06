@@ -60,7 +60,9 @@ public final class DemoMcpServer implements AutoCloseable {
   public static DemoMcpServer start() throws IOException {
     // 127.0.0.1 explicitly, not getLoopbackAddress(), which is ::1 when the JVM prefers IPv6 and
     // wouldn't match url().
-    var http = HttpServer.create(new InetSocketAddress(InetAddress.getByName("127.0.0.1"), 0), 0);
+    var http =
+        HttpServer.create(
+            new InetSocketAddress(InetAddress.getByAddress(new byte[] {127, 0, 0, 1}), 0), 0);
     var server = new DemoMcpServer(http);
     http.createContext("/mcp", server::handle);
     http.setExecutor(server.executor);
