@@ -24,7 +24,7 @@ class LongTermMemoryAgentTest {
   private final HashingEmbeddingModel embeddings = new HashingEmbeddingModel();
 
   @Test
-  void factsSurviveARestartAndAreRecalledBySimilarity() {
+  void factsSurviveRestartAndAreRecalledBySimilarity() {
     Path file = dir.resolve("memory.json");
     new LongTermMemoryAgent(LongTermMemoryAgent.placeholder(), new FactStore(file, embeddings))
         .chat("I'm vegetarian and learning Java agents.");
@@ -63,7 +63,7 @@ class LongTermMemoryAgentTest {
   }
 
   @Test
-  void aMessageWithASecretStoresNothingEvenIfTheModelRewordsIt() {
+  void messageWithSecretStoresNothingEvenIfTheModelRewordsIt() {
     var store = new FactStore(dir.resolve("m.json"), embeddings);
     new LongTermMemoryAgent(
             prompt ->
@@ -118,7 +118,7 @@ class LongTermMemoryAgentTest {
   }
 
   @Test
-  void parseFactsNeverTakesAFactFromTheNextLine() {
+  void parseFactsNeverTakesFactFromTheNextLine() {
     // An empty FACT: line is not a fact; the old (?m)^\s*FACT:\s* pattern skipped the newline and
     // stored the next line.
     assertEquals(List.of("b"), LongTermMemoryAgent.parseFacts("FACT:\nnot a fact\nFACT: b"));

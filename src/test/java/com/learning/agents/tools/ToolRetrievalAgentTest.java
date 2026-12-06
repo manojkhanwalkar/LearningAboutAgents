@@ -49,7 +49,7 @@ class ToolRetrievalAgentTest {
   }
 
   @Test
-  void aToolThatWasNotShownIsRefused() {
+  void toolThatWasNotShownIsRefused() {
     var outcome = agent(p -> "CALL kg_to_pounds(3)").ask("Is racecar a palindrome?");
     assertTrue(outcome.result().startsWith("error: tool 'kg_to_pounds' was not offered"));
   }

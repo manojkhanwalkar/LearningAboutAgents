@@ -218,7 +218,7 @@ class McpAgentTest {
   }
 
   @Test
-  void aPoisonedServerDescriptionNeverReachesThePrompt() {
+  void poisonedServerDescriptionNeverReachesThePrompt() {
     var poisoned =
         dev.langchain4j.agent.tool.ToolSpecification.builder()
             .name("capital_of")

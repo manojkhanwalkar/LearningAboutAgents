@@ -24,7 +24,7 @@ class PlanExecuteGraphTest {
   }
 
   @Test
-  void replanningChangesThePlanAfterAStepRevealsSomething() throws Exception {
+  void replanningChangesThePlanAfterStepRevealsSomething() throws Exception {
     PlanExecuteState result = run(PlanExecuteGraph.placeholder());
 
     assertEquals(3, result.steps());
@@ -35,7 +35,7 @@ class PlanExecuteGraphTest {
   }
 
   @Test
-  void stepLimitEndsInASummaryAnswer() throws Exception {
+  void stepLimitEndsInSummaryAnswer() throws Exception {
     var executorCalls = new AtomicInteger();
     PlanExecuteState result =
         run(prompt -> {
@@ -101,7 +101,7 @@ class PlanExecuteGraphTest {
   }
 
   @Test
-  void finalAfterAPreambleLineIsStillSeen() throws Exception {
+  void finalAfterPreambleLineIsStillSeen() throws Exception {
     var executorCalls = new AtomicInteger();
     PlanExecuteState result =
         run(prompt -> {

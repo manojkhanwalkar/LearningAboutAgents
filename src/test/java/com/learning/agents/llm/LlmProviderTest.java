@@ -43,7 +43,7 @@ class LlmProviderTest {
   }
 
   @Test
-  void publicResolveReturnsAWorkingFunction() {
+  void publicResolveReturnsWorkingFunction() {
     // Uses the real environment: the placeholder when LLM_BACKEND is unset. Never calls the model
     // here.
     assertTrue(LlmProvider.resolve(placeholder) != null);

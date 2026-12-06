@@ -203,7 +203,7 @@ class ProductionSamplesTest {
   }
 
   @Test
-  void theDeadlineHoldsEvenForACallThatIgnoresInterrupts() throws Exception {
+  void theDeadlineHoldsEvenForCallThatIgnoresInterrupts() throws Exception {
     var cascade =
         new ModelCascade(
             p -> {
@@ -339,7 +339,7 @@ class ProductionSamplesTest {
   }
 
   @Test
-  void budgetRefusesACallWithoutCallingTheModel() {
+  void budgetRefusesCallWithoutCallingTheModel() {
     var calls = new AtomicInteger();
     var observed =
         new ObservedLlm(
@@ -362,7 +362,7 @@ class ProductionSamplesTest {
   }
 
   @Test
-  void theReplyIsReservedSoALongReplyCannotSilentlyOverspend() {
+  void theReplyIsReservedSoLongReplyCannotSilentlyOverspend() {
     var observed = new ObservedLlm(p -> "x".repeat(4_000), 100, 50);
 
     observed.apply(
@@ -497,7 +497,7 @@ class ProductionSamplesTest {
   }
 
   @Test
-  void aLooseThresholdGivesAWrongAnswer() {
+  void looseThresholdGivesWrongAnswer() {
     var cache =
         new SemanticCache(
             SemanticCache.placeholder(),

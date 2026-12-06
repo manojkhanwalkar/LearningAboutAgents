@@ -27,7 +27,7 @@ class CorrectiveRagGraphTest {
   }
 
   @Test
-  void rewritesAMissedQueryThenAnswers() throws Exception {
+  void rewritesMissedQueryThenAnswers() throws Exception {
     CorrectiveRagState result = run(CorrectiveRagGraph.placeholder(), "Does my PTO roll forward?");
 
     assertEquals(1, result.rewrites());
