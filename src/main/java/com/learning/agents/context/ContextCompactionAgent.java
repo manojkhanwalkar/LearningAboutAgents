@@ -20,7 +20,7 @@ import org.slf4j.LoggerFactory;
  * Context compaction for a long tool-using run. Each step resends the agent's whole trajectory, and
  * most of it is old tool output, so before every call the agent checks the prompt against a token
  * budget and compacts in three tiers: clear stale tool results, summarize old steps, then drop the
- * oldest summary. A notes scratchpad survives all three.
+ * summary. A notes scratchpad survives all three.
  *
  * <pre>
  *   step: render prompt --(over budget?)--> tier 1 clear --> tier 2 summarize --> tier 3 drop
@@ -49,6 +49,12 @@ public class ContextCompactionAgent {
 
   /** The prompt asks for a short summary, but only code can guarantee it. */
   static final int MAX_SUMMARY_CHARS = 600;
+
+  /**
+   * Notes are never compacted, so each one is capped when it is written; otherwise one long note
+   * would keep every later prompt over budget.
+   */
+  static final int MAX_NOTE_CHARS = 300;
 
   /** Roughly how long each fake log is. */
   static final int LOG_CHARS = 2200;
@@ -151,7 +157,8 @@ public class ContextCompactionAgent {
     }
     Optional<String> note = Replies.lineAfter(reply, "NOTE:");
     if (note.isPresent()) {
-      notes.add(note.get());
+      String text = note.get();
+      notes.add(text.length() > MAX_NOTE_CHARS ? text.substring(0, MAX_NOTE_CHARS) : text);
       return "NOTE";
     }
     entries.add(
@@ -255,6 +262,9 @@ public class ContextCompactionAgent {
       return;
     }
     var old = entries.subList(0, lastAction);
+    if (old.size() == 1 && old.getFirst().kind() == Kind.SUMMARY) {
+      return; // already one summary: summarizing it again would cost a call and save nothing
+    }
     String reply =
         llm.apply(
             """
@@ -264,7 +274,7 @@ public class ContextCompactionAgent {
             %s
             </steps>\
             """
-                .formatted(PromptText.escape(render(old))));
+                .formatted(render(old)));
     summarizerCalls++;
     String summary = Replies.lineAfter(reply, "SUMMARY:").orElse(reply.strip());
     if (summary.length() > MAX_SUMMARY_CHARS) {
@@ -274,10 +284,11 @@ public class ContextCompactionAgent {
     entries.addFirst(new Entry(Kind.SUMMARY, "", "Progress so far: " + summary));
   }
 
-  /** Tier 3: drops summaries, oldest first, until the prompt fits; the latest step stays. */
+  /** Tier 3: drops the summary of earlier steps, with a warning; the latest step stays. */
   private void dropSummaries() {
-    log.warn("Dropping the summary of earlier steps to stay under the budget");
-    entries.removeIf(entry -> entry.kind() == Kind.SUMMARY);
+    if (entries.removeIf(entry -> entry.kind() == Kind.SUMMARY)) {
+      log.warn("Dropped the summary of earlier steps to stay under the budget");
+    }
   }
 
   /** Builds the prompt: task, tools, protocol, notes (never compacted), then the trajectory. */
@@ -308,17 +319,26 @@ public class ContextCompactionAgent {
         entries.isEmpty() ? "(none)" : render(entries));
   }
 
+  /**
+   * Renders entries for a prompt. Every text that came from the model or a tool is escaped,
+   * including the model-written call in each {@code RESULT} header, so none of it can close or
+   * forge a {@code <result>} or {@code <steps>} fence.
+   */
   private static String render(List<Entry> entries) {
     return entries.stream()
         .map(entry ->
             switch (entry.kind()) {
               case RESULT ->
                   "RESULT "
-                      + entry.call()
+                      + PromptText.escape(entry.call())
                       + ":\n<result>\n"
                       + PromptText.escape(entry.text())
                       + "\n</result>";
-              case CLEARED -> "RESULT " + entry.call() + ": " + entry.text();
+              case CLEARED ->
+                  "RESULT "
+                      + PromptText.escape(entry.call())
+                      + ": "
+                      + PromptText.escape(entry.text());
               case ACTION, SUMMARY, ERROR -> PromptText.escape(entry.text());
             })
         .collect(Collectors.joining("\n"));

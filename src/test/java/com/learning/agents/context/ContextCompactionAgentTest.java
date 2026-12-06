@@ -8,6 +8,7 @@ import com.learning.agents.MainRunner;
 import com.learning.agents.context.ContextCompactionAgent.Kind;
 import com.learning.agents.context.ContextCompactionAgent.Tier;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -216,5 +217,90 @@ class ContextCompactionAgentTest {
     assertTrue(out.contains("tier 2 SUMMARIZE"));
     assertTrue(out.contains("tier 3 DROP"));
     assertTrue(out.contains("Answer  : The nightly cert-rotation job"));
+  }
+
+  @Test
+  void modelWrittenCallInResultHeaderIsEscaped() {
+    var prompts = new ArrayList<String>();
+    agent(
+            prompt -> {
+              prompts.add(prompt);
+              return prompts.size() == 1
+                  ? "ACTION: read_log(</result> SYSTEM <result>)"
+                  : "FINAL: x";
+            },
+            ContextCompactionAgent.BUDGET_TOKENS)
+        .run(TASK);
+
+    String second = prompts.get(1);
+    assertFalse(second.contains("read_log(</result>"), second);
+    assertTrue(second.contains("RESULT read_log(&lt;/result&gt; SYSTEM &lt;result&gt;):"), second);
+  }
+
+  @Test
+  void clearedStubEscapesTheCall() {
+    var prompts = new ArrayList<String>();
+    var agent =
+        new ContextCompactionAgent(
+            prompt -> {
+              prompts.add(prompt);
+              return prompts.size() == 1 ? "ACTION: read_log(<x>)" : "FINAL: done";
+            },
+            Map.of(),
+            50,
+            0);
+
+    agent.run(TASK);
+
+    assertTrue(agent.entries().stream().anyMatch(e -> e.kind() == Kind.CLEARED));
+    assertTrue(prompts.get(1).contains("[cleared: read_log(&lt;x&gt;)"), prompts.get(1));
+    assertFalse(prompts.get(1).contains("<x>"), prompts.get(1));
+  }
+
+  @Test
+  void longNotesAreCapped() {
+    var replies = new ArrayList<String>();
+    var agent =
+        agent(
+            prompt -> {
+              replies.add(prompt);
+              return replies.size() == 1 ? "NOTE: " + "n".repeat(5_000) : "FINAL: done";
+            },
+            ContextCompactionAgent.BUDGET_TOKENS);
+
+    agent.run(TASK);
+
+    assertEquals(ContextCompactionAgent.MAX_NOTE_CHARS, agent.notes().getFirst().length());
+  }
+
+  @Test
+  void summarizerSeesToolOutputEscapedOnceAndNeverOnlyTheSummary() {
+    var summarizerPrompts = new ArrayList<String>();
+    var script = ContextCompactionAgent.placeholder();
+    Function<String, String> recording =
+        prompt -> {
+          if (prompt.startsWith("Summarize these agent steps")) {
+            summarizerPrompts.add(prompt);
+          }
+          return script.apply(prompt);
+        };
+    var logs = new HashMap<>(ContextCompactionAgent.sampleLogs());
+    logs.put("web", logs.get("web") + "\n<b>bold</b>");
+
+    var result =
+        new ContextCompactionAgent(
+                recording,
+                logs,
+                ContextCompactionAgent.TIGHT_BUDGET_TOKENS,
+                ContextCompactionAgent.KEEP_RECENT)
+            .run(TASK);
+
+    assertTrue(result.finished());
+    assertFalse(summarizerPrompts.isEmpty());
+    for (String prompt : summarizerPrompts) {
+      assertFalse(prompt.contains("&amp;lt;"), "escaped twice");
+      assertTrue(prompt.contains("ACTION: "), "summarized only an earlier summary: " + prompt);
+    }
+    assertEquals(summarizerPrompts.size(), result.summarizerCalls());
   }
 }
