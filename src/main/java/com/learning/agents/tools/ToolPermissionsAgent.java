@@ -10,11 +10,13 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
@@ -88,6 +90,15 @@ public class ToolPermissionsAgent {
       }
     }
 
+    /**
+     * The one normalization for task ids, shared by lookups and idempotency keys so the two can't
+     * disagree: if the key folded case but the lookup didn't, "t-1" would store "no task t-1" under
+     * T-1's key and every later close of T-1 would replay that miss.
+     */
+    static String normalizeId(String id) {
+      return id.strip().toUpperCase(Locale.ROOT);
+    }
+
     String listTasks(String owner) {
       var mine =
           tasks.values().stream().filter(t -> t.owner().equalsIgnoreCase(owner.strip())).toList();
@@ -100,9 +111,9 @@ public class ToolPermissionsAgent {
 
     /** What closing would do, without doing it. */
     String previewClose(String id) {
-      Task t = tasks.get(id.strip());
+      Task t = tasks.get(normalizeId(id));
       return t == null
-          ? "no task " + id.strip()
+          ? "no task " + normalizeId(id)
           : "would set " + t.id() + " from " + t.status() + " to closed";
     }
 
@@ -111,10 +122,10 @@ public class ToolPermissionsAgent {
       if (stored != null) {
         return stored;
       }
-      Task t = tasks.get(id.strip());
+      Task t = tasks.get(normalizeId(id));
       String result;
       if (t == null) {
-        result = "no task " + id.strip();
+        result = "no task " + normalizeId(id);
       } else {
         tasks.put(t.id(), new Task(t.id(), t.owner(), t.title(), t.project(), "closed"));
         applied++;
@@ -146,6 +157,7 @@ public class ToolPermissionsAgent {
     private final Predicate<String> approver;
     final List<AuditRecord> audit = new ArrayList<>();
     final List<String> previews = new ArrayList<>();
+    private final Set<String> sentKeys = new HashSet<>();
     private int writes;
 
     ToolPolicy(Tracker tracker, Predicate<String> approver) {
@@ -166,14 +178,15 @@ public class ToolPermissionsAgent {
 
     /** The idempotency key for a write: the tool and its normalized argument. */
     static String key(String tool, String arg) {
-      return tool + ":" + arg.strip().toUpperCase(Locale.ROOT);
+      return tool + ":" + Tracker.normalizeId(arg);
     }
 
     /** Runs one call under the policy and returns what the model sees. */
     String call(String tool, String arg) {
       var tier = tier(tool);
       if (tier.isEmpty()) {
-        return record(tool, null, "refused: unknown tool", "DENIED: unknown tool " + tool);
+        // The name is model text, so the audit records a fixed label instead of it.
+        return record("(unknown)", null, "refused: unknown tool", "DENIED: unknown tool " + tool);
       }
       return switch (tier.get()) {
         case READ -> record(tool, Tier.READ, "ran", tracker.listTasks(arg));
@@ -184,7 +197,8 @@ public class ToolPermissionsAgent {
 
     private String write(String tool, String arg) {
       String key = key(tool, arg);
-      if (tracker.results.containsKey(key)) {
+      // The policy remembers the keys it sent; a real client can't read the server's key store.
+      if (sentKeys.contains(key)) {
         return record(tool, Tier.WRITE, "replayed (same key)", tracker.closeTask(arg, key));
       }
       if (writes >= MAX_WRITES) {
@@ -196,6 +210,7 @@ public class ToolPermissionsAgent {
       }
       previews.add(tracker.previewClose(arg));
       writes++;
+      sentKeys.add(key);
       try {
         return record(tool, Tier.WRITE, "applied after dry run", tracker.closeTask(arg, key));
       } catch (TimeoutAfterApply e) {

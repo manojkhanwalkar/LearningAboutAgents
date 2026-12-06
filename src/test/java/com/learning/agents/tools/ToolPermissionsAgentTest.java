@@ -53,6 +53,28 @@ class ToolPermissionsAgentTest {
   }
 
   @Test
+  void keyAndTaskLookupNormalizeIdsTheSameWay() {
+    var tracker = new Tracker(false);
+    var policy = policy(tracker, false, new ArrayList<>());
+
+    assertEquals("T-1 closed", policy.call("close_task", "t-1"));
+    assertEquals("T-1 closed", policy.call("close_task", "T-1"));
+    assertEquals("would set T-1 from done to closed", policy.previews.getFirst());
+    assertEquals("closed", tracker.tasks.get("T-1").status());
+    assertEquals(1, tracker.applied);
+  }
+
+  @Test
+  void auditNeverRecordsAnUnknownToolName() {
+    var policy = policy(new Tracker(false), true, new ArrayList<>());
+
+    policy.call("SamFixLoginBug", "x");
+
+    assertEquals("(unknown)", policy.audit.getFirst().tool());
+    assertFalse(policy.audit.toString().contains("SamFixLoginBug"));
+  }
+
+  @Test
   void writesGetDryRunPreview() {
     var policy = policy(new Tracker(false), false, new ArrayList<>());
 
