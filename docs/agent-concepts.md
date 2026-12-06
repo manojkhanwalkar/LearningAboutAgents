@@ -56,6 +56,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   35. [Indirect prompt injection](#35-indirect-prompt-injection--chatindirectinjectiondemo)
 - Evaluation
   36. [Trajectory evaluation](#36-trajectory-evaluation--opstrajectoryeval)
+- More tools
+  38. [Code execution](#38-code-execution--toolscodeexecutionagent)
 - [Glossary](#glossary)
 
 ---
@@ -1871,6 +1873,56 @@ see that. *Trajectory evaluation* scores the sequence of tool calls too.
   needs its own privacy decision: tool inputs often contain user data.
 - Add trajectory checks to the same CI gate as answer checks, so a prompt change that adds wasteful calls is caught.
 - Track redundant calls per task over time; a rise usually means a prompt or tool description got worse.
+
+## 38. Code execution — `tools.CodeExecutionAgent`
+
+**The idea.** Instead of calling tools someone wrote in advance, the model writes a small program. The program runs,
+and the model reads the output, or the compiler's or runtime's error, and tries again. The model is now writing its
+own tool for each task, and the feedback is real: a compiler error is exact in a way a model's self-critique is not.
+
+**How the sample does it.**
+- The task: "What is the 40th Fibonacci number, and how many of the first 40 are even?"
+- The model replies `CODE:` followed by a fenced Java block, or `ANSWER:`. `MAX_ATTEMPTS` (4) caps the code runs.
+- `JshellRunner` uses the JDK's own `jdk.jshell` API, so no new dependency is needed. `JShell` runs snippets in a
+  separate JVM by default. The code is split into complete snippets with
+  `sourceCodeAnalysis().analyzeCompletion(...)`, and each is evaluated. The runner collects printed output
+  (through the builder's `out` stream), expression values, compile diagnostics for rejected snippets, and
+  exceptions.
+- Every run gets a fresh JShell that is closed afterwards. Evaluation happens on a worker thread; after `TIMEOUT`
+  (3 s) the runner calls `jshell.stop()`. Output is cut at `MAX_OUTPUT_CHARS` (2,000).
+- A deny list refuses code that mentions `System.exit`, `Runtime`, `ProcessBuilder`, `java.io`, `java.nio.file`,
+  `java.net` or reflection, before it runs.
+- The result goes back to the model fenced with `PromptText.escape`, labelled `OUTPUT:` or `ERROR:`.
+- The placeholder's first attempt is missing a semicolon. JShell's real error (`';' expected`) comes back, the second
+  attempt fixes it, and the real output `fib40=102334155 even=13` comes back before the answer.
+
+**Going deeper.**
+- *Code beats many small tools for maths and data.* A calculator tool needs one call per operation (chapter 4). A
+  loop in code does 40 additions in one run. Models are also much better at writing code than at mental arithmetic.
+- *The deny list is not security.* JShell's separate JVM has the same file, network and process access as the app,
+  and a string match is easy to dodge (`"Run" + "time"`, reflection through another API). It catches honest
+  mistakes only. Real isolation comes from the operating system: a container or microVM with no network, a
+  read-only file system, a non-root user, and CPU, memory and process limits.
+- *Timeouts need a way to stop the work.* `jshell.stop()` interrupts the running snippet in the remote JVM, and
+  closing JShell kills that JVM. Code running in your own JVM can't be stopped this reliably, which is another reason
+  to keep it out.
+- *Compare chapter 19.* Reflexion retries from a checker's verdict. Here the verdict comes from a compiler and a
+  runtime, which are exact, cheap and impossible to argue with.
+
+**What to look for.**
+- Attempt 1 ends with `ERROR:` and `';' expected`; attempt 2 ends with `OUTPUT:` and `fib40=102334155 even=13`.
+- Each run takes about a second, mostly to start JShell's JVM.
+
+**Try this.**
+- Ask for something that loops over a billion items and watch the 3-second timeout stop it.
+- Try code that prints 10,000 characters and see the output cap.
+- Write `"Run" + "time"` in a snippet and see that the deny list doesn't notice. That is the point of the warning.
+
+**In production.**
+- Run untrusted code in containers or microVMs (for example gVisor or Firecracker), never in the app's own JVM or
+  host.
+- No network by default, a read-only file system, and hard CPU, memory, process and time limits.
+- Log what ran and how it ended, but treat the code and its output as user data.
 
 ---
 

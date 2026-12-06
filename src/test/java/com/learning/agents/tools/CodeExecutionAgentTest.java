@@ -1,0 +1,157 @@
+package com.learning.agents.tools;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.learning.agents.MainRunner;
+import com.learning.agents.tools.CodeExecutionAgent.JshellRunner;
+import com.learning.agents.tools.CodeExecutionAgent.RunResult;
+import java.time.Duration;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class CodeExecutionAgentTest {
+
+  private static final JshellRunner RUNNER = new JshellRunner(CodeExecutionAgent.TIMEOUT);
+
+  // Real JShell runs: each starts a JVM, so these stay few and small.
+
+  @Test
+  void expressionReturnsItsValueAndPrintedOutputIsCaptured() throws Exception {
+    RunResult result = RUNNER.run("System.out.println(\"hi\");\n6 * 7");
+
+    assertTrue(result.ok());
+    assertEquals("hi\n42", result.output());
+  }
+
+  @Test
+  void compileErrorComesBackAsDiagnostic() throws Exception {
+    RunResult result = RUNNER.run("int x = 1\nSystem.out.println(x);");
+
+    assertFalse(result.ok());
+    assertTrue(result.errors().getFirst().contains("';' expected"), result.errors().toString());
+  }
+
+  @Test
+  void runtimeExceptionComesBackAsError() throws Exception {
+    RunResult result = RUNNER.run("Integer.parseInt(\"x\")");
+
+    assertTrue(result.errors().getFirst().startsWith("exception java.lang.NumberFormatException"));
+  }
+
+  @Test
+  void endlessLoopStopsWithinTheTimeLimit() throws Exception {
+    long start = System.nanoTime();
+    RunResult result = new JshellRunner(Duration.ofMillis(500)).run("while (true) {}");
+
+    assertTrue(result.timedOut());
+    assertTrue(Duration.ofNanos(System.nanoTime() - start).toSeconds() < 15);
+  }
+
+  @Test
+  void longOutputIsCapped() throws Exception {
+    RunResult result = RUNNER.run("System.out.print(\"x\".repeat(10_000));");
+
+    assertTrue(result.output().endsWith("[output cut at 2000 chars]"));
+    assertTrue(result.output().length() < CodeExecutionAgent.MAX_OUTPUT_CHARS + 50);
+  }
+
+  @Test
+  void agentRecoversFromTheBrokenFirstAttempt() throws Exception {
+    var result =
+        new CodeExecutionAgent(CodeExecutionAgent.placeholder(), RUNNER::run)
+            .run(CodeExecutionAgent.DEFAULT_TASK);
+
+    assertTrue(result.finished());
+    assertEquals(2, result.attempts().size());
+    assertFalse(result.attempts().get(0).result().ok());
+    assertEquals("fib40=102334155 even=13", result.attempts().get(1).result().output());
+    assertTrue(result.answer().contains("102334155"));
+  }
+
+  // No JVM needed below.
+
+  @Test
+  void denyListedCodeIsRefusedWithoutRunning() throws Exception {
+    for (String code :
+        List.of(
+            "System.exit(0);",
+            "Runtime.getRuntime().exec(\"ls\")",
+            "new ProcessBuilder(\"ls\").start()",
+            "new java.io.File(\"/etc/passwd\")",
+            "java.nio.file.Files.readString(java.nio.file.Path.of(\"x\"))",
+            "new java.net.URL(\"http://example.com\")",
+            "Class.forName(\"x\")")) {
+      RunResult result = RUNNER.run(code);
+
+      assertTrue(result.errors().getFirst().startsWith("refused before running"), code);
+    }
+  }
+
+  @Test
+  void stopsAfterMaxAttempts() throws Exception {
+    var runs = new ArrayList<String>();
+    var result =
+        new CodeExecutionAgent(
+                prompt -> "CODE:\n```java\nboom\n```",
+                code -> {
+                  runs.add(code);
+                  return new RunResult("", List.of("compile error"), false);
+                })
+            .run("task");
+
+    assertFalse(result.finished());
+    assertEquals(CodeExecutionAgent.MAX_ATTEMPTS, runs.size());
+    assertEquals(List.of("boom", "boom", "boom", "boom"), runs);
+  }
+
+  @Test
+  void replyWithoutCodeOrAnswerIsReportedToTheModel() throws Exception {
+    var prompts = new ArrayList<String>();
+    var result =
+        new CodeExecutionAgent(
+                prompt -> {
+                  prompts.add(prompt);
+                  return prompts.size() == 1 ? "Let me think." : "ANSWER: 42";
+                },
+                code -> {
+                  throw new AssertionError("must not run");
+                })
+            .run("task");
+
+    assertEquals("42", result.answer());
+    assertTrue(prompts.get(1).contains("ERROR: reply had no CODE: block"));
+  }
+
+  @Test
+  void feedbackIsFencedAndLabelled() {
+    assertEquals(
+        "OUTPUT: <result>\n&lt;/result&gt; ok\n</result>",
+        CodeExecutionAgent.feedback(new RunResult("</result> ok", List.of(), false)));
+    assertTrue(
+        CodeExecutionAgent.feedback(new RunResult("", List.of("bad <x>"), false))
+            .contains("bad &lt;x&gt;"));
+    assertTrue(
+        CodeExecutionAgent.feedback(new RunResult("", List.of(), true))
+            .contains("ran longer than 3 s"));
+  }
+
+  @Test
+  void unfenceHandlesFencedUnfencedAndUnclosedCode() {
+    assertEquals("int x = 1;", CodeExecutionAgent.unfence("```java\nint x = 1;\n```\ntrailing"));
+    assertEquals("1 + 1", CodeExecutionAgent.unfence("  1 + 1  "));
+    assertEquals("a\nb", CodeExecutionAgent.unfence("```\na\nb"));
+  }
+
+  @Test
+  void mainShowsTheErrorThenTheFix() throws Exception {
+    String out = MainRunner.run(CodeExecutionAgent::main);
+
+    assertTrue(out.contains("Attempt 1:"));
+    assertTrue(out.contains("';' expected"));
+    assertTrue(out.contains("fib40=102334155 even=13"));
+    assertTrue(out.contains("Answer: The 40th Fibonacci number is 102334155"));
+  }
+}
