@@ -64,19 +64,7 @@ class HumanApprovalGraphTest {
     assertTrue(HumanApprovalGraph.consoleReviewer(reader(" YES \n")).test("p"));
     assertFalse(HumanApprovalGraph.consoleReviewer(reader("sure\n")).test("p"));
     assertFalse(HumanApprovalGraph.consoleReviewer(reader("")).test("p"));
-    assertFalse(
-        HumanApprovalGraph.consoleReviewer(
-                new BufferedReader(
-                    new Reader() {
-                      @Override
-                      public int read(char[] buffer, int off, int len) throws IOException {
-                        throw new IOException("closed");
-                      }
-
-                      @Override
-                      public void close() {}
-                    }))
-            .test("p"));
+    assertFalse(HumanApprovalGraph.consoleReviewer(new BufferedReader(failingReader())).test("p"));
   }
 
   @Test
@@ -89,5 +77,17 @@ class HumanApprovalGraphTest {
 
   private static BufferedReader reader(String text) {
     return new BufferedReader(new StringReader(text));
+  }
+
+  private static Reader failingReader() {
+    return new Reader() {
+      @Override
+      public int read(char[] buffer, int off, int len) throws IOException {
+        throw new IOException("closed");
+      }
+
+      @Override
+      public void close() {}
+    };
   }
 }
