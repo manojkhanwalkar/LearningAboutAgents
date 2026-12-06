@@ -37,6 +37,7 @@ public class HybridSearchRag {
   /** How many results each method contributes to the fusion. */
   static final int CANDIDATES = 5;
 
+  /** How many fused results recall is measured on and the answer is built from. */
   static final int TOP = 3;
 
   /** Vector hits at or below this relevance score count as unrelated: 0.5 is a cosine of 0. */
@@ -109,6 +110,10 @@ public class HybridSearchRag {
   private final VectorRetriever vector;
   private final Map<String, Doc> byId;
 
+  /**
+   * Indexes {@code docs} once for both searches: TF-IDF for keywords and {@code embeddings} for
+   * vectors (one embedding call per batch of chunks). Document ids must be unique.
+   */
   HybridSearchRag(List<Doc> docs, EmbeddingModel embeddings) {
     this.keyword = new KeywordRetriever(docs);
     var texts = new LinkedHashMap<String, String>();
@@ -157,7 +162,10 @@ public class HybridSearchRag {
         .toList();
   }
 
-  /** The share of {@code relevant} ids found in the first {@code k} of {@code ranking}. */
+  /**
+   * The share of {@code relevant} ids found in the first {@code k} of {@code ranking}; 1 when
+   * nothing is relevant.
+   */
   static double recallAt(int k, List<String> ranking, Set<String> relevant) {
     long found = ranking.stream().limit(k).filter(relevant::contains).count();
     return relevant.isEmpty() ? 1.0 : found / (double) relevant.size();
@@ -171,7 +179,11 @@ public class HybridSearchRag {
         .orElse(0);
   }
 
-  /** Answers from the hybrid top 3, with the same grounded, fenced prompt as chapter 12. */
+  /**
+   * Answers from the hybrid top 3, with the same grounded, fenced prompt as chapter 12 and the
+   * question escaped. When neither search finds anything, returns {@link RagAgent#NO_ANSWER}
+   * without calling {@code llm}.
+   */
   String answer(Function<String, String> llm, String question) {
     var hits =
         hybridRanking(question).stream()
@@ -220,6 +232,11 @@ public class HybridSearchRag {
       return CONCEPTS.size() + 1;
     }
 
+    /**
+     * Embeds {@code text} as one count per concept plus {@link #OTHER_WEIGHT} per unknown word,
+     * scaled to unit length. Text with no words embeds as the pure "other" direction, so it is
+     * never a zero vector.
+     */
     static Embedding embedText(String text) {
       float[] v = new float[CONCEPTS.size() + 1];
       for (String word : text.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+", -1)) {
