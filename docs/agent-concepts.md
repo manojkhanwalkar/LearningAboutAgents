@@ -56,6 +56,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   35. [Indirect prompt injection](#35-indirect-prompt-injection--chatindirectinjectiondemo)
 - Evaluation
   36. [Trajectory evaluation](#36-trajectory-evaluation--opstrajectoryeval)
+- Skills
+  37. [Skills and progressive disclosure](#37-skills-and-progressive-disclosure--contextskillsagent)
 - [Glossary](#glossary)
 
 ---
@@ -220,6 +222,11 @@ and streaming.
 Measure quality first, then watch cost and latency, then make calls resilient and cheaper. Evaluation comes first
 because every other change needs a way to tell whether it helped.
 *Check:* how would you know that a prompt change made your agent better and not just different?
+
+**Stage 9: managing context.** Read [33](#33-context-compaction--contextcontextcompactionagent) → [37](#37-skills-and-progressive-disclosure--contextskillsagent) → [34](#34-sub-agents-as-tools--multiagentsubagentastool).
+Long runs, many skills and big subtasks all fill the context window. Compaction shrinks what is already there, skills
+keep instructions out until they are needed, and sub-agents keep a subtask's reading out of the parent entirely.
+*Check:* what fills an agent's context, and which three ways keep it small?
 
 **Shorter paths.** If you only have an hour, read stages 1 and 3. If you are building a question-answering bot,
 read stage 1, then 10, 12, 13, 15 and 16, then 29. If you are building an autonomous agent with tools, read
@@ -1872,6 +1879,61 @@ see that. *Trajectory evaluation* scores the sequence of tool calls too.
 - Add trajectory checks to the same CI gate as answer checks, so a prompt change that adds wasteful calls is caught.
 - Track redundant calls per task over time; a rise usually means a prompt or tool description got worse.
 
+## 37. Skills and progressive disclosure — `context.SkillsAgent`
+
+**The idea.** An agent can know how to do many things without paying for all of them in every prompt. A *skill* is a
+folder of instructions (and optional extra files) with a one-line description. The agent's prompt lists only the
+descriptions. The model loads a skill's full instructions when it decides it needs them, and reads the skill's
+extra files only when those instructions say to. That is *progressive disclosure*, in three levels: description,
+body, referenced file.
+
+**How the sample does it.**
+- Five skills live under `src/main/resources/skills/<name>/SKILL.md`: expense-policy, travel-booking, code-review,
+  incident-report and brand-voice. Each file starts with frontmatter (`name:` and `description:` between two `---`
+  lines), parsed with plain string handling and no YAML library. A skill missing either field, or whose `name:` is
+  not its folder's name, is skipped with a warning; keying skills by folder keeps `READ` inside the skill it names.
+  `skills/index.txt` lists the folders, because a classpath can't be listed reliably.
+- The incident-report skill has an extra file, `template.md`, and its body says to read it before writing.
+- The prompt lists `name: description` for every skill and the protocol: `LOAD: name`, `READ: name/file` or
+  `FINAL: answer`. `MAX_STEPS` is 6 and `MAX_LOADS` is 3.
+- `LOAD` appends the skill's body once; loading it again only adds a note. An unknown name gets an error listing the
+  valid names.
+- `READ` serves only a plain file name directly inside a skill's own folder, and only after that skill is loaded.
+  `..`, absolute paths, nested folders and other skills' files are refused, and the model is told why. Files are cut
+  at `MAX_FILE_CHARS`, with a note saying so, and a model-written name or path echoed in an error is cut short.
+- Every step prints the prompt's estimated tokens next to what the first prompt would cost with all five bodies
+  inlined.
+
+**Going deeper.**
+- *The description decides whether a skill gets used.* The model sees nothing else until it loads the skill, so a
+  vague description ("helps with documents") is never chosen, and two overlapping ones get confused. Write
+  descriptions like tool descriptions: what the skill does and when to use it.
+- *Compare chapter 26.* Tool retrieval picks tools *for* the model, by embedding similarity, before the call. Here
+  the model itself decides what to load, after reading the task. Retrieval scales to thousands of entries; letting
+  the model choose works well up to the number of descriptions that fit comfortably in a prompt.
+- *Level 3 keeps big things out until needed.* Templates, reference tables and scripts can be large. Putting them
+  behind `READ` means even a loaded skill stays cheap until the task needs its details.
+- *This is how Claude skills work.* Claude Code and the Claude apps load skills the same way: a short description
+  always visible, `SKILL.md` on demand, and bundled files read when the instructions point to them. This repo's own
+  `.claude/skills/new-agent-example` is one.
+
+**What to look for.**
+- Step 1 sends about 230 tokens, against about 850 with every skill inlined.
+- `LOAD: incident-report` adds the body; then `READ: incident-report/template.md` adds the template; then the answer
+  follows the template's headings.
+
+**Try this.**
+- Give two skills overlapping descriptions (for example make brand-voice "write customer and incident text") and see
+  which one a real model loads.
+- Add a sixth skill and watch the first prompt grow by only one line.
+- Ask the model to read `incident-report/../expense-policy/SKILL.md` and read the refusal it gets.
+
+**In production.**
+- Treat third-party skills as untrusted code and prompts: review them, pin their versions, and fence their text.
+- Keep descriptions short and distinct, and test that the right skill loads for typical tasks (chapter 36's
+  trajectory checks work well here).
+- Log which skills load per task. A skill that never loads has a description problem, or isn't needed.
+
 ---
 
 ## Glossary
@@ -1900,6 +1962,7 @@ see that. *Trajectory evaluation* scores the sequence of tool calls too.
 | **Replanning** | Rewriting the remaining plan after each step, using what that step revealed |
 | **Memory poisoning** | Planting text in an agent's stored memory so it is injected into later prompts |
 | **Grounding** | Making the model answer from supplied sources instead of from memory |
+| **Progressive disclosure** | Showing the model only short descriptions up front and loading full instructions or files when it asks for them |
 | **Prompt injection** | Untrusted text (from a user, a document or a tool) that tries to override the instructions |
 | **Compaction** | Shrinking an agent's working context mid-task: clearing old tool output, summarizing old steps, dropping what is left |
 | **Context engineering** | Deciding what goes into each prompt, in what order and how it is fenced, and what is left out |
