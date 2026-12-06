@@ -89,6 +89,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `langgraph.SubgraphGraph` | **Subgraphs**: a compiled research graph (with its own loop) used as one node of a report graph | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.langgraph.SubgraphGraph` |
 | `langgraph.TimeTravelGraph` | **Time travel**: checkpoint history, replay from a past step, and fork with changed state | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.langgraph.TimeTravelGraph` |
 | `langgraph.StreamingAgent` | **Streaming**: node events with `graph.stream(...)` and token-by-token output (`OllamaStreamingChatModel` with Ollama) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.langgraph.StreamingAgent` |
+| `langgraph.DurableResumeGraph` | **Durable resume**: checkpoints saved to disk after every node; a crashed run resumes in a new process from the last finished step, with an idempotent final write | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.langgraph.DurableResumeGraph` |
 
 **Tools and multi-agent**
 

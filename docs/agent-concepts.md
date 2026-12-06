@@ -65,6 +65,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   40. [Multi-hop RAG](#40-multi-hop-rag--ragmultihopraggraph)
 - Testing
   42. [Record and replay](#42-record-and-replay--opsrecordreplayllm)
+- Durable execution
+  43. [Durable resume](#43-durable-resume--langgraphdurableresumegraph)
 - [Glossary](#glossary)
 
 ---
@@ -225,10 +227,12 @@ LangGraph4j features you reach for once your graphs grow: parallel branches, sub
 and streaming.
 *Check:* when do branches really run in parallel, and why does chapter 9 already need a checkpointer?
 
-**Stage 8: running agents for real.** Read [29](#29-evaluating-agents--opsevalharness) → [31](#31-observability-and-token-budgets--opsobservedllm) → [30](#30-model-cascade-and-resilience--opsmodelcascade) → [32](#32-semantic-caching--opssemanticcache) → [42](#42-record-and-replay--opsrecordreplayllm).
-Measure quality first, then watch cost and latency, then make calls resilient and cheaper, and finally test against
-recorded real replies. Evaluation comes first because every other change needs a way to tell whether it helped.
-*Check:* how would you know that a prompt change made your agent better and not just different?
+**Stage 8: running agents for real.** Read [29](#29-evaluating-agents--opsevalharness) → [36](#36-trajectory-evaluation--opstrajectoryeval) → [31](#31-observability-and-token-budgets--opsobservedllm) → [30](#30-model-cascade-and-resilience--opsmodelcascade) → [32](#32-semantic-caching--opssemanticcache) → [42](#42-record-and-replay--opsrecordreplayllm) → [43](#43-durable-resume--langgraphdurableresumegraph).
+Measure quality first (the answer, then the path that led to it), then watch cost and latency, then make calls
+resilient and cheaper. Evaluation comes first because every other change needs a way to tell whether it helped.
+Finish with testing against recorded model output and with runs that survive a crash.
+*Check:* how would you know that a prompt change made your agent better and not just different? How would you catch
+an agent that answers right by the wrong path?
 
 **Stage 9: managing context.** Read [33](#33-context-compaction--contextcontextcompactionagent) → [37](#37-skills-and-progressive-disclosure--contextskillsagent) → [34](#34-sub-agents-as-tools--multiagentsubagentastool).
 Long runs, many skills and big subtasks all fill the context window. Compaction shrinks what is already there, skills
@@ -2175,6 +2179,70 @@ missing, so the test fails loudly instead of passing on stale replies.
 - Keep cassettes small and focused, one per scenario, so a re-record touches one file.
 - Scrub or synthesize any personal data before recording, and review cassettes in pull requests.
 
+## 43. Durable resume — `langgraph.DurableResumeGraph`
+
+**The idea.** Every other sample keeps its checkpoints in `MemorySaver`, which disappears when the process ends. A
+*durable* agent saves a checkpoint to disk after every node, so a run that crashes halfway resumes in a new process
+from the last finished step, instead of starting over and paying for every model call again. There is one catch:
+a node that was interrupted mid-way runs again on resume, so its side effects must be safe to repeat.
+
+**How the sample does it.**
+- A five-step pipeline over a short product announcement:
+  `extract -> summarize -> translate -> review -> publish`. Each step except `publish` is one model call; `publish`
+  appends the result to `target/durable/published.txt`.
+- Checkpoints go to LangGraph4j's own `FileSystemSaver` with an `ObjectStreamStateSerializer`, one file per thread
+  (`thread-announcement-1-saver.bin`). The graph is compiled with that saver and
+  `CompileConfig.builder().releaseThread(false)`, and runs with a fixed thread id in `RunnableConfig`.
+- A crash is injected: `crashAfter = "translate"` makes the next node throw a `SimulatedCrash` before it does
+  anything.
+- `main` runs two phases with completely new graph, saver and model objects, as a restarted process would. Phase 1
+  crashes after translate. Phase 2 resumes the same thread id from disk with `graph.invoke(GraphInput.resume(),
+  config)`, as chapter 9 resumes after its interrupt. `--phase=crash` and `--phase=resume` run one phase each, so
+  you can kill a real JVM in between.
+- Each phase wraps the model in an `ObservedLlm` (chapter 31) and prints its calls: 3 in phase 1, then only the
+  review call in phase 2.
+- `publish` writes with an idempotency key (the thread id): a line already starting with `[announcement-1]` means
+  an earlier attempt published, so a crash inside `publish` followed by a resume still publishes once. Every line
+  break in the model's text (`\r` as well as `\n`) becomes a space, so a reply can't start a line with another
+  key's marker and make that key look published.
+
+**Going deeper.**
+- *At-least-once execution.* A checkpoint is written *after* a node finishes. If the process dies inside a node, the
+  last checkpoint still points at that node, so it runs again. Every durable workflow engine has this property,
+  so nodes with side effects need idempotency keys or must check whether their work is already done.
+- *Model calls are side effects too.* A rerun review call costs tokens again and may give a different answer. That
+  is usually fine for a model call and never fine for a payment, which is why only `publish` carries a key.
+- *What gets saved.* The whole state, serialized with Java serialization, which is why AGENTS.md insists that state
+  values are `Serializable`. A value that can't be serialized fails at the first checkpoint, not at the crash.
+- *Compare chapter 23.* Time travel replays checkpoint history inside one process. Here the history outlives the
+  process.
+
+**What to look for.**
+- `Phase 1: simulated crash after translate (3 model calls)`. LangGraph4j also logs the exception's stack trace,
+  which is expected.
+- `Phase 2: resumed from disk, 1 model call(s); published (announcement-1)`, then the published line.
+- Run `--phase=crash`, look at `target/durable/`, then run `--phase=resume` in a new JVM.
+
+**Try this.**
+- Crash inside `publish` (`crashAfter = "publish"`) with the idempotency check removed, resume, and look at the
+  output file: two lines.
+- Crash after `extract` instead and count phase 2's model calls.
+- Resume a thread id that was never started and read the error.
+
+**In production.**
+- Use a database-backed saver (LangGraph4j has PostgreSQL support) so any instance can resume any thread.
+- Set a cleanup policy for old threads: checkpoints hold full state, often including user data.
+- Make every side-effecting node idempotent, and test the crash-and-resume path, not just the happy one.
+- Let one worker resume a thread at a time (a lease or lock per thread id). Two workers resuming the same thread
+  both pass the "already published?" check and both write; a file check can't stop that, a unique key in the
+  target store can.
+- Write checkpoints and records atomically (write a temp file, then rename, or use a database). `FileSystemSaver`
+  rewrites the thread's file in place, so a kill during that write leaves a file that no longer loads, and a torn
+  append in `publish` would count as published with truncated text.
+- Treat checkpoint files as code: they are read back with Java deserialization, so anyone who can write to the
+  checkpoint directory can run code in the process that resumes. Keep the directory private to the service, or use
+  a serializer that only reads data (JSON).
+
 ---
 
 ## Glossary
@@ -2188,6 +2256,7 @@ missing, so the test fails loudly instead of passing on stale replies.
 | **State / node / edge** | A graph's shared data, its steps, and the links that decide which step runs next |
 | **Cassette** | A file of recorded model replies, keyed by prompt, replayed in tests instead of calling the model |
 | **Checkpointer** | Saves graph state after each step, so a run can pause, resume or be inspected |
+| **Durable execution** | Saving a run's state after every step so a crashed run resumes where it stopped, in a new process |
 | **Embedding** | A vector representing text, where similar texts have nearby vectors |
 | **Reranking** | Re-scoring a few retrieved candidates with a slower, more accurate judge (here, the LLM) |
 | **Fan-out / fan-in** | Several branches leaving one node and running in parallel, then joining at one node |
