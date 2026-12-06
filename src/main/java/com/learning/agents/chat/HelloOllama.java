@@ -7,8 +7,8 @@ import dev.langchain4j.model.chat.ChatModel;
 public class HelloOllama {
 
   /**
-   * Runs the sample with an optional prompt from {@code args}; uses the placeholder model unless
-   * {@code LLM_BACKEND=ollama}.
+   * Sends a prompt from {@code args} (or a default question) to the Ollama chat model and prints
+   * the reply; needs a running Ollama server.
    */
   public static void main(String[] args) {
     ChatModel model = OllamaConfig.chatModel();

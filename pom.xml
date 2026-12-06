@@ -129,6 +129,8 @@
                         <arg>--should-stop=ifError=FLOW</arg>
                         <arg>-Xplugin:ErrorProne</arg>
                     </compilerArgs>
+                    <!-- Error Prone warnings fail the build too, so new ones can't land silently -->
+                    <failOnWarning>true</failOnWarning>
                     <annotationProcessorPaths>
                         <path>
                             <groupId>com.google.errorprone</groupId>

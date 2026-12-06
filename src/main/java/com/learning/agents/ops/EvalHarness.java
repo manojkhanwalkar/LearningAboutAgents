@@ -185,8 +185,8 @@ public class EvalHarness {
   }
 
   /**
-   * Runs the sample with an optional prompt from {@code args}; uses the placeholder model unless
-   * {@code LLM_BACKEND=ollama}.
+   * Evaluates both candidates on the golden dataset and prints their scores; arguments are ignored.
+   * Uses the placeholder models unless {@code LLM_BACKEND=ollama}.
    */
   public static void main(String[] args) {
     if (args.length > 0) {

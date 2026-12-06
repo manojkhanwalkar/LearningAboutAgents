@@ -53,7 +53,7 @@ public class WriterState extends AgentState {
     return this.<Integer>value(REVISIONS).orElse(0);
   }
 
-  /** Returns the log, or List.of( when unset. */
+  /** Returns the log, or an empty list when unset. */
   public List<String> log() {
     return this.<List<String>>value(LOG).orElse(List.of());
   }

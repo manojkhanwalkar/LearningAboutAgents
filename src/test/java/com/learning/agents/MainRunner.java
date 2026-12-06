@@ -18,7 +18,7 @@ public final class MainRunner {
   /** A {@code main} method reference. */
   @FunctionalInterface
   public interface Main {
-    /** Runs {@code main} with no standard input; see {@link #runWithInput}. */
+    /** Invokes the wrapped {@code main} method with {@code args}. */
     void run(String[] args) throws Exception;
   }
 

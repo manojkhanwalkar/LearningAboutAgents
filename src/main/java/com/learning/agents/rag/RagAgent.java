@@ -6,6 +6,7 @@ import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.rag.KeywordRetriever.Doc;
 import com.learning.agents.rag.KeywordRetriever.Hit;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -82,14 +83,17 @@ public class RagAgent {
                 "<doc id=\"%s\">%s</doc>"
                     .formatted(escapeId(hit.doc().id()), PromptText.escape(hit.doc().text())))
             .collect(Collectors.joining("\n"));
-    var promptTemplate =
+    return String.format(
+        Locale.ROOT,
         """
         Answer the question using ONLY the documents below. Cite the id of each document you use, like [doc-id].
         If the documents do not contain the answer, reply exactly: %s
         %s
         Question: %s\
-        """;
-    return promptTemplate.formatted(NO_ANSWER, context, question);
+        """,
+        NO_ANSWER,
+        context,
+        question);
   }
 
   /**

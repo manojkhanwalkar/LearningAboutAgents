@@ -9,6 +9,7 @@ import com.learning.agents.OllamaConfig;
 import com.learning.agents.graph.ReActTools.ReActTool;
 import dev.langchain4j.model.chat.ChatModel;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -135,7 +136,8 @@ public class ReActAgentGraph {
         tools.stream()
             .map(t -> "- %s: %s".formatted(t.name(), t.description()))
             .collect(Collectors.joining("\n"));
-    var promptTemplate =
+    return String.format(
+        Locale.ROOT,
         """
         Answer the question by reasoning step by step and using tools.
         Available tools:
@@ -153,9 +155,10 @@ public class ReActAgentGraph {
 
         Question: %s
         %s\
-        """;
-    return promptTemplate.formatted(
-        toolList, state.question(), String.join("\n", state.transcript()));
+        """,
+        toolList,
+        state.question(),
+        String.join("\n", state.transcript()));
   }
 
   /**

@@ -12,6 +12,7 @@ import dev.langchain4j.mcp.client.transport.http.StreamableHttpMcpTransport;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
@@ -175,7 +176,8 @@ public class McpAgent {
                     .formatted(
                         t.name(), parameterNames(t), PromptText.escape(pinned.get(t.name()))))
             .collect(Collectors.joining("\n"));
-    var promptTemplate =
+    return String.format(
+        Locale.ROOT,
         """
         Answer the question. You may call these tools:
         <tools>
@@ -188,8 +190,7 @@ public class McpAgent {
         %s
         </results>
         Question: %s\
-        """;
-    return promptTemplate.formatted(
+        """,
         toolList,
         transcript.isEmpty() ? "(none)" : PromptText.escape(String.join("\n", transcript)),
         question);

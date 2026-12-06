@@ -66,7 +66,7 @@ public class ReflexionState extends AgentState {
     return this.<List<String>>value(HISTORY).orElse(List.of());
   }
 
-  /** Returns whether the latest attempt ran without error. */
+  /** Returns whether an attempt was made and the latest one passed the checker. */
   public boolean passed() {
     return attempts() > 0 && error().isEmpty();
   }

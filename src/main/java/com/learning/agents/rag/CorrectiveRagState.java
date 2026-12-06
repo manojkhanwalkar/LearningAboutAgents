@@ -66,7 +66,7 @@ public class CorrectiveRagState extends AgentState {
     return value(ANSWER);
   }
 
-  /** Returns the log, or List.of( when unset. */
+  /** Returns the log, or an empty list when unset. */
   public List<String> log() {
     return this.<List<String>>value(LOG).orElse(List.of());
   }
