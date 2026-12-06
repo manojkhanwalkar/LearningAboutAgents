@@ -175,13 +175,13 @@ class LongTermMemoryAgentTest {
 
   @Test
   void loadingAppliesTheSameRulesAsAddAndKeepsTheNewest() throws Exception {
-    Path file = dir.resolve("big.json");
     var saved = new ArrayList<String>();
     for (int i = 0; i < FactStore.MAX_FACTS + 100; i++) {
       saved.add("fact " + i);
     }
     saved.add("FACT 0"); // duplicate of an old one, ignoring case
     saved.add("y".repeat(500)); // too long
+    Path file = dir.resolve("big.json");
     Files.writeString(
         file, new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(saved));
 

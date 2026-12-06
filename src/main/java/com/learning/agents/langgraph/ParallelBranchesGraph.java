@@ -158,11 +158,15 @@ public class ParallelBranchesGraph {
     }
     long parallelMs = (System.nanoTime() - start) / 1_000_000;
 
-    System.out.println("Question: " + question);
-    List.copyOf(result.views()).stream().sorted().forEach(view -> System.out.println("  " + view));
-    System.out.println("Verdict: " + result.verdict().orElse("(none)"));
+    printResult(question, result);
     System.out.printf(
         "%nDefault (branches one after another): %d ms%nWith a parallel executor: %d ms%n",
         sequentialMs, parallelMs);
+  }
+
+  private static void printResult(String question, ParallelState result) {
+    System.out.println("Question: " + question);
+    List.copyOf(result.views()).stream().sorted().forEach(view -> System.out.println("  " + view));
+    System.out.println("Verdict: " + result.verdict().orElse("(none)"));
   }
 }
