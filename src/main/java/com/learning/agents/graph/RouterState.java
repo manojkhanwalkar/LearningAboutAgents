@@ -15,10 +15,16 @@ public class RouterState extends AgentState {
   /** Every key is overwritten, so no channels are needed. */
   public static final Map<String, Channel<?>> SCHEMA = Map.of();
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public RouterState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the query; it must be set. */
   public String query() {
     return this.<String>value(QUERY).orElseThrow();
   }
@@ -28,6 +34,7 @@ public class RouterState extends AgentState {
     return this.<String>value(ROUTE).orElse(RouterGraph.GENERAL);
   }
 
+  /** Returns the answer, if set. */
   public Optional<String> answer() {
     return value(ANSWER);
   }

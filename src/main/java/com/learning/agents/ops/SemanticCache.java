@@ -56,6 +56,8 @@ public final class SemanticCache implements Function<String, String> {
   private int misses;
 
   /**
+   * Creates a cache in front of {@code llm}.
+   *
    * @param threshold minimum cosine similarity (−1 to 1) for a cached answer to be reused
    * @param ttl how long an answer stays valid
    */
@@ -118,14 +120,17 @@ public final class SemanticCache implements Function<String, String> {
     return new Lookup(answer, false, Optional.empty(), 0);
   }
 
+  /** Returns how many lookups were answered from the cache. */
   public synchronized int hits() {
     return hits;
   }
 
+  /** Returns how many lookups were not found in the cache. */
   public synchronized int misses() {
     return misses;
   }
 
+  /** Returns the number of cached entries. */
   public synchronized int size() {
     return entries.size();
   }
@@ -159,6 +164,10 @@ public final class SemanticCache implements Function<String, String> {
     System.out.printf("  hits %d, misses %d%n%n", cache.hits(), cache.misses());
   }
 
+  /**
+   * Runs the sample with an optional prompt from {@code args}; uses the placeholder model unless
+   * {@code LLM_BACKEND=ollama}.
+   */
   public static void main(String[] args) {
     List<String> questions =
         args.length > 0 ? List.of(String.join(" ", args).split("\\s*\\|\\s*")) : QUESTIONS;

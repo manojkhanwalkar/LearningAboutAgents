@@ -64,6 +64,7 @@ public class ReActAgentGraph {
     record Action(String thought, String tool, String input) implements Step {}
   }
 
+  /** Builds the graph with the {@linkplain ReActTools#defaults() default tools}. */
   public static CompiledGraph<ReActState> build(Function<String, String> llm)
       throws GraphStateException {
     return build(llm, ReActTools.defaults());

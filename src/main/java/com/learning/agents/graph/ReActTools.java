@@ -35,6 +35,7 @@ public final class ReActTools {
 
   private ReActTools() {}
 
+  /** Returns the sample tools: a lookup table and a small arithmetic evaluator. */
   public static List<ReActTool> defaults() {
     return List.of(
         new ReActTool(

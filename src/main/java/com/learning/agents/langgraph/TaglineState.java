@@ -16,10 +16,16 @@ public class TaglineState extends AgentState {
   /** Every key is overwritten, so no channels are needed. */
   public static final Map<String, Channel<?>> SCHEMA = Map.of();
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public TaglineState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the product; it must be set. */
   public String product() {
     return this.<String>value(PRODUCT).orElseThrow();
   }
@@ -32,10 +38,12 @@ public class TaglineState extends AgentState {
     return this.<String>value(TONE).orElse("friendly");
   }
 
+  /** Returns the draft, or "" when unset. */
   public String draft() {
     return this.<String>value(DRAFT).orElse("");
   }
 
+  /** Returns the tagline, if set. */
   public Optional<String> tagline() {
     return value(TAGLINE);
   }

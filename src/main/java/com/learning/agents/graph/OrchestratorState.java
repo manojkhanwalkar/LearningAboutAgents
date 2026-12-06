@@ -26,10 +26,16 @@ public class OrchestratorState extends AgentState {
   public static final Map<String, Channel<?>> SCHEMA =
       Map.of(RESULTS, Channels.appenderWithDuplicate(ArrayList::new));
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public OrchestratorState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the task; it must be set. */
   public String task() {
     return this.<String>value(TASK).orElseThrow();
   }
@@ -49,6 +55,7 @@ public class OrchestratorState extends AgentState {
     return this.<List<String>>value(RESULTS).orElse(List.of());
   }
 
+  /** Returns the report, if set. */
   public Optional<String> report() {
     return value(REPORT);
   }

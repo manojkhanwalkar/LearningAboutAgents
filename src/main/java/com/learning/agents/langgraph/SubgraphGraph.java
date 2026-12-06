@@ -172,6 +172,10 @@ public class SubgraphGraph {
                 + " reliably on modest hardware. Keep long multi-step planning for larger models.");
   }
 
+  /**
+   * Runs the sample with an optional prompt from {@code args}; uses the placeholder model unless
+   * {@code LLM_BACKEND=ollama}.
+   */
   public static void main(String[] args) throws Exception {
     String topic = args.length > 0 ? String.join(" ", args) : "small open models for agents";
     ReportState result = run(build(LlmProvider.resolve(placeholder())), topic);

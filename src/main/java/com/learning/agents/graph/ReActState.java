@@ -27,10 +27,16 @@ public class ReActState extends AgentState {
   public static final Map<String, Channel<?>> SCHEMA =
       Map.of(TRANSCRIPT, Channels.appenderWithDuplicate(ArrayList::new));
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public ReActState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the question; it must be set. */
   public String question() {
     return this.<String>value(QUESTION).orElseThrow();
   }
@@ -48,14 +54,17 @@ public class ReActState extends AgentState {
     return this.<String>value(ACTION).orElse("");
   }
 
+  /** Returns the action input, or "" when unset. */
   public String actionInput() {
     return this.<String>value(ACTION_INPUT).orElse("");
   }
 
+  /** Returns the answer, if set. */
   public Optional<String> answer() {
     return value(ANSWER);
   }
 
+  /** Returns the steps, or 0 when unset. */
   public int steps() {
     return this.<Integer>value(STEPS).orElse(0);
   }

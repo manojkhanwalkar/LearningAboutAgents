@@ -27,10 +27,16 @@ public class CorrectiveRagState extends AgentState {
   public static final Map<String, Channel<?>> SCHEMA =
       Map.of(LOG, Channels.appenderWithDuplicate(ArrayList::new));
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public CorrectiveRagState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the question; it must be set. */
   public String question() {
     return this.<String>value(QUESTION).orElseThrow();
   }
@@ -50,14 +56,17 @@ public class CorrectiveRagState extends AgentState {
     return this.<List<Chunk>>value(RELEVANT).orElse(List.of());
   }
 
+  /** Returns the rewrites, or 0 when unset. */
   public int rewrites() {
     return this.<Integer>value(REWRITES).orElse(0);
   }
 
+  /** Returns the answer, if set. */
   public Optional<String> answer() {
     return value(ANSWER);
   }
 
+  /** Returns the log, or List.of( when unset. */
   public List<String> log() {
     return this.<List<String>>value(LOG).orElse(List.of());
   }

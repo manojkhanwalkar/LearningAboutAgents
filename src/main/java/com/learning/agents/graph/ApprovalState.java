@@ -16,10 +16,16 @@ public class ApprovalState extends AgentState {
   /** Every key is overwritten, so no channels are needed. */
   public static final Map<String, Channel<?>> SCHEMA = Map.of();
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public ApprovalState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the request; it must be set. */
   public String request() {
     return this.<String>value(REQUEST).orElseThrow();
   }

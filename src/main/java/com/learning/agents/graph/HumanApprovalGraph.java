@@ -148,6 +148,10 @@ public class HumanApprovalGraph {
         .when("operations agent", "ACTION: Restart the staging web server (web-staging-1).");
   }
 
+  /**
+   * Runs the sample with an optional prompt from {@code args}; uses the placeholder model unless
+   * {@code LLM_BACKEND=ollama}.
+   */
   public static void main(String[] args) throws Exception {
     String request = args.length > 0 ? String.join(" ", args) : "The staging site is slow, fix it.";
     var in = new BufferedReader(new InputStreamReader(System.in, StandardCharsets.UTF_8));

@@ -36,14 +36,21 @@ public class ReportState extends AgentState {
           LOG, Channels.appenderWithDuplicate(ArrayList::new),
           RESEARCH_LOG, Channels.appenderWithDuplicate(ArrayList::new));
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public ReportState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the topic; it must be set. */
   public String topic() {
     return this.<String>value(TOPIC).orElseThrow();
   }
 
+  /** Returns the outline, or "" when unset. */
   public String outline() {
     return this.<String>value(OUTLINE).orElse("");
   }
@@ -58,6 +65,7 @@ public class ReportState extends AgentState {
     return this.<String>value(SUMMARY).orElse("");
   }
 
+  /** Returns the report, if set. */
   public Optional<String> report() {
     return value(REPORT);
   }

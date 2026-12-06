@@ -23,10 +23,16 @@ public class ParallelState extends AgentState {
   public static final Map<String, Channel<?>> SCHEMA =
       Map.of(VIEWS, Channels.appenderWithDuplicate(ArrayList::new));
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public ParallelState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the question; it must be set. */
   public String question() {
     return this.<String>value(QUESTION).orElseThrow();
   }
@@ -36,6 +42,7 @@ public class ParallelState extends AgentState {
     return this.<List<String>>value(VIEWS).orElse(List.of());
   }
 
+  /** Returns the verdict, if set. */
   public Optional<String> verdict() {
     return value(VERDICT);
   }

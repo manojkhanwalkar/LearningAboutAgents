@@ -24,10 +24,16 @@ public class DebateState extends AgentState {
   public static final Map<String, Channel<?>> SCHEMA =
       Map.of(TRANSCRIPT, Channels.appenderWithDuplicate(ArrayList::new));
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public DebateState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the motion; it must be set. */
   public String motion() {
     return this.<String>value(MOTION).orElseThrow();
   }
@@ -49,6 +55,7 @@ public class DebateState extends AgentState {
     return value(WINNER);
   }
 
+  /** Returns the reason, or "" when unset. */
   public String reason() {
     return this.<String>value(REASON).orElse("");
   }

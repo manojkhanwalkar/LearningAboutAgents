@@ -157,6 +157,10 @@ public class PromptChainingGraph {
             "Why Small Prompts Win\n\nAn agent is an LLM running in a loop... (polished)");
   }
 
+  /**
+   * Runs the sample with an optional prompt from {@code args}; uses the placeholder model unless
+   * {@code LLM_BACKEND=ollama}.
+   */
   public static void main(String[] args) throws Exception {
     String topic = args.length > 0 ? String.join(" ", args) : "why agents chain small prompts";
 

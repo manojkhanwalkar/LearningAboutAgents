@@ -33,6 +33,7 @@ public final class OllamaStreamingLlm implements StreamingLlm {
   private final StreamingChatModel model;
   private final Duration timeout;
 
+  /** Wraps {@code model}, waiting up to {@link #TIMEOUT} for each reply. */
   public OllamaStreamingLlm(StreamingChatModel model) {
     this(model, TIMEOUT);
   }

@@ -27,10 +27,16 @@ public class ReflexionState extends AgentState {
           LESSONS, Channels.appenderWithDuplicate(ArrayList::new),
           HISTORY, Channels.appenderWithDuplicate(ArrayList::new));
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public ReflexionState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the task; it must be set. */
   public String task() {
     return this.<String>value(TASK).orElseThrow();
   }
@@ -45,6 +51,7 @@ public class ReflexionState extends AgentState {
     return this.<String>value(ERROR).filter(e -> !e.isEmpty());
   }
 
+  /** Returns the attempts, or 0 when unset. */
   public int attempts() {
     return this.<Integer>value(ATTEMPTS).orElse(0);
   }
@@ -59,6 +66,7 @@ public class ReflexionState extends AgentState {
     return this.<List<String>>value(HISTORY).orElse(List.of());
   }
 
+  /** Returns whether the latest attempt ran without error. */
   public boolean passed() {
     return attempts() > 0 && error().isEmpty();
   }

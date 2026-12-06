@@ -20,7 +20,9 @@ import org.bsc.langgraph4j.RunnableConfig;
 import org.bsc.langgraph4j.StateGraph;
 
 /**
- * Streaming at two levels, so the user sees progress instead of a long silence:
+ * Streaming at two levels, so the user sees progress instead of a long silence.
+ *
+ * <p>The levels:
  *
  * <ol>
  *   <li><b>Node events</b>: {@code graph.stream(...)} returns each node's output as soon as that
@@ -31,7 +33,7 @@ import org.bsc.langgraph4j.StateGraph;
  *       OllamaStreamingChatModel}; with the placeholder, the canned reply is split into words.
  * </ol>
  *
- * Note that LangGraph4j also emits bookkeeping events such as {@code __START__} and {@code
+ * <p>Note that LangGraph4j also emits bookkeeping events such as {@code __START__} and {@code
  * __END__}; real UIs filter them out, as {@link #isUserNode} does.
  *
  * <pre>

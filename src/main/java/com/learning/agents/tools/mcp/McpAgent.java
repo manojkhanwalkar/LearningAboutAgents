@@ -61,6 +61,8 @@ public class McpAgent {
   private final List<String> warnings = new ArrayList<>();
 
   /**
+   * Creates an agent that may call only the pinned tools of {@code client}.
+   *
    * @param pinned the only tools the agent may use, each with the description the agent trusts for
    *     it; the server's own descriptions are never shown to the model
    */

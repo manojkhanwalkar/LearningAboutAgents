@@ -170,26 +170,32 @@ public final class ObservedLlm implements Function<String, String> {
     return (text.length() + 3) / 4;
   }
 
+  /** Returns a copy of the recorded calls, oldest first. */
   public synchronized List<CallRecord> records() {
     return List.copyOf(records);
   }
 
+  /** Returns how many calls went through. */
   public synchronized int calls() {
     return calls;
   }
 
+  /** Returns the tokens counted against the budget so far. */
   public synchronized int usedTokens() {
     return usedTokens;
   }
 
+  /** Returns the summed latency of all calls, in milliseconds. */
   public synchronized long totalLatencyMs() {
     return totalLatencyMs;
   }
 
+  /** Returns the tokens reserved for each reply when checking the budget. */
   public int maxReplyTokens() {
     return maxReplyTokens;
   }
 
+  /** Returns the total token budget. */
   public int budgetTokens() {
     return budgetTokens;
   }

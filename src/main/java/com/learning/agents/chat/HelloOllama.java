@@ -6,6 +6,10 @@ import dev.langchain4j.model.chat.ChatModel;
 /** Smallest possible LangChain4j example: send one prompt to Ollama and print the reply. */
 public class HelloOllama {
 
+  /**
+   * Runs the sample with an optional prompt from {@code args}; uses the placeholder model unless
+   * {@code LLM_BACKEND=ollama}.
+   */
   public static void main(String[] args) {
     ChatModel model = OllamaConfig.chatModel();
     String prompt =

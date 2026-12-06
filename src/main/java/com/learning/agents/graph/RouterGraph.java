@@ -119,6 +119,10 @@ public class RouterGraph {
         .otherwise("Happy to help! Our office is open 9 to 5.");
   }
 
+  /**
+   * Runs the sample with an optional prompt from {@code args}; uses the placeholder model unless
+   * {@code LLM_BACKEND=ollama}.
+   */
   public static void main(String[] args) throws Exception {
     var router = build(LlmProvider.resolve(placeholder()));
     var queries =

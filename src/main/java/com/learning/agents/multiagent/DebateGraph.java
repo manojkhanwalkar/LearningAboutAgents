@@ -176,6 +176,10 @@ public class DebateGraph {
                 + "CON tied its points to a startup's real constraint: limited staff and time.");
   }
 
+  /**
+   * Runs the sample with an optional prompt from {@code args}; uses the placeholder model unless
+   * {@code LLM_BACKEND=ollama}.
+   */
   public static void main(String[] args) throws Exception {
     String motion =
         args.length > 0
