@@ -71,6 +71,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   43. [Durable resume](#43-durable-resume--langgraphdurableresumegraph)
 - Multimodal
   45. [Vision](#45-vision--chatvisionagent)
+- Across processes
+  46. [Agent-to-agent protocol](#46-agent-to-agent-protocol--multiagenta2aa2aagents)
 - [Glossary](#glossary)
 
 ---
@@ -247,6 +249,10 @@ keep instructions out until they are needed, and sub-agents keep a subtask's rea
 First make each search find more (keyword and embedding rankings fused), then chain searches when one fact leads
 to the next.
 *Check:* why can one search not answer a question whose second fact shares no words with it?
+
+**Stage 12: beyond text and one process.** Read [45](#45-vision--chatvisionagent) → [46](#46-agent-to-agent-protocol--multiagenta2aa2aagents).
+Images as input, measured against known truth, then an agent you don't control on the other end of a network call.
+*Check:* what changes when the other side is an agent you do not control?
 
 **Shorter paths.** If you only have an hour, read stages 1 and 3. If you are building a question-answering bot,
 read stage 1, then 10, 12, 13, 15, 16, 39 and 40, then 29. If you are building an autonomous agent with tools, read
@@ -2353,6 +2359,64 @@ chart, so it knows the true numbers and can score every value the model reads.
 - Treat text inside images as untrusted input: an image can carry a prompt injection just like an email
   (chapter 35).
 
+## 46. Agent-to-agent protocol — `multiagent.a2a.A2aAgents`
+
+**The idea.** So far every agent has run in one program. Real systems increasingly connect agents built by
+different teams, on different stacks, over the network. The *Agent2Agent* (A2A) protocol standardizes that: an agent
+publishes an *agent card* that says who it is, where to reach it and what skills it has; another agent reads the
+card, decides whether to delegate, and sends it a message. A2A is to agents what chapter 25's MCP is to tools: MCP
+connects an agent to functions, A2A connects an agent to another agent that has its own model and judgment.
+
+**How the sample does it.** It follows A2A specification 1.0.0, hand-rolled with the JDK's
+`com.sun.net.httpserver.HttpServer` and `java.net.http.HttpClient` plus Jackson, so there's no new dependency.
+- `RemoteAgentServer` is a "currency agent" on a free loopback port. It serves its card at
+  `GET /.well-known/agent-card.json`: `name`, `description`, `supportedInterfaces` (the endpoint `url`,
+  `protocolBinding: "JSONRPC"`, `protocolVersion: "1.0"`), `version`, `capabilities`, input and output modes, and
+  one skill, `convert-currency`.
+- It answers JSON-RPC 2.0 `SendMessage` at `POST /a2a`. A request carries a message with a `messageId`,
+  `role: "ROLE_USER"` and `parts` such as `{"text": "Convert 500 EUR to JPY"}`. The reply is
+  `result.message` with `role: "ROLE_AGENT"`, written by the currency agent's own model. Unknown methods get
+  `-32601 Method not found`; bad JSON, a bad request and missing parameters get `-32700`, `-32600` and `-32602`.
+  Bodies over 64 KB are rejected, and requests run on a pool of 4 threads.
+- `A2aClient` fetches the card and calls `SendMessage` with an `A2A-Version: 1.0` header. It contacts only origins
+  on its allow-list, and that check covers the endpoint the card *points to*, not only the card's own address. It
+  puts a timeout on every call, caps responses at 256 KB, and records each exchange's method, path and status, but
+  never its content.
+- The main agent, asked to "Plan a 3-day trip to Tokyo with a budget of 500 euros in yen", reads the card's skills
+  (fenced as untrusted), replies `DELEGATE: <message>` or `FINAL:`, and treats the remote reply as data, fenced in
+  `<remote_reply>`. `MAX_STEPS` is 4.
+- `main` starts the server, runs the main agent, prints each HTTP exchange and stops the server.
+
+**Going deeper.**
+- *Cards are discovery, not trust.* Anyone can publish a card claiming any skill. Use an allow-list of agents you
+  have vetted, and authenticate them (the spec defines `securitySchemes` on the card).
+- *The other side is not your tool.* A tool does what its code says. A remote agent has its own model, prompt and
+  incentives, and its reply is untrusted text, exactly like an email (chapter 35). Never let it pick your next
+  action directly.
+- *The card can redirect you.* A card served from an allowed host can name an endpoint somewhere else. The client
+  checks the endpoint's origin too, which is the A2A version of not following redirects blindly.
+- *Messages or tasks.* A server may answer `SendMessage` with a direct message, as here, or with a *task* that has
+  states (`TASK_STATE_WORKING`, `TASK_STATE_COMPLETED`, ...) for long work, polling, streaming and push
+  notifications. Start with messages; reach for tasks when the work takes minutes.
+- *Versions matter.* Names changed between versions: early drafts used `message/send`, lower-case roles and a `kind`
+  field on parts; 1.0 uses `SendMessage`, `ROLE_USER` and plain parts. Check the version you target.
+  An official A2A Java SDK exists; hand-rolling here keeps the protocol visible.
+
+**What to look for.**
+- `GET /.well-known/agent-card.json -> 200`, then `POST /a2a -> 200`, and "Delegations: 1".
+- The answer uses the currency agent's figure (about 81,000 JPY) to budget three days.
+
+**Try this.**
+- Call the server with method `message/send` (the old name) and read the error.
+- Point the card's interface `url` at another host and watch the client refuse it.
+- Make the currency agent slow and lower the client timeout.
+
+**In production.**
+- HTTPS only, authenticated agents, and an allow-list of the agents you delegate to.
+- Timeouts, response-size caps and per-agent budgets on every delegation, plus logs of who was asked what (without
+  the content, if it holds user data).
+- Treat every remote reply as untrusted input, and keep consequential actions behind your own checks (chapter 41).
+
 ---
 
 ## Glossary
@@ -2360,6 +2424,7 @@ chart, so it knows the true numbers and can score every value the model reads.
 | Term | Meaning |
 |---|---|
 | **Agent** | Code that calls an LLM in a loop and decides, from the replies, what to do next |
+| **Agent card** | A JSON document an A2A agent publishes at `/.well-known/agent-card.json`: its name, endpoint and skills |
 | **Context window** | The maximum text a model can read in one call; everything the model "knows" in a call must fit in it |
 | **Temperature** | Randomness of sampling: low is focused and repeatable, high is varied |
 | **Tool / function calling** | The model asks your code to run a function and uses the result |

@@ -69,7 +69,7 @@ src/main/java/com/learning/agents/
   memory/                    # long-term memory that persists across sessions
   reasoning/                 # plan-and-execute, Reflexion, Tree of Thoughts
   langgraph/                 # LangGraph4j features: parallel branches, subgraphs, time travel, streaming
-  multiagent/                # handoffs (swarm) and debate
+  multiagent/                # handoffs (swarm), debate, sub-agents as tools; multiagent/a2a/ agent-to-agent (A2A) client and server
   ops/                       # evaluation, model cascade and retries, observability and budgets, semantic cache
 src/test/java/...            # tests mirror main packages
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
