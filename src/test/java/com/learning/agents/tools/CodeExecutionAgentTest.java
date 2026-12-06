@@ -19,7 +19,10 @@ import org.junit.jupiter.api.Test;
 
 class CodeExecutionAgentTest {
 
-  private static final JshellRunner RUNNER = new JshellRunner(CodeExecutionAgent.TIMEOUT);
+  // The timeout also covers JShell starting a JVM and compiling each snippet, which takes several
+  // times longer on a loaded machine. These tests check results, not timing (the timeout tests use
+  // their own short runners), so they get a budget no healthy run gets near.
+  private static final JshellRunner RUNNER = new JshellRunner(Duration.ofSeconds(60));
 
   // Real JShell runs: each starts a JVM, so these stay few and small.
 
