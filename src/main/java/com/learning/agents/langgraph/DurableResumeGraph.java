@@ -61,10 +61,15 @@ public class DurableResumeGraph {
   /**
    * Builds the pipeline with its checkpoints in {@code saver}.
    *
+   * @param llm the model; called once each by extract, summarize, translate and review
+   * @param saver where a checkpoint is written after every node, under the thread id of the run
+   * @param output the file {@code publish} appends to
    * @param crashAfter the step after which the process "dies": the next node throws before doing
    *     anything; for {@code publish}, the crash comes after the file write but before the node
    *     finishes. Null for no crash.
-   * @param output the file {@code publish} appends to
+   * @return the compiled graph, keeping its checkpoints after a run ({@code releaseThread(false)})
+   * @throws IllegalArgumentException if {@code crashAfter} names no step of the pipeline
+   * @throws GraphStateException if LangGraph4j rejects the graph
    */
   public static CompiledGraph<PipelineState> build(
       Function<String, String> llm, FileSystemSaver saver, Path output, String crashAfter)
@@ -140,7 +145,11 @@ public class DurableResumeGraph {
 
   /**
    * Appends {@code text} to {@code output} once per {@code key}: a line already starting with the
-   * key means an earlier attempt published, so this one doesn't write again.
+   * key means an earlier attempt published, so this one doesn't write again. Line breaks in {@code
+   * text} become spaces, so the record stays on one line and can't fake another key's marker.
+   *
+   * @return {@code "published (key)"} after a write, {@code "already published (key)"} otherwise
+   * @throws UncheckedIOException if the file can't be read or written
    */
   static String publish(Path output, String key, String text) {
     String marker = "[" + key + "] ";
@@ -176,14 +185,17 @@ public class DurableResumeGraph {
     return RunnableConfig.builder().threadId(THREAD_ID).build();
   }
 
-  /** Starts a new run of the pipeline; the result is empty if it crashed. */
+  /** Starts a new run of the pipeline; a crashed node's exception propagates to the caller. */
   static PipelineState start(CompiledGraph<PipelineState> graph) throws Exception {
     return graph
         .invoke(GraphInput.args(Map.of(PipelineState.ANNOUNCEMENT, ANNOUNCEMENT)), config())
         .orElseThrow();
   }
 
-  /** Resumes the thread from its last checkpoint on disk. */
+  /**
+   * Resumes the thread from its last checkpoint on disk, rerunning the node that was interrupted.
+   * Throws if the thread has no checkpoint.
+   */
   static PipelineState resume(CompiledGraph<PipelineState> graph) throws Exception {
     return graph.invoke(GraphInput.resume(), config()).orElseThrow();
   }
@@ -211,7 +223,9 @@ public class DurableResumeGraph {
   /**
    * Runs phase 1 (crash after translate) and phase 2 (resume from disk with brand-new objects).
    * {@code --phase=crash} or {@code --phase=resume} runs just one, so you can kill a real JVM in
-   * between.
+   * between; any other argument is rejected with an {@link IllegalArgumentException}. Files go to
+   * {@code target/durable/}, and a crash phase first deletes the previous run's checkpoint and
+   * output.
    */
   public static void main(String[] args) throws Exception {
     String phase = args.length > 0 ? args[0] : "--phase=both";
