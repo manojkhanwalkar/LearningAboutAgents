@@ -150,7 +150,7 @@ public class ReflexionGraph {
    * prime, each above 10, strictly ascending.
    */
   static Optional<String> checkPrimes(String answer) {
-    String[] parts = answer.strip().replaceFirst("\\.$", "").split("\\s*,\\s*");
+    String[] parts = answer.strip().replaceFirst("\\.$", "").split("\\s*,\\s*", 0);
     if (parts.length != 3) {
       return Optional.of("expected exactly 3 numbers, got " + parts.length);
     }

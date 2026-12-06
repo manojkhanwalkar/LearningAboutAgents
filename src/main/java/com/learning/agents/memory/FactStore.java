@@ -162,6 +162,7 @@ public final class FactStore {
         .toList();
   }
 
+  /** Returns a snapshot of the stored facts, oldest first. */
   public List<String> all() {
     return entries.stream().map(Entry::text).toList();
   }

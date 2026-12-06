@@ -37,7 +37,7 @@ class HashingEmbeddingModelTest {
   }
 
   @Test
-  void textWithNoWordsStillGetsAUsableVector() {
+  void textWithNoWordsStillGetsUsableVector() {
     // LangChain4j rejects blank segments before they reach a model, so call embedText directly for
     // "".
     var empty = HashingEmbeddingModel.embedText("");

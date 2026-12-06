@@ -26,7 +26,7 @@ public interface StreamingLlm {
   static StreamingLlm fromReplies(java.util.function.Function<String, String> replies) {
     return (prompt, onToken) -> {
       String reply = replies.apply(prompt);
-      for (String piece : reply.split("(?<= )")) {
+      for (String piece : reply.split("(?<= )", 0)) {
         onToken.accept(piece);
       }
       return reply;

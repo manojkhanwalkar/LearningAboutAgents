@@ -49,7 +49,7 @@ class ReflexionGraphTest {
   }
 
   @Test
-  void priorLessonsCarryIntoANewTask() throws Exception {
+  void priorLessonsCarryIntoNewTask() throws Exception {
     List<String> prompts = new ArrayList<>();
     ReflexionState result =
         ReflexionGraph.run(

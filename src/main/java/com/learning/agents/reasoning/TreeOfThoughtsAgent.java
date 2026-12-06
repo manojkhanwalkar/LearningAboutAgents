@@ -25,7 +25,7 @@ import java.util.stream.Collectors;
  * rating call per new position, so the beam width and {@link #MAX_PROPOSALS} cap the cost.
  *
  * <pre>
- *   [4 9 10 13] ──propose──▶ verify ──rate──▶ keep best 2 ──▶ … (3 levels) ──▶ one number left = 24?
+ *   [4 9 10 13] ──propose──▶ verify ──rate──▶ keep best 2 ──▶ … (3 levels) ──▶ one number = 24?
  * </pre>
  */
 public class TreeOfThoughtsAgent {

@@ -39,7 +39,8 @@ import java.util.regex.Pattern;
  * <pre>
  *   small (retry) ─┬─ confident → answer
  *                  └─ unsure / failed → large (retry) ─┬─ ok → answer
- *                                                      └─ failed → fallback (retry) → answer, or give up
+ *                                                      └─ failed → fallback (retry) → answer,
+ *                                                                                      or give up
  * </pre>
  */
 public class ModelCascade {

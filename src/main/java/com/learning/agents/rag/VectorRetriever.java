@@ -45,6 +45,7 @@ public final class VectorRetriever {
   private final InMemoryEmbeddingStore<TextSegment> store = new InMemoryEmbeddingStore<>();
   private final DocumentSplitter splitter = DocumentSplitters.recursive(CHUNK_CHARS, OVERLAP_CHARS);
 
+  /** Uses {@code embeddings} to embed chunks and queries. */
   public VectorRetriever(EmbeddingModel embeddings) {
     this.embeddings = embeddings;
   }

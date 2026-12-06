@@ -37,10 +37,12 @@ public final class OllamaConfig {
 
   private OllamaConfig() {}
 
+  /** Returns the Ollama server URL from {@code OLLAMA_BASE_URL}, or the default. */
   public static String baseUrl() {
     return env("OLLAMA_BASE_URL", DEFAULT_BASE_URL);
   }
 
+  /** Returns the chat model name from {@code OLLAMA_MODEL}, or the default. */
   public static String modelName() {
     return env("OLLAMA_MODEL", DEFAULT_MODEL);
   }
@@ -53,10 +55,12 @@ public final class OllamaConfig {
     return env(envVar, modelName());
   }
 
+  /** Returns the embedding model name from {@code OLLAMA_EMBEDDING_MODEL}, or the default. */
   public static String embeddingModelName() {
     return env("OLLAMA_EMBEDDING_MODEL", DEFAULT_EMBEDDING_MODEL);
   }
 
+  /** Builds the chat model for {@link #modelName()}. */
   public static OllamaChatModel chatModel() {
     return chatModel(modelName());
   }

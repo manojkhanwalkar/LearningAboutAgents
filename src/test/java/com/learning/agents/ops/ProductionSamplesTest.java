@@ -203,7 +203,7 @@ class ProductionSamplesTest {
   }
 
   @Test
-  void theDeadlineHoldsEvenForACallThatIgnoresInterrupts() throws Exception {
+  void theDeadlineHoldsEvenForCallThatIgnoresInterrupts() throws Exception {
     var cascade =
         new ModelCascade(
             p -> {
@@ -339,7 +339,7 @@ class ProductionSamplesTest {
   }
 
   @Test
-  void budgetRefusesACallWithoutCallingTheModel() {
+  void budgetRefusesCallWithoutCallingTheModel() {
     var calls = new AtomicInteger();
     var observed =
         new ObservedLlm(
@@ -362,7 +362,7 @@ class ProductionSamplesTest {
   }
 
   @Test
-  void theReplyIsReservedSoALongReplyCannotSilentlyOverspend() {
+  void theReplyIsReservedSoLongReplyCannotSilentlyOverspend() {
     var observed = new ObservedLlm(p -> "x".repeat(4_000), 100, 50);
 
     observed.apply(
@@ -402,18 +402,23 @@ class ProductionSamplesTest {
         new ObservedLlm(p -> "x".repeat(40), 100, 10); // each call: 10 prompt + 10 reply tokens
     var refused = new AtomicInteger();
     try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      var futures = new java.util.ArrayList<java.util.concurrent.Future<Object>>();
       for (int i = 0; i < 50; i++) {
-        executor.submit(() -> {
-          start.await();
-          try {
-            observed.apply("x".repeat(40)); // 20 tokens each: only 5 fit in 100
-          } catch (ObservedLlm.BudgetExceededException e) {
-            refused.incrementAndGet();
-          }
-          return null;
-        });
+        futures.add(
+            executor.submit(() -> {
+              start.await();
+              try {
+                observed.apply("x".repeat(40)); // 20 tokens each: only 5 fit in 100
+              } catch (ObservedLlm.BudgetExceededException e) {
+                refused.incrementAndGet();
+              }
+              return null;
+            }));
       }
       start.countDown();
+      for (var future : futures) {
+        future.get();
+      }
     }
     assertEquals(5, observed.calls());
     assertEquals(45, refused.get());
@@ -492,7 +497,7 @@ class ProductionSamplesTest {
   }
 
   @Test
-  void aLooseThresholdGivesAWrongAnswer() {
+  void looseThresholdGivesWrongAnswer() {
     var cache =
         new SemanticCache(
             SemanticCache.placeholder(),

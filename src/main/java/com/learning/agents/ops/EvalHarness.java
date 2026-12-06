@@ -24,7 +24,7 @@ import java.util.regex.Pattern;
  *       Those cases are the ones to read by hand.
  * </ul>
  *
- * Run the same dataset against each candidate and compare the scores; never compare runs on
+ * <p>Run the same dataset against each candidate and compare the scores; never compare runs on
  * different datasets.
  */
 public class EvalHarness {
@@ -184,6 +184,10 @@ public class EvalHarness {
     }
   }
 
+  /**
+   * Evaluates both candidates on the golden dataset and prints their scores; arguments are ignored.
+   * Uses the placeholder models unless {@code LLM_BACKEND=ollama}.
+   */
   public static void main(String[] args) {
     if (args.length > 0) {
       System.out.println(

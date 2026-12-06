@@ -16,7 +16,9 @@ import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
- * Embedding RAG with the two steps that make retrieval work in practice:
+ * Embedding RAG with two steps that make retrieval work in practice.
+ *
+ * <p>The steps:
  *
  * <ol>
  *   <li><b>Query rewriting</b>: users ask chatty questions ("hey, quick one, how much leave..."),
@@ -26,14 +28,15 @@ import java.util.stream.Collectors;
  *       #MIN_RERANK_SCORE} or more are used to answer.
  * </ol>
  *
- * Compare with {@code RagAgent}, which matches words with TF-IDF and has neither step. With the
+ * <p>Compare with {@code RagAgent}, which matches words with TF-IDF and has neither step. With the
  * placeholder backend the embeddings come from {@link HashingEmbeddingModel} (word overlap only).
  * With {@code LLM_BACKEND=ollama} they come from {@code OLLAMA_EMBEDDING_MODEL}, and {@link
  * #MIN_VECTOR_SCORE} may need tuning for that model.
  *
  * <pre>
- *   question → rewrite → embed + vector search (top 4) → LLM rerank → keep ≥ 6/10 ─┬─ none → "I don't know"
- *                                                                                  └─ answer with [source] citations
+ *   question → rewrite → embed + vector search (top 4) → LLM rerank → keep ≥ 6/10
+ *      ─┬─ none → "I don't know"
+ *       └─ answer with [source] citations
  * </pre>
  */
 public class EmbeddingRagAgent {

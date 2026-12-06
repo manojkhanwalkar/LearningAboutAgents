@@ -24,26 +24,36 @@ public class WriterState extends AgentState {
   public static final Map<String, Channel<?>> SCHEMA =
       Map.of(LOG, Channels.appenderWithDuplicate(ArrayList::new));
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public WriterState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the topic; it must be set. */
   public String topic() {
     return this.<String>value(TOPIC).orElseThrow();
   }
 
+  /** Returns the draft, if set. */
   public Optional<String> draft() {
     return value(DRAFT);
   }
 
+  /** Returns the feedback, if set. */
   public Optional<String> feedback() {
     return value(FEEDBACK);
   }
 
+  /** Returns the revisions, or 0 when unset. */
   public int revisions() {
     return this.<Integer>value(REVISIONS).orElse(0);
   }
 
+  /** Returns the log, or an empty list when unset. */
   public List<String> log() {
     return this.<List<String>>value(LOG).orElse(List.of());
   }

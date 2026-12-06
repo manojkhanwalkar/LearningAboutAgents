@@ -27,10 +27,16 @@ public class PlanExecuteState extends AgentState {
           PAST_STEPS, Channels.appenderWithDuplicate(ArrayList::new),
           PLAN_HISTORY, Channels.appenderWithDuplicate(ArrayList::new));
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public PlanExecuteState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the goal; it must be set. */
   public String goal() {
     return this.<String>value(GOAL).orElseThrow();
   }
@@ -50,10 +56,12 @@ public class PlanExecuteState extends AgentState {
     return this.<List<String>>value(PLAN_HISTORY).orElse(List.of());
   }
 
+  /** Returns the steps, or 0 when unset. */
   public int steps() {
     return this.<Integer>value(STEPS).orElse(0);
   }
 
+  /** Returns the answer, if set. */
   public Optional<String> answer() {
     return value(ANSWER);
   }

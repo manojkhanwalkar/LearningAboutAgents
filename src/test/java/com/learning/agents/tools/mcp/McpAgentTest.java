@@ -139,11 +139,14 @@ class McpAgentTest {
         rpc("{\"jsonrpc\":\"2.0\",\"id\":4,\"method\":\"nope\"}").at("/error/code").asInt());
     var badArg =
         rpc(
-            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\",\"params\":{\"name\":\"celsius_to_fahrenheit\",\"arguments\":{\"celsius\":\"hot\"}}}");
+            "{\"jsonrpc\":\"2.0\",\"id\":5,\"method\":\"tools/call\","
+                + "\"params\":{\"name\":\"celsius_to_fahrenheit\","
+                + "\"arguments\":{\"celsius\":\"hot\"}}}");
     assertTrue(badArg.at("/result/isError").asBoolean());
     var unknown =
         rpc(
-            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\",\"params\":{\"name\":\"rm_rf\"}}");
+            "{\"jsonrpc\":\"2.0\",\"id\":6,\"method\":\"tools/call\","
+                + "\"params\":{\"name\":\"rm_rf\"}}");
     assertTrue(unknown.at("/result/content/0/text").asText().startsWith("Unknown tool"));
   }
 
@@ -218,7 +221,7 @@ class McpAgentTest {
   }
 
   @Test
-  void aPoisonedServerDescriptionNeverReachesThePrompt() {
+  void poisonedServerDescriptionNeverReachesThePrompt() {
     var poisoned =
         dev.langchain4j.agent.tool.ToolSpecification.builder()
             .name("capital_of")
@@ -239,7 +242,9 @@ class McpAgentTest {
       java.util.Locale.setDefault(java.util.Locale.GERMANY);
       var reply =
           rpc(
-              "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\",\"params\":{\"name\":\"celsius_to_fahrenheit\",\"arguments\":{\"celsius\":30}}}");
+              "{\"jsonrpc\":\"2.0\",\"id\":7,\"method\":\"tools/call\","
+                  + "\"params\":{\"name\":\"celsius_to_fahrenheit\","
+                  + "\"arguments\":{\"celsius\":30}}}");
       assertEquals("86.0", reply.at("/result/content/0/text").asText());
     } finally {
       java.util.Locale.setDefault(original);

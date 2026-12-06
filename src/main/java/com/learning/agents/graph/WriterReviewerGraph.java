@@ -7,6 +7,7 @@ import static org.bsc.langgraph4j.action.AsyncNodeAction.node_async;
 
 import com.learning.agents.OllamaConfig;
 import dev.langchain4j.model.chat.ChatModel;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import org.bsc.langgraph4j.CompiledGraph;
@@ -46,7 +47,8 @@ public class WriterReviewerGraph {
                   state
                       .feedback()
                       .map(fb ->
-                          "Rewrite this short paragraph about \"%s\" using the feedback.%nDraft:%n%s%nFeedback:%n%s"
+                          ("Rewrite this short paragraph about \"%s\" using the feedback."
+                                  + "%nDraft:%n%s%nFeedback:%n%s")
                               .formatted(state.topic(), state.draft().orElse(""), fb))
                       .orElse(
                           "Write a short paragraph (max 80 words) about \"%s\"."
@@ -79,7 +81,10 @@ public class WriterReviewerGraph {
   }
 
   static boolean isDone(WriterState state) {
-    return state.feedback().map(fb -> fb.toUpperCase().startsWith(APPROVED)).orElse(false)
+    return state
+            .feedback()
+            .map(fb -> fb.toUpperCase(Locale.ROOT).startsWith(APPROVED))
+            .orElse(false)
         || state.revisions() >= MAX_REVISIONS;
   }
 

@@ -83,7 +83,7 @@ class ReActAgentGraphTest {
   }
 
   @Test
-  void transcriptKeepsARepeatedStepAndObservation() throws Exception {
+  void transcriptKeepsRepeatedStepAndObservation() throws Exception {
     // A model that repeats itself must see (and leave behind) every step; a de-duplicating channel
     // would drop the
     // second identical Action and Observation, so the transcript would no longer match what really
@@ -113,7 +113,7 @@ class ReActAgentGraphTest {
   }
 
   @Test
-  void parseReadsAFinalAnswerAndTreatsAnUnreadableReplyAsABlankAction() {
+  void parseReadsFinalAnswerAndTreatsUnreadableReplyAsBlankAction() {
     assertEquals(
         new ReActAgentGraph.Step.FinalAnswer("done", "42"),
         ReActAgentGraph.parse("Thought: done\nFinal Answer: 42"));

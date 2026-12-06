@@ -24,7 +24,7 @@ class LongTermMemoryAgentTest {
   private final HashingEmbeddingModel embeddings = new HashingEmbeddingModel();
 
   @Test
-  void factsSurviveARestartAndAreRecalledBySimilarity() {
+  void factsSurviveRestartAndAreRecalledBySimilarity() {
     Path file = dir.resolve("memory.json");
     new LongTermMemoryAgent(LongTermMemoryAgent.placeholder(), new FactStore(file, embeddings))
         .chat("I'm vegetarian and learning Java agents.");
@@ -63,7 +63,7 @@ class LongTermMemoryAgentTest {
   }
 
   @Test
-  void aMessageWithASecretStoresNothingEvenIfTheModelRewordsIt() {
+  void messageWithSecretStoresNothingEvenIfTheModelRewordsIt() {
     var store = new FactStore(dir.resolve("m.json"), embeddings);
     new LongTermMemoryAgent(
             prompt ->
@@ -118,7 +118,7 @@ class LongTermMemoryAgentTest {
   }
 
   @Test
-  void parseFactsNeverTakesAFactFromTheNextLine() {
+  void parseFactsNeverTakesFactFromTheNextLine() {
     // An empty FACT: line is not a fact; the old (?m)^\s*FACT:\s* pattern skipped the newline and
     // stored the next line.
     assertEquals(List.of("b"), LongTermMemoryAgent.parseFacts("FACT:\nnot a fact\nFACT: b"));
@@ -175,13 +175,13 @@ class LongTermMemoryAgentTest {
 
   @Test
   void loadingAppliesTheSameRulesAsAddAndKeepsTheNewest() throws Exception {
-    Path file = dir.resolve("big.json");
     var saved = new ArrayList<String>();
     for (int i = 0; i < FactStore.MAX_FACTS + 100; i++) {
       saved.add("fact " + i);
     }
     saved.add("FACT 0"); // duplicate of an old one, ignoring case
     saved.add("y".repeat(500)); // too long
+    Path file = dir.resolve("big.json");
     Files.writeString(
         file, new com.fasterxml.jackson.databind.ObjectMapper().writeValueAsString(saved));
 

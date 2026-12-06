@@ -65,7 +65,7 @@ class StreamingLlmTest {
   }
 
   @Test
-  void aTimedOutStreamIsCancelledAndLateTokensAreDropped() throws Exception {
+  void timedOutStreamIsCancelledAndLateTokensAreDropped() throws Exception {
     var cancelled = new java.util.concurrent.atomic.AtomicBoolean();
     var keepGoing = new java.util.concurrent.CountDownLatch(1);
     List<String> tokens = java.util.Collections.synchronizedList(new ArrayList<>());
@@ -107,7 +107,7 @@ class StreamingLlmTest {
   }
 
   @Test
-  void aStreamAbandonedBeforeItsFirstTokenIsCancelledWhenTheHandleArrives() throws Exception {
+  void streamAbandonedBeforeItsFirstTokenIsCancelledWhenTheHandleArrives() throws Exception {
     // The handle only comes with the first token. If the timeout fires before that (say, the model
     // is still
     // loading), the stream must still be cancelled once the first token shows up, not run to the

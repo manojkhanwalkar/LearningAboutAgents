@@ -82,7 +82,7 @@ class LangGraphFeaturesTest {
   }
 
   @Test
-  void withoutAnExecutorTheBranchesRunOneAtATime() throws Exception {
+  void withoutExecutorTheBranchesRunOneAtTime() throws Exception {
     var running = new AtomicInteger();
     var maxRunning = new AtomicInteger();
     var graph =
@@ -193,7 +193,7 @@ class LangGraphFeaturesTest {
   }
 
   @Test
-  void forkingFromACheckpointChangesTheOutcomeAndKeepsTheOriginal() throws Exception {
+  void forkingFromCheckpointChangesTheOutcomeAndKeepsTheOriginal() throws Exception {
     var agent = new TimeTravelGraph(TimeTravelGraph.placeholder(), "t2");
     String original = agent.run("an app").tagline().orElseThrow();
     String beforeDraft = agent.checkpointBefore("draft").checkpointId();

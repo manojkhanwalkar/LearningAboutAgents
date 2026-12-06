@@ -5,6 +5,7 @@ import com.learning.agents.llm.ScriptedLlm;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.List;
+import java.util.Locale;
 import java.util.function.Function;
 import java.util.stream.Collectors;
 
@@ -60,15 +61,19 @@ public class ConversationMemoryAgent {
    * the new message.
    */
   String prompt(String userMessage) {
-    return """
-    You are a helpful assistant. Use the conversation so far to answer.
-    Summary of earlier conversation: %s
-    Recent messages:
-    %s
-    User: %s
-    Assistant:\
-    """
-        .formatted(summary.isBlank() ? "(none)" : summary, render(recent), userMessage);
+    return String.format(
+        Locale.ROOT,
+        """
+        You are a helpful assistant. Use the conversation so far to answer.
+        Summary of earlier conversation: %s
+        Recent messages:
+        %s
+        User: %s
+        Assistant:\
+        """,
+        summary.isBlank() ? "(none)" : summary,
+        render(recent),
+        userMessage);
   }
 
   /**

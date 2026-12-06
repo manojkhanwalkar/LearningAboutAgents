@@ -187,6 +187,10 @@ public class SupervisorGraph {
         .when("You are a critic", "LGTM");
   }
 
+  /**
+   * Runs the sample with an optional prompt from {@code args}; uses the placeholder model unless
+   * {@code LLM_BACKEND=ollama}.
+   */
   public static void main(String[] args) throws Exception {
     String request = args.length > 0 ? String.join(" ", args) : "Explain how to run Gemma locally.";
 

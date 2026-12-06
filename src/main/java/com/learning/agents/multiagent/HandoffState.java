@@ -21,10 +21,16 @@ public class HandoffState extends AgentState {
   public static final Map<String, Channel<?>> SCHEMA =
       Map.of(TRAIL, Channels.appenderWithDuplicate(ArrayList::new));
 
+  /**
+   * Wraps the values of a graph run.
+   *
+   * @param initData the initial key-value pairs
+   */
   public HandoffState(Map<String, Object> initData) {
     super(initData);
   }
 
+  /** Returns the request; it must be set. */
   public String request() {
     return this.<String>value(REQUEST).orElseThrow();
   }
@@ -34,6 +40,7 @@ public class HandoffState extends AgentState {
     return this.<String>value(ACTIVE).orElse(HandoffGraph.ENTRY);
   }
 
+  /** Returns the handoffs, or 0 when unset. */
   public int handoffs() {
     return this.<Integer>value(HANDOFFS).orElse(0);
   }
@@ -43,6 +50,7 @@ public class HandoffState extends AgentState {
     return this.<List<String>>value(TRAIL).orElse(List.of());
   }
 
+  /** Returns the answer, if set. */
   public Optional<String> answer() {
     return value(ANSWER);
   }

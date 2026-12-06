@@ -159,6 +159,10 @@ public class SelfConsistencyAgent {
             : "Half of 16 is 8 golf balls, half of those are blue.\nANSWER: 4";
   }
 
+  /**
+   * Runs the sample with an optional prompt from {@code args}; uses the placeholder model unless
+   * {@code LLM_BACKEND=ollama}.
+   */
   public static void main(String[] args) throws Exception {
     String question =
         args.length > 0

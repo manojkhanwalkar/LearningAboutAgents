@@ -27,7 +27,8 @@ Library versions are defined once as properties in `pom.xml`. Add LangChain4j an
 ```bash
 ./mvnw compile                         # compile
 ./mvnw test                            # unit tests (no Ollama needed)
-./mvnw verify                          # tests + JaCoCo coverage report (target/site/jacoco)
+./mvnw verify                          # tests + JaCoCo coverage + spotless:check + Checkstyle (google_checks)
+./mvnw spotless:apply                  # format with google-java-format before committing
 ./mvnw exec:java                       # run the default example (HelloOllama)
 ./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.ToolCallingAgent
 ./mvnw exec:java -Dexec.mainClass=com.learning.agents.graph.WriterReviewerGraph
@@ -74,6 +75,10 @@ src/test/java/...            # tests mirror main packages
 
 ## Conventions
 
+- Java follows the [Google Java Style Guide](https://google.github.io/styleguide/javaguide.html):
+  google-java-format (Spotless) formats, Checkstyle's `google_checks.xml` and Error Prone (in the compiler) check,
+  and `./mvnw verify` fails on any violation. Run `./mvnw spotless:apply` before committing; never format by hand.
+  A suppression needs a reason in a comment. Error Prone's JDK flags live in `.mvn/jvm.config`.
 - Create models through `OllamaConfig`. Do not hard-code URLs or model names in examples.
 - Samples that embed text take a LangChain4j `EmbeddingModel` and get it through
   `LlmProvider.resolveEmbeddings(new HashingEmbeddingModel())`. Embedding-store scores are `(cosine + 1) / 2`, so 0.5 means unrelated.

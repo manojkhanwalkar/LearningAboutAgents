@@ -9,6 +9,7 @@ import com.learning.agents.OllamaConfig;
 import com.learning.agents.graph.ReActTools.ReActTool;
 import dev.langchain4j.model.chat.ChatModel;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -64,6 +65,7 @@ public class ReActAgentGraph {
     record Action(String thought, String tool, String input) implements Step {}
   }
 
+  /** Builds the graph with the {@linkplain ReActTools#defaults() default tools}. */
   public static CompiledGraph<ReActState> build(Function<String, String> llm)
       throws GraphStateException {
     return build(llm, ReActTools.defaults());
@@ -108,7 +110,8 @@ public class ReActAgentGraph {
               ReActTool tool = byName.get(state.action());
               String observation =
                   tool == null
-                      ? "Invalid action. Reply with 'Action: <tool>[<input>]' using one of: %s, or give a 'Final Answer:'."
+                      ? ("Invalid action. Reply with 'Action: <tool>[<input>]' using one of: %s, "
+                              + "or give a 'Final Answer:'.")
                           .formatted(String.join(", ", byName.keySet()))
                       : tool.fn().apply(state.actionInput());
               return Map.of(ReActState.TRANSCRIPT, "Observation: " + observation);
@@ -133,25 +136,29 @@ public class ReActAgentGraph {
         tools.stream()
             .map(t -> "- %s: %s".formatted(t.name(), t.description()))
             .collect(Collectors.joining("\n"));
-    return """
-    Answer the question by reasoning step by step and using tools.
-    Available tools:
-    %s
+    return String.format(
+        Locale.ROOT,
+        """
+        Answer the question by reasoning step by step and using tools.
+        Available tools:
+        %s
 
-    On each turn reply with exactly ONE step in this format:
-    Thought: <what you know so far and what to do next>
-    Action: <tool>[<input>]
+        On each turn reply with exactly ONE step in this format:
+        Thought: <what you know so far and what to do next>
+        Action: <tool>[<input>]
 
-    When you have enough information, reply instead with:
-    Thought: <your final reasoning>
-    Final Answer: <the answer>
+        When you have enough information, reply instead with:
+        Thought: <your final reasoning>
+        Final Answer: <the answer>
 
-    Never write an Observation yourself; it will be given to you after each Action.
+        Never write an Observation yourself; it will be given to you after each Action.
 
-    Question: %s
-    %s\
-    """
-        .formatted(toolList, state.question(), String.join("\n", state.transcript()));
+        Question: %s
+        %s\
+        """,
+        toolList,
+        state.question(),
+        String.join("\n", state.transcript()));
   }
 
   /**

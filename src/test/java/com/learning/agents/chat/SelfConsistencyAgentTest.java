@@ -31,7 +31,7 @@ class SelfConsistencyAgentTest {
   }
 
   @Test
-  void aFailedOrSlowSampleAbstainsInsteadOfSinkingTheVote() throws Exception {
+  void failedOrSlowSampleAbstainsInsteadOfSinkingTheVote() throws Exception {
     var calls = new AtomicInteger();
     var vote =
         SelfConsistencyAgent.solve(
