@@ -50,6 +50,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   32. [Semantic caching](#32-semantic-caching--opssemanticcache)
 - Context engineering
   33. [Context compaction](#33-context-compaction--contextcontextcompactionagent)
+- Delegation
+  34. [Sub-agents as tools](#34-sub-agents-as-tools--multiagentsubagentastool)
 - [Glossary](#glossary)
 
 ---
@@ -1699,6 +1701,56 @@ agent still needs.
 - Keep tool-call ids in the stubs so cleared results can be fetched again, and cap each tool result's size as well.
 - Log compaction events (tier, tokens before and after), never the text that was dropped.
 
+## 34. Sub-agents as tools — `multiagent.SubAgentAsTool`
+
+**The idea.** A parent agent hands a self-contained task to a *child* agent that runs in its own fresh context and
+returns only a short report. Whatever the child read along the way (search results, files, tool output) never
+enters the parent's context. The parent's prompt stays small, and independent children can run at the same time.
+
+**How the sample does it.**
+- The task: "Compare the refund policies of our two plans and recommend one for a small team."
+- The parent replies `DELEGATE: task`, `DELEGATE_ALL: task 1 | task 2` or `FINAL: answer`, for at most
+  `MAX_PARENT_STEPS` (6) steps. It has no search tool of its own.
+- Each child gets a new prompt holding only its task (fenced), the tool `search(query)` over a small handbook (the
+  `KeywordRetriever` from chapter 12) and its own steps. It replies `ACTION: search(...)` or `REPORT: ...`, for at most
+  `MAX_CHILD_STEPS` (5) steps.
+- A report is cut at `MAX_REPORT_CHARS` (600). A child that runs out of steps returns `INCOMPLETE:` with the document
+  ids it found, and the parent sees that label. A child that throws, or isn't done within `CHILD_TIMEOUT`, also
+  comes back `INCOMPLETE:`, so one failure doesn't lose the other reports.
+- `DELEGATE_ALL` runs its children on virtual threads, as in chapter 14, and returns their reports in task order. It
+  takes at most 4 tasks.
+- Each agent is wrapped in its own `ObservedLlm` (chapter 31). `main` prints, per child, the tokens it spent and the
+  search-result characters it read, next to the characters the parent received.
+
+**Going deeper.**
+- *Context isolation is the point.* In chapters 8 and 27, agents share one scratchpad, so every agent's prompt carries
+  everyone's work. Here the parent pays only for the reports. Its context grows with the number of tasks, not with
+  how much reading each task needed.
+- *The report is a lossy interface.* The parent can't check the child's sources; it sees only what the child chose to
+  write. Ask for citations (the sample asks for `[doc-id]`), and treat `INCOMPLETE:` as a signal to re-delegate or
+  to say the answer is partial.
+- *Parallel children multiply cost, not latency.* Two children cost about as much as one doing both tasks, but
+  finish in about the time of one. That is worth it when tasks are independent. When one task needs another's
+  answer, delegate them one after the other.
+- *A sub-agent is a tool with a model inside.* From the parent's side it is called with an argument and returns a
+  string, so all the tool rules apply: cap the result, fence it, set a timeout, and bound how many can run.
+
+**What to look for.**
+- Each child spends about 390 tokens and reads about 600 characters of search results, while the parent receives
+  about 120 characters per child.
+- The parent's own total stays near 420 tokens, even though the two children together read over 1,200 characters.
+
+**Try this.**
+- Raise `MAX_REPORT_CHARS` and have a child paste its search results into the report. Watch the parent's prompt grow
+  and the isolation disappear.
+- Run the same question through chapter 8's `SupervisorGraph` with a real model and compare total tokens.
+- Make one child's task depend on the other's answer and see why `DELEGATE_ALL` is the wrong choice for it.
+
+**In production.**
+- Give children narrower tool sets than the parent: a research child doesn't need write tools.
+- Give each child its own token budget (an `ObservedLlm` budget) as well as a step limit.
+- Log each child's task, cost and outcome, so an expensive or failing delegation shows up on its own.
+
 ---
 
 ## Glossary
@@ -1714,6 +1766,7 @@ agent still needs.
 | **Embedding** | A vector representing text, where similar texts have nearby vectors |
 | **Reranking** | Re-scoring a few retrieved candidates with a slower, more accurate judge (here, the LLM) |
 | **Fan-out / fan-in** | Several branches leaving one node and running in parallel, then joining at one node |
+| **Sub-agent** | An agent run in its own fresh context for one task, returning only a short report to the agent that called it |
 | **Subgraph** | A complete graph used as a single node of a bigger graph |
 | **Streaming** | Delivering output piece by piece as it is produced instead of all at the end |
 | **MCP** | Model Context Protocol: a standard way for an agent to discover and call tools on a separate server |

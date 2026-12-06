@@ -96,6 +96,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `tools.ToolRetrievalAgent` | **Tool retrieval**: embeds a 12-tool catalog and shows the model only the 3 most relevant tools per question | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.ToolRetrievalAgent` |
 | `multiagent.HandoffGraph` | **Handoffs (swarm)**: agents pass the conversation directly to each other, with no supervisor, under a handoff limit | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.HandoffGraph` |
 | `multiagent.DebateGraph` | **Debate**: pro and con argue for two rounds, then a judge picks a winner (parsed strictly) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.DebateGraph` |
+| `multiagent.SubAgentAsTool` | **Sub-agent as a tool**: a child agent runs in its own context and returns a capped report, so the parent never sees its tool output; independent children run in parallel | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.SubAgentAsTool` |
 
 **Context engineering**
 
