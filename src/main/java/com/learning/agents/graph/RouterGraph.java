@@ -100,7 +100,7 @@ public class RouterGraph {
   }
 
   /** Canned replies so the sample runs without a model. */
-  static ScriptedLlm placeholder() {
+  public static ScriptedLlm placeholder() {
     return ScriptedLlm.create()
         .when(
             prompt ->
