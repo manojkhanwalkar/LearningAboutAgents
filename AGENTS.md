@@ -64,6 +64,7 @@ src/main/java/com/learning/agents/
   tools/                     # LangChain4j AI Services + @Tool examples, tool retrieval; tools/mcp/ MCP client + demo server
   graph/                     # LangGraph4j StateGraph workflows
   rag/                       # retrieval-augmented generation (keyword, embedding and corrective RAG)
+  context/                   # context engineering: compaction of a long run's working context
   memory/                    # long-term memory that persists across sessions
   reasoning/                 # plan-and-execute, Reflexion, Tree of Thoughts
   langgraph/                 # LangGraph4j features: parallel branches, subgraphs, time travel, streaming
