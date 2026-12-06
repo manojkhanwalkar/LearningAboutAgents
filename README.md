@@ -112,6 +112,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `ops.ModelCascade` | **Cascade and resilience**: small model first with self-rated confidence, escalation to a large model, deadlines, full-jitter retries of recoverable errors only, a fallback model | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.ModelCascade` |
 | `ops.ObservabilityDemo` | **Observability and budgets**: the `ObservedLlm` decorator traces latency, sizes and tokens (no content) and a token budget stops a runaway agent | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.ObservabilityDemo` |
 | `ops.SemanticCache` | **Semantic caching**: reuse answers for similar questions (LRU + TTL); shows how a loose threshold returns a wrong answer | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.SemanticCache` |
+| `chat.IndirectInjectionDemo` | **Indirect prompt injection**: an attack hidden in an email hijacks a naive agent; compares fencing, a code-level policy gate and the dual-LLM pattern | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.chat.IndirectInjectionDemo` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
