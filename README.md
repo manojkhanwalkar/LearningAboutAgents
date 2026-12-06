@@ -119,6 +119,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `ops.SemanticCache` | **Semantic caching**: reuse answers for similar questions (LRU + TTL); shows how a loose threshold returns a wrong answer | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.SemanticCache` |
 | `chat.IndirectInjectionDemo` | **Indirect prompt injection**: an attack hidden in an email hijacks a naive agent; compares fencing, a code-level policy gate and the dual-LLM pattern | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.chat.IndirectInjectionDemo` |
 | `ops.TrajectoryEval` | **Trajectory evaluation**: scores an agent's tool-call path (exact, in-order and any-order match, redundant and forbidden calls) and shows two agents with the same answers but different paths | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.TrajectoryEval` |
+| `ops.RecordReplayLlm` | **Record and replay**: save real model replies to a cassette file and replay them in tests, so tests run offline against real output and prompt changes are caught | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.RecordReplayLlm` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
