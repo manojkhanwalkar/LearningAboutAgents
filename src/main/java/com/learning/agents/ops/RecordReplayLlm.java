@@ -2,6 +2,7 @@ package com.learning.agents.ops;
 
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.fasterxml.jackson.databind.SerializationFeature;
+import com.learning.agents.OllamaConfig;
 import com.learning.agents.graph.RouterGraph;
 import com.learning.agents.graph.RouterState;
 import com.learning.agents.llm.LlmProvider;
@@ -19,6 +20,7 @@ import java.util.HashMap;
 import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
@@ -86,12 +88,19 @@ public final class RecordReplayLlm implements Function<String, String> {
    * is loaded; {@code RECORD} starts a new one.
    *
    * @param model the model name written into the cassette, for whoever reads it later
+   * @throws IllegalStateException in {@code REPLAY} when {@code file} does not exist, or when the
+   *     cassette has the wrong version or is malformed
    */
   public RecordReplayLlm(Function<String, String> delegate, Mode mode, Path file, String model) {
     this.delegate = delegate;
     this.mode = mode;
     this.file = file;
     this.model = model;
+    if (mode == Mode.REPLAY && !Files.exists(file)) {
+      // Fail here, not on the first prompt with a misleading "the prompt changed".
+      throw new IllegalStateException(
+          "No cassette at " + file.toAbsolutePath() + "; record it first (Mode.RECORD)");
+    }
     if (mode != Mode.RECORD && Files.exists(file)) {
       load();
     }
@@ -102,7 +111,7 @@ public final class RecordReplayLlm implements Function<String, String> {
     try {
       byte[] hash =
           MessageDigest.getInstance("SHA-256")
-              .digest(prompt.replace("\r\n", "\n").getBytes(StandardCharsets.UTF_8));
+              .digest(normalize(prompt).getBytes(StandardCharsets.UTF_8));
       return HexFormat.of().formatHex(hash);
     } catch (NoSuchAlgorithmException e) {
       throw new IllegalStateException("every JDK has SHA-256", e);
@@ -130,14 +139,28 @@ public final class RecordReplayLlm implements Function<String, String> {
       var entry =
           entries.computeIfAbsent(key, k -> new Entry(k, preview(prompt), new ArrayList<>()));
       entry.replies().add(reply);
+      try {
+        save();
+      } catch (RuntimeException e) {
+        // Keep memory in step with the file: the caller gets the exception, not this reply.
+        entry.replies().removeLast();
+        if (entry.replies().isEmpty()) {
+          entries.remove(key);
+        }
+        throw e;
+      }
       cursors.put(key, entry.replies().size());
-      save();
     }
     return reply;
   }
 
+  /** Turns CRLF and lone CR line endings into LF. */
+  private static String normalize(String prompt) {
+    return prompt.replace("\r\n", "\n").replace('\r', '\n');
+  }
+
   private static String preview(String prompt) {
-    String flat = prompt.replace("\r\n", "\n");
+    String flat = normalize(prompt);
     return flat.length() <= PREVIEW_CHARS ? flat : flat.substring(0, PREVIEW_CHARS);
   }
 
@@ -153,12 +176,23 @@ public final class RecordReplayLlm implements Function<String, String> {
         throw new IllegalStateException(
             "Cassette " + file + " has version " + cassette.version() + "; re-record it");
       }
+      if (cassette.entries() == null) {
+        throw malformed("no entries");
+      }
       for (Entry e : cassette.entries()) {
+        if (e == null || e.key() == null || e.replies() == null || e.replies().contains(null)) {
+          throw malformed("an entry without a key or replies");
+        }
         entries.put(e.key(), new Entry(e.key(), e.promptPreview(), new ArrayList<>(e.replies())));
       }
     } catch (IOException e) {
       throw new UncheckedIOException("Could not read cassette " + file, e);
     }
+  }
+
+  private IllegalStateException malformed(String what) {
+    return new IllegalStateException(
+        "Cassette " + file + " is malformed (" + what + "); re-record it");
   }
 
   /**
@@ -170,27 +204,51 @@ public final class RecordReplayLlm implements Function<String, String> {
       Path dir = file.toAbsolutePath().getParent();
       Files.createDirectories(dir);
       Path tmp = Files.createTempFile(dir, file.getFileName().toString(), ".tmp");
-      JSON.writeValue(
-          tmp.toFile(), new Cassette(CASSETTE_VERSION, model, List.copyOf(entries.values())));
       try {
-        Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
-      } catch (AtomicMoveNotSupportedException e) {
-        Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        JSON.writeValue(
+            tmp.toFile(), new Cassette(CASSETTE_VERSION, model, List.copyOf(entries.values())));
+        try {
+          Files.move(
+              tmp, file, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+        } catch (AtomicMoveNotSupportedException e) {
+          Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING);
+        }
+      } finally {
+        // A no-op after a successful move; removes the partial file after a failed write or move.
+        Files.deleteIfExists(tmp);
       }
     } catch (IOException e) {
       throw new UncheckedIOException("Could not write cassette " + file, e);
     }
   }
 
-  /** Runs the router's three default queries through {@code llm}, returning one line per query. */
-  static List<String> runRouter(Function<String, String> llm) throws Exception {
+  /**
+   * The model name to write into a cassette for the backend named by {@code backend} (the value of
+   * {@link LlmProvider#ENV}): the Ollama model name for {@code ollama}, otherwise {@code
+   * placeholder}.
+   */
+  static String modelName(String backend) {
+    return backend != null && "ollama".equals(backend.strip().toLowerCase(Locale.ROOT))
+        ? OllamaConfig.modelName()
+        : "placeholder";
+  }
+
+  /** Where {@code main} writes its cassette. */
+  static final Path DEFAULT_CASSETTE = Path.of("target", "cassettes", "router.json");
+
+  /** The queries {@code main} routes when no prompt is given. */
+  static final List<String> DEFAULT_QUERIES =
+      List.of(
+          "I was charged twice this month",
+          "The app shows error 500 on login",
+          "What are your opening hours?");
+
+  /** Runs {@code queries} through the router built on {@code llm}, returning one line per query. */
+  static List<String> runRouter(Function<String, String> llm, List<String> queries)
+      throws Exception {
     var router = RouterGraph.build(llm);
     var lines = new ArrayList<String>();
-    for (String query :
-        List.of(
-            "I was charged twice this month",
-            "The app shows error 500 on login",
-            "What are your opening hours?")) {
+    for (String query : queries) {
       RouterState result =
           router
               .invoke(
@@ -203,12 +261,17 @@ public final class RecordReplayLlm implements Function<String, String> {
   }
 
   /**
-   * Records chapter 6's router once (real Ollama replies when {@code LLM_BACKEND=ollama}), then
-   * replays it with a delegate that throws if called, and prints both runs with their delegate call
-   * counts.
+   * Records chapter 6's router once into {@code target/cassettes/router.json} (real Ollama replies
+   * when {@code LLM_BACKEND=ollama}), then replays it with a delegate that throws if called, and
+   * prints both runs with their delegate call counts. An optional prompt in {@code args} is routed
+   * instead of the three default queries.
    */
   public static void main(String[] args) throws Exception {
-    Path cassette = Path.of(args.length > 0 ? args[0] : "target/cassettes/router.json");
+    demo(DEFAULT_CASSETTE, args.length > 0 ? List.of(String.join(" ", args)) : DEFAULT_QUERIES);
+  }
+
+  /** Records {@code queries} into {@code cassette}, replays them, and prints both runs. */
+  static void demo(Path cassette, List<String> queries) throws Exception {
     var real = LlmProvider.resolve(RouterGraph.placeholder());
 
     var recordCalls = new AtomicInteger();
@@ -220,8 +283,8 @@ public final class RecordReplayLlm implements Function<String, String> {
             },
             Mode.RECORD,
             cassette,
-            System.getenv().getOrDefault(LlmProvider.ENV, "placeholder"));
-    var recorded = runRouter(recorder);
+            modelName(System.getenv(LlmProvider.ENV)));
+    var recorded = runRouter(recorder, queries);
 
     var replayCalls = new AtomicInteger();
     var replayer =
@@ -233,7 +296,7 @@ public final class RecordReplayLlm implements Function<String, String> {
             Mode.REPLAY,
             cassette,
             "unused");
-    final List<String> replayed = runRouter(replayer);
+    final List<String> replayed = runRouter(replayer, queries);
 
     System.out.println("RECORD (delegate calls: " + recordCalls.get() + ") -> " + cassette);
     recorded.forEach(line -> System.out.println("  " + line));

@@ -225,9 +225,9 @@ LangGraph4j features you reach for once your graphs grow: parallel branches, sub
 and streaming.
 *Check:* when do branches really run in parallel, and why does chapter 9 already need a checkpointer?
 
-**Stage 8: running agents for real.** Read [29](#29-evaluating-agents--opsevalharness) → [31](#31-observability-and-token-budgets--opsobservedllm) → [30](#30-model-cascade-and-resilience--opsmodelcascade) → [32](#32-semantic-caching--opssemanticcache).
-Measure quality first, then watch cost and latency, then make calls resilient and cheaper. Evaluation comes first
-because every other change needs a way to tell whether it helped.
+**Stage 8: running agents for real.** Read [29](#29-evaluating-agents--opsevalharness) → [31](#31-observability-and-token-budgets--opsobservedllm) → [30](#30-model-cascade-and-resilience--opsmodelcascade) → [32](#32-semantic-caching--opssemanticcache) → [42](#42-record-and-replay--opsrecordreplayllm).
+Measure quality first, then watch cost and latency, then make calls resilient and cheaper, and finally test against
+recorded real replies. Evaluation comes first because every other change needs a way to tell whether it helped.
 *Check:* how would you know that a prompt change made your agent better and not just different?
 
 **Stage 9: managing context.** Read [33](#33-context-compaction--contextcontextcompactionagent) → [37](#37-skills-and-progressive-disclosure--contextskillsagent) → [34](#34-sub-agents-as-tools--multiagentsubagentastool).
@@ -2131,16 +2131,20 @@ missing, so the test fails loudly instead of passing on stale replies.
   - **RECORD** calls the real model and saves every reply;
   - **REPLAY** never calls the model, and throws `MissingRecordingException` when a prompt has no reply left;
   - **AUTO** replays what is recorded and records what is missing.
-- Each entry is keyed by the SHA-256 of the prompt, after normalizing line endings. Each key keeps a *list* of
+- Each entry is keyed by the SHA-256 of the prompt, after turning CRLF and CR line endings into LF. Each key keeps a *list* of
   replies, replayed in order, so a prompt asked five times (chapter 14's self-consistency votes) replays five
   different answers. Asking once more than recorded also throws.
 - The cassette is JSON: a version, the model name, and entries holding the key, a 200-character prompt preview and
-  the replies. It is written to a temporary file and then moved into place, so a crash can't leave half a cassette.
-  The wrapper is thread-safe, and it calls the model outside its lock.
+  the replies. It is written to a temporary file and then moved into place after every recorded reply, so a crash
+  can't leave a half-written file. RECORD starts a new cassette, though, so a re-recording that fails partway leaves
+  the replies recorded so far: restore the old cassette from version control, or record again. REPLAY refuses a
+  missing or malformed cassette up front. The wrapper is thread-safe, and it calls the model outside its lock; give
+  each cassette file to one wrapper only, because two wrappers on one file overwrite each other.
 - The exception names the key and the prompt preview and says to re-record. That is how a prompt change is caught.
 - `main` runs chapter 6's `RouterGraph` twice. The first run is RECORD, through `LlmProvider.resolve`, so with
   `LLM_BACKEND=ollama` it records real replies into `target/cassettes/router.json`. The second run is REPLAY, with
   a delegate that throws if it is ever called. It prints both runs and their delegate call counts: 6, then 0.
+  Pass a question as the argument to route it instead of the three default queries.
 
 **Going deeper.**
 - *What it catches, and what it doesn't.* Replay catches changes on *your* side: a reworded prompt, a new step, a
@@ -2159,9 +2163,11 @@ missing, so the test fails loudly instead of passing on stale replies.
 - Open `target/cassettes/router.json`: six entries, each with a key, a preview and one reply.
 
 **Try this.**
-- Change one word in `RouterGraph`'s classify prompt, then run only the replay half against the old cassette. Read
-  the exception.
-- Record with `LLM_BACKEND=ollama`, then run the tests without Ollama: they still pass, against real replies.
+- Copy `target/cassettes/router.json` into `src/test/resources`, and write a test that replays it through a REPLAY
+  `RecordReplayLlm` and `RouterGraph`. Then change one word in `RouterGraph`'s classify prompt and run the test.
+  Read the exception.
+- Record with `LLM_BACKEND=ollama` and copy that cassette instead: the test now runs without Ollama, against real
+  replies.
 - Use AUTO in a test and add a new query: only the new prompts call the model.
 
 **In production.**
