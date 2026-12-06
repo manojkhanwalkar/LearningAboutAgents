@@ -78,7 +78,9 @@ public final class LlmProvider {
   /**
    * Picks {@code placeholder} or the value {@code ollama} builds, by {@value #ENV}, for samples
    * whose model isn't a {@code Function<String, String>} (for example one that also takes an
-   * image).
+   * image). {@code ollama} is called only when the Ollama backend is chosen.
+   *
+   * @throws IllegalArgumentException if {@value #ENV} names an unknown backend
    */
   public static <T> T resolveBackend(T placeholder, Supplier<T> ollama) {
     return resolve(System.getenv(ENV), placeholder, ollama);

@@ -82,10 +82,25 @@ public class VisionAgent {
       quarter before it? Reply with Q2, Q3 or Q4 only.\
       """;
 
-  /** One quarter's reading against the truth. */
+  /**
+   * One quarter's reading against the truth.
+   *
+   * @param error {@code read - truth}: negative when the model read the bar too low
+   */
   record Comparison(String quarter, int truth, double read, double error) {}
 
-  /** The readings, how they compare, and the growth question's result. */
+  /**
+   * The readings, how they compare, and the growth question's result.
+   *
+   * @param read the parsed values, empty when no attempt gave valid JSON
+   * @param attempts every raw reply to the values prompt, in order
+   * @param comparisons one per quarter when {@code read} is present, otherwise none
+   * @param chartBytes the size of the PNG sent to the model
+   * @param growthAnswer the model's raw reply to the growth question, stripped
+   * @param growthQuarter the one quarter label that reply names, empty when it names none or
+   *     several
+   * @param growthTruth the quarter with the largest increase in the true values
+   */
   record Report(
       Optional<Map<String, Double>> read,
       List<String> attempts,
@@ -122,7 +137,10 @@ public class VisionAgent {
     return m;
   }
 
-  /** Draws a labelled bar chart of {@code sales} and encodes it as PNG bytes (headless). */
+  /**
+   * Draws a labelled bar chart of {@code sales}, in map order with bars scaled to the largest
+   * value, and encodes it as PNG bytes. Sets {@code java.awt.headless} so no display is needed.
+   */
   static byte[] drawChart(Map<String, Integer> sales) {
     System.setProperty("java.awt.headless", "true");
     var image = new BufferedImage(WIDTH, HEIGHT, BufferedImage.TYPE_INT_RGB);
@@ -165,7 +183,8 @@ public class VisionAgent {
   }
 
   /**
-   * Parses {@code {"Q1": n, ...}}; every quarter must be present and a number.
+   * Parses {@code {"Q1": n, ...}}; every quarter must be present and a finite number. Text around
+   * the outermost braces (prose, a code fence) is ignored; extra keys are ignored.
    *
    * @throws IllegalArgumentException with a message to send back to the model
    */
@@ -222,7 +241,11 @@ public class VisionAgent {
     return best;
   }
 
-  /** Asks for the values (repairing invalid JSON), compares them, then asks the growth question. */
+  /**
+   * Asks for the values, compares them with {@code truth}, then asks the growth question. Invalid
+   * JSON is sent back with the parse error, up to {@link #MAX_ATTEMPTS} values prompts in all.
+   * {@code truth} must hold exactly the {@link #QUARTERS}.
+   */
   static Report run(VisionLlm llm, Map<String, Integer> truth) {
     byte[] png = drawChart(truth);
     var attempts = new ArrayList<String>();
