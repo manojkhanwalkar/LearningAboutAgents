@@ -69,6 +69,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 |---|---|---|
 | `rag.EmbeddingRagAgent` | **Embedding RAG**: LangChain4j document splitter, embedding model and `InMemoryEmbeddingStore`, plus LLM query rewriting and reranking | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.EmbeddingRagAgent` |
 | `rag.CorrectiveRagGraph` | **Corrective RAG**: an LLM grades retrieved chunks, and if none help, rewrites the query and searches again before answering or giving up | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.CorrectiveRagGraph` |
+| `rag.HybridSearchRag` | **Hybrid search**: keyword and embedding rankings merged with reciprocal rank fusion, with recall@3 for each method on labelled queries | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.HybridSearchRag` |
 | `rag.MultiHopRagGraph` | **Multi-hop RAG**: retrieve, extract a fact, write the next search from it, and repeat until the question can be answered; compared with a single search that fails | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.MultiHopRagGraph` |
 | `memory.LongTermMemoryAgent` | **Long-term memory**: facts extracted from user messages are saved to a JSON file and recalled by similarity in a later session, with secret filtering and `forget` | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.memory.LongTermMemoryAgent` |
 
@@ -98,6 +99,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `multiagent.HandoffGraph` | **Handoffs (swarm)**: agents pass the conversation directly to each other, with no supervisor, under a handoff limit | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.HandoffGraph` |
 | `multiagent.DebateGraph` | **Debate**: pro and con argue for two rounds, then a judge picks a winner (parsed strictly) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.DebateGraph` |
 | `multiagent.SubAgentAsTool` | **Sub-agent as a tool**: a child agent runs in its own context and returns a capped report, so the parent never sees its tool output; independent children run in parallel | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.SubAgentAsTool` |
+| `tools.CodeExecutionAgent` | **Code execution**: the model writes Java, JShell runs it with a time limit and output cap, and the model fixes its code from real compiler errors. JShell is not a sandbox: see chapter 38 | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.CodeExecutionAgent` |
 
 **Context engineering**
 

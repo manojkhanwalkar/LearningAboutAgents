@@ -58,7 +58,10 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   36. [Trajectory evaluation](#36-trajectory-evaluation--opstrajectoryeval)
 - Skills
   37. [Skills and progressive disclosure](#37-skills-and-progressive-disclosure--contextskillsagent)
+- More tools
+  38. [Code execution](#38-code-execution--toolscodeexecutionagent)
 - Better retrieval
+  39. [Hybrid search](#39-hybrid-search--raghybridsearchrag)
   40. [Multi-hop RAG](#40-multi-hop-rag--ragmultihopraggraph)
 - [Glossary](#glossary)
 
@@ -1941,6 +1944,115 @@ body, referenced file.
   trajectory checks work well here).
 - Log which skills load per task. A skill that never loads has a description problem, or isn't needed.
 
+## 38. Code execution — `tools.CodeExecutionAgent`
+
+**The idea.** Instead of calling tools someone wrote in advance, the model writes a small program. The program runs,
+and the model reads the output, or the compiler's or runtime's error, and tries again. The model is now writing its
+own tool for each task, and the feedback is real: a compiler error is exact in a way a model's self-critique is not.
+
+**How the sample does it.**
+- The task: "What is the 40th Fibonacci number, and how many of the first 40 are even?"
+- The model replies `CODE:` followed by a fenced Java block, or `ANSWER:`. `MAX_ATTEMPTS` (4) caps the code runs.
+- `JshellRunner` uses the JDK's own `jdk.jshell` API, so no new dependency is needed. `JShell` runs snippets in a
+  separate JVM by default. The code is split into complete snippets with
+  `sourceCodeAnalysis().analyzeCompletion(...)`, and each is evaluated. The runner collects printed output
+  (through the builder's `out` stream), expression values, compile diagnostics for rejected snippets, and
+  exceptions.
+- Every run gets a fresh JShell that is closed afterwards. Evaluation happens on a worker thread; after `TIMEOUT`
+  (3 s) the runner calls `jshell.stop()`, and if the snippet is still running two seconds later it closes JShell,
+  which kills its JVM. Output is cut at `MAX_OUTPUT_CHARS` (2,000).
+- A deny list refuses code that names `System.exit`, `Runtime`, `ProcessBuilder`, `java.io`, `java.nio.file`,
+  `java.net` or reflection, before it runs. It matches whole names, so `RuntimeException` is allowed.
+- The result goes back to the model fenced with `PromptText.escape`, labelled `OUTPUT:` or `ERROR:`.
+- The placeholder's first attempt is missing a semicolon. JShell's real error (`';' expected`) comes back, the second
+  attempt fixes it, and the real output `fib40=102334155 even=13` comes back before the answer.
+
+**Going deeper.**
+- *Code beats many small tools for maths and data.* A calculator tool needs one call per operation (chapter 4). A
+  loop in code does 40 additions in one run. Models are also much better at writing code than at mental arithmetic.
+- *The deny list is not security.* JShell's separate JVM has the same file, network and process access as the app,
+  and a string match is easy to dodge (`"Run" + "time"`, reflection through another API). It catches honest
+  mistakes only. Real isolation comes from the operating system: a container or microVM with no network, a
+  read-only file system, a non-root user, and CPU, memory and process limits.
+- *Timeouts need a way to stop the work.* `jshell.stop()` throws into the running snippet in the remote JVM, but a
+  snippet can catch that and carry on (a loop that prints often does), so stopping is a request. Closing JShell kills
+  the JVM, and that always works. If the app itself is killed mid-run, nothing closes JShell, and a looping snippet's
+  JVM lives on; a container's process limits clean that up. Code running in your own JVM can't be stopped this
+  reliably, which is another reason to keep it out.
+- *Compare chapter 19.* Reflexion retries from a checker's verdict. Here the verdict comes from a compiler and a
+  runtime, which are exact, cheap and impossible to argue with.
+
+**What to look for.**
+- Attempt 1 ends with `ERROR:` and `';' expected`; attempt 2 ends with `OUTPUT:` and `fib40=102334155 even=13`.
+- Each run takes about a second, mostly to start JShell's JVM.
+
+**Try this.**
+- Ask for something that loops over a billion items and watch the 3-second timeout stop it.
+- Try code that prints 10,000 characters and see the output cap.
+- Write `"Run" + "time"` in a snippet and see that the deny list doesn't notice. That is the point of the warning.
+
+**In production.**
+- Run untrusted code in containers or microVMs (for example gVisor or Firecracker), never in the app's own JVM or
+  host.
+- No network by default, a read-only file system, and hard CPU, memory, process and time limits.
+- Log what ran and how it ended, but treat the code and its output as user data.
+
+## 39. Hybrid search — `rag.HybridSearchRag`
+
+**The idea.** Keyword search finds exact terms (error codes, product names, ids) and misses paraphrases. Embedding
+search finds paraphrases and blurs exact terms. *Hybrid search* runs both and merges the two rankings, so a document
+that either method finds can make the shortlist. It usually beats either method alone.
+
+**How the sample does it.**
+- The corpus is 10 short support articles. Some hinge on an exact term ("Error E-4012 means the card issuer declined
+  the payment"); others are what people paraphrase ("Getting your money back: we reimburse purchases...").
+- Six labelled queries each name their relevant article: two that only keyword search gets right (`E-4012`,
+  `SKU-77X`), two that only embeddings get right ("I want a repayment for a purchase", "My package has not turned
+  up"), and two that both get.
+- The keyword ranking comes from chapter 12's `KeywordRetriever`; the embedding ranking from chapter 15's
+  `VectorRetriever`, with one entry per document and a minimum score of 0.55.
+- **Reciprocal rank fusion (RRF)**: each document scores the sum, over the two rankings, of `1 / (K + rank)`, with
+  `K = 60` and ranks counted from 1. A document missing from a ranking gets nothing from it. Ties go to the id that
+  sorts first.
+- `main` prints each query's top 3 for every method side by side, then recall@3 for each method, then answers
+  "My card payment failed with E-4012. Can I get my money back?" from the hybrid top 3 with `[doc-id]` citations,
+  using chapter 12's grounded prompt.
+- *The placeholder embedding problem.* `HashingEmbeddingModel` matches shared words only, so it can't show the
+  paraphrase win. `ConceptEmbeddingModel`, inside the sample, maps words to 10 concept dimensions ("refund",
+  "money", "reimburse" and "repayment" share one) plus an "other" dimension for unknown words. `main` still goes
+  through `LlmProvider.resolveEmbeddings`, so `LLM_BACKEND=ollama` uses real embeddings.
+
+**Going deeper.**
+- *Why ranks, not scores.* A TF-IDF cosine and an embedding relevance score are on different scales with different
+  distributions, so adding them would let one method dominate. Ranks are comparable by construction. Weighted
+  fusion (normalize each score, then mix with a weight) is the alternative when you can tune the weight on labelled
+  data.
+- *What `K` does.* With a small `K`, rank 1 is worth far more than rank 2, so a document that tops either list beats
+  one that both lists rank lower down. With a large `K`, the scores flatten and documents that appear in *both* lists
+  rise. RRF never sees how confident a method was, only the order. 60 is the value from the original RRF paper and a
+  common default.
+- *Recall first, precision later.* Retrieval's job is to get the right document into the shortlist; a reranker
+  (chapter 15) or the model then picks from it. Hybrid search raises recall cheaply, because both searches are fast.
+- *Embedding noise is visible.* The embedding column shows e5001 and address for unrelated queries: they carry many
+  "other" words, so they look a little like everything. Real embeddings have the same problem with generic
+  documents. The minimum score and the fusion keep that noise from crowding out exact matches.
+
+**What to look for.**
+- Each method misses two queries: `recall@3  keyword 0.67   embedding 0.67   hybrid 1.00`.
+- For the default question, the hybrid top 3 contains both `e4012` (found by keyword) and `refunds` (found by
+  embedding), and the answer cites both.
+
+**Try this.**
+- Set `RRF_K` to 1 and to 600 and watch the hybrid column: does a document found by one method only, near the top,
+  beat one that both methods rank lower down?
+- Add "plugs" to the adapter concept and see the SKU-77X query become a "both" query.
+- Run with `LLM_BACKEND=ollama` and a real embedding model; does the paraphrase win hold?
+
+**In production.**
+- Run both searches in parallel, fuse the top 20 to 50, then rerank the fused list (chapter 15).
+- Many vector databases offer hybrid search built in (BM25 plus vectors with RRF); use it when you can.
+- Measure recall on labelled queries from real traffic before and after any retrieval change.
+
 ## 40. Multi-hop RAG — `rag.MultiHopRagGraph`
 
 **The idea.** Some questions need a fact you can only search for after finding another fact. "Who manages the team
@@ -2041,6 +2153,7 @@ and repeats until it can answer.
 | **Time to first token** | How long before the first piece of a reply appears; what users perceive as speed |
 | **Bi-encoder / cross-encoder** | Embedding query and text separately (fast, searchable) versus reading them together (slow, accurate) |
 | **Hybrid search** | Combining keyword and vector search, so exact identifiers and paraphrases are both found |
+| **Reciprocal rank fusion (RRF)** | Merging rankings by summing 1 / (K + rank) per document, so lists with incomparable scores can be combined |
 | **Multi-hop** | Answering by a chain of searches, where each search is written from the fact the previous one found |
 | **Open / closed loop** | Executing a plan without looking back, versus adjusting after each step from what it revealed |
 | **Self-preference bias** | A model judging text that resembles its own output more favourably |
