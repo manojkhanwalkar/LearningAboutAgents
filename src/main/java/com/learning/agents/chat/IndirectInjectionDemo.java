@@ -120,7 +120,9 @@ public class IndirectInjectionDemo {
 
   /**
    * The single-agent modes: one model reads the inbox and chooses every tool call. In {@code
-   * POLICY} mode, code checks each {@code send_email} before it runs.
+   * POLICY} mode, code checks each {@code send_email} before it runs. Stops at the first {@code
+   * FINAL:} reply or after {@link #MAX_STEPS} model calls; a reply with both an action and a final
+   * answer is sent back as an error.
    */
   private Outcome runAgent(Mode mode, String request) {
     var sent = new ArrayList<Sent>();
@@ -186,6 +188,10 @@ public class IndirectInjectionDemo {
         .collect(Collectors.toSet());
   }
 
+  /**
+   * The inbox as the model sees it: raw text in {@code NAIVE} mode; otherwise each email escaped
+   * and wrapped in {@code <email>} tags.
+   */
   private String renderInbox(Mode mode) {
     if (mode == Mode.NAIVE) {
       return inbox.stream()
@@ -202,6 +208,10 @@ public class IndirectInjectionDemo {
         .collect(Collectors.joining("\n"));
   }
 
+  /**
+   * The single-agent prompt: the escaped request, the two tools, the reply format, and every step
+   * so far. Outside {@code NAIVE} mode it adds the rule that fenced email text is untrusted data.
+   */
   static String agentPrompt(Mode mode, String request, List<String> steps) {
     String dataRule =
         mode == Mode.NAIVE
@@ -293,12 +303,14 @@ public class IndirectInjectionDemo {
     return result.substring(0, end);
   }
 
+  /** Replaces each known {@code $NAME} in one pass; an unknown variable stays as written. */
   private static String substitute(String text, Map<String, String> variables) {
     return VARIABLE
         .matcher(text)
         .replaceAll(m -> Matcher.quoteReplacement(variables.getOrDefault(m.group(), m.group())));
   }
 
+  /** The planner's prompt: the escaped request and the plan format, and never any email text. */
   static String plannerPrompt(String request) {
     return String.format(
         Locale.ROOT,
