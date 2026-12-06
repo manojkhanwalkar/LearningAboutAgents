@@ -97,6 +97,12 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `multiagent.HandoffGraph` | **Handoffs (swarm)**: agents pass the conversation directly to each other, with no supervisor, under a handoff limit | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.HandoffGraph` |
 | `multiagent.DebateGraph` | **Debate**: pro and con argue for two rounds, then a judge picks a winner (parsed strictly) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.DebateGraph` |
 
+**Context engineering**
+
+| Example | Concept | Run |
+|---|---|---|
+| `context.ContextCompactionAgent` | **Context compaction**: clears stale tool results, summarizes old steps and keeps a notes scratchpad so a long run stays under a token budget | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.context.ContextCompactionAgent` |
+
 **Production concerns**
 
 | Example | Concept | Run |

@@ -166,7 +166,7 @@ public final class ObservedLlm implements Function<String, String> {
   }
 
   /** Characters ÷ 4, rounded up: a rough but common estimate of tokens for English text. */
-  static int estimateTokens(String text) {
+  public static int estimateTokens(String text) {
     return (text.length() + 3) / 4;
   }
 

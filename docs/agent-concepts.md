@@ -48,6 +48,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   30. [Model cascade and resilience](#30-model-cascade-and-resilience--opsmodelcascade)
   31. [Observability and token budgets](#31-observability-and-token-budgets--opsobservedllm)
   32. [Semantic caching](#32-semantic-caching--opssemanticcache)
+- Context engineering
+  33. [Context compaction](#33-context-compaction--contextcontextcompactionagent)
 - [Glossary](#glossary)
 
 ---
@@ -1642,6 +1644,60 @@ latency, and it's only safe if "close enough" is set carefully.
 - Invalidate them when the underlying data changes.
 - Log hits with their similarity, so false hits can be found.
 
+## 33. Context compaction — `context.ContextCompactionAgent`
+
+**The idea.** An agent resends its whole working history on every step, and in a tool-using run most of that
+history is old tool output. Left alone, a long run outgrows its token budget, and then the context window, on
+results the agent already acted on. *Compaction* shrinks that history in the middle of a task while keeping what the
+agent still needs.
+
+**How the sample does it.**
+- The task is to find why checkout failed last night. `list_logs()` names four logs and `read_log(name)` returns
+  about 2,300 characters each, with one clue buried in three of them.
+- The loop is the text protocol from chapter 4: each reply is `ACTION: tool(arg)`, `NOTE: text` or `FINAL: answer`,
+  read with `Replies.lineAfter`. `MAX_STEPS` (12) stops a model that never answers.
+- The context is a list of `Entry` records. Before every call the prompt's size is estimated (characters ÷ 4, as in
+  `ObservedLlm`). If it is over `BUDGET_TOKENS` (1,500), it is compacted in three tiers, stopping at the first tier
+  that fits:
+  1. **Clear.** Tool results older than the newest `KEEP_RECENT` (2) become stubs such as
+     `[cleared: read_log(web) 2,271 chars; call it again if needed]`.
+  2. **Summarize.** Every entry before the latest step goes to the model once, fenced, and comes back as one
+     `Progress so far` entry, capped at 600 characters.
+  3. **Drop.** The summary is removed, with a warning. If even the latest step alone is over budget, the agent
+     logs that and sends it anyway.
+- `NOTE:` lines go to a separate notes list that is rendered in every prompt and never cleared or summarized. It is
+  the agent's own scratchpad: clues survive even when the logs they came from are gone.
+- `main` runs the task twice: at the normal budget, then at a tight one (760 tokens) that needs tiers 2 and 3.
+
+**Going deeper.**
+- *Clearing is the cheapest tier, and it needs no model call.* A tool result is usually large, and the agent has
+  already acted on it. A stub that names the call records that the call happened and lets the agent make it again,
+  so the step can be recovered instead of being lost.
+- *Summaries are lossy and cost a call.* The summarizer decides what matters without knowing what the agent will need
+  next. That is why the notes list exists: the agent, which knows its own goal, writes down what to keep *before*
+  anything is compacted.
+- *Compare chapter 11.* Conversation memory compacts chat turns between a user and a model. This sample compacts the
+  agent's own trajectory in the middle of a task, where almost all the bulk is tool output, so the first tier is
+  different.
+- *Context rot.* Long contexts don't only cost more. Models also attend less reliably to details buried in the middle
+  of a long prompt, so a smaller, cleaner context can give better answers, not just cheaper ones.
+
+**What to look for.**
+- In the first run, step 7 drops from about 1,950 to 1,400 tokens with `tier 1 CLEAR`, and there are no summarizer
+  calls.
+- In the tight run, `tier 2 SUMMARIZE` appears first, then `tier 3 DROP`, and every step still ends under budget.
+- The notes line and the answer are the same in both runs.
+
+**Try this.**
+- Set `KEEP_RECENT = 0`, run with a real model, and watch it re-read logs whose stubs it can see.
+- Remove the notes from the prompt and run the tight budget with Ollama. Does the answer still name all three clues?
+- Change the summarizer prompt to "keep only errors" and see what the agent loses.
+
+**In production.**
+- Compact at a fraction of the window (for example 70%), not at the edge, so one large tool result can't overflow it.
+- Keep tool-call ids in the stubs so cleared results can be fetched again, and cap each tool result's size as well.
+- Log compaction events (tier, tokens before and after), never the text that was dropped.
+
 ---
 
 ## Glossary
@@ -1669,6 +1725,7 @@ latency, and it's only safe if "close enough" is set carefully.
 | **Memory poisoning** | Planting text in an agent's stored memory so it is injected into later prompts |
 | **Grounding** | Making the model answer from supplied sources instead of from memory |
 | **Prompt injection** | Untrusted text (from a user, a document or a tool) that tries to override the instructions |
+| **Compaction** | Shrinking an agent's working context mid-task: clearing old tool output, summarizing old steps, dropping what is left |
 | **Context engineering** | Deciding what goes into each prompt, in what order and how it is fenced, and what is left out |
 | **Generator–verifier gap** | Checking an answer is usually easier than producing it, so a generator paired with a checker beats either alone |
 | **Constrained decoding** | Masking invalid tokens during generation so the output always fits a grammar or JSON schema |
