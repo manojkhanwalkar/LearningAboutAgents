@@ -10,8 +10,16 @@ import org.junit.jupiter.api.Test;
 
 class LlmProviderTest {
 
-  private final Function<String, String> placeholder = prompt -> "placeholder";
-  private final Function<String, String> ollama = prompt -> "ollama";
+  private final Function<String, String> placeholder = this::placeholderReply;
+  private final Function<String, String> ollama = this::ollamaReply;
+
+  private String placeholderReply(String prompt) {
+    return "placeholder";
+  }
+
+  private String ollamaReply(String prompt) {
+    return "ollama";
+  }
 
   @Test
   void defaultsToPlaceholderWhenUnsetOrBlank() {
