@@ -17,6 +17,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 import org.bsc.langgraph4j.GraphInput;
 import org.bsc.langgraph4j.GraphStateException;
 import org.bsc.langgraph4j.RunnableConfig;
@@ -137,9 +138,10 @@ public class TrajectoryEval {
     return repeats;
   }
 
-  /** How many calls use a tool the case forbids. */
+  /** How many calls use a tool the case forbids; tool names are normalized on both sides. */
   static int forbidden(Set<String> forbiddenTools, List<Call> actual) {
-    return (int) normalize(actual).stream().filter(c -> forbiddenTools.contains(c.tool())).count();
+    var banned = forbiddenTools.stream().map(Call::norm).collect(Collectors.toSet());
+    return (int) normalize(actual).stream().filter(c -> banned.contains(c.tool())).count();
   }
 
   private static List<Call> normalize(List<Call> calls) {
@@ -155,12 +157,13 @@ public class TrajectoryEval {
         anyOrder(c.expectedCalls(), trajectory),
         redundant(trajectory),
         forbidden(c.forbiddenTools(), trajectory),
-        answer.contains(c.mustContain()));
+        EvalHarness.codeCheck(answer, List.of(c.mustContain())));
   }
 
   /**
    * Wraps each tool so every call is appended to {@code calls} before the tool runs; the tool's
-   * result is returned unchanged.
+   * result is returned unchanged. An action naming a tool that doesn't exist never reaches a
+   * recorder, so it is not part of the trajectory.
    */
   static List<ReActTool> recording(List<ReActTool> tools, List<Call> calls) {
     return tools.stream()

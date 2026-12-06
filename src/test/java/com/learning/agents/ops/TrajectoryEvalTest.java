@@ -64,6 +64,24 @@ class TrajectoryEvalTest {
   }
 
   @Test
+  void forbiddenToolNamesAreNormalizedToo() {
+    var calls = List.of(BURJ, DIVIDE);
+
+    assertEquals(1, TrajectoryEval.forbidden(Set.of(" Calculate "), calls));
+  }
+
+  @Test
+  void answerCheckMatchesWholeNumbersIgnoringCase() {
+    var everest = TrajectoryEval.GOLDEN.get(1);
+    var path = List.of(new Call("lookup", "mount everest"));
+
+    assertFalse(TrajectoryEval.score(everest, path, "It is 88490 metres.").answerPass());
+    assertTrue(TrajectoryEval.score(everest, path, "It is 8849 metres.").answerPass());
+    var named = new TrajectoryEval.Case("n", "q", List.of(), Set.of(), "Everest");
+    assertTrue(TrajectoryEval.score(named, List.of(), "mount everest").answerPass());
+  }
+
+  @Test
   void emptyTrajectory() {
     assertFalse(TrajectoryEval.exact(EXPECTED, List.of()));
     assertFalse(TrajectoryEval.inOrder(EXPECTED, List.of()));

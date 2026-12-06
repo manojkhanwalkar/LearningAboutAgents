@@ -1833,8 +1833,11 @@ see that. *Trajectory evaluation* scores the sequence of tool calls too.
   - **any-order**: the same set of calls;
   - **redundant**: calls that repeat an earlier call with the same input;
   - **forbidden**: calls to a tool the case forbids;
-  - **answer**: the answer check from chapter 29.
-- Calls are compared after normalizing case and spaces, so `lookup[ Eiffel Tower ]` matches `lookup(eiffel tower)`.
+  - **answer**: the code check from chapter 29 (`EvalHarness.codeCheck`: whole words, ignoring case).
+- Calls and forbidden tool names are compared after normalizing case and spaces, so `lookup[ Eiffel Tower ]`
+  matches `lookup(eiffel tower)`.
+- Only calls that reach a real tool are recorded: an action naming a tool that doesn't exist gets an "Invalid
+  action" observation from the graph but is not part of the trajectory.
 - Two candidates run. "Careful" makes exactly the expected calls. "Sloppy" reaches the same answers, but looks up the
   Burj Khalifa twice and uses the calculator on the Everest question, which forbids it.
 - A trajectory passes when the expected calls appear in order with no redundant or forbidden calls. The last line
