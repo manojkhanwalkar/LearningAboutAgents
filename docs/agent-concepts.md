@@ -1662,10 +1662,11 @@ agent still needs.
   1. **Clear.** Tool results older than the newest `KEEP_RECENT` (2) become stubs such as
      `[cleared: read_log(web) 2,271 chars; call it again if needed]`.
   2. **Summarize.** Every entry before the latest step goes to the model once, fenced, and comes back as one
-     `Progress so far` entry, capped at 600 characters.
+     `Progress so far` entry, capped at 600 characters. A lone earlier summary is not summarized again.
   3. **Drop.** The summary is removed, with a warning. If even the latest step alone is over budget, the agent
      logs that and sends it anyway.
-- `NOTE:` lines go to a separate notes list that is rendered in every prompt and never cleared or summarized. It is
+- `NOTE:` lines go to a separate notes list that is rendered in every prompt and never cleared or summarized (each
+  note is capped at 300 characters when written, so one long note can't keep every prompt over budget). It is
   the agent's own scratchpad: clues survive even when the logs they came from are gone.
 - `main` runs the task twice: at the normal budget, then at a tight one (760 tokens) that needs tiers 2 and 3.
 
