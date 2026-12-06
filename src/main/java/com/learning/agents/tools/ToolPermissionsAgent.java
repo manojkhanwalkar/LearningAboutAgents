@@ -208,8 +208,8 @@ public class ToolPermissionsAgent {
 
     /**
      * Runs a WRITE call. A key already sent is replayed without counting toward {@link
-     * ToolPermissionsAgent#MAX_WRITES}; otherwise, under the limit, it records a dry-run preview and
-     * applies with the key, retrying once with the same key if the response is lost.
+     * ToolPermissionsAgent#MAX_WRITES}; otherwise, under the limit, it records a dry-run preview
+     * and applies with the key, retrying once with the same key if the response is lost.
      */
     private String write(String tool, String arg) {
       String key = key(tool, arg);
