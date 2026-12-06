@@ -58,6 +58,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   36. [Trajectory evaluation](#36-trajectory-evaluation--opstrajectoryeval)
 - Skills
   37. [Skills and progressive disclosure](#37-skills-and-progressive-disclosure--contextskillsagent)
+- More tools
+  38. [Code execution](#38-code-execution--toolscodeexecutionagent)
 - Better retrieval
   39. [Hybrid search](#39-hybrid-search--raghybridsearchrag)
 - [Glossary](#glossary)
@@ -1935,6 +1937,59 @@ body, referenced file.
 - Keep descriptions short and distinct, and test that the right skill loads for typical tasks (chapter 36's
   trajectory checks work well here).
 - Log which skills load per task. A skill that never loads has a description problem, or isn't needed.
+
+## 38. Code execution — `tools.CodeExecutionAgent`
+
+**The idea.** Instead of calling tools someone wrote in advance, the model writes a small program. The program runs,
+and the model reads the output, or the compiler's or runtime's error, and tries again. The model is now writing its
+own tool for each task, and the feedback is real: a compiler error is exact in a way a model's self-critique is not.
+
+**How the sample does it.**
+- The task: "What is the 40th Fibonacci number, and how many of the first 40 are even?"
+- The model replies `CODE:` followed by a fenced Java block, or `ANSWER:`. `MAX_ATTEMPTS` (4) caps the code runs.
+- `JshellRunner` uses the JDK's own `jdk.jshell` API, so no new dependency is needed. `JShell` runs snippets in a
+  separate JVM by default. The code is split into complete snippets with
+  `sourceCodeAnalysis().analyzeCompletion(...)`, and each is evaluated. The runner collects printed output
+  (through the builder's `out` stream), expression values, compile diagnostics for rejected snippets, and
+  exceptions.
+- Every run gets a fresh JShell that is closed afterwards. Evaluation happens on a worker thread; after `TIMEOUT`
+  (3 s) the runner calls `jshell.stop()`, and if the snippet is still running two seconds later it closes JShell,
+  which kills its JVM. Output is cut at `MAX_OUTPUT_CHARS` (2,000).
+- A deny list refuses code that names `System.exit`, `Runtime`, `ProcessBuilder`, `java.io`, `java.nio.file`,
+  `java.net` or reflection, before it runs. It matches whole names, so `RuntimeException` is allowed.
+- The result goes back to the model fenced with `PromptText.escape`, labelled `OUTPUT:` or `ERROR:`.
+- The placeholder's first attempt is missing a semicolon. JShell's real error (`';' expected`) comes back, the second
+  attempt fixes it, and the real output `fib40=102334155 even=13` comes back before the answer.
+
+**Going deeper.**
+- *Code beats many small tools for maths and data.* A calculator tool needs one call per operation (chapter 4). A
+  loop in code does 40 additions in one run. Models are also much better at writing code than at mental arithmetic.
+- *The deny list is not security.* JShell's separate JVM has the same file, network and process access as the app,
+  and a string match is easy to dodge (`"Run" + "time"`, reflection through another API). It catches honest
+  mistakes only. Real isolation comes from the operating system: a container or microVM with no network, a
+  read-only file system, a non-root user, and CPU, memory and process limits.
+- *Timeouts need a way to stop the work.* `jshell.stop()` throws into the running snippet in the remote JVM, but a
+  snippet can catch that and carry on (a loop that prints often does), so stopping is a request. Closing JShell kills
+  the JVM, and that always works. If the app itself is killed mid-run, nothing closes JShell, and a looping snippet's
+  JVM lives on; a container's process limits clean that up. Code running in your own JVM can't be stopped this
+  reliably, which is another reason to keep it out.
+- *Compare chapter 19.* Reflexion retries from a checker's verdict. Here the verdict comes from a compiler and a
+  runtime, which are exact, cheap and impossible to argue with.
+
+**What to look for.**
+- Attempt 1 ends with `ERROR:` and `';' expected`; attempt 2 ends with `OUTPUT:` and `fib40=102334155 even=13`.
+- Each run takes about a second, mostly to start JShell's JVM.
+
+**Try this.**
+- Ask for something that loops over a billion items and watch the 3-second timeout stop it.
+- Try code that prints 10,000 characters and see the output cap.
+- Write `"Run" + "time"` in a snippet and see that the deny list doesn't notice. That is the point of the warning.
+
+**In production.**
+- Run untrusted code in containers or microVMs (for example gVisor or Firecracker), never in the app's own JVM or
+  host.
+- No network by default, a read-only file system, and hard CPU, memory, process and time limits.
+- Log what ran and how it ended, but treat the code and its output as user data.
 
 ## 39. Hybrid search — `rag.HybridSearchRag`
 
