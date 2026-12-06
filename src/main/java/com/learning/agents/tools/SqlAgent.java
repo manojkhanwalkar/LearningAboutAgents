@@ -240,11 +240,14 @@ public class SqlAgent implements AutoCloseable {
     }
   }
 
-  /** {@code text} cut to {@link #MAX_RESULT_CHARS}, with a note when anything was cut. */
+  /**
+   * {@code text} cut to {@link #MAX_RESULT_CHARS} (never inside a surrogate pair), with a note when
+   * anything was cut.
+   */
   static String capped(String text) {
     return text.length() <= MAX_RESULT_CHARS
         ? text
-        : text.substring(0, MAX_RESULT_CHARS) + "... (truncated)";
+        : PromptText.truncate(text, MAX_RESULT_CHARS) + "... (truncated)";
   }
 
   /** The first line of a database error, without H2's trailing "; SQL statement:" marker. */

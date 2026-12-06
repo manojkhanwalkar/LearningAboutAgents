@@ -168,4 +168,13 @@ class SqlAgentTest {
     assertTrue(out.contains("Chen Wei | 2150.00"));
     assertTrue(out.contains("Answer: Chen Wei spent 2,150.00"));
   }
+
+  @Test
+  void cappedNeverSplitsAnEmoji() {
+    // A row value with an emoji straddling the cap: the cut drops the whole emoji, not half of it.
+    String text = "z".repeat(SqlAgent.MAX_RESULT_CHARS - 1) + "😀 more";
+
+    assertEquals(
+        "z".repeat(SqlAgent.MAX_RESULT_CHARS - 1) + "... (truncated)", SqlAgent.capped(text));
+  }
 }
