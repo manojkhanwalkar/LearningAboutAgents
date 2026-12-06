@@ -134,6 +134,34 @@ class DurableResumeGraphTest {
   }
 
   @Test
+  void aCarriageReturnInTheTextCannotForgeAnotherKeysMarker() throws Exception {
+    DurableResumeGraph.publish(output(), "k1", "a\r[k2] forged");
+
+    assertEquals("published (k2)", DurableResumeGraph.publish(output(), "k2", "real"));
+    assertEquals(List.of("[k1] a [k2] forged", "[k2] real"), Files.readAllLines(output()));
+  }
+
+  @Test
+  void anUnknownCrashPointIsRejected() {
+    var e =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                DurableResumeGraph.build(
+                    DurableResumeGraph.placeholder(),
+                    DurableResumeGraph.saver(dir),
+                    output(),
+                    "translat"));
+    assertTrue(e.getMessage().contains("translat"));
+  }
+
+  @Test
+  void mainRejectsAnUnknownArgument() {
+    assertThrows(
+        IllegalArgumentException.class, () -> DurableResumeGraph.main(new String[] {"--phase=x"}));
+  }
+
+  @Test
   void mainCrashesThenResumesWithOneModelCall() throws Exception {
     String out = MainRunner.run(DurableResumeGraph::main);
 

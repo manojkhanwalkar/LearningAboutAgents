@@ -2142,7 +2142,9 @@ a node that was interrupted mid-way runs again on resume, so its side effects mu
 - Each phase wraps the model in an `ObservedLlm` (chapter 31) and prints its calls: 3 in phase 1, then only the
   review call in phase 2.
 - `publish` writes with an idempotency key (the thread id): a line already starting with `[announcement-1]` means
-  an earlier attempt published, so a crash inside `publish` followed by a resume still publishes once.
+  an earlier attempt published, so a crash inside `publish` followed by a resume still publishes once. Every line
+  break in the model's text (`\r` as well as `\n`) becomes a space, so a reply can't start a line with another
+  key's marker and make that key look published.
 
 **Going deeper.**
 - *At-least-once execution.* A checkpoint is written *after* a node finishes. If the process dies inside a node, the
@@ -2171,6 +2173,15 @@ a node that was interrupted mid-way runs again on resume, so its side effects mu
 - Use a database-backed saver (LangGraph4j has PostgreSQL support) so any instance can resume any thread.
 - Set a cleanup policy for old threads: checkpoints hold full state, often including user data.
 - Make every side-effecting node idempotent, and test the crash-and-resume path, not just the happy one.
+- Let one worker resume a thread at a time (a lease or lock per thread id). Two workers resuming the same thread
+  both pass the "already published?" check and both write; a file check can't stop that, a unique key in the
+  target store can.
+- Write checkpoints and records atomically (write a temp file, then rename, or use a database). `FileSystemSaver`
+  rewrites the thread's file in place, so a kill during that write leaves a file that no longer loads, and a torn
+  append in `publish` would count as published with truncated text.
+- Treat checkpoint files as code: they are read back with Java deserialization, so anyone who can write to the
+  checkpoint directory can run code in the process that resumes. Keep the directory private to the service, or use
+  a serializer that only reads data (JSON).
 
 ---
 

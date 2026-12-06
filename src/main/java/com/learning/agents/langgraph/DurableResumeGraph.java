@@ -69,6 +69,9 @@ public class DurableResumeGraph {
   public static CompiledGraph<PipelineState> build(
       Function<String, String> llm, FileSystemSaver saver, Path output, String crashAfter)
       throws GraphStateException {
+    if (crashAfter != null && !STEPS.contains(crashAfter) && !"publish".equals(crashAfter)) {
+      throw new IllegalArgumentException("unknown crash point: " + crashAfter);
+    }
     var graph = new StateGraph<>(PipelineState.SCHEMA, PipelineState::new);
     graph.addNode(
         "extract",
@@ -150,7 +153,7 @@ public class DurableResumeGraph {
       }
       Files.writeString(
           output,
-          marker + text.replace('\n', ' ') + "\n",
+          marker + text.replaceAll("\\R", " ") + "\n",
           StandardCharsets.UTF_8,
           StandardOpenOption.CREATE,
           StandardOpenOption.APPEND);
@@ -212,6 +215,10 @@ public class DurableResumeGraph {
    */
   public static void main(String[] args) throws Exception {
     String phase = args.length > 0 ? args[0] : "--phase=both";
+    if (!List.of("--phase=both", "--phase=crash", "--phase=resume").contains(phase)) {
+      throw new IllegalArgumentException(
+          "unknown argument " + phase + "; use --phase=both, --phase=crash or --phase=resume");
+    }
     Path output = DEFAULT_DIR.resolve("published.txt");
     var real = LlmProvider.resolve(placeholder());
 
