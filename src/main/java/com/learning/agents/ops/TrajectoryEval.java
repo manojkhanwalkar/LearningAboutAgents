@@ -45,6 +45,12 @@ public class TrajectoryEval {
 
   /**
    * One golden case: the question, the expected calls, tools it must not use, and the answer check.
+   *
+   * @param id short name shown in the table
+   * @param question what the agent is asked
+   * @param expectedCalls the reference trajectory, in order
+   * @param forbiddenTools tool names the agent must not call on this case
+   * @param mustContain text the answer must contain as a whole word, ignoring case
    */
   record Case(
       String id,
@@ -53,7 +59,17 @@ public class TrajectoryEval {
       Set<String> forbiddenTools,
       String mustContain) {}
 
-  /** The metrics for one case, all computed in code. */
+  /**
+   * The metrics for one case, all computed in code.
+   *
+   * @param caseId the {@link Case#id()} scored
+   * @param exact the same calls in the same order
+   * @param inOrder the expected calls appear as a subsequence
+   * @param anyOrder the same set of distinct calls
+   * @param redundant how many calls repeat an earlier one
+   * @param forbidden how many calls use a forbidden tool
+   * @param answerPass the answer passed the {@link Case#mustContain()} check
+   */
   record Score(
       String caseId,
       boolean exact,
@@ -72,6 +88,7 @@ public class TrajectoryEval {
     }
   }
 
+  /** The four golden cases: ratio, everest, light and moon. */
   static final List<Case> GOLDEN =
       List.of(
           new Case(
@@ -148,7 +165,10 @@ public class TrajectoryEval {
     return calls.stream().map(Call::normalized).toList();
   }
 
-  /** Scores one case from its recorded trajectory and the agent's answer. */
+  /**
+   * Scores one case from its recorded trajectory and the agent's answer. The answer check is
+   * chapter 29's {@link EvalHarness#codeCheck}: whole words, ignoring case.
+   */
   static Score score(Case c, List<Call> trajectory, String answer) {
     return new Score(
         c.id(),
@@ -178,7 +198,14 @@ public class TrajectoryEval {
         .toList();
   }
 
-  /** Runs the ReAct graph on every golden case and scores each trajectory. */
+  /**
+   * Runs the ReAct graph once per case, with freshly recorded tools, and scores each trajectory.
+   *
+   * @param llm the candidate model
+   * @param cases the golden cases, usually {@link #GOLDEN}
+   * @return one score per case, in the order of {@code cases}
+   * @throws GraphStateException if the graph cannot be built
+   */
   static List<Score> evaluate(Function<String, String> llm, List<Case> cases)
       throws GraphStateException {
     var scores = new ArrayList<Score>();
@@ -210,6 +237,11 @@ public class TrajectoryEval {
     return script(true);
   }
 
+  /**
+   * Scripts both placeholders: each reply depends on the question and on which observations the
+   * transcript already holds. With {@code sloppy}, the ratio case repeats the Burj Khalifa lookup
+   * and the Everest case calls the forbidden calculator once.
+   */
   private static ScriptedLlm script(boolean sloppy) {
     return ScriptedLlm.create()
         .when(
@@ -265,7 +297,7 @@ public class TrajectoryEval {
     return text.split(Pattern.quote(fragment), -1).length - 1;
   }
 
-  /** Prints one candidate's table: one row per case, one column per metric, then totals. */
+  /** Formats one candidate's table: one row per case, one column per metric, then totals. */
   static String table(String candidate, List<Score> scores) {
     var out = new StringBuilder();
     out.append("Candidate: ").append(candidate).append('\n');
