@@ -116,7 +116,11 @@ public class HumanApprovalGraph {
 
   /**
    * Asks on the console; anything other than {@code y}/{@code yes}, including end of input, is a
-   * rejection.
+   * rejection. Each test prints the proposal to {@code System.out} and reads one line from {@code
+   * in}; an {@link IOException} is a rejection.
+   *
+   * @param in where the answers are read from, one line per proposal
+   * @return a predicate that is true only when the person typed {@code y} or {@code yes}
    */
   public static Predicate<String> consoleReviewer(BufferedReader in) {
     return proposal -> {

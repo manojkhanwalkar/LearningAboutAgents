@@ -117,6 +117,17 @@ public class ToolPermissionsAgent {
           : "would set " + t.id() + " from " + t.status() + " to closed";
     }
 
+    /**
+     * Closes a task once per idempotency key. A key seen before returns its stored result and
+     * changes nothing; a new key applies the change (or records a miss for an unknown id) and
+     * stores the result under the key before answering.
+     *
+     * @param id the task id, normalized with {@link #normalizeId}
+     * @param key the caller's idempotency key for this write
+     * @return {@code "<id> closed"}, or {@code "no task <id>"} for an unknown id
+     * @throws TimeoutAfterApply once, on the first write after construction with {@code
+     *     failFirstWrite}, after the result is stored
+     */
     String closeTask(String id, String key) {
       String stored = results.get(key);
       if (stored != null) {
@@ -195,6 +206,11 @@ public class ToolPermissionsAgent {
       };
     }
 
+    /**
+     * Runs a WRITE call. A key already sent is replayed without counting toward {@link
+     * ToolPermissionsAgent#MAX_WRITES}; otherwise, under the limit, it records a dry-run preview and
+     * applies with the key, retrying once with the same key if the response is lost.
+     */
     private String write(String tool, String arg) {
       String key = key(tool, arg);
       // The policy remembers the keys it sent; a real client can't read the server's key store.
@@ -269,6 +285,10 @@ public class ToolPermissionsAgent {
     return "(stopped after " + MAX_STEPS + " steps)";
   }
 
+  /**
+   * Builds the next prompt: the tools, the reply protocol, the escaped request and the steps so far
+   * (tool results are already fenced and escaped by {@link #run}).
+   */
   static String prompt(String request, List<String> steps) {
     return String.format(
         Locale.ROOT,
