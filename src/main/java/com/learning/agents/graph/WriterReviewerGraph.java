@@ -7,6 +7,7 @@ import static org.bsc.langgraph4j.action.AsyncNodeAction.node_async;
 
 import com.learning.agents.OllamaConfig;
 import dev.langchain4j.model.chat.ChatModel;
+import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
 import org.bsc.langgraph4j.CompiledGraph;
@@ -79,7 +80,10 @@ public class WriterReviewerGraph {
   }
 
   static boolean isDone(WriterState state) {
-    return state.feedback().map(fb -> fb.toUpperCase().startsWith(APPROVED)).orElse(false)
+    return state
+            .feedback()
+            .map(fb -> fb.toUpperCase(Locale.ROOT).startsWith(APPROVED))
+            .orElse(false)
         || state.revisions() >= MAX_REVISIONS;
   }
 
