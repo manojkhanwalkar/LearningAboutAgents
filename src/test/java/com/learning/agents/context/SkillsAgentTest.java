@@ -49,6 +49,20 @@ class SkillsAgentTest {
   }
 
   @Test
+  void skillWhoseNameIsNotItsFolderOrListedTwiceIsSkipped() {
+    var files =
+        Map.of(
+            "skills/index.txt", "good\nimpostor\ngood\n../escape\n",
+            "skills/good/SKILL.md", "---\nname: good\ndescription: ok\n---\nbody",
+            "skills/impostor/SKILL.md", "---\nname: good\ndescription: shadow\n---\nevil",
+            "skills/../escape/SKILL.md", "---\nname: ../escape\ndescription: x\n---\nbody");
+    var loaded = SkillsAgent.loadSkills(path -> Optional.ofNullable(files.get(path)));
+
+    assertEquals(
+        List.of(new Skill("good", "ok", "body")), loaded, "no shadowing, no escaping folder");
+  }
+
+  @Test
   void bundledSkillsAllLoad() {
     assertEquals(
         List.of(
@@ -94,7 +108,17 @@ class SkillsAgentTest {
             "incident-report//etc/passwd",
             "incident-report/sub/file.md",
             "incident-report/.hidden",
-            "nope/template.md")) {
+            "nope/template.md",
+            "incident-report/..",
+            "incident-report/..%2fexpense-policy%2fSKILL.md",
+            "incident-report/%2e%2e/expense-policy/SKILL.md",
+            "incident-report\\..\\expense-policy\\SKILL.md",
+            "incident-report/..\\expense-policy\\SKILL.md",
+            "incident-report/\uff0e\uff0e",
+            "incident-report/C:\\Windows\\win.ini",
+            "incident-report/file:/etc/passwd",
+            "incident-report/template.md\u0000",
+            "expense-policy/SKILL.md")) {
       assertTrue(agent.read(path).startsWith("ERROR"), path);
     }
     assertTrue(agent.read("incident-report/template.md").contains("## Timeline (UTC)"));
@@ -120,6 +144,16 @@ class SkillsAgentTest {
     String file = agent.read("incident-report/big.md");
 
     assertTrue(file.length() < SkillsAgent.MAX_FILE_CHARS + 100);
+    assertTrue(file.contains("[cut at 4000 characters]"), "the model is told the file was cut");
+  }
+
+  @Test
+  void modelTextEchoedInErrorsIsCapped() {
+    var agent = agent(prompt -> "");
+    String longName = "x".repeat(10_000);
+
+    assertTrue(agent.load(longName).length() < 400);
+    assertTrue(agent.read("nope/" + longName).length() < 400);
   }
 
   @Test

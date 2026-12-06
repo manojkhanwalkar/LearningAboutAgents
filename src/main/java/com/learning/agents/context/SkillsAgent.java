@@ -10,6 +10,7 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -43,6 +44,9 @@ public class SkillsAgent {
 
   /** The most characters a READ returns, so one large file can't flood the prompt. */
   static final int MAX_FILE_CHARS = 4000;
+
+  /** The most characters of a model-written name or path echoed back in an error. */
+  static final int MAX_ECHO_CHARS = 80;
 
   /** Where the skills live on the classpath; {@code index.txt} lists their folder names. */
   static final String ROOT = "skills/";
@@ -126,7 +130,7 @@ public class SkillsAgent {
     Skill skill = skills.get(name);
     if (skill == null) {
       return "ERROR: no skill named '"
-          + PromptText.escape(name)
+          + echo(name)
           + "'. Valid names: "
           + String.join(", ", skills.keySet());
     }
@@ -153,7 +157,7 @@ public class SkillsAgent {
     String file = path.substring(slash + 1);
     if (!skills.containsKey(skill) || !FILE_NAME.matcher(file).matches() || file.contains("..")) {
       return "ERROR: refused to read '"
-          + PromptText.escape(path)
+          + echo(path)
           + "': only a file directly inside a skill's own folder can be read.";
     }
     if (!loaded.contains(skill)) {
@@ -161,10 +165,21 @@ public class SkillsAgent {
     }
     return files
         .apply(ROOT + skill + "/" + file)
-        .map(text -> text.length() > MAX_FILE_CHARS ? text.substring(0, MAX_FILE_CHARS) : text)
         .map(text ->
-            "<file path=\"%s/%s\">\n%s\n</file>".formatted(skill, file, PromptText.escape(text)))
+            text.length() > MAX_FILE_CHARS
+                ? PromptText.escape(text.substring(0, MAX_FILE_CHARS))
+                    + "\n[cut at "
+                    + MAX_FILE_CHARS
+                    + " characters]"
+                : PromptText.escape(text))
+        .map(text -> "<file path=\"%s/%s\">\n%s\n</file>".formatted(skill, file, text))
         .orElse("ERROR: " + skill + " has no file named " + PromptText.escape(file));
+  }
+
+  /** Escapes model-written text for an error message and cuts it to {@link #MAX_ECHO_CHARS}. */
+  private static String echo(String text) {
+    return PromptText.escape(
+        text.length() > MAX_ECHO_CHARS ? text.substring(0, MAX_ECHO_CHARS) + "..." : text);
   }
 
   /** Builds the prompt: every skill's description, the protocol, then what was loaded or read. */
@@ -241,17 +256,25 @@ public class SkillsAgent {
 
   /**
    * Loads every skill listed in {@code skills/index.txt}; a skill whose frontmatter has no name or
-   * description is skipped with a warning.
+   * description, whose name is not its folder's name, or which is listed twice is skipped with a
+   * warning. Keying skills by folder keeps {@code READ} inside the folder of the skill it names.
    */
   static List<Skill> loadSkills(Function<String, Optional<String>> files) {
     var skills = new ArrayList<Skill>();
     String index = files.apply(ROOT + "index.txt").orElse("");
+    var names = new HashSet<String>();
     for (String folder : index.lines().map(String::strip).filter(l -> !l.isEmpty()).toList()) {
+      if (!FILE_NAME.matcher(folder).matches() || !names.add(folder)) {
+        log.warn("Skipping skill folder '{}': not a plain folder name, or listed twice", folder);
+        continue;
+      }
       var skill = files.apply(ROOT + folder + "/SKILL.md").flatMap(SkillsAgent::parse);
-      if (skill.isPresent()) {
-        skills.add(skill.get());
-      } else {
+      if (skill.isEmpty()) {
         log.warn("Skipping skill '{}': SKILL.md is missing or has no name and description", folder);
+      } else if (!skill.get().name().equals(folder)) {
+        log.warn("Skipping skill '{}': its frontmatter name is not the folder's name", folder);
+      } else {
+        skills.add(skill.get());
       }
     }
     return skills;
