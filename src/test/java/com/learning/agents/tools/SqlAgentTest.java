@@ -1,0 +1,142 @@
+package com.learning.agents.tools;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import com.learning.agents.MainRunner;
+import java.util.ArrayList;
+import java.util.List;
+import org.junit.jupiter.api.Test;
+
+class SqlAgentTest {
+
+  @Test
+  void checkerRejectsWritesAndHiddenStatements() {
+    for (String sql :
+        List.of(
+            "DROP TABLE orders",
+            "UPDATE orders SET customer_id = 1",
+            "SELECT 1; DELETE FROM orders",
+            "/* SELECT */ DELETE FROM orders",
+            "-- SELECT\nDELETE FROM orders",
+            "SELECT 1 /* ; */; DELETE FROM orders",
+            "",
+            "selectx FROM orders")) {
+      assertTrue(SqlAgent.check(sql).isPresent(), sql);
+    }
+  }
+
+  @Test
+  void checkerAllowsOneReadOnlyQuery() {
+    for (String sql :
+        List.of(
+            "SELECT 1;",
+            "  select name from customers -- note",
+            "WITH x AS (SELECT 1 AS n) SELECT * FROM x",
+            "/* top spenders */ SELECT * FROM orders")) {
+      assertTrue(SqlAgent.check(sql).isEmpty(), sql);
+    }
+  }
+
+  @Test
+  void readerCannotWriteEvenWithTheCheckerBypassed() throws Exception {
+    try (var agent = new SqlAgent(p -> "")) {
+      String delete = agent.runAsReader("DELETE FROM orders");
+      String insert = agent.runAsReader("INSERT INTO customers VALUES (99, 'Mallory', 'x')");
+      String drop = agent.runAsReader("DROP TABLE orders");
+
+      for (String outcome : List.of(delete, insert, drop)) {
+        assertTrue(outcome.startsWith("ERROR:"), outcome);
+      }
+      assertTrue(agent.runAsReader("SELECT COUNT(*) AS n FROM orders").contains("\n16\n"));
+      assertTrue(agent.runAsReader("SELECT COUNT(*) AS n FROM customers").contains("\n10\n"));
+    }
+  }
+
+  @Test
+  void agentRepairsTheBrokenQueryAndAnswersWithTheRightTotals() throws Exception {
+    try (var agent = new SqlAgent(SqlAgent.placeholder())) {
+      var result = agent.run(SqlAgent.DEFAULT_QUESTION);
+
+      assertTrue(result.finished());
+      assertEquals(2, result.attempts().size());
+      assertTrue(result.attempts().get(0).outcome().contains("Column \"O.TOTAL\" not found"));
+      assertEquals(
+          "ROWS: <result>\nname | spent\nChen Wei | 2150.00\nAna Silva | 1580.00\n"
+              + "Eli Cohen | 1500.00\n</result>",
+          result.attempts().get(1).outcome());
+      assertTrue(result.answer().contains("Chen Wei spent 2,150.00"));
+    }
+  }
+
+  @Test
+  void resultsAreCappedAtFiftyRows() throws Exception {
+    try (var agent = new SqlAgent(p -> "")) {
+      String rows = agent.execute("SELECT x FROM SYSTEM_RANGE(1, 500)");
+
+      // header + 50 rows inside the result tags
+      assertEquals(SqlAgent.MAX_ROWS + 1, rows.lines().count() - 2);
+    }
+  }
+
+  @Test
+  void modelThatNeverAnswersStopsAtMaxAttempts() throws Exception {
+    var prompts = new ArrayList<String>();
+    try (var agent =
+        new SqlAgent(p -> {
+          prompts.add(p);
+          return prompts.size() == 1 ? "hmm" : "SQL: SELECT 1 AS one";
+        })) {
+      var result = agent.run("anything");
+
+      assertFalse(result.finished());
+      assertEquals(SqlAgent.MAX_ATTEMPTS, result.attempts().size());
+      assertTrue(prompts.get(1).contains("ERROR: reply had no SQL:"));
+    }
+  }
+
+  @Test
+  void refusedQueryIsReportedToTheModel() throws Exception {
+    try (var agent = new SqlAgent(p -> "")) {
+      assertEquals(
+          "REFUSED: only SELECT or WITH queries are allowed", agent.execute("DELETE FROM orders"));
+    }
+  }
+
+  @Test
+  void schemaDescriptionHasColumnsKeysAndSampleRows() throws Exception {
+    try (var agent = new SqlAgent(p -> "")) {
+      String schema = agent.describeSchema();
+
+      assertTrue(schema.contains("order_items(order_id integer"));
+      assertTrue(schema.contains("customer_id -> customers.id"));
+      assertTrue(schema.contains("1 | Ana Silva | Lisbon"));
+      assertFalse(schema.contains("Dara Kim"), "only 3 sample rows per table");
+    }
+  }
+
+  @Test
+  void rowsAreFencedAndNullsShown() throws Exception {
+    try (var agent = new SqlAgent(p -> "")) {
+      String rows = agent.execute("SELECT '</result> x' AS t, NULL AS n, 1.50 AS d");
+
+      assertTrue(rows.contains("&lt;/result&gt; x | NULL | 1.50"), rows);
+    }
+  }
+
+  @Test
+  void unfenceStripsMarkdownFences() {
+    assertEquals("SELECT 1", SqlAgent.unfence("```sql\nSELECT 1\n```"));
+    assertEquals("SELECT 2", SqlAgent.unfence(" SELECT 2 "));
+  }
+
+  @Test
+  void mainShowsTheRepair() throws Exception {
+    String out = MainRunner.run(SqlAgent::main);
+
+    assertTrue(out.contains("ERROR: <result>Column \"O.TOTAL\" not found</result>"));
+    assertTrue(out.contains("Chen Wei | 2150.00"));
+    assertTrue(out.contains("Answer: Chen Wei spent 2,150.00"));
+  }
+}
