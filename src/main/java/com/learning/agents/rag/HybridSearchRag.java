@@ -45,8 +45,15 @@ public class HybridSearchRag {
   static final String DEFAULT_QUESTION =
       "My card payment failed with E-4012. Can I get my money back?";
 
-  /** A query with the ids of the articles that answer it. */
-  record Labelled(String query, Set<String> relevant, String note) {}
+  /** Which retrieval method finds a labelled query's articles in its top {@link #TOP}. */
+  enum FoundBy {
+    KEYWORD_ONLY,
+    EMBEDDING_ONLY,
+    BOTH
+  }
+
+  /** A query with the ids of the articles that answer it, and which method finds them. */
+  record Labelled(String query, Set<String> relevant, FoundBy foundBy) {}
 
   /** Short support articles: some hinge on exact terms, some on wording that users paraphrase. */
   static final List<Doc> ARTICLES =
@@ -90,12 +97,13 @@ public class HybridSearchRag {
   /** Six labelled queries: two only keyword search gets, two only embeddings get, two both get. */
   static final List<Labelled> QUERIES =
       List.of(
-          new Labelled("What does E-4012 mean?", Set.of("e4012"), "keyword only"),
-          new Labelled("Which plugs does SKU-77X take?", Set.of("sku-77x"), "keyword only"),
-          new Labelled("I want a repayment for a purchase", Set.of("refunds"), "embedding only"),
-          new Labelled("My package has not turned up", Set.of("shipping"), "embedding only"),
-          new Labelled("How do I reset my password?", Set.of("password"), "both"),
-          new Labelled("Where can I download an invoice?", Set.of("invoices"), "both"));
+          new Labelled("What does E-4012 mean?", Set.of("e4012"), FoundBy.KEYWORD_ONLY),
+          new Labelled("Which plugs does SKU-77X take?", Set.of("sku-77x"), FoundBy.KEYWORD_ONLY),
+          new Labelled(
+              "I want a repayment for a purchase", Set.of("refunds"), FoundBy.EMBEDDING_ONLY),
+          new Labelled("My package has not turned up", Set.of("shipping"), FoundBy.EMBEDDING_ONLY),
+          new Labelled("How do I reset my password?", Set.of("password"), FoundBy.BOTH),
+          new Labelled("Where can I download an invoice?", Set.of("invoices"), FoundBy.BOTH));
 
   private final KeywordRetriever keyword;
   private final VectorRetriever vector;
@@ -171,6 +179,9 @@ public class HybridSearchRag {
             .map(byId::get)
             .map(d -> new KeywordRetriever.Hit(d, 0))
             .toList();
+    if (hits.isEmpty()) {
+      return RagAgent.NO_ANSWER; // as in chapter 12: nothing retrieved, so no model call
+    }
     return llm.apply(RagAgent.prompt(PromptText.escape(question), hits)).strip();
   }
 

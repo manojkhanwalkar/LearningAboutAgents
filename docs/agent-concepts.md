@@ -1966,9 +1966,10 @@ that either method finds can make the shortlist. It usually beats either method 
   distributions, so adding them would let one method dominate. Ranks are comparable by construction. Weighted
   fusion (normalize each score, then mix with a weight) is the alternative when you can tune the weight on labelled
   data.
-- *What `K` does.* With a small `K`, rank 1 is worth far more than rank 2, so whichever list is more confident wins.
-  With a large `K`, the scores flatten and documents that appear in *both* lists rise. 60 is the value from the
-  original RRF paper and a common default.
+- *What `K` does.* With a small `K`, rank 1 is worth far more than rank 2, so a document that tops either list beats
+  one that both lists rank lower down. With a large `K`, the scores flatten and documents that appear in *both* lists
+  rise. RRF never sees how confident a method was, only the order. 60 is the value from the original RRF paper and a
+  common default.
 - *Recall first, precision later.* Retrieval's job is to get the right document into the shortlist; a reranker
   (chapter 15) or the model then picks from it. Hybrid search raises recall cheaply, because both searches are fast.
 - *Embedding noise is visible.* The embedding column shows e5001 and address for unrelated queries: they carry many
@@ -1981,7 +1982,8 @@ that either method finds can make the shortlist. It usually beats either method 
   embedding), and the answer cites both.
 
 **Try this.**
-- Set `RRF_K` to 1 and to 600 and watch which list dominates the hybrid column.
+- Set `RRF_K` to 1 and to 600 and watch the hybrid column: does a document found by one method only, near the top,
+  beat one that both methods rank lower down?
 - Add "plugs" to the adapter concept and see the SKU-77X query become a "both" query.
 - Run with `LLM_BACKEND=ollama` and a real embedding model; does the paraphrase win hold?
 
