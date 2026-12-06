@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
+import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -56,6 +57,20 @@ class LlmProviderTest {
     if (backend == null || backend.isBlank()) {
       assertSame(placeholderEmbeddings, LlmProvider.resolveEmbeddings(placeholderEmbeddings));
     }
+  }
+
+  @Test
+  void resolveBackendUsesThePlaceholderByDefault() {
+    String backend = System.getenv(LlmProvider.ENV);
+    assumeTrue(backend == null || backend.isBlank(), "LLM_BACKEND is set");
+
+    assertEquals(
+        "placeholder",
+        LlmProvider.resolveBackend(
+            "placeholder",
+            () -> {
+              throw new AssertionError("must not build the Ollama value");
+            }));
   }
 
   @Test
