@@ -81,7 +81,14 @@ public class SqlAgent implements AutoCloseable {
     this.reader = DriverManager.getConnection(url, "reader", "reader-demo");
   }
 
-  /** Answers {@code question}, letting the model query and repair until it answers. */
+  /**
+   * Answers {@code question}, letting the model query and repair until it answers. The model gets
+   * at most {@link #MAX_ATTEMPTS} queries and one more reply after the last to answer; a reply with
+   * neither an {@code SQL:} nor an {@code ANSWER:} line uses up a turn but not a query.
+   *
+   * @return the answer, or an unfinished result once the turns run out, with every query run
+   * @throws SQLException if the schema can't be read; errors from the model's queries go back to it
+   */
   Result run(String question) throws SQLException {
     String schema = describeSchema();
     var history = new ArrayList<String>();
@@ -213,7 +220,11 @@ public class SqlAgent implements AutoCloseable {
     return runAsReader(sql);
   }
 
-  /** Runs {@code sql} as the read-only user with a timeout and a row cap; no query check. */
+  /**
+   * Runs {@code sql} as the read-only user with a timeout, a row cap and a {@link
+   * #MAX_RESULT_CHARS} cap on the text returned; no query check. Database errors come back as
+   * {@code ERROR:} feedback, never thrown.
+   */
   String runAsReader(String sql) {
     try (Statement st = reader.createStatement()) {
       st.setQueryTimeout(QUERY_TIMEOUT_SECONDS);
@@ -236,6 +247,7 @@ public class SqlAgent implements AutoCloseable {
         : text.substring(0, MAX_RESULT_CHARS) + "... (truncated)";
   }
 
+  /** The first line of a database error, without H2's trailing "; SQL statement:" marker. */
   private static String firstLine(String message) {
     String m = message == null ? "unknown error" : message;
     int nl = m.indexOf('\n');
@@ -316,6 +328,10 @@ public class SqlAgent implements AutoCloseable {
     return out.toString().strip();
   }
 
+  /**
+   * The model's prompt: the protocol, the escaped schema and question, and the queries and feedback
+   * so far ({@code history} lines are already escaped or fenced).
+   */
   static String prompt(String schema, String question, List<String> history) {
     return String.format(
         Locale.ROOT,
@@ -352,6 +368,7 @@ public class SqlAgent implements AutoCloseable {
     return t;
   }
 
+  /** Shuts the in-memory database down and closes both connections; its data is gone after. */
   @Override
   public void close() throws SQLException {
     try (admin;
