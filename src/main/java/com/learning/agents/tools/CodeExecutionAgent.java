@@ -48,8 +48,8 @@ public class CodeExecutionAgent {
       "What is the 40th Fibonacci number, and how many of the first 40 are even?";
 
   /**
-   * Teaching-level deny list: code mentioning any of these is refused before it runs. It stops
-   * honest mistakes, not attackers.
+   * Teaching-level deny list: code mentioning any of these as a whole name is refused before it
+   * runs. It stops honest mistakes, not attackers.
    */
   static final List<String> DENIED =
       List.of(
@@ -63,6 +63,15 @@ public class CodeExecutionAgent {
           "Class.forName",
           "setAccessible",
           "jdk.jshell");
+
+  /**
+   * {@link #DENIED} as whole-name patterns, so {@code RuntimeException} or the word "reflection" in
+   * a comment are not refused.
+   */
+  private static final List<Pattern> DENIED_PATTERNS =
+      DENIED.stream()
+          .map(name -> Pattern.compile("(?<![\\w.])" + Pattern.quote(name) + "(?!\\w)"))
+          .toList();
 
   private static final Pattern FENCE = Pattern.compile("^\\s*```");
 
@@ -89,14 +98,25 @@ public class CodeExecutionAgent {
       this.timeout = timeout;
     }
 
-    /** Returns the deny-list entry {@code code} mentions, if any. */
+    /** Returns the first deny-list entry {@code code} names as a whole name, if any. */
     static Optional<String> denied(String code) {
-      return DENIED.stream().filter(code::contains).findFirst();
+      for (int i = 0; i < DENIED.size(); i++) {
+        if (DENIED_PATTERNS.get(i).matcher(code).find()) {
+          return Optional.of(DENIED.get(i));
+        }
+      }
+      return Optional.empty();
     }
 
     /**
      * Runs {@code code}, snippet by snippet, in a new JShell that is closed afterwards. A rejected
      * snippet's diagnostics and an exception's message are errors, not exceptions thrown here.
+     *
+     * <p>On timeout the runner calls {@code stop()}, and if the snippet carries on (it caught what
+     * {@code stop()} threw, or was printing), closes JShell, which kills its JVM. JShell is
+     * declared after the executor so it is also closed first when the caller is interrupted: the
+     * executor's {@code close()} waits for the worker, and only closing JShell ends a snippet that
+     * won't stop.
      */
     RunResult run(String code) throws InterruptedException {
       var deny = denied(code);
@@ -108,29 +128,37 @@ public class CodeExecutionAgent {
       var values = new StringBuilder();
       var errors = new ArrayList<String>();
       try (var out = new PrintStream(printed, true, StandardCharsets.UTF_8);
-          JShell shell = JShell.builder().out(out).err(out).build();
-          var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+          var executor = Executors.newVirtualThreadPerTaskExecutor();
+          JShell shell = JShell.builder().out(out).err(out).build()) {
         var future = executor.submit(() -> evalAll(shell, code, values, errors));
-        boolean timedOut = false;
         try {
           future.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
         } catch (TimeoutException e) {
-          timedOut = true;
           shell.stop();
-          waitBriefly(future);
+          if (!endsSoon(future)) {
+            shell.close();
+            endsSoon(future);
+          }
+          // The worker may still be writing values and errors; the synchronized stream is safe.
+          return new RunResult(
+              cap(printed.toString(StandardCharsets.UTF_8).strip()), List.of(), true);
         } catch (ExecutionException e) {
           errors.add("the runner failed: " + e.getCause());
         }
         String output = (printed.toString(StandardCharsets.UTF_8).strip() + values).strip();
-        return new RunResult(cap(output.strip()), List.copyOf(errors), timedOut);
+        return new RunResult(cap(output), List.copyOf(errors), false);
       }
     }
 
-    private static void waitBriefly(Future<?> future) throws InterruptedException {
+    /** Waits up to two seconds for {@code future}; true if it ended, however it ended. */
+    private static boolean endsSoon(Future<?> future) throws InterruptedException {
       try {
         future.get(2, TimeUnit.SECONDS);
-      } catch (ExecutionException | TimeoutException e) {
-        future.cancel(true);
+        return true;
+      } catch (ExecutionException e) {
+        return true;
+      } catch (TimeoutException e) {
+        return false;
       }
     }
 
@@ -207,7 +235,7 @@ public class CodeExecutionAgent {
       String reply = llm.apply(prompt(task, history));
       Optional<String> answer = Replies.after(reply, "ANSWER:");
       if (answer.isPresent()) {
-        return new Result(answer.get(), true, attempts);
+        return new Result(answer.get(), true, List.copyOf(attempts));
       }
       if (attempts.size() == MAX_ATTEMPTS) {
         break;
@@ -223,7 +251,7 @@ public class CodeExecutionAgent {
       history.add(feedback(result));
     }
     return new Result(
-        "(no answer after " + MAX_ATTEMPTS + " code runs)", false, List.copyOf(attempts));
+        "(no answer after " + attempts.size() + " code runs)", false, List.copyOf(attempts));
   }
 
   /** The run's result as the model sees it: {@code OUTPUT:} or {@code ERROR:}, fenced. */

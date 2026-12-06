@@ -1951,9 +1951,10 @@ own tool for each task, and the feedback is real: a compiler error is exact in a
   (through the builder's `out` stream), expression values, compile diagnostics for rejected snippets, and
   exceptions.
 - Every run gets a fresh JShell that is closed afterwards. Evaluation happens on a worker thread; after `TIMEOUT`
-  (3 s) the runner calls `jshell.stop()`. Output is cut at `MAX_OUTPUT_CHARS` (2,000).
-- A deny list refuses code that mentions `System.exit`, `Runtime`, `ProcessBuilder`, `java.io`, `java.nio.file`,
-  `java.net` or reflection, before it runs.
+  (3 s) the runner calls `jshell.stop()`, and if the snippet is still running two seconds later it closes JShell,
+  which kills its JVM. Output is cut at `MAX_OUTPUT_CHARS` (2,000).
+- A deny list refuses code that names `System.exit`, `Runtime`, `ProcessBuilder`, `java.io`, `java.nio.file`,
+  `java.net` or reflection, before it runs. It matches whole names, so `RuntimeException` is allowed.
 - The result goes back to the model fenced with `PromptText.escape`, labelled `OUTPUT:` or `ERROR:`.
 - The placeholder's first attempt is missing a semicolon. JShell's real error (`';' expected`) comes back, the second
   attempt fixes it, and the real output `fib40=102334155 even=13` comes back before the answer.
@@ -1965,9 +1966,11 @@ own tool for each task, and the feedback is real: a compiler error is exact in a
   and a string match is easy to dodge (`"Run" + "time"`, reflection through another API). It catches honest
   mistakes only. Real isolation comes from the operating system: a container or microVM with no network, a
   read-only file system, a non-root user, and CPU, memory and process limits.
-- *Timeouts need a way to stop the work.* `jshell.stop()` interrupts the running snippet in the remote JVM, and
-  closing JShell kills that JVM. Code running in your own JVM can't be stopped this reliably, which is another reason
-  to keep it out.
+- *Timeouts need a way to stop the work.* `jshell.stop()` throws into the running snippet in the remote JVM, but a
+  snippet can catch that and carry on (a loop that prints often does), so stopping is a request. Closing JShell kills
+  the JVM, and that always works. If the app itself is killed mid-run, nothing closes JShell, and a looping snippet's
+  JVM lives on; a container's process limits clean that up. Code running in your own JVM can't be stopped this
+  reliably, which is another reason to keep it out.
 - *Compare chapter 19.* Reflexion retries from a checker's verdict. Here the verdict comes from a compiler and a
   runtime, which are exact, cheap and impossible to argue with.
 

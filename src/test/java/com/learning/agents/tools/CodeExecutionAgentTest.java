@@ -2,6 +2,9 @@ package com.learning.agents.tools;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertInstanceOf;
+import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.MainRunner;
@@ -9,7 +12,9 @@ import com.learning.agents.tools.CodeExecutionAgent.JshellRunner;
 import com.learning.agents.tools.CodeExecutionAgent.RunResult;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
 class CodeExecutionAgentTest {
@@ -48,6 +53,64 @@ class CodeExecutionAgentTest {
 
     assertTrue(result.timedOut());
     assertTrue(Duration.ofNanos(System.nanoTime() - start).toSeconds() < 15);
+  }
+
+  @Test
+  void loopThatSurvivesStopIsEndedByClosingJshell() {
+    // stop() throws into the snippet, which a loop that prints (or catches Throwable) carries on
+    // past; only closing JShell, which kills its JVM, ends it.
+    var runner = new JshellRunner(Duration.ofMillis(500));
+
+    RunResult result =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(30), () -> runner.run("while (true) System.out.print(\"x\");"));
+
+    assertTrue(result.timedOut());
+    assertTrue(result.errors().isEmpty());
+  }
+
+  @Test
+  void interruptedRunEndsEvenWhenTheSnippetIgnoresStop() throws Exception {
+    var runner = new JshellRunner(Duration.ofMinutes(5));
+    var thrown = new AtomicReference<Throwable>();
+    Thread caller =
+        Thread.ofPlatform()
+            .daemon()
+            .start(() -> {
+              try {
+                runner.run("while (true) { try { while (true) {} } catch (Throwable t) {} }");
+              } catch (Throwable t) {
+                thrown.set(t);
+              }
+            });
+    long deadline = System.nanoTime() + Duration.ofSeconds(30).toNanos();
+    while (!waitingOnTheSnippet(caller) && System.nanoTime() < deadline) {
+      Thread.onSpinWait();
+    }
+
+    caller.interrupt();
+    caller.join(Duration.ofSeconds(30));
+
+    assertFalse(
+        caller.isAlive(), () -> "still blocked in " + Arrays.toString(caller.getStackTrace()));
+    assertInstanceOf(InterruptedException.class, thrown.get());
+  }
+
+  /**
+   * True once {@code caller} waits in the runner's own {@code future.get}, so the snippet was
+   * submitted. JShell's start-up also waits on a {@code FutureTask}, so the caller frame matters.
+   */
+  private static boolean waitingOnTheSnippet(Thread caller) {
+    StackTraceElement[] stack = caller.getStackTrace();
+    for (int i = 0; i + 1 < stack.length; i++) {
+      if (stack[i].getClassName().endsWith("FutureTask")
+          && stack[i].getMethodName().equals("get")
+          && stack[i + 1].getClassName().endsWith("JshellRunner")
+          && stack[i + 1].getMethodName().equals("run")) {
+        return true;
+      }
+    }
+    return false;
   }
 
   @Test
@@ -91,6 +154,14 @@ class CodeExecutionAgentTest {
   }
 
   @Test
+  void denyListMatchesWholeNamesOnly() {
+    assertEquals("Runtime", JshellRunner.denied("Runtime.getRuntime()").orElseThrow());
+    assertEquals("java.io", JshellRunner.denied("new java.io.File(\"x\")").orElseThrow());
+    assertTrue(JshellRunner.denied("throw new RuntimeException(\"x\");").isEmpty());
+    assertTrue(JshellRunner.denied("// no reflection needed\n1 + 1").isEmpty());
+  }
+
+  @Test
   void stopsAfterMaxAttempts() throws Exception {
     var runs = new ArrayList<String>();
     var result =
@@ -123,6 +194,21 @@ class CodeExecutionAgentTest {
 
     assertEquals("42", result.answer());
     assertTrue(prompts.get(1).contains("ERROR: reply had no CODE: block"));
+    assertThrows(UnsupportedOperationException.class, () -> result.attempts().add(null));
+  }
+
+  @Test
+  void unfinishedResultCountsTheRunsThatHappened() throws Exception {
+    var result =
+        new CodeExecutionAgent(
+                prompt -> "Let me think.",
+                code -> {
+                  throw new AssertionError("must not run");
+                })
+            .run("task");
+
+    assertFalse(result.finished());
+    assertEquals("(no answer after 0 code runs)", result.answer());
   }
 
   @Test
