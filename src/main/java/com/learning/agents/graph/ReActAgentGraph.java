@@ -133,25 +133,27 @@ public class ReActAgentGraph {
         tools.stream()
             .map(t -> "- %s: %s".formatted(t.name(), t.description()))
             .collect(Collectors.joining("\n"));
-    return """
-    Answer the question by reasoning step by step and using tools.
-    Available tools:
-    %s
+    var promptTemplate =
+        """
+        Answer the question by reasoning step by step and using tools.
+        Available tools:
+        %s
 
-    On each turn reply with exactly ONE step in this format:
-    Thought: <what you know so far and what to do next>
-    Action: <tool>[<input>]
+        On each turn reply with exactly ONE step in this format:
+        Thought: <what you know so far and what to do next>
+        Action: <tool>[<input>]
 
-    When you have enough information, reply instead with:
-    Thought: <your final reasoning>
-    Final Answer: <the answer>
+        When you have enough information, reply instead with:
+        Thought: <your final reasoning>
+        Final Answer: <the answer>
 
-    Never write an Observation yourself; it will be given to you after each Action.
+        Never write an Observation yourself; it will be given to you after each Action.
 
-    Question: %s
-    %s\
-    """
-        .formatted(toolList, state.question(), String.join("\n", state.transcript()));
+        Question: %s
+        %s\
+        """;
+    return promptTemplate.formatted(
+        toolList, state.question(), String.join("\n", state.transcript()));
   }
 
   /**

@@ -82,13 +82,14 @@ public class RagAgent {
                 "<doc id=\"%s\">%s</doc>"
                     .formatted(escapeId(hit.doc().id()), PromptText.escape(hit.doc().text())))
             .collect(Collectors.joining("\n"));
-    return """
-    Answer the question using ONLY the documents below. Cite the id of each document you use, like [doc-id].
-    If the documents do not contain the answer, reply exactly: %s
-    %s
-    Question: %s\
-    """
-        .formatted(NO_ANSWER, context, question);
+    var promptTemplate =
+        """
+        Answer the question using ONLY the documents below. Cite the id of each document you use, like [doc-id].
+        If the documents do not contain the answer, reply exactly: %s
+        %s
+        Question: %s\
+        """;
+    return promptTemplate.formatted(NO_ANSWER, context, question);
   }
 
   /**

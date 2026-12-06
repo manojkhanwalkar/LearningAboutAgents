@@ -60,15 +60,17 @@ public class ConversationMemoryAgent {
    * the new message.
    */
   String prompt(String userMessage) {
-    return """
-    You are a helpful assistant. Use the conversation so far to answer.
-    Summary of earlier conversation: %s
-    Recent messages:
-    %s
-    User: %s
-    Assistant:\
-    """
-        .formatted(summary.isBlank() ? "(none)" : summary, render(recent), userMessage);
+    var promptTemplate =
+        """
+        You are a helpful assistant. Use the conversation so far to answer.
+        Summary of earlier conversation: %s
+        Recent messages:
+        %s
+        User: %s
+        Assistant:\
+        """;
+    return promptTemplate.formatted(
+        summary.isBlank() ? "(none)" : summary, render(recent), userMessage);
   }
 
   /**
