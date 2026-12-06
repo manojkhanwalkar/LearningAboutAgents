@@ -34,6 +34,9 @@ import org.slf4j.LoggerFactory;
  *   level 3: READ: name/file  -> one file from that skill's own folder
  *   FINAL: answer             -> done (or MAX_STEPS)
  * </pre>
+ *
+ * <p>Not thread-safe, and one agent serves one task: the skills it loaded and the text it added
+ * stay in its prompt for the rest of its life.
  */
 public class SkillsAgent {
 
@@ -125,7 +128,11 @@ public class SkillsAgent {
     return "(no action)";
   }
 
-  /** Loads a skill's body once; a repeat is a no-op, and an unknown name lists the valid ones. */
+  /**
+   * Loads a skill's body once, fenced in a {@code <skill>} tag, and returns the text to add to the
+   * prompt. A repeat is a no-op note, an unknown name gets the valid ones, and loads beyond {@link
+   * #MAX_LOADS} are refused.
+   */
   String load(String name) {
     Skill skill = skills.get(name);
     if (skill == null) {
@@ -145,8 +152,10 @@ public class SkillsAgent {
   }
 
   /**
-   * Reads {@code skill/file} from that skill's own folder only. Paths with {@code ..}, absolute
-   * paths, nested folders and other skills' files are refused, and the model is told why.
+   * Reads {@code skill/file} from that skill's own folder only, once that skill is loaded, and
+   * returns the file fenced in a {@code <file>} tag and cut at {@link #MAX_FILE_CHARS}. Paths with
+   * {@code ..}, absolute paths, nested folders and other skills' files are refused, and the
+   * returned error tells the model why.
    */
   String read(String path) {
     int slash = path.indexOf('/');
@@ -280,7 +289,11 @@ public class SkillsAgent {
     return skills;
   }
 
-  /** Reads a UTF-8 resource from the classpath, or empty if there is none. */
+  /**
+   * Reads a UTF-8 resource from the classpath, or empty if there is none.
+   *
+   * @throws UncheckedIOException if the resource exists but can't be read
+   */
   static Optional<String> classpath(String path) {
     try (InputStream in = SkillsAgent.class.getClassLoader().getResourceAsStream(path)) {
       return in == null
