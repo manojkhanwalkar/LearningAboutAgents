@@ -94,7 +94,7 @@ class MultiAgentTest {
   }
 
   // ── Debate
-  // ────────────────────────────────────────────────────────────────────────────────────────────────
+  // ───────────────────────────────────────────────────────────────────────────────────────────────
 
   @Test
   void sidesAlternateForTheConfiguredRoundsThenTheJudgeDecides() throws Exception {

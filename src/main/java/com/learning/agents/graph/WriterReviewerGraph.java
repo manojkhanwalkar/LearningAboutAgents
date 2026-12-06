@@ -47,7 +47,8 @@ public class WriterReviewerGraph {
                   state
                       .feedback()
                       .map(fb ->
-                          "Rewrite this short paragraph about \"%s\" using the feedback.%nDraft:%n%s%nFeedback:%n%s"
+                          ("Rewrite this short paragraph about \"%s\" using the feedback."
+                                  + "%nDraft:%n%s%nFeedback:%n%s")
                               .formatted(state.topic(), state.draft().orElse(""), fb))
                       .orElse(
                           "Write a short paragraph (max 80 words) about \"%s\"."

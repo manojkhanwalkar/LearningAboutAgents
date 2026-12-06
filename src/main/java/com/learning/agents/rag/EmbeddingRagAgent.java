@@ -32,8 +32,9 @@ import java.util.stream.Collectors;
  * #MIN_VECTOR_SCORE} may need tuning for that model.
  *
  * <pre>
- *   question → rewrite → embed + vector search (top 4) → LLM rerank → keep ≥ 6/10 ─┬─ none → "I don't know"
- *                                                                                  └─ answer with [source] citations
+ *   question → rewrite → embed + vector search (top 4) → LLM rerank → keep ≥ 6/10
+ *      ─┬─ none → "I don't know"
+ *       └─ answer with [source] citations
  * </pre>
  */
 public class EmbeddingRagAgent {

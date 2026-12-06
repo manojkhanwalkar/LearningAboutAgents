@@ -38,7 +38,7 @@ import org.bsc.langgraph4j.state.StateSnapshot;
  * <pre>
  *   START → draft → polish → END          (each arrow is a saved checkpoint)
  *
- *   fork: copy the checkpoint before "draft", set tone = "playful" on the copy, resume → a different tagline
+ *   fork: copy the checkpoint before "draft", set tone = "playful", resume → new tagline
  * </pre>
  */
 public class TimeTravelGraph {

@@ -108,7 +108,8 @@ public class ReActAgentGraph {
               ReActTool tool = byName.get(state.action());
               String observation =
                   tool == null
-                      ? "Invalid action. Reply with 'Action: <tool>[<input>]' using one of: %s, or give a 'Final Answer:'."
+                      ? ("Invalid action. Reply with 'Action: <tool>[<input>]' using one of: %s, "
+                              + "or give a 'Final Answer:'.")
                           .formatted(String.join(", ", byName.keySet()))
                       : tool.fn().apply(state.actionInput());
               return Map.of(ReActState.TRANSCRIPT, "Observation: " + observation);
