@@ -69,6 +69,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 |---|---|---|
 | `rag.EmbeddingRagAgent` | **Embedding RAG**: LangChain4j document splitter, embedding model and `InMemoryEmbeddingStore`, plus LLM query rewriting and reranking | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.EmbeddingRagAgent` |
 | `rag.CorrectiveRagGraph` | **Corrective RAG**: an LLM grades retrieved chunks, and if none help, rewrites the query and searches again before answering or giving up | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.CorrectiveRagGraph` |
+| `rag.MultiHopRagGraph` | **Multi-hop RAG**: retrieve, extract a fact, write the next search from it, and repeat until the question can be answered; compared with a single search that fails | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.MultiHopRagGraph` |
 | `memory.LongTermMemoryAgent` | **Long-term memory**: facts extracted from user messages are saved to a JSON file and recalled by similarity in a later session, with secret filtering and `forget` | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.memory.LongTermMemoryAgent` |
 
 **Reasoning and planning**

@@ -58,6 +58,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   36. [Trajectory evaluation](#36-trajectory-evaluation--opstrajectoryeval)
 - Skills
   37. [Skills and progressive disclosure](#37-skills-and-progressive-disclosure--contextskillsagent)
+- Better retrieval
+  40. [Multi-hop RAG](#40-multi-hop-rag--ragmultihopraggraph)
 - [Glossary](#glossary)
 
 ---
@@ -228,8 +230,13 @@ Long runs, many skills and big subtasks all fill the context window. Compaction 
 keep instructions out until they are needed, and sub-agents keep a subtask's reading out of the parent entirely.
 *Check:* what fills an agent's context, and which three ways keep it small?
 
+**Stage 11: better retrieval.** Read [39](#39-hybrid-search--raghybridsearchrag) → [40](#40-multi-hop-rag--ragmultihopraggraph).
+First make each search find more (keyword and embedding rankings fused), then chain searches when one fact leads
+to the next.
+*Check:* why can one search not answer a question whose second fact shares no words with it?
+
 **Shorter paths.** If you only have an hour, read stages 1 and 3. If you are building a question-answering bot,
-read stage 1, then 10, 12, 13, 15 and 16, then 29. If you are building an autonomous agent with tools, read
+read stage 1, then 10, 12, 13, 15, 16, 39 and 40, then 29. If you are building an autonomous agent with tools, read
 stage 1, then 13, 9, 25, 18 and 31. Keep the [Glossary](#glossary) open as you go.
 
 ---
@@ -1934,6 +1941,65 @@ body, referenced file.
   trajectory checks work well here).
 - Log which skills load per task. A skill that never loads has a description problem, or isn't needed.
 
+## 40. Multi-hop RAG — `rag.MultiHopRagGraph`
+
+**The idea.** Some questions need a fact you can only search for after finding another fact. "Who manages the team
+that owns the payments service?" needs the team before the manager, and the document about the manager may share no
+words with the question. A *multi-hop* graph retrieves, extracts what it learned, writes the next search from it,
+and repeats until it can answer.
+
+**How the sample does it.**
+- The corpus is 8 short internal docs. One says the Atlas team owns the payments service; another says Dana Ruiz
+  leads Atlas. The second shares no words with the question, so no single search on the question can find it.
+- `main` first runs a *baseline*: one keyword search on the original question and one answer from what it found.
+  It finds the ownership doc but not the manager's, and answers "I don't know".
+- The graph:
+
+  ```
+  START -> plan -> retrieve -> read --(NEXT)--> retrieve
+                                 |
+                                 +--(DONE, MAX_HOPS or a repeated query)--> answer -> END
+  ```
+
+  - `plan`: the model writes the first sub-question (`QUERY:`).
+  - `retrieve`: `KeywordRetriever.search(query, 3)`.
+  - `read`: the model answers the sub-question from the fenced documents with `FACT:`, then either
+    `NEXT: <next sub-question>` or `DONE`.
+  - `answer`: the model answers the original question from all the facts, citing `[doc-id]`.
+- Guards: `MAX_HOPS` = 3; a `NEXT` that repeats an earlier sub-question stops the loop; a reply with neither `NEXT`
+  nor `DONE` counts as done; a hop with no hits records "no documents found" without calling the model, and stops.
+- State lives in `MultiHopState`. Each hop is a `Hop(subQuestion, docIds, fact)` record, accumulated with
+  `Channels.appenderWithDuplicate`. The routing rule is the package-private `decide` method, tested on its own.
+
+**Going deeper.**
+- *Decompose up front, or hop by hop?* A planner can split the question into all its sub-questions at the start
+  ("find the owner team", "find its manager"). That is cheaper but can't adapt: the second sub-question only makes
+  sense once you know the team is called Atlas. Deciding the next hop after each read, as here, handles that,
+  at the cost of one model call per hop.
+- *Facts, not documents, carry forward.* Each hop passes on a one-line fact, not the documents it read. That keeps
+  the prompt small and makes the final answer's evidence explicit, a little like chapter 34's reports.
+- *Compare chapter 16.* Corrective RAG rewrites the *same* question when retrieval fails. Here each hop asks a *new*
+  question, built from the previous answer.
+- *Errors compound.* A wrong fact on hop 1 sends hop 2 searching for the wrong thing. Citing each fact's
+  documents in the final answer lets a reader check the chain.
+
+**What to look for.**
+- The baseline's search list has no `atlas`, and its answer is "I don't know".
+- Hop 1 finds `svc-owners` and reads "The Atlas team owns the payments service". Hop 2 searches "who leads Atlas",
+  finds `atlas`, and stops with `done`.
+- The answer cites both `[svc-owners]` and `[atlas]`.
+
+**Try this.**
+- Ask a three-hop question by adding "...and where is that manager based?" and extend the placeholder (the `atlas`
+  doc says Lisbon).
+- Make the reader always reply `NEXT:` with the same query and watch the repeated-query guard stop it.
+- Replace the keyword retriever with chapter 39's hybrid search.
+
+**In production.**
+- Cap hops and cost per question, and log the hop chain so wrong turns can be found.
+- Cache sub-question results: many questions share their first hop.
+- Show users the chain of facts with their sources, not just the final answer.
+
 ---
 
 ## Glossary
@@ -1972,6 +2038,7 @@ body, referenced file.
 | **Time to first token** | How long before the first piece of a reply appears; what users perceive as speed |
 | **Bi-encoder / cross-encoder** | Embedding query and text separately (fast, searchable) versus reading them together (slow, accurate) |
 | **Hybrid search** | Combining keyword and vector search, so exact identifiers and paraphrases are both found |
+| **Multi-hop** | Answering by a chain of searches, where each search is written from the fact the previous one found |
 | **Open / closed loop** | Executing a plan without looking back, versus adjusting after each step from what it revealed |
 | **Self-preference bias** | A model judging text that resembles its own output more favourably |
 | **Retry storm** | Many clients or layers retrying at once, turning a brief failure into a sustained overload |
