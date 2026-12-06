@@ -44,7 +44,10 @@ public class SubAgentAsTool {
   static final int MAX_PARENT_STEPS = 6;
   static final int MAX_CHILD_STEPS = 5;
 
-  /** The most characters of a child's report the parent receives. */
+  /**
+   * The most characters of a child's report the parent receives, counted before escaping: {@link
+   * PromptText#escape} lengthens {@code <}, {@code >} and {@code &} in the parent's prompt.
+   */
   static final int MAX_REPORT_CHARS = 600;
 
   /** The most children one {@code DELEGATE_ALL} may start; extra tasks are refused. */
@@ -61,7 +64,15 @@ public class SubAgentAsTool {
 
   private static final Pattern SEARCH = Pattern.compile("search\\s*\\((.*)\\)");
 
-  /** One child's run, as the demo prints it. */
+  /**
+   * One child's run, as the demo prints it.
+   *
+   * @param report the capped report, or an {@code INCOMPLETE:} note
+   * @param complete whether the child replied {@code REPORT:} within its steps
+   * @param calls the child's model calls
+   * @param tokens the child's estimated tokens (prompts and replies)
+   * @param toolOutputChars characters of search results the child read; none reach the parent
+   */
   record ChildRun(
       String task, String report, boolean complete, int calls, int tokens, int toolOutputChars) {}
 
@@ -83,7 +94,14 @@ public class SubAgentAsTool {
     this.childTimeout = childTimeout;
   }
 
-  /** Runs the parent loop until {@code FINAL:} or {@link #MAX_PARENT_STEPS}. */
+  /**
+   * Runs the parent loop until {@code FINAL:} or {@link #MAX_PARENT_STEPS}. Each delegation's
+   * reports are fenced and added to the parent's context; an unparseable reply or an over-long
+   * {@code DELEGATE_ALL} gets an {@code ERROR:} line instead.
+   *
+   * @return the answer, or a "stopped" note with {@code finished} false
+   * @throws InterruptedException if the thread is interrupted while waiting for children
+   */
   Result run(String task) throws InterruptedException {
     var parent = new ObservedLlm(llm, Integer.MAX_VALUE);
     var context = new ArrayList<String>();
@@ -139,6 +157,9 @@ public class SubAgentAsTool {
    * INCOMPLETE:}, so one bad child doesn't lose the others' reports. The parent never waits past
    * the deadline: late children are interrupted and left to stop on their own, since a model call
    * that ignores interrupts would otherwise hold the parent.
+   *
+   * @throws InterruptedException if the thread is interrupted while waiting; the children are
+   *     interrupted too
    */
   List<ChildRun> runChildren(List<String> tasks) throws InterruptedException {
     var executor = Executors.newVirtualThreadPerTaskExecutor();
@@ -231,10 +252,15 @@ public class SubAgentAsTool {
     return new ChildRun(task, cap(incomplete), false, child.calls(), child.usedTokens(), toolChars);
   }
 
+  /** Cuts a report to {@link #MAX_REPORT_CHARS} raw characters. */
   private static String cap(String report) {
     return report.length() <= MAX_REPORT_CHARS ? report : report.substring(0, MAX_REPORT_CHARS);
   }
 
+  /**
+   * The parent's prompt: its reply format, the fenced and escaped task, and the context so far
+   * (whose entries the caller has already escaped).
+   */
   static String parentPrompt(String task, List<String> context) {
     return String.format(
         Locale.ROOT,
@@ -254,6 +280,10 @@ public class SubAgentAsTool {
         context.isEmpty() ? "(nothing yet)" : String.join("\n", context));
   }
 
+  /**
+   * A child's prompt: the search tool, its reply format, its fenced and escaped task, and only its
+   * own context (search results, escaped by the caller, and error notes).
+   */
   static String childPrompt(String task, List<String> context) {
     return String.format(
         Locale.ROOT,
