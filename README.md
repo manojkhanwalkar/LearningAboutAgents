@@ -104,6 +104,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | Example | Concept | Run |
 |---|---|---|
 | `context.ContextCompactionAgent` | **Context compaction**: clears stale tool results, summarizes old steps and keeps a notes scratchpad so a long run stays under a token budget | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.context.ContextCompactionAgent` |
+| `context.SkillsAgent` | **Skills**: the model sees only skill descriptions, loads a skill's instructions when needed and reads its extra files on demand (progressive disclosure) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.context.SkillsAgent` |
 
 **Production concerns**
 
