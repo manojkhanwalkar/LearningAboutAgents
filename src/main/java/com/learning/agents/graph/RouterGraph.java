@@ -99,7 +99,10 @@ public class RouterGraph {
     return named.size() == 1 ? named.getFirst() : GENERAL;
   }
 
-  /** Canned replies so the sample runs without a model. */
+  /**
+   * Canned replies so the sample runs without a model. Public so other samples can reuse it, such
+   * as {@code ops.RecordReplayLlm}, which records and replays this router.
+   */
   public static ScriptedLlm placeholder() {
     return ScriptedLlm.create()
         .when(

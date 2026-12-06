@@ -32,6 +32,10 @@ import org.bsc.langgraph4j.RunnableConfig;
  * tests: the tests run fast and offline, yet against real model output instead of hand-written
  * replies. A changed prompt has no recording, so replay fails loudly instead of passing silently.
  *
+ * <p>Thread-safe: state is guarded by {@code this}, and the delegate is called outside the lock.
+ * Every recorded reply rewrites the whole cassette file, so give each file to one wrapper only; two
+ * wrappers on one file overwrite each other's replies.
+ *
  * <p><b>Privacy:</b> a cassette stores prompts (a 200-character preview each) and full replies.
  * Never record real user data, and review a cassette before committing it.
  */
@@ -60,7 +64,9 @@ public final class RecordReplayLlm implements Function<String, String> {
     }
   }
 
+  /** The cassette format written; a cassette with any other version is refused on load. */
   static final int CASSETTE_VERSION = 1;
+
   static final int PREVIEW_CHARS = 200;
 
   /**
@@ -118,6 +124,15 @@ public final class RecordReplayLlm implements Function<String, String> {
     }
   }
 
+  /**
+   * Returns the next recorded reply for {@code prompt}, or calls the delegate and records its
+   * reply, as the {@link Mode} says. Each recorded reply is saved to the cassette file before it is
+   * returned.
+   *
+   * @throws MissingRecordingException in {@code REPLAY} when the prompt has no recorded reply left
+   * @throws java.io.UncheckedIOException when the cassette cannot be written; the reply is then not
+   *     kept
+   */
   @Override
   public String apply(String prompt) {
     String key = key(prompt);
@@ -164,11 +179,15 @@ public final class RecordReplayLlm implements Function<String, String> {
     return flat.length() <= PREVIEW_CHARS ? flat : flat.substring(0, PREVIEW_CHARS);
   }
 
-  /** How many prompts and replies the cassette holds. */
+  /** How many replies the wrapper holds, counting every reply of a repeated prompt. */
   public synchronized int recordedReplies() {
     return entries.values().stream().mapToInt(e -> e.replies().size()).sum();
   }
 
+  /**
+   * Reads the cassette into {@code entries}, refusing another version or a missing entry list, key
+   * or reply list.
+   */
   private void load() {
     try {
       Cassette cassette = JSON.readValue(file.toFile(), Cassette.class);
