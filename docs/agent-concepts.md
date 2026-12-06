@@ -60,6 +60,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   37. [Skills and progressive disclosure](#37-skills-and-progressive-disclosure--contextskillsagent)
 - More tools
   38. [Code execution](#38-code-execution--toolscodeexecutionagent)
+- Better retrieval
+  39. [Hybrid search](#39-hybrid-search--raghybridsearchrag)
 - [Glossary](#glossary)
 
 ---
@@ -1989,6 +1991,62 @@ own tool for each task, and the feedback is real: a compiler error is exact in a
 - No network by default, a read-only file system, and hard CPU, memory, process and time limits.
 - Log what ran and how it ended, but treat the code and its output as user data.
 
+## 39. Hybrid search — `rag.HybridSearchRag`
+
+**The idea.** Keyword search finds exact terms (error codes, product names, ids) and misses paraphrases. Embedding
+search finds paraphrases and blurs exact terms. *Hybrid search* runs both and merges the two rankings, so a document
+that either method finds can make the shortlist. It usually beats either method alone.
+
+**How the sample does it.**
+- The corpus is 10 short support articles. Some hinge on an exact term ("Error E-4012 means the card issuer declined
+  the payment"); others are what people paraphrase ("Getting your money back: we reimburse purchases...").
+- Six labelled queries each name their relevant article: two that only keyword search gets right (`E-4012`,
+  `SKU-77X`), two that only embeddings get right ("I want a repayment for a purchase", "My package has not turned
+  up"), and two that both get.
+- The keyword ranking comes from chapter 12's `KeywordRetriever`; the embedding ranking from chapter 15's
+  `VectorRetriever`, with one entry per document and a minimum score of 0.55.
+- **Reciprocal rank fusion (RRF)**: each document scores the sum, over the two rankings, of `1 / (K + rank)`, with
+  `K = 60` and ranks counted from 1. A document missing from a ranking gets nothing from it. Ties go to the id that
+  sorts first.
+- `main` prints each query's top 3 for every method side by side, then recall@3 for each method, then answers
+  "My card payment failed with E-4012. Can I get my money back?" from the hybrid top 3 with `[doc-id]` citations,
+  using chapter 12's grounded prompt.
+- *The placeholder embedding problem.* `HashingEmbeddingModel` matches shared words only, so it can't show the
+  paraphrase win. `ConceptEmbeddingModel`, inside the sample, maps words to 10 concept dimensions ("refund",
+  "money", "reimburse" and "repayment" share one) plus an "other" dimension for unknown words. `main` still goes
+  through `LlmProvider.resolveEmbeddings`, so `LLM_BACKEND=ollama` uses real embeddings.
+
+**Going deeper.**
+- *Why ranks, not scores.* A TF-IDF cosine and an embedding relevance score are on different scales with different
+  distributions, so adding them would let one method dominate. Ranks are comparable by construction. Weighted
+  fusion (normalize each score, then mix with a weight) is the alternative when you can tune the weight on labelled
+  data.
+- *What `K` does.* With a small `K`, rank 1 is worth far more than rank 2, so a document that tops either list beats
+  one that both lists rank lower down. With a large `K`, the scores flatten and documents that appear in *both* lists
+  rise. RRF never sees how confident a method was, only the order. 60 is the value from the original RRF paper and a
+  common default.
+- *Recall first, precision later.* Retrieval's job is to get the right document into the shortlist; a reranker
+  (chapter 15) or the model then picks from it. Hybrid search raises recall cheaply, because both searches are fast.
+- *Embedding noise is visible.* The embedding column shows e5001 and address for unrelated queries: they carry many
+  "other" words, so they look a little like everything. Real embeddings have the same problem with generic
+  documents. The minimum score and the fusion keep that noise from crowding out exact matches.
+
+**What to look for.**
+- Each method misses two queries: `recall@3  keyword 0.67   embedding 0.67   hybrid 1.00`.
+- For the default question, the hybrid top 3 contains both `e4012` (found by keyword) and `refunds` (found by
+  embedding), and the answer cites both.
+
+**Try this.**
+- Set `RRF_K` to 1 and to 600 and watch the hybrid column: does a document found by one method only, near the top,
+  beat one that both methods rank lower down?
+- Add "plugs" to the adapter concept and see the SKU-77X query become a "both" query.
+- Run with `LLM_BACKEND=ollama` and a real embedding model; does the paraphrase win hold?
+
+**In production.**
+- Run both searches in parallel, fuse the top 20 to 50, then rerank the fused list (chapter 15).
+- Many vector databases offer hybrid search built in (BM25 plus vectors with RRF); use it when you can.
+- Measure recall on labelled queries from real traffic before and after any retrieval change.
+
 ---
 
 ## Glossary
@@ -2027,6 +2085,7 @@ own tool for each task, and the feedback is real: a compiler error is exact in a
 | **Time to first token** | How long before the first piece of a reply appears; what users perceive as speed |
 | **Bi-encoder / cross-encoder** | Embedding query and text separately (fast, searchable) versus reading them together (slow, accurate) |
 | **Hybrid search** | Combining keyword and vector search, so exact identifiers and paraphrases are both found |
+| **Reciprocal rank fusion (RRF)** | Merging rankings by summing 1 / (K + rank) per document, so lists with incomparable scores can be combined |
 | **Open / closed loop** | Executing a plan without looking back, versus adjusting after each step from what it revealed |
 | **Self-preference bias** | A model judging text that resembles its own output more favourably |
 | **Retry storm** | Many clients or layers retrying at once, turning a brief failure into a sustained overload |
