@@ -134,7 +134,7 @@ class DurableResumeGraphTest {
   }
 
   @Test
-  void aCarriageReturnInTheTextCannotForgeAnotherKeysMarker() throws Exception {
+  void carriageReturnInTextCannotForgeAnotherKeysMarker() throws Exception {
     DurableResumeGraph.publish(output(), "k1", "a\r[k2] forged");
 
     assertEquals("published (k2)", DurableResumeGraph.publish(output(), "k2", "real"));
