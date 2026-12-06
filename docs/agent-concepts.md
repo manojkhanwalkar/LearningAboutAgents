@@ -54,6 +54,8 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   34. [Sub-agents as tools](#34-sub-agents-as-tools--multiagentsubagentastool)
 - Safety
   35. [Indirect prompt injection](#35-indirect-prompt-injection--chatindirectinjectiondemo)
+- Evaluation
+  36. [Trajectory evaluation](#36-trajectory-evaluation--opstrajectoryeval)
 - [Glossary](#glossary)
 
 ---
@@ -1812,6 +1814,64 @@ chapter is about the input nobody checked.
 - Require human approval (chapter 9) for outbound actions, and show the approver the concrete recipient and content.
 - Log blocked actions; a blocked send to an unknown address is a strong signal of an attack.
 
+## 36. Trajectory evaluation — `ops.TrajectoryEval`
+
+**The idea.** Two agents can give the same right answer while one takes a wasteful or unsafe path: it repeats calls,
+uses a tool it shouldn't, or gets lucky after a detour. An eval that scores only the final answer (chapter 29) can't
+see that. *Trajectory evaluation* scores the sequence of tool calls too.
+
+**How the sample does it.**
+- The agent under test is chapter 4's `ReActAgentGraph`, unchanged. Each tool from `ReActTools.defaults()` is wrapped
+  in a recorder that appends a `Call(tool, input)` before running the real tool, so the trajectory is captured
+  without touching the graph.
+- The golden set has 4 cases. Each `Case` has a question, the expected calls, the tools it forbids, and a string the
+  answer must contain. For example, "How many times taller is the Burj Khalifa than the Eiffel Tower?" expects
+  `lookup(burj khalifa)`, `lookup(eiffel tower)`, `calculate(828 / 330)`.
+- Every metric is computed in code:
+  - **exact**: the same calls in the same order;
+  - **in-order**: the expected calls appear in order, with extra calls allowed;
+  - **any-order**: the same set of calls;
+  - **redundant**: calls that repeat an earlier call with the same input;
+  - **forbidden**: calls to a tool the case forbids;
+  - **answer**: the code check from chapter 29 (`EvalHarness.codeCheck`: whole words, ignoring case).
+- Calls and forbidden tool names are compared after normalizing case and spaces, so `lookup[ Eiffel Tower ]`
+  matches `lookup(eiffel tower)`.
+- Only calls that reach a real tool are recorded: an action naming a tool that doesn't exist gets an "Invalid
+  action" observation from the graph but is not part of the trajectory.
+- Two candidates run. "Careful" makes exactly the expected calls. "Sloppy" reaches the same answers, but looks up the
+  Burj Khalifa twice and uses the calculator on the Everest question, which forbids it.
+- A trajectory passes when the expected calls appear in order with no redundant or forbidden calls. The last line
+  names the cases where the answer passed but the trajectory failed.
+
+**Going deeper.**
+- *Pick the metric to fit the task.* Exact match is too strict when several orders are valid (look up the Eiffel
+  Tower first or the Burj Khalifa first). In-order match tolerates extra calls but not reordering; any-order match
+  tolerates both. The sample uses in-order plus the redundant and forbidden counts as its pass rule.
+- *Forbidden tools are a safety check, not a style check.* "Never call `send_email` while summarizing" or "never
+  call `delete` on a read-only question" are trajectory rules. Answer-only evals miss them entirely.
+- *Redundant calls are cost.* Each repeat is another model turn and another tool call. On a real workload,
+  redundancy is often the largest gap between two agents with equal accuracy.
+- *Judging trajectories with an LLM.* When there is no single expected path, an LLM judge can rate a trajectory
+  against a rubric ("did it verify before acting?"). Keep the code metrics as well: they are cheap, exact and
+  never drift.
+
+**What to look for.**
+- Careful: every column `yes`, `0`, `0` and `pass`, and the line "Every passing answer also took a clean path."
+- Sloppy: answers `4/4`, but `redundant 1` on ratio, `forbidden 1` on everest, and
+  "Answer passed but trajectory failed: ratio, everest". That line is the lesson.
+
+**Try this.**
+- Add a case where two orders are both valid and see which metrics still pass.
+- Make the pass rule `exact` instead of in-order and see how many good runs fail.
+- Run with `LLM_BACKEND=ollama`: both candidates are then the same model, and differences between the tables are
+  run-to-run variation.
+
+**In production.**
+- Record real trajectories and sample them for review. Chapter 31 records sizes, not content, so trajectory logging
+  needs its own privacy decision: tool inputs often contain user data.
+- Add trajectory checks to the same CI gate as answer checks, so a prompt change that adds wasteful calls is caught.
+- Track redundant calls per task over time; a rise usually means a prompt or tool description got worse.
+
 ---
 
 ## Glossary
@@ -1833,6 +1893,7 @@ chapter is about the input nobody checked.
 | **MCP** | Model Context Protocol: a standard way for an agent to discover and call tools on a separate server |
 | **Handoff** | One agent passing the conversation directly to another, with no central supervisor |
 | **Golden dataset** | A fixed set of inputs with known-good answers, used to compare agents and models fairly |
+| **Trajectory** | The sequence of tool calls an agent made on the way to its answer |
 | **Full jitter** | Waiting a random time between 0 and the backoff cap before a retry, so clients don't retry in sync |
 | **Decorator** | A wrapper with the same interface as the thing it wraps, adding behaviour (tracing, budgets, caching) |
 | **Beam search** | Keep only the best *k* partial solutions at each step instead of exploring all of them |
