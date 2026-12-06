@@ -109,6 +109,15 @@ public class ContextCompactionAgent {
   private final List<String> notes = new ArrayList<>();
   private int summarizerCalls;
 
+  /**
+   * Creates an agent for one task. Not thread-safe, and it keeps its entries and notes after {@link
+   * #run}, so use a new instance per task.
+   *
+   * @param llm the model, called for each step and for each tier 2 summary
+   * @param logs the logs {@code read_log} can return, by name (copied)
+   * @param budgetTokens the estimated prompt size, in tokens, above which compaction starts
+   * @param keepRecent how many of the newest tool results tier 1 keeps word for word
+   */
   ContextCompactionAgent(
       Function<String, String> llm, Map<String, String> logs, int budgetTokens, int keepRecent) {
     this.llm = llm;
@@ -248,7 +257,9 @@ public class ContextCompactionAgent {
 
   /**
    * Tier 2: folds every entry before the latest step (its {@code ACTION} and what followed) into
-   * one "Progress so far" entry written by the model. Earlier summaries are folded in too.
+   * one "Progress so far" entry written by the model. Earlier summaries are folded in too. Does
+   * nothing, and makes no model call, when the latest step is the first entry or only one earlier
+   * summary precedes it.
    */
   private void summarizeOldSteps() {
     int lastAction = -1;
@@ -451,6 +462,10 @@ public class ContextCompactionAgent {
     runAndPrint(llm, task, TIGHT_BUDGET_TOKENS);
   }
 
+  /**
+   * Runs the task once at {@code budget} and prints each step's tokens and tier, the notes and the
+   * answer.
+   */
   private static void runAndPrint(Function<String, String> llm, String task, int budget) {
     System.out.printf(
         Locale.ROOT, "=== Budget %,d tokens, keep %d recent results ===%n", budget, KEEP_RECENT);
