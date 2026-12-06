@@ -26,6 +26,7 @@ class OllamaConfigTest {
     assertFalse(OllamaConfig.baseUrl().isBlank());
     assertFalse(OllamaConfig.modelName().isBlank());
     assertFalse(OllamaConfig.embeddingModelName().isBlank());
+    assertFalse(OllamaConfig.visionModelName().isBlank());
     if (System.getenv("OLLAMA_EMBEDDING_MODEL") == null) {
       assertEquals(OllamaConfig.DEFAULT_EMBEDDING_MODEL, OllamaConfig.embeddingModelName());
     }
@@ -45,6 +46,7 @@ class OllamaConfigTest {
     assertNotNull(OllamaConfig.chatModel());
     assertNotNull(OllamaConfig.chatModel("gemma3"));
     assertNotNull(OllamaConfig.embeddingModel());
+    assertNotNull(OllamaConfig.visionModel());
   }
 
   @Test

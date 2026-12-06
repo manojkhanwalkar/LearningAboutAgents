@@ -10,6 +10,8 @@ Hands-on experiments with LLM agents in Java, using **LangChain4j** and **LangGr
   ollama pull llama3.1
   ```
 - Maven is not required, because the Maven wrapper (`./mvnw`) is included.
+- No database to install: `tools.SqlAgent` uses an in-memory [H2](https://h2database.com) database, which Maven
+  downloads like any other dependency.
 
 ## Build and test
 
@@ -101,6 +103,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `multiagent.DebateGraph` | **Debate**: pro and con argue for two rounds, then a judge picks a winner (parsed strictly) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.DebateGraph` |
 | `multiagent.SubAgentAsTool` | **Sub-agent as a tool**: a child agent runs in its own context and returns a capped report, so the parent never sees its tool output; independent children run in parallel | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.SubAgentAsTool` |
 | `tools.CodeExecutionAgent` | **Code execution**: the model writes Java, JShell runs it with a time limit and output cap, and the model fixes its code from real compiler errors. JShell is not a sandbox: see chapter 38 | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.CodeExecutionAgent` |
+| `tools.SqlAgent` | **SQL agent**: reads the schema, writes SQL, repairs it from database errors and answers from the rows, running as a read-only database user with a query check, timeout and row cap (in-memory H2, no setup) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.SqlAgent` |
 | `tools.ToolPermissionsAgent` | **Tool permissions**: read, write and destructive tiers; dry runs, idempotency keys and write limits for writes; human approval for destructive calls; an audit log | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.ToolPermissionsAgent` |
 
 **Context engineering**
@@ -109,6 +112,12 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 |---|---|---|
 | `context.ContextCompactionAgent` | **Context compaction**: clears stale tool results, summarizes old steps and keeps a notes scratchpad so a long run stays under a token budget | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.context.ContextCompactionAgent` |
 | `context.SkillsAgent` | **Skills**: the model sees only skill descriptions, loads a skill's instructions when needed and reads its extra files on demand (progressive disclosure) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.context.SkillsAgent` |
+
+**Multimodal**
+
+| Example | Concept | Run |
+|---|---|---|
+| `chat.VisionAgent` | **Vision**: sends a generated chart image to a vision model, parses the values it reads and measures them against the true numbers | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.chat.VisionAgent` |
 
 **Production concerns**
 
@@ -140,6 +149,7 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `OLLAMA_MODEL` | `llama3.1` |
 | `LLM_BACKEND` | `placeholder` (the agent-pattern samples only; `ollama` uses the settings above) |
 | `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` (embedding samples, with `LLM_BACKEND=ollama`; `ollama pull nomic-embed-text`) |
+| `OLLAMA_VISION_MODEL` | `gemma3` (`VisionAgent`, with `LLM_BACKEND=ollama`; needs a model that accepts images, such as `gemma3` 4B+ or `llava`) |
 | `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL`, `CASCADE_FALLBACK_MODEL` | `OLLAMA_MODEL` (`ModelCascade` tiers, with `LLM_BACKEND=ollama`) |
 | `AGENT_MEMORY_FILE` | a temporary file (`LongTermMemoryAgent`; set it to keep memory between runs) |
 
