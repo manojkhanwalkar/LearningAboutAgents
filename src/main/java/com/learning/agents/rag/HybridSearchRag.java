@@ -1,7 +1,6 @@
 package com.learning.agents.rag;
 
 import com.learning.agents.llm.LlmProvider;
-import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.rag.KeywordRetriever.Doc;
 import dev.langchain4j.data.embedding.Embedding;
@@ -138,7 +137,17 @@ public class HybridSearchRag {
 
   /** The fused ranking of both methods. */
   List<String> hybridRanking(String query) {
-    return rrf(List.of(keywordRanking(query), vectorRanking(query)), RRF_K);
+    return rankings(query).hybrid();
+  }
+
+  /** One query's three rankings, document ids best first. */
+  record Rankings(List<String> keyword, List<String> vector, List<String> hybrid) {}
+
+  /** All three rankings of {@code query}, embedding it once. */
+  Rankings rankings(String query) {
+    var byKeyword = keywordRanking(query);
+    var byVector = vectorRanking(query);
+    return new Rankings(byKeyword, byVector, rrf(List.of(byKeyword, byVector), RRF_K));
   }
 
   /**
@@ -185,8 +194,13 @@ public class HybridSearchRag {
    * without calling {@code llm}.
    */
   String answer(Function<String, String> llm, String question) {
+    return answer(llm, question, hybridRanking(question));
+  }
+
+  /** Same, from a hybrid ranking of {@code question} the caller already has. */
+  String answer(Function<String, String> llm, String question, List<String> hybridRanking) {
     var hits =
-        hybridRanking(question).stream()
+        hybridRanking.stream()
             .limit(TOP)
             .map(byId::get)
             .map(d -> new KeywordRetriever.Hit(d, 0))
@@ -194,7 +208,7 @@ public class HybridSearchRag {
     if (hits.isEmpty()) {
       return RagAgent.NO_ANSWER; // as in chapter 12: nothing retrieved, so no model call
     }
-    return llm.apply(RagAgent.prompt(PromptText.escape(question), hits)).strip();
+    return llm.apply(RagAgent.prompt(question, hits)).strip();
   }
 
   /**
@@ -285,32 +299,38 @@ public class HybridSearchRag {
     return String.join(", ", ranking.stream().limit(TOP).toList());
   }
 
-  /** Prints each query's top 3 per method, recall@3 per method, then a cited answer. */
+  /**
+   * Prints each query's top 3 per method, recall@3 per method, then a cited answer. Each query is
+   * ranked (and embedded) once; the table and the recall figures share those rankings.
+   */
   public static void main(String[] args) {
     var rag =
         new HybridSearchRag(ARTICLES, LlmProvider.resolveEmbeddings(new ConceptEmbeddingModel()));
+    var ranked = new LinkedHashMap<String, Rankings>();
+    QUERIES.forEach(q -> ranked.put(q.query(), rag.rankings(q.query())));
     System.out.printf(
         Locale.ROOT, "%-36s %-34s %-34s %s%n", "query", "keyword", "embedding", "hybrid (RRF)");
-    for (var q : QUERIES) {
-      System.out.printf(
-          Locale.ROOT,
-          "%-36s %-34s %-34s %s%n",
-          q.query(),
-          cell(rag.keywordRanking(q.query())),
-          cell(rag.vectorRanking(q.query())),
-          cell(rag.hybridRanking(q.query())));
-    }
+    ranked.forEach((query, r) ->
+        System.out.printf(
+            Locale.ROOT,
+            "%-36s %-34s %-34s %s%n",
+            query,
+            cell(r.keyword()),
+            cell(r.vector()),
+            cell(r.hybrid())));
     System.out.printf(
         Locale.ROOT,
         "%nrecall@3  keyword %.2f   embedding %.2f   hybrid %.2f%n",
-        meanRecall(QUERIES, rag::keywordRanking),
-        meanRecall(QUERIES, rag::vectorRanking),
-        meanRecall(QUERIES, rag::hybridRanking));
+        meanRecall(QUERIES, q -> ranked.get(q).keyword()),
+        meanRecall(QUERIES, q -> ranked.get(q).vector()),
+        meanRecall(QUERIES, q -> ranked.get(q).hybrid()));
 
     String question = args.length > 0 ? String.join(" ", args) : DEFAULT_QUESTION;
+    var hybrid = rag.hybridRanking(question);
     System.out.println();
     System.out.println("Question: " + question);
-    System.out.println("Hybrid top 3: " + cell(rag.hybridRanking(question)));
-    System.out.println("Answer: " + rag.answer(LlmProvider.resolve(placeholder()), question));
+    System.out.println("Hybrid top 3: " + cell(hybrid));
+    System.out.println(
+        "Answer: " + rag.answer(LlmProvider.resolve(placeholder()), question, hybrid));
   }
 }

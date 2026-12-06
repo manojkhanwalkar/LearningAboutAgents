@@ -49,8 +49,8 @@ class MultiHopRagGraphTest {
             MultiHopRagGraph.DOCS,
             MultiHopRagGraph.DEFAULT_QUESTION);
 
-    assertFalse(baseline.getKey().contains("atlas"));
-    assertEquals(RagAgent.NO_ANSWER, baseline.getValue());
+    assertFalse(baseline.docIds().contains("atlas"));
+    assertEquals(RagAgent.NO_ANSWER, baseline.answer());
   }
 
   @Test
