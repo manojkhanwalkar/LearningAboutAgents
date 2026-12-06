@@ -99,7 +99,7 @@ class TreeOfThoughtsAgentTest {
                 return "1 + 1 = 2\n2 + 1 = 3\n2 + 2 = 4";
               }
               String numbers =
-                  prompt.substring(prompt.indexOf("Numbers: ") + 9).split("\n")[0].strip();
+                  prompt.substring(prompt.indexOf("Numbers: ") + 9).split("\n", 0)[0].strip();
               if (!numbers.contains(" ")) {
                 ratedSingles.incrementAndGet(); // a one-number position reached the model
               }
