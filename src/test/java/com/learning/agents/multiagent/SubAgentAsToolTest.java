@@ -74,6 +74,21 @@ class SubAgentAsToolTest {
   }
 
   @Test
+  void reportCutNeverSplitsAnEmoji() throws Exception {
+    // The emoji's two chars straddle the cap; the cut drops the whole emoji, not half of it.
+    String report = "z".repeat(SubAgentAsTool.MAX_REPORT_CHARS - 1) + "😀 more";
+    var result =
+        agent(prompt ->
+                isChild(prompt)
+                    ? "REPORT: " + report
+                    : prompt.contains("<report>") ? "FINAL: done" : "DELEGATE: research it")
+            .run(TASK);
+
+    assertEquals(
+        "z".repeat(SubAgentAsTool.MAX_REPORT_CHARS - 1), result.children().getFirst().report());
+  }
+
+  @Test
   void childThatNeverReportsIsIncompleteAndParentStillFinishes() throws Exception {
     var parentPrompts = new ConcurrentLinkedQueue<String>();
     var result =

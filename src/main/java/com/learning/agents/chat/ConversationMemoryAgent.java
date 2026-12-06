@@ -1,6 +1,7 @@
 package com.learning.agents.chat;
 
 import com.learning.agents.llm.LlmProvider;
+import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import java.util.ArrayDeque;
 import java.util.Deque;
@@ -94,9 +95,7 @@ public class ConversationMemoryAgent {
                   """
                       .formatted(summary.isBlank() ? "(none)" : summary, render(evicted)))
               .strip();
-      if (summary.length() > MAX_SUMMARY_CHARS) {
-        summary = summary.substring(0, MAX_SUMMARY_CHARS);
-      }
+      summary = PromptText.truncate(summary, MAX_SUMMARY_CHARS);
     }
   }
 

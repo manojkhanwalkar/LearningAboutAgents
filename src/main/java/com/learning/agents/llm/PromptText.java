@@ -15,4 +15,22 @@ public final class PromptText {
   public static String escape(String text) {
     return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;");
   }
+
+  /**
+   * Cuts {@code text} to at most {@code maxChars} UTF-16 chars, one fewer when the cut would split
+   * a surrogate pair (an emoji, say): half a pair is not valid text, and a JSON writer or a model
+   * server may reject it.
+   *
+   * @return {@code text} itself when it already fits
+   */
+  public static String truncate(String text, int maxChars) {
+    if (text.length() <= maxChars) {
+      return text;
+    }
+    int end =
+        maxChars > 0 && Character.isHighSurrogate(text.charAt(maxChars - 1))
+            ? maxChars - 1
+            : maxChars;
+    return text.substring(0, end);
+  }
 }
