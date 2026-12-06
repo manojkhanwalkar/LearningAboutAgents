@@ -36,6 +36,7 @@ import jdk.jshell.SnippetEvent;
  */
 public class CodeExecutionAgent {
 
+  /** The most code runs per task; after the last one the model gets one more reply to answer. */
   static final int MAX_ATTEMPTS = 4;
 
   /** How long one run's snippets may execute before JShell is stopped. */
@@ -89,7 +90,10 @@ public class CodeExecutionAgent {
   /** The agent's answer (or a note that it ran out of attempts) and every attempt. */
   record Result(String answer, boolean finished, List<Attempt> attempts) {}
 
-  /** Runs Java snippets in a fresh JShell per run, with a time limit and an output cap. */
+  /**
+   * Runs Java snippets in a fresh JShell per run, with a time limit and an output cap. Thread-safe:
+   * it holds only the timeout, and every run has its own JShell, JVM and worker thread.
+   */
   static final class JshellRunner {
 
     private final Duration timeout;
@@ -181,6 +185,10 @@ public class CodeExecutionAgent {
       return null;
     }
 
+    /**
+     * Files one snippet event: a rejected snippet's diagnostics and a thrown exception go to {@code
+     * errors}, and an expression's value (not a declaration's) is appended to {@code values}.
+     */
     private static void record(
         JShell shell, SnippetEvent event, StringBuilder values, List<String> errors) {
       Snippet snippet = event.snippet();
@@ -227,7 +235,14 @@ public class CodeExecutionAgent {
     this.runner = runner;
   }
 
-  /** Lets the model write and fix code until it answers, or {@link #MAX_ATTEMPTS} runs. */
+  /**
+   * Lets the model write and fix code until it answers, or {@link #MAX_ATTEMPTS} runs. A reply with
+   * neither {@code ANSWER:} nor a {@code CODE:} block uses up a turn and is reported back to the
+   * model.
+   *
+   * @return the answer and every attempt, or a note saying how many runs happened and no answer
+   * @throws InterruptedException if the thread is interrupted while code runs
+   */
   Result run(String task) throws InterruptedException {
     var attempts = new ArrayList<Attempt>();
     var history = new ArrayList<String>();
@@ -285,6 +300,10 @@ public class CodeExecutionAgent {
     return open < 0 ? text.strip() : String.join("\n", lines.subList(open + 1, lines.size()));
   }
 
+  /**
+   * The prompt for the next reply: the {@code CODE:}/{@code ANSWER:} protocol, the escaped task and
+   * every earlier code block and its fenced result.
+   */
   static String prompt(String task, List<String> history) {
     return String.format(
         Locale.ROOT,
