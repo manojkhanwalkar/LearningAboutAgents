@@ -22,6 +22,26 @@ class RepliesTest {
   }
 
   @Test
+  void dropsBoldClosedAtTheEndOfTheLabelledLine() {
+    assertEquals(
+        Optional.of("incident-report"), Replies.lineAfter("**LOAD: incident-report**", "LOAD:"));
+    assertEquals(Optional.of("Pick Team"), Replies.after("FINAL: **Pick Team**", "FINAL:"));
+    assertEquals(Optional.of("4"), Replies.after("**ANSWER:** **4**", "ANSWER:"));
+    assertEquals(
+        Optional.of("Pick Team\nbecause **refunds**"),
+        Replies.after("**FINAL: Pick Team**\nbecause **refunds**", "FINAL:"));
+    assertEquals(Optional.empty(), Replies.after("**ANSWER: ****", "ANSWER:"));
+  }
+
+  @Test
+  void keepsStarsTheContentEndsWithWhenNoBoldIsOpen() {
+    assertEquals(
+        Optional.of("fine **really**"), Replies.after("**ANSWER:** fine **really**", "ANSWER:"));
+    assertEquals(Optional.of("a*"), Replies.lineAfter("ANSWER: a*", "ANSWER:"));
+    assertEquals(Optional.of("x **"), Replies.lineAfter("ANSWER: x **", "ANSWER:"));
+  }
+
+  @Test
   void missingOrEmptyLabelsGiveEmpty() {
     assertEquals(Optional.empty(), Replies.after("no label here", "ANSWER:"));
     assertEquals(Optional.empty(), Replies.after("ANSWER:   ", "ANSWER:"));
