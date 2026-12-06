@@ -1890,8 +1890,9 @@ body, referenced file.
 **How the sample does it.**
 - Five skills live under `src/main/resources/skills/<name>/SKILL.md`: expense-policy, travel-booking, code-review,
   incident-report and brand-voice. Each file starts with frontmatter (`name:` and `description:` between two `---`
-  lines), parsed with plain string handling and no YAML library. A skill missing either field is skipped with a
-  warning. `skills/index.txt` lists the folders, because a classpath can't be listed reliably.
+  lines), parsed with plain string handling and no YAML library. A skill missing either field, or whose `name:` is
+  not its folder's name, is skipped with a warning; keying skills by folder keeps `READ` inside the skill it names.
+  `skills/index.txt` lists the folders, because a classpath can't be listed reliably.
 - The incident-report skill has an extra file, `template.md`, and its body says to read it before writing.
 - The prompt lists `name: description` for every skill and the protocol: `LOAD: name`, `READ: name/file` or
   `FINAL: answer`. `MAX_STEPS` is 6 and `MAX_LOADS` is 3.
@@ -1899,7 +1900,7 @@ body, referenced file.
   valid names.
 - `READ` serves only a plain file name directly inside a skill's own folder, and only after that skill is loaded.
   `..`, absolute paths, nested folders and other skills' files are refused, and the model is told why. Files are cut
-  at `MAX_FILE_CHARS`.
+  at `MAX_FILE_CHARS`, with a note saying so, and a model-written name or path echoed in an error is cut short.
 - Every step prints the prompt's estimated tokens next to what the first prompt would cost with all five bodies
   inlined.
 
