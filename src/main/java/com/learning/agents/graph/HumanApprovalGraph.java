@@ -118,7 +118,7 @@ public class HumanApprovalGraph {
    * Asks on the console; anything other than {@code y}/{@code yes}, including end of input, is a
    * rejection.
    */
-  static Predicate<String> consoleReviewer(BufferedReader in) {
+  public static Predicate<String> consoleReviewer(BufferedReader in) {
     return proposal -> {
       System.out.println("The agent wants to: " + proposal);
       System.out.print("Approve? [y/N] ");

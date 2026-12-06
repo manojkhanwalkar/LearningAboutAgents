@@ -60,6 +60,7 @@ works, where it breaks and what it costs. Read it next to the code: every chapte
   37. [Skills and progressive disclosure](#37-skills-and-progressive-disclosure--contextskillsagent)
 - More tools
   38. [Code execution](#38-code-execution--toolscodeexecutionagent)
+  41. [Tool permissions](#41-tool-permissions--toolstoolpermissionsagent)
 - [Glossary](#glossary)
 
 ---
@@ -232,7 +233,7 @@ keep instructions out until they are needed, and sub-agents keep a subtask's rea
 
 **Shorter paths.** If you only have an hour, read stages 1 and 3. If you are building a question-answering bot,
 read stage 1, then 10, 12, 13, 15 and 16, then 29. If you are building an autonomous agent with tools, read
-stage 1, then 13, 9, 25, 18 and 31. Keep the [Glossary](#glossary) open as you go.
+stage 1, then 13, 35, 9, 41, 25, 18 and 31. Keep the [Glossary](#glossary) open as you go.
 
 ---
 
@@ -1989,6 +1990,61 @@ own tool for each task, and the feedback is real: a compiler error is exact in a
 - No network by default, a read-only file system, and hard CPU, memory, process and time limits.
 - Log what ran and how it ended, but treat the code and its output as user data.
 
+## 41. Tool permissions — `tools.ToolPermissionsAgent`
+
+**The idea.** Not every tool call deserves the same trust. Reading a list is harmless; closing a task changes data;
+deleting a project can't be undone. A *policy layer in code* sorts tools into tiers and decides, per call, what each
+tier needs: nothing, a preview and a limit, or a person's approval. It also makes retries safe and keeps an audit
+log.
+
+**How the sample does it.**
+- An in-memory task tracker with four tasks and two projects. The request: "Close all of Sam's finished tasks and
+  delete the old Q1-launch project."
+- Three tools, each with a tier declared in code: `list_tasks(owner)` is **READ**, `close_task(id)` is **WRITE**, and
+  `delete_project(name)` is **DESTRUCTIVE**. The model never sets a tier, and an unknown tool has none, so it is
+  refused.
+- The model uses the text protocol (`ACTION: tool(args)` / `FINAL:`), so the placeholder works without native tool
+  calling. `MAX_STEPS` is 10.
+- `ToolPolicy.call` decides per tier:
+  - **READ** runs.
+  - **WRITE** records a dry-run preview ("would set T-1 from done to closed"), then applies with an idempotency key
+    built from the tool and argument. The tracker stores each key's result, so a repeat with the same key returns
+    the first result without applying again. `MAX_WRITES` (5) caps new writes per run; replays don't count.
+  - **DESTRUCTIVE** asks an injected `Predicate<String>` approver, with a plain description of the effect. `main`
+    asks on the console, reusing chapter 9's `consoleReviewer`; tests pass a fixed answer. A refusal goes back to
+    the model as `DENIED: ...`, so it can carry on or explain.
+- One transient failure is simulated: the first `close_task` applies, then its response is lost (a timeout). The
+  outcome is unknown, so the policy retries once *with the same key*, and the tracker returns the stored result.
+  The task closes once. That is the moment to watch.
+- The audit log has one record per call: tool, tier, decision and result size. It never holds result text.
+
+**Going deeper.**
+- *Why the tier lives in code.* If the tool's description said "this is safe", the model (or an injected
+  instruction, chapter 35) could be talked into treating it as safe. A tier in code can't be argued with.
+- *Idempotency keys are how retries become safe.* After a timeout you don't know whether the write happened.
+  Retrying without a key risks doing it twice (two refunds, two emails); not retrying risks doing it zero times. A
+  key that the *server* remembers turns "at least once" into "exactly once" from the caller's point of view.
+- *Approvals should name the concrete effect.* "Allow delete_project?" invites a reflex yes. "Permanently delete
+  project Q1-launch and every task in it (cannot be undone)" tells the person what they are agreeing to.
+- *Compare chapter 9.* There a graph pauses before one action. Here a reusable policy decides for every call by tier,
+  and also covers retries and limits.
+
+**What to look for.**
+- The audit log's second line: `close_task  WRITE  timed out, retried with same key`, and at the end
+  "Writes applied by the tracker: 2", even though `close_task` reached the tracker three times.
+- With no console input (or `n`), `delete_project` is `denied by approver` and the answer says the deletion was
+  declined; with `y` it is `approved`.
+
+**Try this.**
+- Have the model ask to delete the project twice. Is the person asked twice? Should they be?
+- Lower `MAX_WRITES` to 1 and watch the second close come back `DENIED:`.
+- Turn off the retry in `ToolPolicy.write` and see what the model sees after the timeout.
+
+**In production.**
+- Least privilege per agent: give each agent only the tools and tiers its job needs.
+- Approvals that name the concrete effect, and approval records kept with the action.
+- Keep audit logs outside the agent's reach, so a compromised agent can't edit its own trail.
+
 ---
 
 ## Glossary
@@ -2030,6 +2086,7 @@ own tool for each task, and the feedback is real: a compiler error is exact in a
 | **Open / closed loop** | Executing a plan without looking back, versus adjusting after each step from what it revealed |
 | **Self-preference bias** | A model judging text that resembles its own output more favourably |
 | **Retry storm** | Many clients or layers retrying at once, turning a brief failure into a sustained overload |
+| **Idempotency key** | An id sent with a write so the receiver applies it once, however many times it is retried |
 | **Indirect prompt injection** | Instructions hidden in content the agent reads (an email, a page, a tool result) rather than typed by the user |
 | **Dual LLM** | A planner that can act but never sees untrusted text, plus a quarantined reader that sees it but has no tools |
 | **Lethal trifecta** | Private data, untrusted content and outward communication in one agent: enough to leak the data |
