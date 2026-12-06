@@ -42,6 +42,14 @@ class RepliesTest {
   }
 
   @Test
+  void starBulletIsNotOpenBold() {
+    // A "* " list bullet opens no emphasis: only the run of stars right before the label counts.
+    assertEquals(Optional.of("search(x)"), Replies.lineAfter("* ACTION: **search(x)**", "ACTION:"));
+    assertEquals(Optional.of("notes/*"), Replies.lineAfter("* READ: notes/*", "READ:"));
+    assertEquals(Optional.of("x"), Replies.lineAfter("* **ANSWER: x**", "ANSWER:"));
+  }
+
+  @Test
   void missingOrEmptyLabelsGiveEmpty() {
     assertEquals(Optional.empty(), Replies.after("no label here", "ANSWER:"));
     assertEquals(Optional.empty(), Replies.after("ANSWER:   ", "ANSWER:"));

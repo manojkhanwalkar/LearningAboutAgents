@@ -1,6 +1,7 @@
 package com.learning.agents.llm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 
 import org.junit.jupiter.api.Test;
 
@@ -20,5 +21,11 @@ class PromptTextTest {
     assertEquals("abc", PromptText.truncate("abcdef", 3));
     assertEquals("short", PromptText.truncate("short", 10));
     assertEquals("", PromptText.truncate("abc", 0));
+  }
+
+  @Test
+  void truncateRejectsNegativeLimit() {
+    var e = assertThrows(IllegalArgumentException.class, () -> PromptText.truncate("abc", -1));
+    assertEquals("maxChars must be >= 0: -1", e.getMessage());
   }
 }

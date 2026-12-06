@@ -22,8 +22,12 @@ public final class PromptText {
    * server may reject it.
    *
    * @return {@code text} itself when it already fits
+   * @throws IllegalArgumentException if {@code maxChars} is negative
    */
   public static String truncate(String text, int maxChars) {
+    if (maxChars < 0) {
+      throw new IllegalArgumentException("maxChars must be >= 0: " + maxChars);
+    }
     if (text.length() <= maxChars) {
       return text;
     }

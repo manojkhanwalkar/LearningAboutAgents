@@ -47,7 +47,9 @@ public final class Replies {
       if (reply.regionMatches(true, i, label, 0, label.length())) {
         int restStart = skipEmphasis(reply, i + label.length(), end);
         // **LABEL: x** or LABEL: **x** opens bold that the line closes; drop that closing run.
-        int open = Math.abs(stars(reply, start, i) - stars(reply, i + label.length(), restStart));
+        // Only the stars touching the label open bold: a "* " list bullet opens nothing.
+        int open =
+            Math.abs(starsBefore(reply, start, i) - stars(reply, i + label.length(), restStart));
         String line = stripClosingStars(reply.substring(restStart, end).stripTrailing(), open);
         String rest = (toEnd ? line + reply.substring(end) : line).strip();
         return rest.isEmpty() ? Optional.empty() : Optional.of(rest);
@@ -66,6 +68,18 @@ public final class Replies {
       }
     }
     return n;
+  }
+
+  /**
+   * Counts the run of {@code *} characters that ends at {@code to}, not looking before {@code
+   * from}.
+   */
+  private static int starsBefore(String s, int from, int to) {
+    int i = to;
+    while (i > from && s.charAt(i - 1) == '*') {
+      i--;
+    }
+    return to - i;
   }
 
   /**
