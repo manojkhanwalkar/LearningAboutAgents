@@ -101,6 +101,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `multiagent.DebateGraph` | **Debate**: pro and con argue for two rounds, then a judge picks a winner (parsed strictly) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.DebateGraph` |
 | `multiagent.SubAgentAsTool` | **Sub-agent as a tool**: a child agent runs in its own context and returns a capped report, so the parent never sees its tool output; independent children run in parallel | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.multiagent.SubAgentAsTool` |
 | `tools.CodeExecutionAgent` | **Code execution**: the model writes Java, JShell runs it with a time limit and output cap, and the model fixes its code from real compiler errors. JShell is not a sandbox: see chapter 38 | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.CodeExecutionAgent` |
+| `tools.ToolPermissionsAgent` | **Tool permissions**: read, write and destructive tiers; dry runs, idempotency keys and write limits for writes; human approval for destructive calls; an audit log | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.ToolPermissionsAgent` |
 
 **Context engineering**
 
