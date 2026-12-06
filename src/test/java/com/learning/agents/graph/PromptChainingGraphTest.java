@@ -64,13 +64,13 @@ class PromptChainingGraphTest {
     @Test
     void retryPromptExplainsWhatWasWrong() throws Exception {
         var prompts = new java.util.ArrayList<String>();
-        PromptChainingGraph.build(prompt -> {
+        var finalState = PromptChainingGraph.build(prompt -> {
                     prompts.add(prompt);
                     return "- only one";
                 })
-                .invoke(GraphInput.args(Map.of(PromptChainState.TOPIC, "x")), RunnableConfig.builder().build())
-                .orElseThrow();
+                .invoke(GraphInput.args(Map.of(PromptChainState.TOPIC, "x")), RunnableConfig.builder().build());
 
+        assertTrue(finalState.isPresent(), "the graph should run to its end");
         assertFalse(prompts.getFirst().contains("previous outline"));
         assertTrue(prompts.get(1).contains("Your previous outline had only 1 point(s)"));
     }
