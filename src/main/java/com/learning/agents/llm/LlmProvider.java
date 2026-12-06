@@ -50,6 +50,32 @@ public final class LlmProvider {
   }
 
   /**
+   * Picks {@code placeholder} or the Ollama-backed value, given the backend name; package-private
+   * so it can be tested.
+   *
+   * @throws IllegalArgumentException if {@code backend} is not a known name
+   */
+  static <T> T resolve(String backend, T placeholder, Supplier<T> ollama) {
+    String name =
+        backend == null || backend.isBlank()
+            ? "placeholder"
+            : backend.strip().toLowerCase(Locale.ROOT);
+    return switch (name) {
+      case "placeholder" -> {
+        log.info("Using the placeholder model. Set {}=ollama to call a real model.", ENV);
+        yield placeholder;
+      }
+      case "ollama" -> {
+        log.info("Using Ollama at {}", OllamaConfig.baseUrl());
+        yield ollama.get();
+      }
+      default ->
+          throw new IllegalArgumentException(
+              "Unknown %s '%s'. Use 'placeholder' or 'ollama'.".formatted(ENV, backend));
+    };
+  }
+
+  /**
    * Returns the embedding model for the backend named by {@value #ENV}: {@code placeholder}
    * (usually a {@link HashingEmbeddingModel}), or {@link OllamaConfig#embeddingModel()} when it is
    * {@code ollama}.
@@ -76,31 +102,5 @@ public final class LlmProvider {
           log.info("Streaming chat model: {}", OllamaConfig.modelName());
           return new OllamaStreamingLlm(OllamaConfig.streamingChatModel());
         });
-  }
-
-  /**
-   * Picks {@code placeholder} or the Ollama-backed value, given the backend name; package-private
-   * so it can be tested.
-   *
-   * @throws IllegalArgumentException if {@code backend} is not a known name
-   */
-  static <T> T resolve(String backend, T placeholder, Supplier<T> ollama) {
-    String name =
-        backend == null || backend.isBlank()
-            ? "placeholder"
-            : backend.strip().toLowerCase(Locale.ROOT);
-    return switch (name) {
-      case "placeholder" -> {
-        log.info("Using the placeholder model. Set {}=ollama to call a real model.", ENV);
-        yield placeholder;
-      }
-      case "ollama" -> {
-        log.info("Using Ollama at {}", OllamaConfig.baseUrl());
-        yield ollama.get();
-      }
-      default ->
-          throw new IllegalArgumentException(
-              "Unknown %s '%s'. Use 'placeholder' or 'ollama'.".formatted(ENV, backend));
-    };
   }
 }
