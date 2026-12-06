@@ -1716,20 +1716,21 @@ enters the parent's context. The parent's prompt stays small, and independent ch
   `MAX_CHILD_STEPS` (5) steps.
 - A report is cut at `MAX_REPORT_CHARS` (600). A child that runs out of steps returns `INCOMPLETE:` with the document
   ids it found, and the parent sees that label. A child that throws, or isn't done within `CHILD_TIMEOUT`, also
-  comes back `INCOMPLETE:`, so one failure doesn't lose the other reports.
+  comes back `INCOMPLETE:`, so one failure doesn't lose the other reports. The parent stops waiting at the deadline
+  even if a child ignores its interrupt; the child stops itself before its next step.
 - `DELEGATE_ALL` runs its children on virtual threads, as in chapter 14, and returns their reports in task order. It
   takes at most 4 tasks.
 - Each agent is wrapped in its own `ObservedLlm` (chapter 31). `main` prints, per child, the tokens it spent and the
   search-result characters it read, next to the characters the parent received.
 
 **Going deeper.**
-- *Context isolation is the point.* In chapters 8 and 27, agents share one scratchpad, so every agent's prompt carries
-  everyone's work. Here the parent pays only for the reports. Its context grows with the number of tasks, not with
+- *Context isolation is the point.* In chapter 8 agents share one scratchpad, and in chapter 27 they pass one
+  conversation along, so every agent's prompt carries everyone's work. Here the parent pays only for the reports. Its context grows with the number of tasks, not with
   how much reading each task needed.
 - *The report is a lossy interface.* The parent can't check the child's sources; it sees only what the child chose to
   write. Ask for citations (the sample asks for `[doc-id]`), and treat `INCOMPLETE:` as a signal to re-delegate or
   to say the answer is partial.
-- *Parallel children multiply cost, not latency.* Two children cost about as much as one doing both tasks, but
+- *Parallel children save time, not tokens.* Two children cost about as much as one doing both tasks, but
   finish in about the time of one. That is worth it when tasks are independent. When one task needs another's
   answer, delegate them one after the other.
 - *A sub-agent is a tool with a model inside.* From the parent's side it is called with an argument and returns a

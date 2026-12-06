@@ -70,10 +70,17 @@ public class SubAgentAsTool {
 
   private final Function<String, String> llm;
   private final KeywordRetriever retriever;
+  private final Duration childTimeout;
 
   SubAgentAsTool(Function<String, String> llm, KeywordRetriever retriever) {
+    this(llm, retriever, CHILD_TIMEOUT);
+  }
+
+  /** Same, with a different deadline for each delegation (tests use a short one). */
+  SubAgentAsTool(Function<String, String> llm, KeywordRetriever retriever, Duration childTimeout) {
     this.llm = llm;
     this.retriever = retriever;
+    this.childTimeout = childTimeout;
   }
 
   /** Runs the parent loop until {@code FINAL:} or {@link #MAX_PARENT_STEPS}. */
@@ -127,37 +134,49 @@ public class SubAgentAsTool {
   }
 
   /**
-   * Runs one child per task, on virtual threads when there are several, and returns their runs in
-   * task order. A child that fails or runs past {@link #CHILD_TIMEOUT} comes back {@code
-   * INCOMPLETE:}, so one bad child doesn't lose the others' reports.
+   * Runs one child per task on virtual threads and returns their runs in task order. A child that
+   * fails or runs past the delegation's deadline ({@link #CHILD_TIMEOUT}) comes back {@code
+   * INCOMPLETE:}, so one bad child doesn't lose the others' reports. The parent never waits past
+   * the deadline: late children are interrupted and left to stop on their own, since a model call
+   * that ignores interrupts would otherwise hold the parent.
    */
   List<ChildRun> runChildren(List<String> tasks) throws InterruptedException {
-    if (tasks.size() == 1) {
-      return List.of(runChild(tasks.getFirst()));
-    }
-    var runs = new ArrayList<ChildRun>();
-    try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+    var executor = Executors.newVirtualThreadPerTaskExecutor();
+    try {
+      var observers = new ArrayList<ObservedLlm>();
       var futures = new ArrayList<Future<ChildRun>>();
       for (String t : tasks) {
-        futures.add(executor.submit(() -> runChild(t)));
+        var child = new ObservedLlm(llm, Integer.MAX_VALUE);
+        observers.add(child);
+        futures.add(executor.submit(() -> runChild(t, child)));
       }
-      long deadline = System.nanoTime() + CHILD_TIMEOUT.toNanos();
+      long deadline = System.nanoTime() + childTimeout.toNanos();
+      var runs = new ArrayList<ChildRun>();
       for (int i = 0; i < futures.size(); i++) {
         var future = futures.get(i);
         try {
           runs.add(future.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS));
         } catch (ExecutionException | TimeoutException e) {
           future.cancel(true);
-          log.warn("Child {} failed: {}", i + 1, e.getClass().getSimpleName());
-          runs.add(new ChildRun(tasks.get(i), "INCOMPLETE: the sub-agent failed", false, 0, 0, 0));
-        } catch (InterruptedException e) {
-          executor.shutdownNow();
-          Thread.currentThread().interrupt();
-          throw e;
+          Throwable cause =
+              e instanceof ExecutionException && e.getCause() != null ? e.getCause() : e;
+          log.warn("Child {} failed: {}", i + 1, cause.getClass().getSimpleName());
+          var child = observers.get(i);
+          runs.add(
+              new ChildRun(
+                  tasks.get(i),
+                  "INCOMPLETE: the sub-agent failed",
+                  false,
+                  child.calls(),
+                  child.usedTokens(),
+                  0));
         }
       }
+      return runs;
+    } finally {
+      // Not close(): it waits for every child, including one stuck past the deadline.
+      executor.shutdownNow();
     }
-    return runs;
   }
 
   /**
@@ -166,18 +185,26 @@ public class SubAgentAsTool {
    * documents it found if it hits {@link #MAX_CHILD_STEPS}.
    */
   ChildRun runChild(String task) {
-    var child = new ObservedLlm(llm, Integer.MAX_VALUE);
+    return runChild(task, new ObservedLlm(llm, Integer.MAX_VALUE));
+  }
+
+  /**
+   * Same, measured by {@code child}, so a caller can still read its cost if it fails. Stops early,
+   * as {@code INCOMPLETE:}, once its thread is interrupted (the delegation was cancelled).
+   */
+  private ChildRun runChild(String task, ObservedLlm child) {
     var context = new ArrayList<String>();
     var found = new ArrayList<String>();
     int toolChars = 0;
-    for (int step = 1; step <= MAX_CHILD_STEPS; step++) {
+    for (int step = 1; step <= MAX_CHILD_STEPS && !Thread.currentThread().isInterrupted(); step++) {
       String reply = child.apply(childPrompt(task, context));
       Optional<String> report = Replies.after(reply, "REPORT:");
       if (report.isPresent()) {
         return new ChildRun(
             task, cap(report.get()), true, child.calls(), child.usedTokens(), toolChars);
       }
-      var action = Replies.lineAfter(reply, "ACTION:").map(a -> SEARCH.matcher(a.strip()));
+      var action =
+          Replies.lineAfter(reply, "ACTION:").map(a -> SEARCH.matcher(a.replace("`", "").strip()));
       if (action.isPresent() && action.get().matches()) {
         String query = action.get().group(1).strip().replace("\"", "");
         var hits = retriever.search(query, SEARCH_HITS);
@@ -198,7 +225,7 @@ public class SubAgentAsTool {
     }
     String incomplete =
         "INCOMPLETE: no report after "
-            + MAX_CHILD_STEPS
+            + child.calls()
             + " steps; documents found: "
             + (found.isEmpty() ? "none" : String.join(", ", found.stream().distinct().toList()));
     return new ChildRun(task, cap(incomplete), false, child.calls(), child.usedTokens(), toolChars);

@@ -2,14 +2,17 @@ package com.learning.agents.multiagent;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.MainRunner;
 import com.learning.agents.rag.KeywordRetriever;
+import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
@@ -137,6 +140,108 @@ class SubAgentAsToolTest {
 
     assertEquals("INCOMPLETE: the sub-agent failed", children.get(0).report());
     assertEquals("fine", children.get(1).report());
+  }
+
+  @Test
+  void singleDelegationThatThrowsBecomesIncompleteAndKeepsItsCost() throws Exception {
+    var result =
+        agent(
+                prompt -> {
+                  if (isChild(prompt)) {
+                    if (prompt.contains("RESULT")) {
+                      throw new IllegalStateException("model down");
+                    }
+                    return "ACTION: search(refund policy)";
+                  }
+                  return prompt.contains("<report>") ? "FINAL: ok" : "DELEGATE: find refunds";
+                })
+            .run(TASK);
+
+    var child = result.children().getFirst();
+    assertTrue(result.finished());
+    assertEquals("INCOMPLETE: the sub-agent failed", child.report());
+    assertEquals(2, child.calls());
+    assertTrue(child.tokens() > 0);
+  }
+
+  @Test
+  void childPastTheDeadlineDoesNotHoldTheParentEvenIfItIgnoresInterrupts() {
+    var release = new CountDownLatch(1);
+    Function<String, String> llm =
+        prompt -> {
+          if (isChild(prompt)) {
+            if (prompt.contains("slow")) {
+              awaitIgnoringInterrupts(release);
+            }
+            return "REPORT: done";
+          }
+          return prompt.contains("<report>") ? "FINAL: ok" : "DELEGATE_ALL: slow | fast";
+        };
+    try {
+      var children =
+          assertTimeoutPreemptively(
+                  Duration.ofSeconds(5),
+                  () ->
+                      new SubAgentAsTool(
+                              llm,
+                              new KeywordRetriever(SubAgentAsTool.HANDBOOK),
+                              Duration.ofMillis(200))
+                          .run(TASK))
+              .children();
+
+      assertEquals("INCOMPLETE: the sub-agent failed", children.get(0).report());
+      assertEquals("done", children.get(1).report());
+    } finally {
+      release.countDown();
+    }
+  }
+
+  @Test
+  void interruptedChildStopsWithoutCallingTheModel() {
+    var calls = new AtomicInteger();
+    Thread.currentThread().interrupt();
+    try {
+      var child =
+          agent(
+                  prompt -> {
+                    calls.incrementAndGet();
+                    return "REPORT: x";
+                  })
+              .runChild("anything");
+
+      assertFalse(child.complete());
+      assertEquals(0, calls.get());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  void actionInBackticksStillSearches() {
+    var child =
+        agent(prompt ->
+                prompt.contains("RESULT")
+                    ? "REPORT: found"
+                    : "ACTION: `search(Team plan refund policy)`")
+            .runChild("team refunds");
+
+    assertTrue(child.complete());
+    assertTrue(child.toolOutputChars() > 0);
+  }
+
+  private static void awaitIgnoringInterrupts(CountDownLatch latch) {
+    boolean interrupted = false;
+    while (true) {
+      try {
+        latch.await();
+        break;
+      } catch (InterruptedException e) {
+        interrupted = true;
+      }
+    }
+    if (interrupted) {
+      Thread.currentThread().interrupt();
+    }
   }
 
   @Test
