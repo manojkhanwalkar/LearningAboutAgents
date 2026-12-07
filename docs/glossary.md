@@ -11,6 +11,7 @@
 | **Tool / function calling** | The model asks your code to run a function and uses the result |
 | **State / node / edge** | A graph's shared data, its steps, and the links that decide which step runs next |
 | **Cassette** | A file of recorded model replies, keyed by prompt, replayed in tests instead of calling the model |
+| **Chunk overlap** | Characters shared by consecutive fixed-size chunks, so text near a boundary appears in both |
 | **Checkpointer** | Saves graph state after each step, so a run can pause, resume or be inspected |
 | **Durable execution** | Saving a run's state after every step so a crashed run resumes where it stopped, in a new process |
 | **Embedding** | A vector representing text, where similar texts have nearby vectors |
@@ -35,11 +36,13 @@
 | **Context engineering** | Deciding what goes into each prompt, in what order and how it is fenced, and what is left out |
 | **Generator–verifier gap** | Checking an answer is usually easier than producing it, so a generator paired with a checker beats either alone |
 | **Constrained decoding** | Masking invalid tokens during generation so the output always fits a grammar or JSON schema |
+| **Parent-child retrieval** | Searching small chunks (sentences) but handing the model their parent section ("small to big") |
 | **Prefill / decode** | The two phases of a model call: reading the prompt in parallel, then writing the reply one token at a time |
 | **Time to first token** | How long before the first piece of a reply appears; what users perceive as speed |
 | **Bi-encoder / cross-encoder** | Embedding query and text separately (fast, searchable) versus reading them together (slow, accurate) |
 | **Hybrid search** | Combining keyword and vector search, so exact identifiers and paraphrases are both found |
 | **Reciprocal rank fusion (RRF)** | Merging rankings by summing 1 / (K + rank) per document, so lists with incomparable scores can be combined |
+| **MRR (mean reciprocal rank)** | The average over questions of 1 / the rank of the first relevant result: 1 when it is always first |
 | **Multi-hop** | Answering by a chain of searches, where each search is written from the fact the previous one found |
 | **Open / closed loop** | Executing a plan without looking back, versus adjusting after each step from what it revealed |
 | **Self-preference bias** | A model judging text that resembles its own output more favourably |

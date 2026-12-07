@@ -5,7 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.MainRunner;
-import com.learning.agents.rag.HybridSearchRag.ConceptEmbeddingModel;
+import com.learning.agents.llm.ConceptEmbeddingModel;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
@@ -18,7 +18,8 @@ import org.junit.jupiter.api.Test;
 class HybridSearchRagTest {
 
   private static final HybridSearchRag RAG =
-      new HybridSearchRag(HybridSearchRag.ARTICLES, new ConceptEmbeddingModel());
+      new HybridSearchRag(
+          HybridSearchRag.ARTICLES, new ConceptEmbeddingModel(HybridSearchRag.CONCEPTS));
 
   @Test
   void rrfOrdersBySummedReciprocalRanks() {
@@ -99,7 +100,7 @@ class HybridSearchRagTest {
 
   @Test
   void conceptModelScoresParaphrasesAboveUnrelatedText() {
-    var model = new ConceptEmbeddingModel();
+    var model = new ConceptEmbeddingModel(HybridSearchRag.CONCEPTS);
     var refund = model.embed("Can I get a refund?").content();
     var paraphrase = model.embed("I would like my money back").content();
     var unrelated = model.embed("Where is my parcel?").content();
@@ -156,7 +157,7 @@ class HybridSearchRagTest {
   @Test
   void rankingsEmbedTheQueryOnceAndMatchEachMethod() {
     var embedded = new ArrayList<String>();
-    var concept = new ConceptEmbeddingModel();
+    var concept = new ConceptEmbeddingModel(HybridSearchRag.CONCEPTS);
     EmbeddingModel counting =
         new EmbeddingModel() {
           @Override

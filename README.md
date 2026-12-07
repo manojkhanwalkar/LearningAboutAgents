@@ -26,7 +26,7 @@ The unit tests use a fake LLM, so they don't need Ollama. `./mvnw verify` also w
 
 New to agents? Start at the [**agent concepts guide**](docs/README.md). It explains the idea behind each sample, walks
 through one run step by step, shows what to look for when you run it, and suggests what to try next. The guide is
-split into eleven themed parts, from "what an agent is" to running agents in production, and each part ends with
+split into twelve themed parts, from "what an agent is" to running agents in production and RAG in depth, and each part ends with
 questions to check your understanding.
 
 | Example | What it shows | Run |
@@ -113,6 +113,12 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 |---|---|---|
 | `context.ContextCompactionAgent` | **Context compaction**: clears stale tool results, summarizes old steps and keeps a notes scratchpad so a long run stays under a token budget | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.context.ContextCompactionAgent` |
 | `context.SkillsAgent` | **Skills**: the model sees only skill descriptions, loads a skill's instructions when needed and reads its extra files on demand (progressive disclosure) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.context.SkillsAgent` |
+
+**RAG in depth** (on the shared corpus in `src/main/resources/corpus/`)
+
+| Example | Concept | Run |
+|---|---|---|
+| `rag.ChunkingLab` | **Chunking strategies**: fixed, recursive, sentence-window and parent-child chunking on the same queries, with recall@3, MRR and answer completeness for each | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.ChunkingLab` |
 
 **Multimodal**
 

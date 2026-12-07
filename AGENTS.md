@@ -59,7 +59,7 @@ Check that the server is up with `curl localhost:11434/api/tags`.
 ```
 src/main/java/com/learning/agents/
   OllamaConfig.java          # the single place that builds Ollama models
-  llm/                       # LlmProvider, ScriptedLlm, HashingEmbeddingModel, PromptText (escaping, truncation), TextLists (list parsing),
+  llm/                       # LlmProvider, ScriptedLlm, HashingEmbeddingModel, ConceptEmbeddingModel, PromptText (escaping, truncation), TextLists (list parsing),
                              # Replies (labelled-reply parsing), StreamingLlm and OllamaStreamingLlm (token streaming)
   chat/                      # prompt -> reply patterns: memory, structured output, guardrails, voting, indirect injection
   tools/                     # LangChain4j AI Services + @Tool examples, tool retrieval, code execution, tool permissions;
@@ -75,7 +75,9 @@ src/main/java/com/learning/agents/
                              # semantic cache, record and replay
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
-                             # core-ideas.md, part1-…part11-*.md (chapters by theme), glossary.md
+                             # core-ideas.md, part1-…part12-*.md (chapters by theme), glossary.md
+src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software docs (frontmatter + ## sections),
+                             # index.txt and queries.json (labelled questions), loaded by rag.Corpus
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
 ```
 
@@ -87,7 +89,8 @@ docs/                        # the concepts guide: README.md (index and chapter 
   A suppression needs a reason in a comment. Error Prone's JDK flags live in `.mvn/jvm.config`.
 - Create models through `OllamaConfig`. Do not hard-code URLs or model names in examples.
 - Samples that embed text take a LangChain4j `EmbeddingModel` and get it through
-  `LlmProvider.resolveEmbeddings(new HashingEmbeddingModel())`. Embedding-store scores are `(cosine + 1) / 2`, so 0.5 means unrelated.
+  `LlmProvider.resolveEmbeddings(new HashingEmbeddingModel())`; samples on the shared corpus use
+  `LlmProvider.resolveEmbeddings(Corpus.embeddingModel())` (a `ConceptEmbeddingModel`). Embedding-store scores are `(cosine + 1) / 2`, so 0.5 means unrelated.
 - New samples take their LLM as a `Function<String, String>`, provide a `static ScriptedLlm placeholder()` with canned
   replies, and get it in `main` through `LlmProvider.resolve(placeholder())`, so they run without Ollama by default.
   A placeholder that must vary between calls (e.g. `SelfConsistencyAgent`'s noisy voter) may return a plain thread-safe `Function`.
