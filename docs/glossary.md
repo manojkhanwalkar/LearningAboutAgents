@@ -1,0 +1,51 @@
+# Glossary
+
+[Guide home](README.md)
+
+| Term | Meaning |
+|---|---|
+| **Agent** | Code that calls an LLM in a loop and decides, from the replies, what to do next |
+| **Agent card** | A JSON document an A2A agent publishes at `/.well-known/agent-card.json`: its name, endpoint and skills |
+| **Context window** | The maximum text a model can read in one call; everything the model "knows" in a call must fit in it |
+| **Temperature** | Randomness of sampling: low is focused and repeatable, high is varied |
+| **Tool / function calling** | The model asks your code to run a function and uses the result |
+| **State / node / edge** | A graph's shared data, its steps, and the links that decide which step runs next |
+| **Cassette** | A file of recorded model replies, keyed by prompt, replayed in tests instead of calling the model |
+| **Checkpointer** | Saves graph state after each step, so a run can pause, resume or be inspected |
+| **Durable execution** | Saving a run's state after every step so a crashed run resumes where it stopped, in a new process |
+| **Embedding** | A vector representing text, where similar texts have nearby vectors |
+| **Reranking** | Re-scoring a few retrieved candidates with a slower, more accurate judge (here, the LLM) |
+| **Fan-out / fan-in** | Several branches leaving one node and running in parallel, then joining at one node |
+| **Sub-agent** | An agent run in its own fresh context for one task, returning only a short report to the agent that called it |
+| **Subgraph** | A complete graph used as a single node of a bigger graph |
+| **Streaming** | Delivering output piece by piece as it is produced instead of all at the end |
+| **MCP** | Model Context Protocol: a standard way for an agent to discover and call tools on a separate server |
+| **Handoff** | One agent passing the conversation directly to another, with no central supervisor |
+| **Golden dataset** | A fixed set of inputs with known-good answers, used to compare agents and models fairly |
+| **Trajectory** | The sequence of tool calls an agent made on the way to its answer |
+| **Full jitter** | Waiting a random time between 0 and the backoff cap before a retry, so clients don't retry in sync |
+| **Decorator** | A wrapper with the same interface as the thing it wraps, adding behaviour (tracing, budgets, caching) |
+| **Beam search** | Keep only the best *k* partial solutions at each step instead of exploring all of them |
+| **Replanning** | Rewriting the remaining plan after each step, using what that step revealed |
+| **Memory poisoning** | Planting text in an agent's stored memory so it is injected into later prompts |
+| **Grounding** | Making the model answer from supplied sources instead of from memory |
+| **Progressive disclosure** | Showing the model only short descriptions up front and loading full instructions or files when it asks for them |
+| **Prompt injection** | Untrusted text (from a user, a document or a tool) that tries to override the instructions |
+| **Compaction** | Shrinking an agent's working context mid-task: clearing old tool output, summarizing old steps, dropping what is left |
+| **Context engineering** | Deciding what goes into each prompt, in what order and how it is fenced, and what is left out |
+| **Generator–verifier gap** | Checking an answer is usually easier than producing it, so a generator paired with a checker beats either alone |
+| **Constrained decoding** | Masking invalid tokens during generation so the output always fits a grammar or JSON schema |
+| **Prefill / decode** | The two phases of a model call: reading the prompt in parallel, then writing the reply one token at a time |
+| **Time to first token** | How long before the first piece of a reply appears; what users perceive as speed |
+| **Bi-encoder / cross-encoder** | Embedding query and text separately (fast, searchable) versus reading them together (slow, accurate) |
+| **Hybrid search** | Combining keyword and vector search, so exact identifiers and paraphrases are both found |
+| **Reciprocal rank fusion (RRF)** | Merging rankings by summing 1 / (K + rank) per document, so lists with incomparable scores can be combined |
+| **Multi-hop** | Answering by a chain of searches, where each search is written from the fact the previous one found |
+| **Open / closed loop** | Executing a plan without looking back, versus adjusting after each step from what it revealed |
+| **Self-preference bias** | A model judging text that resembles its own output more favourably |
+| **Retry storm** | Many clients or layers retrying at once, turning a brief failure into a sustained overload |
+| **Idempotency key** | An id sent with a write so the receiver applies it once, however many times it is retried |
+| **Indirect prompt injection** | Instructions hidden in content the agent reads (an email, a page, a tool result) rather than typed by the user |
+| **Dual LLM** | A planner that can act but never sees untrusted text, plus a quarantined reader that sees it but has no tools |
+| **Lethal trifecta** | Private data, untrusted content and outward communication in one agent: enough to leak the data |
+| **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |

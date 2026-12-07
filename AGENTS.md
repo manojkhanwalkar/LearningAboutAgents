@@ -74,6 +74,8 @@ src/main/java/com/learning/agents/
   ops/                       # evaluation (answers and trajectories), model cascade and retries, observability and budgets,
                              # semantic cache, record and replay
 src/test/java/...            # tests mirror main packages
+docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
+                             # core-ideas.md, part1-…part11-*.md (chapters by theme), glossary.md
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
 ```
 
@@ -121,5 +123,6 @@ src/test/java/...            # tests mirror main packages
 ## Before finishing a change
 
 1. `./mvnw test` passes.
-2. New examples are listed in `README.md`.
+2. New examples are listed in `README.md` and get a chapter in the matching `docs/part*.md` file and the chapter
+   map in `docs/README.md`.
 3. Never commit secrets, `target/`, or IDE workspace files (see `.gitignore`).

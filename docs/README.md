@@ -1,0 +1,106 @@
+# Agent concepts, one sample at a time
+
+This guide walks through every sample in the repository. It is split into eleven parts, each about one theme, and
+each part builds on the ones before it. Every chapter explains one idea behind LLM agents and points at the class
+that implements it, so read it next to the code and run the sample as you go.
+
+## Start here
+
+1. **[How the samples are built](how-the-samples-are-built.md)**: the conventions every sample shares: the model as
+   a plain function, placeholder replies, the agent loop and the shape of a prompt. Read this once.
+2. **[Core ideas](core-ideas.md)**: seven ideas that run through every chapter. Each pattern is a recombination of
+   them.
+3. Then the parts, in order:
+
+1. **[Foundations](part1-foundations.md)**: what an agent is: one call, tools, the loop, the loop as a graph.
+2. **[Making one call dependable](part2-dependable-calls.md)**: structured output, guardrails, memory, retrieval, voting.
+3. **[Workflow patterns](part3-workflows.md)**: chaining, routing, orchestrator, supervisor, human approval.
+4. **[Reasoning and planning](part4-reasoning.md)**: replanning, Reflexion, Tree of Thoughts.
+5. **[Retrieval and memory](part5-retrieval-and-memory.md)**: embeddings, corrective RAG, hybrid search, multi-hop, long-term memory.
+6. **[Context engineering](part6-context-engineering.md)**: compaction, skills, sub-agents.
+7. **[Tools and multiple agents](part7-tools-and-agents.md)**: MCP, tool retrieval, code execution, SQL, handoffs, debate, A2A.
+8. **[Safety](part8-safety.md)**: indirect prompt injection, tool permissions.
+9. **[LangGraph4j features](part9-langgraph.md)**: parallel branches, subgraphs, time travel, streaming, durable resume.
+10. **[Running agents in production](part10-production.md)**: evaluation, trajectories, observability, cascades, caching, record and replay.
+11. **[Beyond text](part11-multimodal.md)**: vision.
+
+Keep the **[glossary](glossary.md)** open as you read.
+
+## How each chapter is laid out
+
+| Section | What it gives you |
+|---|---|
+| **The idea** | The concept in a few sentences, and the problem it solves |
+| **How the sample does it** | The design: which classes, prompts, limits and checks |
+| **The flow, step by step** | One real run of the sample, call by call, with the actual inputs and replies |
+| **Going deeper** | Why it works, where it breaks, and what it costs |
+| **What to look for** | What to notice in the output when you run it |
+| **Try this** | Small changes that make the idea click |
+| **In production** | What changes when this runs for real users |
+
+Each part opens with a diagram of how its chapters relate, and ends with questions to check your understanding.
+
+## Reading paths
+
+The chapter numbers are stable ids (the code's comments refer to them); the parts put them in a teaching order.
+
+- **The whole guide**: Parts 1 to 11 in order. The first three parts give you the vocabulary for the rest.
+- **One hour**: [Part 1](part1-foundations.md) and [Part 3](part3-workflows.md).
+- **Building a question-answering bot**: Part 1, then chapters 10, 12 and 13 ([Part 2](part2-dependable-calls.md)),
+  then [Part 5](part5-retrieval-and-memory.md), then chapter 29 ([Part 10](part10-production.md)).
+- **Building an autonomous agent with tools**: Part 1, then chapter 13, then [Part 8](part8-safety.md), chapter 9
+  ([Part 3](part3-workflows.md)), chapter 25 ([Part 7](part7-tools-and-agents.md)), chapter 18
+  ([Part 4](part4-reasoning.md)) and chapter 31 ([Part 10](part10-production.md)).
+- **Long-running agents**: [Part 6](part6-context-engineering.md), then chapters 23 and 43
+  ([Part 9](part9-langgraph.md)).
+
+## Chapter map
+
+| # | Chapter | Class | Part |
+|---|---|---|---|
+| 1 | [Calling a model](part1-foundations.md#1-calling-a-model--chathelloollama) | `chat.HelloOllama` | Part 1 |
+| 2 | [Native tool calling](part1-foundations.md#2-native-tool-calling--toolstoolcallingagent) | `tools.ToolCallingAgent` | Part 1 |
+| 3 | [Your first graph: evaluator and optimizer](part1-foundations.md#3-your-first-graph-evaluator-and-optimizer--graphwriterreviewergraph) | `graph.WriterReviewerGraph` | Part 1 |
+| 4 | [ReAct: reason, act, observe](part1-foundations.md#4-react-reason-act-observe--graphreactagentgraph) | `graph.ReActAgentGraph` | Part 1 |
+| 5 | [Prompt chaining](part3-workflows.md#5-prompt-chaining--graphpromptchaininggraph) | `graph.PromptChainingGraph` | Part 3 |
+| 6 | [Routing](part3-workflows.md#6-routing--graphroutergraph) | `graph.RouterGraph` | Part 3 |
+| 7 | [Orchestrator and workers](part3-workflows.md#7-orchestrator-and-workers--graphorchestratorworkersgraph) | `graph.OrchestratorWorkersGraph` | Part 3 |
+| 8 | [Multi-agent supervisor](part3-workflows.md#8-multi-agent-supervisor--graphsupervisorgraph) | `graph.SupervisorGraph` | Part 3 |
+| 9 | [Human in the loop](part3-workflows.md#9-human-in-the-loop--graphhumanapprovalgraph) | `graph.HumanApprovalGraph` | Part 3 |
+| 10 | [Structured output](part2-dependable-calls.md#10-structured-output--chatstructuredoutputagent) | `chat.StructuredOutputAgent` | Part 2 |
+| 11 | [Conversation memory](part2-dependable-calls.md#11-conversation-memory--chatconversationmemoryagent) | `chat.ConversationMemoryAgent` | Part 2 |
+| 12 | [Retrieval-augmented generation](part2-dependable-calls.md#12-retrieval-augmented-generation--ragragagent) | `rag.RagAgent` | Part 2 |
+| 13 | [Guardrails](part2-dependable-calls.md#13-guardrails--chatguardrailsagent) | `chat.GuardrailsAgent` | Part 2 |
+| 14 | [Self-consistency and parallel calls](part2-dependable-calls.md#14-self-consistency-and-parallel-calls--chatselfconsistencyagent) | `chat.SelfConsistencyAgent` | Part 2 |
+| 15 | [Embedding RAG with rewriting and reranking](part5-retrieval-and-memory.md#15-embedding-rag-with-rewriting-and-reranking--ragembeddingragagent) | `rag.EmbeddingRagAgent` | Part 5 |
+| 16 | [Corrective RAG](part5-retrieval-and-memory.md#16-corrective-rag--ragcorrectiveraggraph) | `rag.CorrectiveRagGraph` | Part 5 |
+| 17 | [Long-term memory](part5-retrieval-and-memory.md#17-long-term-memory--memorylongtermmemoryagent) | `memory.LongTermMemoryAgent` | Part 5 |
+| 18 | [Plan-and-execute with replanning](part4-reasoning.md#18-plan-and-execute-with-replanning--reasoningplanexecutegraph) | `reasoning.PlanExecuteGraph` | Part 4 |
+| 19 | [Reflexion](part4-reasoning.md#19-reflexion--reasoningreflexiongraph) | `reasoning.ReflexionGraph` | Part 4 |
+| 20 | [Tree of Thoughts](part4-reasoning.md#20-tree-of-thoughts--reasoningtreeofthoughtsagent) | `reasoning.TreeOfThoughtsAgent` | Part 4 |
+| 21 | [Parallel branches](part9-langgraph.md#21-parallel-branches--langgraphparallelbranchesgraph) | `langgraph.ParallelBranchesGraph` | Part 9 |
+| 22 | [Subgraphs](part9-langgraph.md#22-subgraphs--langgraphsubgraphgraph) | `langgraph.SubgraphGraph` | Part 9 |
+| 23 | [Time travel with checkpoints](part9-langgraph.md#23-time-travel-with-checkpoints--langgraphtimetravelgraph) | `langgraph.TimeTravelGraph` | Part 9 |
+| 24 | [Streaming](part9-langgraph.md#24-streaming--langgraphstreamingagent) | `langgraph.StreamingAgent` | Part 9 |
+| 25 | [Tools from an MCP server](part7-tools-and-agents.md#25-tools-from-an-mcp-server--toolsmcpmcpagent) | `tools.mcp.McpAgent` | Part 7 |
+| 26 | [Tool retrieval](part7-tools-and-agents.md#26-tool-retrieval--toolstoolretrievalagent) | `tools.ToolRetrievalAgent` | Part 7 |
+| 27 | [Handoffs between agents](part7-tools-and-agents.md#27-handoffs-between-agents--multiagenthandoffgraph) | `multiagent.HandoffGraph` | Part 7 |
+| 28 | [Debate](part7-tools-and-agents.md#28-debate--multiagentdebategraph) | `multiagent.DebateGraph` | Part 7 |
+| 29 | [Evaluating agents](part10-production.md#29-evaluating-agents--opsevalharness) | `ops.EvalHarness` | Part 10 |
+| 30 | [Model cascade and resilience](part10-production.md#30-model-cascade-and-resilience--opsmodelcascade) | `ops.ModelCascade` | Part 10 |
+| 31 | [Observability and token budgets](part10-production.md#31-observability-and-token-budgets--opsobservedllm) | `ops.ObservedLlm` | Part 10 |
+| 32 | [Semantic caching](part10-production.md#32-semantic-caching--opssemanticcache) | `ops.SemanticCache` | Part 10 |
+| 33 | [Context compaction](part6-context-engineering.md#33-context-compaction--contextcontextcompactionagent) | `context.ContextCompactionAgent` | Part 6 |
+| 34 | [Sub-agents as tools](part6-context-engineering.md#34-sub-agents-as-tools--multiagentsubagentastool) | `multiagent.SubAgentAsTool` | Part 6 |
+| 35 | [Indirect prompt injection](part8-safety.md#35-indirect-prompt-injection--chatindirectinjectiondemo) | `chat.IndirectInjectionDemo` | Part 8 |
+| 36 | [Trajectory evaluation](part10-production.md#36-trajectory-evaluation--opstrajectoryeval) | `ops.TrajectoryEval` | Part 10 |
+| 37 | [Skills and progressive disclosure](part6-context-engineering.md#37-skills-and-progressive-disclosure--contextskillsagent) | `context.SkillsAgent` | Part 6 |
+| 38 | [Code execution](part7-tools-and-agents.md#38-code-execution--toolscodeexecutionagent) | `tools.CodeExecutionAgent` | Part 7 |
+| 39 | [Hybrid search](part5-retrieval-and-memory.md#39-hybrid-search--raghybridsearchrag) | `rag.HybridSearchRag` | Part 5 |
+| 40 | [Multi-hop RAG](part5-retrieval-and-memory.md#40-multi-hop-rag--ragmultihopraggraph) | `rag.MultiHopRagGraph` | Part 5 |
+| 41 | [Tool permissions](part8-safety.md#41-tool-permissions--toolstoolpermissionsagent) | `tools.ToolPermissionsAgent` | Part 8 |
+| 42 | [Record and replay](part10-production.md#42-record-and-replay--opsrecordreplayllm) | `ops.RecordReplayLlm` | Part 10 |
+| 43 | [Durable resume](part9-langgraph.md#43-durable-resume--langgraphdurableresumegraph) | `langgraph.DurableResumeGraph` | Part 9 |
+| 44 | [SQL agent](part7-tools-and-agents.md#44-sql-agent--toolssqlagent) | `tools.SqlAgent` | Part 7 |
+| 45 | [Vision](part11-multimodal.md#45-vision--chatvisionagent) | `chat.VisionAgent` | Part 11 |
+| 46 | [Agent-to-agent protocol](part7-tools-and-agents.md#46-agent-to-agent-protocol--multiagenta2aa2aagents) | `multiagent.a2a.A2aAgents` | Part 7 |
