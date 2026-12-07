@@ -61,7 +61,7 @@ Add a row to the **Examples** table in `README.md`:
 
 Put placeholder-backed samples in the matching table under "Agent-pattern samples" or "More agent patterns". If the example needs a specific kind of model (for example tool calling or JSON mode), say so in that row.
 
-Add a chapter for it to `docs/agent-concepts.md` (idea, how the sample does it, what to look for, try this, in production), list it in the guide's contents, and place it in a stage of the guide's "Suggested reading order".
+Add a chapter for it to the matching part file in `docs/` (for example `docs/part5-retrieval-and-memory.md`), using the next free chapter number and the usual sections: The idea, How the sample does it, The flow, step by step (one real run, call by call), Going deeper, What to look for, Try this, In production. Add the chapter to the chapter map in `docs/README.md` (and `docs/agent-concepts.md`, which redirects old links), and mention it in the part's opening section if it changes how the chapters connect.
 
 ## 5. Verify
 
