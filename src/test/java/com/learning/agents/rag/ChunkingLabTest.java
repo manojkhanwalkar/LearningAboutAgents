@@ -155,6 +155,30 @@ class ChunkingLabTest {
   }
 
   @Test
+  void recallCountsRepeatedRelevantIdsOnce() {
+    assertEquals(1.0, RetrievalMetrics.recallAt(3, List.of("a"), List.of("a", "a")));
+  }
+
+  @Test
+  void chunkerSettingsAndEmptyQueriesAreRejected() {
+    assertThrows(IllegalArgumentException.class, () -> new RecursiveChunker(0));
+    assertThrows(IllegalArgumentException.class, () -> new SentenceWindowChunker(-1));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> ChunkingLab.score(index(new ParentChildChunker()), List.of()));
+  }
+
+  @Test
+  void boundaryViewLooksOnlyAtTheTopContextsAndIgnoresCase() {
+    String complete = "Refunded pro rata: the rest, MINUS A 10 PERCENT EARLY-TERMINATION FEE.";
+    var other = new Chunk("o", "x", "", "unrelated");
+    var hit = new Chunk("h", "p-refunds", "", complete);
+
+    assertTrue(ChunkingLab.boundaryView(List.of(other, hit)).startsWith("complete:"));
+    assertEquals("not in the top 3", ChunkingLab.boundaryView(List.of(other, other, other, hit)));
+  }
+
+  @Test
   void answerFromTheBestStrategyCitesTheRefundPolicy() {
     String answer =
         ChunkingLab.answer(

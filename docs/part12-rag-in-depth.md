@@ -70,8 +70,9 @@ same corpus four ways and scores them side by side.
    of first appearance, and the top 3 contexts are checked for the complete answer.
 5. The table prints. All four strategies find the right documents almost always (recall@3 0.95–1.00); they differ
    on answer@3: fixed size 0.90, recursive 1.00, sentence window and parent-child 0.95.
-6. For the boundary question, each strategy's retrieved context that holds "refunded pro rata" is checked for
-   "minus a 10 percent early-termination fee". The fixed-size chunk ends mid-sentence (`CUT: "...every whole month
+6. For the boundary question, each strategy's top 3 contexts (the ones the answer step would send) are searched
+   for one that holds "refunded pro rata", and that context is checked for "minus a 10 percent early-termination
+   fee". The fixed-size chunk ends mid-sentence (`CUT: "...every whole month
    lef"`); the other three are complete.
 7. The answer step sends the top contexts from the best strategy (recursive) to the model, which cites
    `[p-refunds]`.
@@ -84,8 +85,8 @@ same corpus four ways and scores them side by side.
   isn't blurred by its neighbours. But the model needs surrounding context to answer well. Sentence windows and
   parent-child decouple the two, which is why they are popular in production systems.
 - *Overlap is a patch, not a fix.* Overlap only saves an answer shorter than the overlap that straddles a boundary.
-  Here the two halves are 81 characters apart and the overlap is 40, so the answer is still cut. Larger overlaps
-  catch more such cases but duplicate more text into the index.
+  Here the answer runs 121 characters, from "refunded pro rata" to the end of the fee, and the overlap is only 40,
+  so the answer is still cut. Larger overlaps catch more such cases but duplicate more text into the index.
 - *Structure is information.* Headings, paragraphs and list items are where authors put boundaries. Splitting on
   them (recursive, parent-child) keeps ideas whole; counting characters ignores them.
 

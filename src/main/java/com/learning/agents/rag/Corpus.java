@@ -8,10 +8,13 @@ import java.io.InputStream;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
+import java.util.function.Function;
 
 /**
  * The shared corpus for the retrieval samples: 30 short internal documents of a fictional company,
@@ -38,7 +41,14 @@ public final class Corpus {
    * A labelled question: the ids of the documents that answer it, and phrases a complete answer's
    * context must contain.
    */
-  public record LabelledQuery(String question, List<String> relevant, List<String> answer) {}
+  public record LabelledQuery(String question, List<String> relevant, List<String> answer) {
+    /** Rejects missing fields and copies the lists, so a query can't change after loading. */
+    public LabelledQuery {
+      Objects.requireNonNull(question, "question");
+      relevant = List.copyOf(relevant);
+      answer = List.copyOf(answer);
+    }
+  }
 
   static final String ROOT = "corpus/";
 
@@ -55,7 +65,7 @@ public final class Corpus {
           Set.of("expense", "expenses", "claim", "claims", "reimburse", "reimbursed", "file"),
           Set.of("lost", "stolen", "missing"),
           Set.of("laptop", "laptops", "device", "devices", "computer"),
-          Set.of("rota", "oncall", "pager", "page", "allowance"),
+          Set.of("rota", "pager", "page", "allowance"),
           Set.of("refund", "refunds", "refunded", "money", "cancel", "cancelled", "cancellation"),
           Set.of("retention", "kept", "deleted", "deletion", "retain"),
           Set.of("hotel", "hotels", "accommodation"),
@@ -87,12 +97,8 @@ public final class Corpus {
 
   /** Loads every document listed in {@code corpus/index.txt} and the labelled queries. */
   public static Corpus load() {
-    var docs = new ArrayList<Doc>();
-    for (String id : read(ROOT + "index.txt").lines().map(String::strip).toList()) {
-      if (!id.isEmpty()) {
-        docs.add(parse(read(ROOT + id + ".md")));
-      }
-    }
+    List<String> ids = read(ROOT + "index.txt").lines().map(String::strip).toList();
+    List<Doc> docs = parseAll(ids, id -> read(ROOT + id + ".md"));
     try {
       List<LabelledQuery> queries =
           JSON.readValue(read(ROOT + "queries.json"), new TypeReference<>() {});
@@ -100,6 +106,31 @@ public final class Corpus {
     } catch (IOException e) {
       throw new UncheckedIOException("corpus/queries.json is not valid", e);
     }
+  }
+
+  /**
+   * Parses the document of each non-blank id in {@code ids}, read by {@code source}.
+   *
+   * @throws IllegalStateException if a document's frontmatter id differs from its index entry, or
+   *     an id is listed twice
+   */
+  static List<Doc> parseAll(List<String> ids, Function<String, String> source) {
+    var docs = new ArrayList<Doc>();
+    var seen = new HashSet<String>();
+    for (String id : ids) {
+      if (id.isEmpty()) {
+        continue;
+      }
+      Doc doc = parse(source.apply(id));
+      if (!doc.id().equals(id)) {
+        throw new IllegalStateException("index entry " + id + " holds document " + doc.id());
+      }
+      if (!seen.add(id)) {
+        throw new IllegalStateException("document " + id + " is listed twice");
+      }
+      docs.add(doc);
+    }
+    return docs;
   }
 
   /**
@@ -117,7 +148,7 @@ public final class Corpus {
       throw new IllegalArgumentException("frontmatter is not closed");
     }
     Map<String, String> fields = new LinkedHashMap<>();
-    for (String line : normalized.substring(4, end).lines().toList()) {
+    for (String line : normalized.substring(4, Math.max(4, end)).lines().toList()) {
       int colon = line.indexOf(':');
       if (colon > 0) {
         fields.put(line.substring(0, colon).strip(), line.substring(colon + 1).strip());

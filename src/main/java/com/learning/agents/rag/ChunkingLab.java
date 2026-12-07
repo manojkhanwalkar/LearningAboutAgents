@@ -95,6 +95,12 @@ public class ChunkingLab {
    * then sentences, then words, merging neighbours back up to {@code max} characters.
    */
   record RecursiveChunker(int max) implements Chunker {
+    RecursiveChunker {
+      if (max <= 0) {
+        throw new IllegalArgumentException("max must be positive");
+      }
+    }
+
     @Override
     public String name() {
       return "recursive " + max;
@@ -107,17 +113,7 @@ public class ChunkingLab {
         split(paragraph.strip(), pieces);
       }
       var merged = new ArrayList<String>();
-      var current = new StringBuilder();
-      for (String piece : pieces) {
-        if (current.length() > 0 && current.length() + 1 + piece.length() > max) {
-          merged.add(current.toString());
-          current.setLength(0);
-        }
-        current.append(current.length() > 0 ? " " : "").append(piece);
-      }
-      if (current.length() > 0) {
-        merged.add(current.toString());
-      }
+      mergeUpTo(pieces, merged);
       var chunks = new ArrayList<Chunk>();
       for (int i = 0; i < merged.size(); i++) {
         chunks.add(new Chunk(doc.id() + "#r" + i, doc.id(), merged.get(i), merged.get(i)));
@@ -138,16 +134,24 @@ public class ChunkingLab {
         sentences.forEach(s -> split(s, out));
         return;
       }
-      var line = new StringBuilder();
-      for (String word : text.split("\\s+", -1)) {
-        if (line.length() > 0 && line.length() + 1 + word.length() > max) {
-          out.add(line.toString());
-          line.setLength(0);
+      mergeUpTo(List.of(text.split("\\s+", -1)), out);
+    }
+
+    /**
+     * Joins neighbouring {@code pieces} with single spaces into runs of at most {@code max}
+     * characters (a single longer piece stays whole) and adds them to {@code out}.
+     */
+    private void mergeUpTo(List<String> pieces, List<String> out) {
+      var current = new StringBuilder();
+      for (String piece : pieces) {
+        if (current.length() > 0 && current.length() + 1 + piece.length() > max) {
+          out.add(current.toString());
+          current.setLength(0);
         }
-        line.append(line.length() > 0 ? " " : "").append(word);
+        current.append(current.length() > 0 ? " " : "").append(piece);
       }
-      if (line.length() > 0) {
-        out.add(line.toString());
+      if (current.length() > 0) {
+        out.add(current.toString());
       }
     }
   }
@@ -156,6 +160,12 @@ public class ChunkingLab {
    * One sentence per chunk; the model gets the sentence with {@code window} neighbours each side.
    */
   record SentenceWindowChunker(int window) implements Chunker {
+    SentenceWindowChunker {
+      if (window < 0) {
+        throw new IllegalArgumentException("window must not be negative");
+      }
+    }
+
     @Override
     public String name() {
       return "sentence window " + window;
@@ -292,8 +302,15 @@ public class ChunkingLab {
         .anyMatch(ctx -> answer.stream().allMatch(a -> ctx.contains(a.toLowerCase(Locale.ROOT))));
   }
 
-  /** Scores {@code index} on every labelled query. */
+  /**
+   * Scores {@code index} on every labelled query.
+   *
+   * @throws IllegalArgumentException if {@code queries} is empty, since every score is an average
+   */
   static Score score(Index index, List<LabelledQuery> queries) {
+    if (queries.isEmpty()) {
+      throw new IllegalArgumentException("no labelled queries to score");
+    }
     double recall = 0;
     double rr = 0;
     double answers = 0;
@@ -349,20 +366,30 @@ public class ChunkingLab {
       List.of("refunded pro rata", "minus a 10 percent early-termination fee");
 
   /**
-   * For the boundary question: whether a retrieved context holds the first half of the answer, and
-   * whether that same context also holds the second half or the chunk boundary cut it off.
+   * For the boundary question: whether one of the top {@link #TOP} contexts of {@code index} (the
+   * ones the answer step would send) holds the first half of the answer, and whether that same
+   * context also holds the second half or the chunk boundary cut it off.
    */
   static String boundaryView(Index index) {
-    String first = BOUNDARY_ANSWER.get(0);
-    return index.search(BOUNDARY_QUESTION, CANDIDATES).stream()
+    return boundaryView(index.search(BOUNDARY_QUESTION, TOP));
+  }
+
+  /** {@link #boundaryView(Index)} over ranked {@code hits}, matching phrases as answer@3 does. */
+  static String boundaryView(List<Chunk> hits) {
+    String first = BOUNDARY_ANSWER.get(0).toLowerCase(Locale.ROOT);
+    String second = BOUNDARY_ANSWER.get(1).toLowerCase(Locale.ROOT);
+    return hits.stream()
+        .limit(TOP)
         .map(Chunk::context)
-        .filter(c -> c.contains(first))
+        .filter(c -> c.toLowerCase(Locale.ROOT).contains(first))
         .findFirst()
         .map(c ->
-            c.contains(BOUNDARY_ANSWER.get(1))
-                ? "complete: \"..." + first + " ... " + BOUNDARY_ANSWER.get(1) + "\""
-                : "CUT: \"..." + c.substring(c.indexOf(first)).replace('\n', ' ') + "\"")
-        .orElse("not retrieved");
+            c.toLowerCase(Locale.ROOT).contains(second)
+                ? "complete: \"..." + first + " ... " + second + "\""
+                : "CUT: \"..."
+                    + c.substring(c.toLowerCase(Locale.ROOT).indexOf(first)).replace('\n', ' ')
+                    + "\"")
+        .orElse("not in the top " + TOP);
   }
 
   /** Scores every strategy, shows the boundary question, and answers it from the best one. */

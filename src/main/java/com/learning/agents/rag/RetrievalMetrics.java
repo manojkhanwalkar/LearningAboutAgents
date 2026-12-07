@@ -2,6 +2,7 @@ package com.learning.agents.rag;
 
 import java.util.Collection;
 import java.util.List;
+import java.util.Set;
 
 /**
  * Ranking metrics for labelled retrieval: recall@k and reciprocal rank. Shared by the retrieval
@@ -12,15 +13,16 @@ public final class RetrievalMetrics {
   private RetrievalMetrics() {}
 
   /**
-   * The share of {@code relevant} ids among the first {@code k} of {@code ranking}; 1 when nothing
-   * is relevant, since there was nothing to miss.
+   * The share of distinct {@code relevant} ids among the first {@code k} of {@code ranking}; 1 when
+   * nothing is relevant, since there was nothing to miss. An id listed twice counts once.
    */
   public static double recallAt(int k, List<String> ranking, Collection<String> relevant) {
-    if (relevant.isEmpty()) {
+    Set<String> wanted = Set.copyOf(relevant);
+    if (wanted.isEmpty()) {
       return 1.0;
     }
-    long found = ranking.stream().limit(k).distinct().filter(relevant::contains).count();
-    return found / (double) relevant.size();
+    long found = ranking.stream().limit(k).distinct().filter(wanted::contains).count();
+    return found / (double) wanted.size();
   }
 
   /** 1 / the rank of the first relevant id (ranks from 1), or 0 when none is ranked. */

@@ -26,7 +26,7 @@ The unit tests use a fake LLM, so they don't need Ollama. `./mvnw verify` also w
 
 New to agents? Start at the [**agent concepts guide**](docs/README.md). It explains the idea behind each sample, walks
 through one run step by step, shows what to look for when you run it, and suggests what to try next. The guide is
-split into eleven themed parts, from "what an agent is" to running agents in production, and each part ends with
+split into twelve themed parts, from "what an agent is" to running agents in production and RAG in depth, and each part ends with
 questions to check your understanding.
 
 | Example | What it shows | Run |

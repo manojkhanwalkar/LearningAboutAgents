@@ -75,7 +75,7 @@ src/main/java/com/learning/agents/
                              # semantic cache, record and replay
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
-                             # core-ideas.md, part1-…part11-*.md (chapters by theme), glossary.md
+                             # core-ideas.md, part1-…part12-*.md (chapters by theme), glossary.md
 src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software docs (frontmatter + ## sections),
                              # index.txt and queries.json (labelled questions), loaded by rag.Corpus
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
@@ -89,7 +89,8 @@ src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software
   A suppression needs a reason in a comment. Error Prone's JDK flags live in `.mvn/jvm.config`.
 - Create models through `OllamaConfig`. Do not hard-code URLs or model names in examples.
 - Samples that embed text take a LangChain4j `EmbeddingModel` and get it through
-  `LlmProvider.resolveEmbeddings(new HashingEmbeddingModel())`. Embedding-store scores are `(cosine + 1) / 2`, so 0.5 means unrelated.
+  `LlmProvider.resolveEmbeddings(new HashingEmbeddingModel())`; samples on the shared corpus use
+  `LlmProvider.resolveEmbeddings(Corpus.embeddingModel())` (a `ConceptEmbeddingModel`). Embedding-store scores are `(cosine + 1) / 2`, so 0.5 means unrelated.
 - New samples take their LLM as a `Function<String, String>`, provide a `static ScriptedLlm placeholder()` with canned
   replies, and get it in `main` through `LlmProvider.resolve(placeholder())`, so they run without Ollama by default.
   A placeholder that must vary between calls (e.g. `SelfConsistencyAgent`'s noisy voter) may return a plain thread-safe `Function`.

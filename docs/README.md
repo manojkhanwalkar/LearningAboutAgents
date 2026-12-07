@@ -1,6 +1,6 @@
 # Agent concepts, one sample at a time
 
-This guide walks through every sample in the repository. It is split into themed parts, each about one theme, and
+This guide walks through every sample in the repository. It is split into parts, each about one theme, and
 each part builds on the ones before it. Every chapter explains one idea behind LLM agents and points at the class
 that implements it, so read it next to the code and run the sample as you go.
 

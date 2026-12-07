@@ -7,6 +7,7 @@ import dev.langchain4j.model.output.Response;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
+import java.util.stream.Collectors;
 
 /**
  * A placeholder embedding model that knows a little about meaning. Words map to a handful of
@@ -38,12 +39,19 @@ public final class ConceptEmbeddingModel implements EmbeddingModel {
   /**
    * Creates a model over {@code concepts} plus {@code wordDimensions} hashed word dimensions, where
    * each word (stop words dropped, as in {@link HashingEmbeddingModel}) adds {@code wordWeight}.
+   * The concept sets are copied and lower-cased, so later changes to them have no effect.
    */
   public ConceptEmbeddingModel(List<Set<String>> concepts, int wordDimensions, float wordWeight) {
-    if (wordDimensions < 0 || wordWeight < 0) {
+    if (wordDimensions < 0 || !(wordWeight >= 0)) {
       throw new IllegalArgumentException("word dimensions and weight must not be negative");
     }
-    this.concepts = List.copyOf(concepts);
+    this.concepts =
+        concepts.stream()
+            .map(set ->
+                set.stream()
+                    .map(w -> w.toLowerCase(Locale.ROOT))
+                    .collect(Collectors.toUnmodifiableSet()))
+            .toList();
     this.wordDimensions = wordDimensions;
     this.wordWeight = wordWeight;
   }

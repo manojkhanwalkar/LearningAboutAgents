@@ -5,8 +5,11 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.llm.ConceptEmbeddingModel;
+import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Set;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 import org.junit.jupiter.api.Test;
 
@@ -77,6 +80,50 @@ class CorpusTest {
         IllegalArgumentException.class, () -> new ConceptEmbeddingModel(List.of(), 0, -1f));
     var model = new ConceptEmbeddingModel(List.of(Set.of("a")), 4, 0.5f);
     assertEquals(1f, model.embedText("...").vector()[1]);
+  }
+
+  @Test
+  void parseRejectsEmptyFrontmatterAsMissingFields() {
+    var e =
+        assertThrows(IllegalArgumentException.class, () -> Corpus.parse("---\n---\n## S\nText"));
+    assertEquals("frontmatter has no id", e.getMessage());
+  }
+
+  @Test
+  void docsMustMatchTheirIndexEntryAndAppearOnce() {
+    Function<String, String> source =
+        id ->
+            "---\nid: a\ntitle: T\ndate: 2026-01-01\nproduct: p\nregion: r\naccess: public\n"
+                + "---\n## S\nText.";
+
+    assertEquals(1, Corpus.parseAll(List.of("a", ""), source).size());
+    assertThrows(IllegalStateException.class, () -> Corpus.parseAll(List.of("b"), source));
+    assertThrows(IllegalStateException.class, () -> Corpus.parseAll(List.of("a", "a"), source));
+  }
+
+  @Test
+  void labelledQueriesAreImmutableAndComplete() {
+    var relevant = new ArrayList<>(List.of("a"));
+    var query = new Corpus.LabelledQuery("q", relevant, List.of("x"));
+    relevant.add("b");
+
+    assertEquals(List.of("a"), query.relevant());
+    assertThrows(UnsupportedOperationException.class, () -> query.answer().add("y"));
+    assertThrows(NullPointerException.class, () -> new Corpus.LabelledQuery("q", List.of(), null));
+    assertThrows(
+        UnsupportedOperationException.class, () -> CORPUS.queries().getFirst().relevant().clear());
+  }
+
+  @Test
+  void conceptModelCopiesAndLowerCasesItsConcepts() {
+    var concept = new HashSet<>(Set.of("Refund"));
+    var model = new ConceptEmbeddingModel(List.of(concept), 0, 0f);
+    concept.add("money");
+
+    assertEquals(1f, model.embedText("refund").vector()[0]);
+    assertEquals(0f, model.embedText("money").vector()[0]);
+    assertThrows(
+        IllegalArgumentException.class, () -> new ConceptEmbeddingModel(List.of(), 0, Float.NaN));
   }
 
   private static double cosine(float[] a, float[] b) {
