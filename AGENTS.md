@@ -70,7 +70,7 @@ src/main/java/com/learning/agents/
   memory/                    # long-term memory that persists across sessions
   reasoning/                 # plan-and-execute, Reflexion, Tree of Thoughts
   langgraph/                 # LangGraph4j features: parallel branches, subgraphs, time travel, streaming, durable resume
-  multiagent/                # handoffs (swarm), debate, sub-agents as tools
+  multiagent/                # handoffs (swarm), debate, sub-agents as tools; multiagent/a2a/ agent-to-agent (A2A) client and server
   ops/                       # evaluation (answers and trajectories), model cascade and retries, observability and budgets,
                              # semantic cache, record and replay
 src/test/java/...            # tests mirror main packages
