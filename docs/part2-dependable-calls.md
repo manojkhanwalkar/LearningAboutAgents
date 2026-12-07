@@ -4,7 +4,7 @@
 [Part 3, workflow patterns](part3-workflows.md)
 
 Every bigger pattern in this guide is built from single model calls, so it pays to make one call trustworthy first.
-A single call can go wrong in four places, and each chapter here guards one of them:
+A single call can go wrong in four places, and each chapter here guards at least one of them:
 
 ```mermaid
 flowchart LR
@@ -101,8 +101,9 @@ a call. *Output* guardrails inspect the reply before the user sees it.
 **The flow, step by step.**
 The default run sends four messages through the same pipeline:
 
-1. **Normalize** the input: Unicode NFKC, invisible characters removed, whitespace collapsed.
-2. **Input checks**, in order: too long? Contains an injection pattern ("ignore previous instructions")? Mentions a
+1. **Normalize** a copy of the input for checking: Unicode NFKC, invisible characters removed, whitespace collapsed,
+   lower case. The model later gets the original text, not this copy.
+2. **Input checks**, in order: too long (on the raw text)? Contains an injection pattern ("ignore previous instructions")? Mentions a
    blocked topic ("password", "credit card", ...)? Any hit returns a refusal *without calling the model*. That is
    what happens to the third and fourth messages.
 3. **Fence** the surviving text inside `<user>` tags, escaped, under a system prompt that labels it as data.

@@ -388,8 +388,9 @@ missing, so the test fails loudly instead of passing on stale replies.
    ever called. Each prompt's key is found in the cassette, and the recorded reply is returned. Zero calls.
 3. `main` prints both runs and "Replay matches the recording."
 
-Change one word in a router prompt and run the replay again: that prompt's key is missing, and the wrapper throws
-an exception naming the key and the prompt.
+Change one word in a router prompt and replay the old cassette, for example from a test that builds the wrapper
+in REPLAY mode (`main` records afresh first, so it won't show this): that prompt's key is missing, and the wrapper
+throws an exception naming the key and the prompt.
 
 **Going deeper.**
 - *What it catches, and what it doesn't.* Replay catches changes on *your* side: a reworded prompt, a new step, a

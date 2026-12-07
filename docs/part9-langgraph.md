@@ -63,7 +63,8 @@ seconds instead of 6.
 5. **judge** runs once all three have finished. It sorts the views (branch order isn't guaranteed) and writes the
    verdict.
 
-`main` prints both timings side by side, so you can see the difference the executor makes.
+`main` prints the time of each whole run. The judge's call adds another 300 ms to both, and the first run also pays
+for JVM warm-up, so expect roughly 1.2–1.4 s against 0.6 s rather than exactly 900 ms against 300 ms.
 
 **Going deeper.**
 - *Latency is the critical path.* A run takes as long as its longest chain of dependent steps, not the sum of all
@@ -234,11 +235,12 @@ The first words appear in well under a second, so the wait feels much shorter.
 For "Why do chat apps stream their answers?":
 
 1. `run` iterates over `graph.stream(...)`. **plan** runs, and when it finishes a `NodeOutput` event arrives;
-   `main` prints "[plan] done" with the state so far.
+   `main` prints `[event] plan finished:` with the plan's key points from the state, then
+   `[event] answer streaming:`.
 2. **answer** starts. It calls a `StreamingLlm`, which hands each piece of the reply to a callback as it is written,
    and `main` prints each piece immediately.
-3. When the reply is complete, the `answer` event arrives, followed by LangGraph4j's own `__END__` event, which
-   `isUserNode` filters out.
+3. When the reply is complete, the `answer` event arrives and `main` prints `[event] answer finished (201 chars)`.
+   LangGraph4j's own `__START__` and `__END__` events also come through the stream; `isUserNode` filters them out.
 
 The user sees the first words long before the full reply exists. With Ollama, the pieces are real tokens arriving
 over HTTP; with the placeholder, they are the words of a canned reply.

@@ -324,8 +324,8 @@ For "I was charged twice when I tried to log in to renew":
 4. **tech** replies `ANSWER: The login retry bug caused the double charge; it's fixed and billing has refunded
    you.` The edge sees an answer and goes to `END`.
 
-Three model calls and no supervisor. "When are you open?" is answered by triage directly, in one call. A third
-handoff would have hit `MAX_HANDOFFS` and ended with an apology and a human follow-up.
+Three model calls and no supervisor. "When are you open?" is answered by triage directly, in one call. A fourth
+handoff would have hit `MAX_HANDOFFS` (3) and ended with an apology and a human follow-up.
 
 **Going deeper.**
 - *A state machine the model steers.* Each agent is a state, and a handoff is a transition chosen by the current

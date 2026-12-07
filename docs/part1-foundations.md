@@ -82,7 +82,7 @@ runs any tool calls the model asks for, feeds the results back, and repeats unti
 `MessageWindowChatMemory.withMaxMessages(20)` keeps the last 20 messages as conversation memory.
 
 **The flow, step by step.**
-Take the default question, "What is the square root of (12.5 × 8) plus 4?":
+Take the default question, "What is the square root of (12.5 multiplied by 8) plus 4?":
 
 1. `AiServices` sends the system message, the question and the schemas of the three tools (`add`, `multiply`,
    `sqrt`), each with its `@Tool` description.

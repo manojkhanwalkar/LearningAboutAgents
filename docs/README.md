@@ -12,17 +12,17 @@ that implements it, so read it next to the code and run the sample as you go.
    them.
 3. Then the parts, in order:
 
-1. **[Foundations](part1-foundations.md)**: what an agent is: one call, tools, the loop, the loop as a graph.
-2. **[Making one call dependable](part2-dependable-calls.md)**: structured output, guardrails, memory, retrieval, voting.
-3. **[Workflow patterns](part3-workflows.md)**: chaining, routing, orchestrator, supervisor, human approval.
-4. **[Reasoning and planning](part4-reasoning.md)**: replanning, Reflexion, Tree of Thoughts.
-5. **[Retrieval and memory](part5-retrieval-and-memory.md)**: embeddings, corrective RAG, hybrid search, multi-hop, long-term memory.
-6. **[Context engineering](part6-context-engineering.md)**: compaction, skills, sub-agents.
-7. **[Tools and multiple agents](part7-tools-and-agents.md)**: MCP, tool retrieval, code execution, SQL, handoffs, debate, A2A.
-8. **[Safety](part8-safety.md)**: indirect prompt injection, tool permissions.
-9. **[LangGraph4j features](part9-langgraph.md)**: parallel branches, subgraphs, time travel, streaming, durable resume.
-10. **[Running agents in production](part10-production.md)**: evaluation, trajectories, observability, cascades, caching, record and replay.
-11. **[Beyond text](part11-multimodal.md)**: vision.
+   1. **[Foundations](part1-foundations.md)**: what an agent is: one call, tools, the loop, the loop as a graph.
+   2. **[Making one call dependable](part2-dependable-calls.md)**: structured output, guardrails, memory, retrieval, voting.
+   3. **[Workflow patterns](part3-workflows.md)**: chaining, routing, orchestrator, supervisor, human approval.
+   4. **[Reasoning and planning](part4-reasoning.md)**: replanning, Reflexion, Tree of Thoughts.
+   5. **[Retrieval and memory](part5-retrieval-and-memory.md)**: embeddings, corrective RAG, hybrid search, multi-hop, long-term memory.
+   6. **[Context engineering](part6-context-engineering.md)**: compaction, skills, sub-agents.
+   7. **[Tools and multiple agents](part7-tools-and-agents.md)**: MCP, tool retrieval, code execution, SQL, handoffs, debate, A2A.
+   8. **[Safety](part8-safety.md)**: indirect prompt injection, tool permissions.
+   9. **[LangGraph4j features](part9-langgraph.md)**: parallel branches, subgraphs, time travel, streaming, durable resume.
+   10. **[Running agents in production](part10-production.md)**: evaluation, trajectories, observability, cascades, caching, record and replay.
+   11. **[Beyond text](part11-multimodal.md)**: vision.
 
 Keep the **[glossary](glossary.md)** open as you read.
 

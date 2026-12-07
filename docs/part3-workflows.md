@@ -171,8 +171,9 @@ For "Should a small team run LLMs locally or use a hosted API?":
 
 1. **orchestrator** asks the model to break the task into subtasks. It replies with a numbered list of three.
 2. `parsePlan` strips the numbers and any preamble line, and keeps at most 4 subtasks. `NEXT_INDEX` is 0.
-3. **worker** handles subtask 0 ("List the costs of running a model locally") with only that subtask in its prompt,
-   appends the result and sets `NEXT_INDEX` to 1.
+3. **worker** handles subtask 0 ("List the costs of running a model locally"). Its prompt names the overall task
+   for context but asks for this one subtask only, in at most three sentences. The worker appends the result and
+   sets `NEXT_INDEX` to 1.
 4. The edge sees subtasks left and loops back to **worker**, twice more.
 5. With all three done, the edge goes to **synthesizer**, which gets every subtask and result and writes the final
    report.

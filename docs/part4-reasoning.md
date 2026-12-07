@@ -20,7 +20,7 @@ flowchart TD
 |---|---|---|---|
 | Self-consistency (14) | One unlucky line of reasoning | N (parallel) | An answer you can compare |
 | Plan-and-execute (18) | Acting without a plan, or with a stale one | ~2 per step | Steps that reveal new information |
-| Reflexion (19) | Repeating the same mistake | ~3 per attempt | An objective checker |
+| Reflexion (19) | Repeating the same mistake | 2 per failed attempt (try, reflect), plus a check in code | An objective checker |
 | Tree of Thoughts (20) | Committing to a bad first step | Many per depth | A way to rate partial solutions |
 
 **Read in this order: 14 (in Part 2) → 18 → 19 → 20.** The common thread is the generator–verifier gap

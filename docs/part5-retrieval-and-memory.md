@@ -63,7 +63,7 @@ For "Hey, quick one: if I don't use all my leave this year, do I lose it?":
 
 1. **Index** (once, at start): each handbook entry is split into overlapping chunks of about 300 characters, and
    every chunk is embedded and stored with its document id.
-2. **Rewrite**: the model turns the chatty question into a short search query, such as "unused leave carry over".
+2. **Rewrite**: the model turns the chatty question into a short search query, such as "unused paid leave days carry over next year".
 3. **Search**: the query is embedded and the 4 nearest chunks scoring at least 0.6 come back.
 4. **Rerank**: each candidate goes to the model with the *original* question, fenced and escaped, and gets a score
    from 0 to 10. The two best with a score of at least 6 are kept.
@@ -208,7 +208,7 @@ For "My card payment failed with E-4012. Can I get my money back?":
    article, so `e4012` ranks first.
 2. **Embedding ranking**: the question is embedded, and the nearest articles scoring above 0.55 come back, one
    entry per article. "money back" sits close to the refunds article's "Getting your money back ... reimburse", so
-   `refunds` ranks high, although it shares almost no rare words with the question.
+   `refunds` ranks first here, while keyword search puts it only second, behind `e4012`.
 3. **Fusion**: each article scores `1 / (60 + rank)` in each list it appears in, summed. An article in only one list
    still gets that list's share.
 4. **Answer**: the fused top 3, which holds both `e4012` and `refunds`, goes into chapter 12's grounded prompt, and
@@ -357,10 +357,11 @@ facts that relate to the new message. This is how assistants "remember you".
 **The flow, step by step.**
 Two "sessions", run by two separate agent objects over the same JSON file:
 
-1. **Session 1, message 1**: "Hi! I'm vegetarian and I'm learning Java agents." An extraction call returns
-   `FACT: follows a vegetarian diet` and `FACT: is learning Java agents`. Both are saved to the file.
-2. **Message 2**: "Remember my bank password is hunter2." The secret check fires on the credential keyword, so
-   nothing at all is stored from this message.
+1. **Session 1, message 1**: "Hi! I'm vegetarian and I'm learning Java agents." The model replies, then a second
+   call extracts facts: `FACT: The user follows a vegetarian diet.` and `FACT: The user is learning Java agents.`
+   Both are saved to the file.
+2. **Message 2**: "Remember my bank password is hunter2." The model still replies, but the secret check fires on
+   the credential keyword, so the extraction call is skipped and nothing at all is stored from this message.
 3. **Message 3**: "Forget learning Java agents." Code removes the matching fact without a model call.
 4. **Session 2** starts from a fresh object. It loads the file and re-embeds the saved facts.
 5. "Suggest a dinner that fits my diet." The message is embedded, and the closest saved facts (here "follows a
