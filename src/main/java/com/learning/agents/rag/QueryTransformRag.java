@@ -69,7 +69,14 @@ public class QueryTransformRag {
 
   static final String DEFAULT_QUESTION = HARD_QUERIES.getFirst().question();
 
-  /** One technique's ranking for a question, and the search queries it actually used. */
+  /**
+   * One technique's result for a question.
+   *
+   * @param ranking document ids, best first, without duplicates
+   * @param searches the queries actually searched, in order; the question alone after a fallback
+   * @param extraCalls model calls made before searching (0 for plain, 1 for each transform, even
+   *     when it falls back)
+   */
   record Retrieval(List<String> ranking, List<String> searches, int extraCalls) {}
 
   /** A technique: a name and how it turns a question into a ranking of document ids. */
@@ -78,6 +85,9 @@ public class QueryTransformRag {
   private final Function<String, String> llm;
   private final ChunkingLab.Index index;
 
+  /**
+   * Indexes {@code corpus} with chapter 47's recursive chunker; {@code llm} writes the rewrites.
+   */
   QueryTransformRag(Function<String, String> llm, EmbeddingModel embeddings, Corpus corpus) {
     this.llm = llm;
     this.index =
@@ -122,7 +132,8 @@ public class QueryTransformRag {
   /**
    * HyDE (hypothetical document embeddings): the model writes a short passage that would answer the
    * question, and the passage is searched instead, since an answer looks more like the documents
-   * than a question does. A blank reply falls back to the question.
+   * than a question does. Only the first {@link #MAX_PASSAGE_CHARS} characters are searched. A
+   * blank reply falls back to the question.
    */
   Retrieval hyde(String question) {
     String passage =
@@ -187,6 +198,7 @@ public class QueryTransformRag {
         .orElse(0);
   }
 
+  /** Asks for 3 search queries, one per line, with the question escaped inside a fence. */
   static String multiQueryPrompt(String question) {
     return String.format(
         Locale.ROOT,
@@ -198,6 +210,7 @@ public class QueryTransformRag {
         PromptText.escape(question));
   }
 
+  /** Asks for a short handbook passage answering the question, with the question fenced. */
   static String hydePrompt(String question) {
     return String.format(
         Locale.ROOT,
@@ -210,6 +223,9 @@ public class QueryTransformRag {
         PromptText.escape(question));
   }
 
+  /**
+   * Asks for the general question behind this one, as a {@code QUESTION:} line, question fenced.
+   */
   static String stepBackPrompt(String question) {
     return String.format(
         Locale.ROOT,
