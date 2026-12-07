@@ -19,7 +19,8 @@ public final class Replies {
   /**
    * Finds the first line that starts with {@code label} (case-insensitive, after leading
    * decoration) and returns the rest of that line plus every following line, stripped of decoration
-   * and whitespace.
+   * and whitespace. Bold opened around the label and closed at the end of that line ({@code
+   * **ANSWER: x**}, {@code ANSWER: **x**}) is removed from both ends.
    */
   public static Optional<String> after(String reply, String label) {
     return find(reply, label, true);
@@ -45,12 +46,53 @@ public final class Replies {
       int i = skipDecoration(reply, start, end);
       if (reply.regionMatches(true, i, label, 0, label.length())) {
         int restStart = skipEmphasis(reply, i + label.length(), end);
-        String rest = reply.substring(restStart, toEnd ? reply.length() : end).strip();
+        // **LABEL: x** or LABEL: **x** opens bold that the line closes; drop that closing run.
+        // Only the stars touching the label open bold: a "* " list bullet opens nothing.
+        int open =
+            Math.abs(starsBefore(reply, start, i) - stars(reply, i + label.length(), restStart));
+        String line = stripClosingStars(reply.substring(restStart, end).stripTrailing(), open);
+        String rest = (toEnd ? line + reply.substring(end) : line).strip();
         return rest.isEmpty() ? Optional.empty() : Optional.of(rest);
       }
       start = end + 1;
     }
     return Optional.empty();
+  }
+
+  /** Counts the {@code *} characters in {@code s} from {@code from} up to {@code to}. */
+  private static int stars(String s, int from, int to) {
+    int n = 0;
+    for (int i = from; i < to; i++) {
+      if (s.charAt(i) == '*') {
+        n++;
+      }
+    }
+    return n;
+  }
+
+  /**
+   * Counts the run of {@code *} characters that ends at {@code to}, not looking before {@code
+   * from}.
+   */
+  private static int starsBefore(String s, int from, int to) {
+    int i = to;
+    while (i > from && s.charAt(i - 1) == '*') {
+      i--;
+    }
+    return to - i;
+  }
+
+  /**
+   * Removes up to {@code max} trailing {@code *} characters, the ones that close emphasis opened
+   * before the content, then trailing whitespace. A {@code *} the content itself ends with stays
+   * when nothing was left open.
+   */
+  private static String stripClosingStars(String line, int max) {
+    int end = line.length();
+    while (end > 0 && line.length() - end < max && line.charAt(end - 1) == '*') {
+      end--;
+    }
+    return line.substring(0, end).stripTrailing();
   }
 
   /**

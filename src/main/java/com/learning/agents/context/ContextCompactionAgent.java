@@ -167,7 +167,7 @@ public class ContextCompactionAgent {
     Optional<String> note = Replies.lineAfter(reply, "NOTE:");
     if (note.isPresent()) {
       String text = note.get();
-      notes.add(text.length() > MAX_NOTE_CHARS ? text.substring(0, MAX_NOTE_CHARS) : text);
+      notes.add(PromptText.truncate(text, MAX_NOTE_CHARS));
       return "NOTE";
     }
     entries.add(
@@ -287,10 +287,9 @@ public class ContextCompactionAgent {
             """
                 .formatted(render(old)));
     summarizerCalls++;
-    String summary = Replies.lineAfter(reply, "SUMMARY:").orElse(reply.strip());
-    if (summary.length() > MAX_SUMMARY_CHARS) {
-      summary = summary.substring(0, MAX_SUMMARY_CHARS);
-    }
+    String summary =
+        PromptText.truncate(
+            Replies.lineAfter(reply, "SUMMARY:").orElse(reply.strip()), MAX_SUMMARY_CHARS);
     old.clear();
     entries.addFirst(new Entry(Kind.SUMMARY, "", "Progress so far: " + summary));
   }

@@ -6,6 +6,7 @@ import com.learning.agents.OllamaConfig;
 import com.learning.agents.graph.RouterGraph;
 import com.learning.agents.graph.RouterState;
 import com.learning.agents.llm.LlmProvider;
+import com.learning.agents.llm.PromptText;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
@@ -176,7 +177,7 @@ public final class RecordReplayLlm implements Function<String, String> {
 
   private static String preview(String prompt) {
     String flat = normalize(prompt);
-    return flat.length() <= PREVIEW_CHARS ? flat : flat.substring(0, PREVIEW_CHARS);
+    return PromptText.truncate(flat, PREVIEW_CHARS);
   }
 
   /** How many replies the wrapper holds, counting every reply of a repeated prompt. */

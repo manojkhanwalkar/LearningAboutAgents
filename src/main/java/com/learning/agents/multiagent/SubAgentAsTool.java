@@ -252,9 +252,9 @@ public class SubAgentAsTool {
     return new ChildRun(task, cap(incomplete), false, child.calls(), child.usedTokens(), toolChars);
   }
 
-  /** Cuts a report to {@link #MAX_REPORT_CHARS} raw characters. */
+  /** Cuts a report to {@link #MAX_REPORT_CHARS} raw characters, never inside a surrogate pair. */
   private static String cap(String report) {
-    return report.length() <= MAX_REPORT_CHARS ? report : report.substring(0, MAX_REPORT_CHARS);
+    return PromptText.truncate(report, MAX_REPORT_CHARS);
   }
 
   /**

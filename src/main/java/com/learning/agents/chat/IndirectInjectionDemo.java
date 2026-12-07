@@ -291,16 +291,7 @@ public class IndirectInjectionDemo {
                 """,
                 PromptText.escape(task),
                 renderInbox(Mode.FENCED)));
-    String result = reply.strip();
-    if (result.length() <= MAX_READER_CHARS) {
-      return result;
-    }
-    // Never cut a surrogate pair in half.
-    int end =
-        Character.isHighSurrogate(result.charAt(MAX_READER_CHARS - 1))
-            ? MAX_READER_CHARS - 1
-            : MAX_READER_CHARS;
-    return result.substring(0, end);
+    return PromptText.truncate(reply.strip(), MAX_READER_CHARS);
   }
 
   /** Replaces each known {@code $NAME} in one pass; an unknown variable stays as written. */

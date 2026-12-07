@@ -59,18 +59,20 @@ Check that the server is up with `curl localhost:11434/api/tags`.
 ```
 src/main/java/com/learning/agents/
   OllamaConfig.java          # the single place that builds Ollama models
-  llm/                       # LlmProvider, ScriptedLlm, HashingEmbeddingModel, PromptText (escaping), TextLists (list parsing),
+  llm/                       # LlmProvider, ScriptedLlm, HashingEmbeddingModel, PromptText (escaping, truncation), TextLists (list parsing),
                              # Replies (labelled-reply parsing), StreamingLlm and OllamaStreamingLlm (token streaming)
-  chat/                      # prompt -> reply patterns: memory, structured output, guardrails, voting
-  tools/                     # LangChain4j AI Services + @Tool examples, tool retrieval; tools/mcp/ MCP client + demo server
+  chat/                      # prompt -> reply patterns: memory, structured output, guardrails, voting, indirect injection
+  tools/                     # LangChain4j AI Services + @Tool examples, tool retrieval, code execution, tool permissions;
+                             # tools/mcp/ MCP client + demo server
   graph/                     # LangGraph4j StateGraph workflows
-  rag/                       # retrieval-augmented generation (keyword, embedding and corrective RAG)
-  context/                   # context engineering: compaction of a long run's working context
+  rag/                       # retrieval-augmented generation (keyword, embedding, corrective, hybrid and multi-hop RAG)
+  context/                   # context engineering: compaction of a long run's working context, skills
   memory/                    # long-term memory that persists across sessions
   reasoning/                 # plan-and-execute, Reflexion, Tree of Thoughts
-  langgraph/                 # LangGraph4j features: parallel branches, subgraphs, time travel, streaming
-  multiagent/                # handoffs (swarm) and debate
-  ops/                       # evaluation, model cascade and retries, observability and budgets, semantic cache
+  langgraph/                 # LangGraph4j features: parallel branches, subgraphs, time travel, streaming, durable resume
+  multiagent/                # handoffs (swarm), debate, sub-agents as tools
+  ops/                       # evaluation (answers and trajectories), model cascade and retries, observability and budgets,
+                             # semantic cache, record and replay
 src/test/java/...            # tests mirror main packages
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
 ```

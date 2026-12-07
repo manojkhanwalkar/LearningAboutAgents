@@ -6,6 +6,10 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.MainRunner;
 import com.learning.agents.rag.HybridSearchRag.ConceptEmbeddingModel;
+import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.data.segment.TextSegment;
+import dev.langchain4j.model.embedding.EmbeddingModel;
+import dev.langchain4j.model.output.Response;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -147,6 +151,29 @@ class HybridSearchRagTest {
 
     assertEquals(RagAgent.NO_ANSWER, answer);
     assertTrue(calls.isEmpty());
+  }
+
+  @Test
+  void rankingsEmbedTheQueryOnceAndMatchEachMethod() {
+    var embedded = new ArrayList<String>();
+    var concept = new ConceptEmbeddingModel();
+    EmbeddingModel counting =
+        new EmbeddingModel() {
+          @Override
+          public Response<List<Embedding>> embedAll(List<TextSegment> segments) {
+            segments.forEach(s -> embedded.add(s.text()));
+            return concept.embedAll(segments);
+          }
+        };
+    var rag = new HybridSearchRag(HybridSearchRag.ARTICLES, counting);
+    embedded.clear();
+
+    var rankings = rag.rankings("I want a repayment for a purchase");
+
+    assertEquals(List.of("I want a repayment for a purchase"), embedded);
+    assertEquals(RAG.keywordRanking("I want a repayment for a purchase"), rankings.keyword());
+    assertEquals(RAG.vectorRanking("I want a repayment for a purchase"), rankings.vector());
+    assertEquals(RAG.hybridRanking("I want a repayment for a purchase"), rankings.hybrid());
   }
 
   @Test

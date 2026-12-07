@@ -109,6 +109,11 @@ public class ToolPermissionsAgent {
               .collect(Collectors.joining("\n"));
     }
 
+    /** Whether a task with this id exists. */
+    boolean hasTask(String id) {
+      return tasks.containsKey(normalizeId(id));
+    }
+
     /** What closing would do, without doing it. */
     String previewClose(String id) {
       Task t = tasks.get(normalizeId(id));
@@ -209,7 +214,8 @@ public class ToolPermissionsAgent {
     /**
      * Runs a WRITE call. A key already sent is replayed without counting toward {@link
      * ToolPermissionsAgent#MAX_WRITES}; otherwise, under the limit, it records a dry-run preview
-     * and applies with the key, retrying once with the same key if the response is lost.
+     * and applies with the key, retrying once with the same key if the response is lost. A write
+     * whose dry run finds no task is refused without sending it, so it doesn't use up the limit.
      */
     private String write(String tool, String arg) {
       String key = key(tool, arg);
@@ -224,7 +230,11 @@ public class ToolPermissionsAgent {
             "denied: write limit",
             "DENIED: this run already made " + MAX_WRITES + " writes");
       }
-      previews.add(tracker.previewClose(arg));
+      String preview = tracker.previewClose(arg);
+      previews.add(preview);
+      if (!tracker.hasTask(arg)) {
+        return record(tool, Tier.WRITE, "refused: dry run found no task", preview);
+      }
       writes++;
       sentKeys.add(key);
       try {

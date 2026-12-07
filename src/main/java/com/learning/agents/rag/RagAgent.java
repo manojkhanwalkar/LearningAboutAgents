@@ -72,17 +72,11 @@ public class RagAgent {
   }
 
   /**
-   * Builds the grounded prompt: the retrieved documents in {@code <doc id>} tags (text escaped, so
-   * a document can't close its tag and pose as instructions; ids too, quotes included, so an id
-   * can't end its attribute), citation and refusal rules, then the question.
+   * Builds the grounded prompt: the retrieved documents as {@link #docTags}, citation and refusal
+   * rules, then the question, escaped.
    */
   static String prompt(String question, List<Hit> hits) {
-    String context =
-        hits.stream()
-            .map(hit ->
-                "<doc id=\"%s\">%s</doc>"
-                    .formatted(escapeId(hit.doc().id()), PromptText.escape(hit.doc().text())))
-            .collect(Collectors.joining("\n"));
+    String context = docTags(hits.stream().map(Hit::doc).toList());
     return String.format(
         Locale.ROOT,
         """
@@ -93,13 +87,25 @@ public class RagAgent {
         """,
         NO_ANSWER,
         context,
-        question);
+        PromptText.escape(question));
+  }
+
+  /**
+   * One {@code <doc id="...">text</doc>} line per document. The text is escaped, so a document
+   * can't close its tag and pose as instructions; so is the id, quotes included, so it can't end
+   * its attribute.
+   */
+  static String docTags(List<Doc> docs) {
+    return docs.stream()
+        .map(
+            d -> "<doc id=\"%s\">%s</doc>".formatted(escapeId(d.id()), PromptText.escape(d.text())))
+        .collect(Collectors.joining("\n"));
   }
 
   /**
    * Escapes a document id for the {@code id="..."} attribute: markup characters and double quotes.
    */
-  static String escapeId(String id) {
+  private static String escapeId(String id) {
     return PromptText.escape(id).replace("\"", "&quot;");
   }
 
