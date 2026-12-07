@@ -92,7 +92,7 @@ public class A2aAgents {
 
   /** Cuts {@code text} to {@code max} characters, marking the cut with an ellipsis. */
   static String cut(String text, int max) {
-    return text.length() <= max ? text : text.substring(0, max) + "…";
+    return text.length() <= max ? text : PromptText.truncate(text, max) + "…";
   }
 
   /** The card's name, cut, escaped and safe inside a double-quoted prompt attribute. */
