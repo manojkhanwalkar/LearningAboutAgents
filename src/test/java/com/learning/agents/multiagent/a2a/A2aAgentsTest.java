@@ -211,6 +211,12 @@ class A2aAgentsTest {
   }
 
   @Test
+  void cutNeverSplitsASurrogatePair() {
+    assertEquals("a…", A2aAgents.cut("a\uD83D\uDE00b", 2));
+    assertEquals("ab", A2aAgents.cut("ab", 2));
+  }
+
+  @Test
   void endToEndDelegatesOnceAndTreatsTheReplyAsData() throws Exception {
     var prompts = new ArrayList<String>();
     var script = A2aAgents.placeholder();
