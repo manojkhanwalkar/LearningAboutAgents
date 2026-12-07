@@ -23,7 +23,8 @@ import java.util.function.Function;
  * a body of {@code ## } sections, so samples can chunk, filter and cite it.
  *
  * <p>The files live in {@code src/main/resources/corpus/}; {@code index.txt} lists the document
- * ids, because a classpath folder can't be listed reliably inside a jar.
+ * ids, because a classpath folder can't be listed reliably inside a jar. A loaded corpus is
+ * immutable, so one instance can be shared.
  */
 public final class Corpus {
 
@@ -83,6 +84,7 @@ public final class Corpus {
   /** Hashed word dimensions added to the concepts, so exact names and numbers still match. */
   static final int WORD_DIMENSIONS = 256;
 
+  /** Weight of each hashed word, against 1 for a concept word, so concepts lead the direction. */
   static final float WORD_WEIGHT = 0.35f;
 
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -95,7 +97,14 @@ public final class Corpus {
     this.queries = List.copyOf(queries);
   }
 
-  /** Loads every document listed in {@code corpus/index.txt} and the labelled queries. */
+  /**
+   * Loads every document listed in {@code corpus/index.txt} and the labelled queries.
+   *
+   * @throws IllegalStateException if a listed file is missing, or its id doesn't match its index
+   *     entry or repeats
+   * @throws IllegalArgumentException if a document's frontmatter is missing or incomplete
+   * @throws java.io.UncheckedIOException if {@code queries.json} can't be read or parsed
+   */
   public static Corpus load() {
     List<String> ids = read(ROOT + "index.txt").lines().map(String::strip).toList();
     List<Doc> docs = parseAll(ids, id -> read(ROOT + id + ".md"));

@@ -121,6 +121,10 @@ public class ChunkingLab {
       return chunks;
     }
 
+    /**
+     * Adds {@code text} to {@code out} whole if it fits in {@code max} characters, otherwise its
+     * sentences (each split again), and, for a single overlong sentence, runs of whole words.
+     */
     private void split(String text, List<String> out) {
       if (text.isEmpty()) {
         return;
