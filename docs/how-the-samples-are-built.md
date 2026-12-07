@@ -126,5 +126,5 @@ Each sample is one self-contained class you can read top to bottom:
 | `main(String[] args)` | Joins `args` into a prompt (or uses a default), resolves the model, prints what happened |
 
 Each sample's tests live in the mirrored package under `src/test/java` (all but chapters 1 and 2, which only call
-Ollama); a few packages share one test class, such as `langgraph.LangGraphFeaturesTest`. The tests use the placeholder or a lambda as the model, so none of them needs
-Ollama.
+Ollama); a few packages share one test class, such as `langgraph.LangGraphFeaturesTest`. The tests use the
+placeholder or a lambda as the model, so none of them needs Ollama.

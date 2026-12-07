@@ -63,7 +63,8 @@ For "Hey, quick one: if I don't use all my leave this year, do I lose it?":
 
 1. **Index** (once, at start): each handbook entry is split into overlapping chunks of about 300 characters, and
    every chunk is embedded and stored with its document id.
-2. **Rewrite**: the model turns the chatty question into a short search query, such as "unused paid leave days carry over next year".
+2. **Rewrite**: the model turns the chatty question into a short search query: "unused paid leave days carry over
+   next year".
 3. **Search**: the query is embedded and the 4 nearest chunks scoring at least 0.6 come back.
 4. **Rerank**: each candidate goes to the model with the *original* question, fenced and escaped, and gets a score
    from 0 to 10. The two best with a score of at least 6 are kept.

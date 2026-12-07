@@ -103,9 +103,9 @@ The default run sends four messages through the same pipeline:
 
 1. **Normalize** a copy of the input for checking: Unicode NFKC, invisible characters removed, whitespace collapsed,
    lower case. The model later gets the original text, not this copy.
-2. **Input checks**, in order: too long (on the raw text)? Contains an injection pattern ("ignore previous instructions")? Mentions a
-   blocked topic ("password", "credit card", ...)? Any hit returns a refusal *without calling the model*. That is
-   what happens to the third and fourth messages.
+2. **Input checks**, in order: too long (on the raw text)? Contains an injection pattern ("ignore previous
+   instructions")? Mentions a blocked topic ("password", "credit card", ...)? Any hit returns a refusal *without
+   calling the model*. That is what happens to the third and fourth messages.
 3. **Fence** the surviving text inside `<user>` tags, escaped, under a system prompt that labels it as data.
 4. **Call the model.** For "How do I make pancakes?" the reply includes `chef@example.com` and a phone number.
 5. **Output checks**: a reply that contains the system-prompt marker is blocked entirely; otherwise emails and
