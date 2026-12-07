@@ -1,12 +1,15 @@
 package com.learning.agents.multiagent.a2a;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.MainRunner;
 import com.learning.agents.multiagent.a2a.A2aClient.A2aException;
 import com.learning.agents.multiagent.a2a.A2aClient.AgentCard;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
 import java.net.URI;
 import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
@@ -78,8 +81,8 @@ class A2aAgentsTest {
 
   @Test
   void oversizedBodyAndWrongVerbAreRejected() throws Exception {
-    try (var server = RemoteAgentServer.start(RemoteAgentServer.placeholder())) {
-      var http = HttpClient.newHttpClient();
+    try (var server = RemoteAgentServer.start(RemoteAgentServer.placeholder());
+        var http = HttpClient.newHttpClient()) {
       var big =
           HttpRequest.newBuilder(URI.create(server.baseUrl() + "/a2a"))
               .POST(
@@ -89,7 +92,16 @@ class A2aAgentsTest {
       var get = HttpRequest.newBuilder(URI.create(server.baseUrl() + "/a2a")).GET().build();
 
       assertEquals(413, http.send(big, HttpResponse.BodyHandlers.discarding()).statusCode());
-      assertEquals(405, http.send(get, HttpResponse.BodyHandlers.discarding()).statusCode());
+      var wrongVerb = http.send(get, HttpResponse.BodyHandlers.discarding());
+      assertEquals(405, wrongVerb.statusCode());
+      assertEquals("POST", wrongVerb.headers().firstValue("Allow").orElse(""));
+      var card =
+          HttpRequest.newBuilder(URI.create(server.baseUrl() + RemoteAgentServer.CARD_PATH))
+              .DELETE()
+              .build();
+      var wrongCardVerb = http.send(card, HttpResponse.BodyHandlers.discarding());
+      assertEquals(405, wrongCardVerb.statusCode());
+      assertEquals("GET", wrongCardVerb.headers().firstValue("Allow").orElse(""));
     }
   }
 
@@ -104,11 +116,13 @@ class A2aAgentsTest {
           }
           return "late";
         };
-    try (var server = RemoteAgentServer.start(slow)) {
-      var client = clientFor(server, Duration.ofMillis(300));
+    try (var server = RemoteAgentServer.start(slow);
+        var client = clientFor(server, A2aAgents.TIMEOUT);
+        var impatient = clientFor(server, Duration.ofMillis(300))) {
+      // The card comes from a patient client, so only the slow SendMessage is under test.
       var card = client.fetchCard(server.baseUrl());
 
-      assertThrows(HttpTimeoutException.class, () -> client.send(card, "hello"));
+      assertThrows(HttpTimeoutException.class, () -> impatient.send(card, "hello"));
     }
   }
 
@@ -124,6 +138,76 @@ class A2aAgentsTest {
       assertThrows(SecurityException.class, () -> allowedClient.send(redirected, "hi"));
       assertThrows(SecurityException.class, () -> allowedClient.fetchCard("file:///etc"));
     }
+  }
+
+  @Test
+  void originsIgnoreCaseAndDefaultPorts() {
+    assertEquals("http://example.com:80", A2aClient.origin(URI.create("HTTP://Example.COM/a2a")));
+    assertEquals("https://example.com:443", A2aClient.origin(URI.create("https://example.com")));
+    try (var client = new A2aClient(Set.of("HTTPS://Agent.Example.com"), A2aAgents.TIMEOUT)) {
+      assertEquals(
+          "agent.example.com", client.allowed("https://agent.example.com:443/a2a").getHost());
+      assertThrows(
+          SecurityException.class, () -> client.allowed("https://agent.example.com:8443/a2a"));
+      assertThrows(
+          SecurityException.class,
+          () -> client.allowed("https://agent.example.com@evil.example/a2a"));
+    }
+  }
+
+  @Test
+  void exchangeLogKeepsOnlyTheNewest() {
+    try (var client = new A2aClient(Set.of("http://127.0.0.1:1"), A2aAgents.TIMEOUT)) {
+      for (int i = 0; i <= A2aClient.MAX_EXCHANGES; i++) {
+        client.log(new A2aClient.Exchange("GET", "/" + i, 200));
+      }
+
+      assertEquals(A2aClient.MAX_EXCHANGES, client.exchanges().size());
+      assertEquals("/1", client.exchanges().getFirst().path());
+    }
+  }
+
+  @Test
+  void ipv6BaseUrlIsBracketed() throws Exception {
+    byte[] ipv6Loopback = new byte[16];
+    ipv6Loopback[15] = 1;
+    var address = new InetSocketAddress(InetAddress.getByAddress(ipv6Loopback), 8080);
+
+    assertEquals("http://[0:0:0:0:0:0:0:1]:8080", RemoteAgentServer.baseUrl(address));
+  }
+
+  @Test
+  void longRemoteRepliesAndCardsAreCutBeforeTheModelSeesThem() throws Exception {
+    var prompts = new ArrayList<String>();
+    Function<String, String> verbose = text -> "x".repeat(50_000);
+    try (var server = RemoteAgentServer.start(verbose);
+        var client = clientFor(server, A2aAgents.TIMEOUT)) {
+      var agent =
+          new A2aAgents(
+              p -> {
+                prompts.add(p);
+                return prompts.size() == 1 ? "DELEGATE: hi" : "FINAL: done";
+              },
+              client);
+
+      agent.run("x", server.baseUrl());
+
+      String shown = prompts.getLast();
+      assertTrue(shown.contains("x".repeat(A2aAgents.MAX_REPLY_CHARS) + "…"));
+      assertFalse(shown.contains("x".repeat(A2aAgents.MAX_REPLY_CHARS + 1)));
+    }
+    var hugeCard =
+        new AgentCard(
+            "n".repeat(500),
+            "d",
+            "http://127.0.0.1:1/a2a",
+            List.of(new A2aClient.Skill("s", "skill", "y".repeat(50_000))));
+
+    String prompt = A2aAgents.prompt("task", hugeCard, List.of());
+
+    assertFalse(prompt.contains("y".repeat(A2aAgents.MAX_CARD_CHARS)));
+    assertFalse(prompt.contains("n".repeat(A2aAgents.MAX_NAME_CHARS + 1)));
+    assertTrue(prompt.length() < A2aAgents.MAX_CARD_CHARS + 1_000);
   }
 
   @Test

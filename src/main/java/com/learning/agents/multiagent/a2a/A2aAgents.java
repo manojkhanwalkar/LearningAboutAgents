@@ -6,7 +6,6 @@ import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.multiagent.a2a.A2aClient.AgentCard;
 import java.io.IOException;
-import java.net.URI;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
@@ -33,6 +32,15 @@ public class A2aAgents {
 
   static final int MAX_STEPS = 4;
   static final Duration TIMEOUT = Duration.ofSeconds(10);
+
+  /** The most characters of one remote reply the model sees; the rest is cut. */
+  static final int MAX_REPLY_CHARS = 2_000;
+
+  /** The most characters of the card's skill list the model sees. */
+  static final int MAX_CARD_CHARS = 2_000;
+
+  /** The most characters of the card's name the model sees. */
+  static final int MAX_NAME_CHARS = 100;
 
   static final String DEFAULT_TASK =
       "Plan a 3-day trip to Tokyo with a budget of 500 euros in yen.";
@@ -74,19 +82,32 @@ public class A2aAgents {
       history.add("DELEGATE: " + PromptText.escape(delegate.get()));
       history.add(
           "<remote_reply agent=\""
-              + PromptText.escape(card.name()).replace("\"", "&quot;")
+              + attribute(card.name())
               + "\">\n"
-              + PromptText.escape(remote)
+              + PromptText.escape(cut(remote, MAX_REPLY_CHARS))
               + "\n</remote_reply>");
     }
     return new Result("(stopped after " + MAX_STEPS + " steps)", false, delegations);
   }
 
+  /** Cuts {@code text} to {@code max} characters, marking the cut with an ellipsis. */
+  static String cut(String text, int max) {
+    return text.length() <= max ? text : text.substring(0, max) + "…";
+  }
+
+  /** The card's name, cut, escaped and safe inside a double-quoted prompt attribute. */
+  private static String attribute(String name) {
+    return PromptText.escape(cut(name, MAX_NAME_CHARS)).replace("\"", "&quot;");
+  }
+
   static String prompt(String task, AgentCard card, List<String> history) {
     String skills =
-        card.skills().stream()
-            .map(s -> "- " + PromptText.escape(s.name() + ": " + s.description()))
-            .collect(Collectors.joining("\n"));
+        PromptText.escape(
+            cut(
+                card.skills().stream()
+                    .map(s -> "- " + s.name() + ": " + s.description())
+                    .collect(Collectors.joining("\n")),
+                MAX_CARD_CHARS));
     return String.format(
         Locale.ROOT,
         """
@@ -104,7 +125,7 @@ public class A2aAgents {
         %s
         Your next reply:\
         """,
-        PromptText.escape(card.name()).replace("\"", "&quot;"),
+        attribute(card.name()),
         skills,
         PromptText.escape(task),
         history.isEmpty() ? "(nothing yet)" : String.join("\n", history));
@@ -129,21 +150,22 @@ public class A2aAgents {
     try (var remote =
         RemoteAgentServer.start(LlmProvider.resolve(RemoteAgentServer.placeholder()))) {
       String base = remote.baseUrl();
-      var client = new A2aClient(Set.of(A2aClient.origin(URI.create(base))), TIMEOUT);
-      var agent = new A2aAgents(LlmProvider.resolve(placeholder()), client);
-      var result = agent.run(task, base);
+      try (var client = new A2aClient(Set.of(base), TIMEOUT)) {
+        var agent = new A2aAgents(LlmProvider.resolve(placeholder()), client);
+        var result = agent.run(task, base);
 
-      System.out.println("Remote agent at " + base);
-      for (var exchange : client.exchanges()) {
-        System.out.printf(
-            Locale.ROOT,
-            "  %-4s %-30s -> %d%n",
-            exchange.method(),
-            exchange.path(),
-            exchange.status());
+        System.out.println("Remote agent at " + base);
+        for (var exchange : client.exchanges()) {
+          System.out.printf(
+              Locale.ROOT,
+              "  %-4s %-30s -> %d%n",
+              exchange.method(),
+              exchange.path(),
+              exchange.status());
+        }
+        System.out.println("Delegations: " + result.delegations());
+        System.out.println("Answer: " + result.answer());
       }
-      System.out.println("Delegations: " + result.delegations());
-      System.out.println("Answer: " + result.answer());
     }
   }
 }

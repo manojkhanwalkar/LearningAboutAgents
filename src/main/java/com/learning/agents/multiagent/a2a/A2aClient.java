@@ -9,7 +9,7 @@ import java.net.http.HttpClient;
 import java.net.http.HttpRequest;
 import java.net.http.HttpResponse;
 import java.time.Duration;
-import java.util.ArrayList;
+import java.util.ArrayDeque;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -22,10 +22,13 @@ import java.util.stream.StreamSupport;
  * the card's URL and the endpoint the card points to), puts a timeout on every call, caps response
  * sizes, and records each exchange's method, path and status, never its content.
  */
-public final class A2aClient {
+public final class A2aClient implements AutoCloseable {
 
   /** The most bytes read from any response. */
   static final int MAX_RESPONSE_BYTES = 256 * 1024;
+
+  /** The most exchanges kept in the log; older ones are dropped. */
+  static final int MAX_EXCHANGES = 1_000;
 
   /** One remote skill, as the agent card describes it. */
   public record Skill(String id, String name, String description) {}
@@ -56,24 +59,42 @@ public final class A2aClient {
   private final HttpClient http;
   private final Set<String> allowedOrigins;
   private final Duration timeout;
-  private final List<Exchange> exchanges = new ArrayList<>();
+  private final ArrayDeque<Exchange> exchanges = new ArrayDeque<>();
 
   /**
    * Creates a client that only talks to {@code allowedOrigins} (such as {@code
-   * http://127.0.0.1:41234}) and waits at most {@code timeout} for each call.
+   * http://127.0.0.1:41234}; case and default ports don't matter) and waits at most {@code timeout}
+   * for each call.
    */
   public A2aClient(Set<String> allowedOrigins, Duration timeout) {
-    this.allowedOrigins = Set.copyOf(allowedOrigins);
+    this.allowedOrigins =
+        allowedOrigins.stream()
+            .map(o -> origin(URI.create(o)))
+            .collect(Collectors.toUnmodifiableSet());
     this.timeout = timeout;
     this.http = HttpClient.newBuilder().connectTimeout(timeout).build();
   }
 
-  /** The origin ({@code scheme://host:port}) of {@code uri}, lower-cased. */
+  /**
+   * The origin ({@code scheme://host:port}) of {@code uri}, lower-cased, with the scheme's default
+   * port filled in, so {@code HTTP://Host} and {@code http://host:80} compare equal.
+   */
   static String origin(URI uri) {
-    return (uri.getScheme() + "://" + uri.getHost() + ":" + uri.getPort()).toLowerCase(Locale.ROOT);
+    String scheme = String.valueOf(uri.getScheme()).toLowerCase(Locale.ROOT);
+    int port = uri.getPort() != -1 ? uri.getPort() : defaultPort(scheme);
+    return scheme + "://" + String.valueOf(uri.getHost()).toLowerCase(Locale.ROOT) + ":" + port;
   }
 
-  private URI allowed(String url) {
+  private static int defaultPort(String scheme) {
+    return switch (scheme) {
+      case "http" -> 80;
+      case "https" -> 443;
+      default -> -1;
+    };
+  }
+
+  /** Returns {@code url} as a URI if its origin is on the allow-list; throws otherwise. */
+  URI allowed(String url) {
     URI uri = URI.create(url);
     if (uri.getScheme() == null || uri.getHost() == null || !allowedOrigins.contains(origin(uri))) {
       throw new SecurityException("Refusing to contact " + url + ": not on the allow-list");
@@ -142,9 +163,7 @@ public final class A2aClient {
   private byte[] call(HttpRequest request) throws IOException, InterruptedException {
     HttpResponse<InputStream> response =
         http.send(request, HttpResponse.BodyHandlers.ofInputStream());
-    synchronized (exchanges) {
-      exchanges.add(new Exchange(request.method(), request.uri().getPath(), response.statusCode()));
-    }
+    log(new Exchange(request.method(), request.uri().getPath(), response.statusCode()));
     try (InputStream in = response.body()) {
       byte[] bytes = in.readNBytes(MAX_RESPONSE_BYTES + 1);
       if (bytes.length > MAX_RESPONSE_BYTES) {
@@ -157,10 +176,26 @@ public final class A2aClient {
     }
   }
 
-  /** Every exchange so far, oldest first. */
+  /** Adds {@code exchange} to the log, dropping the oldest once it holds {@link #MAX_EXCHANGES}. */
+  void log(Exchange exchange) {
+    synchronized (exchanges) {
+      if (exchanges.size() == MAX_EXCHANGES) {
+        exchanges.removeFirst();
+      }
+      exchanges.addLast(exchange);
+    }
+  }
+
+  /** The last {@link #MAX_EXCHANGES} exchanges, oldest first. */
   public List<Exchange> exchanges() {
     synchronized (exchanges) {
       return List.copyOf(exchanges);
     }
+  }
+
+  /** Closes the underlying HTTP client and its threads. */
+  @Override
+  public void close() {
+    http.close();
   }
 }

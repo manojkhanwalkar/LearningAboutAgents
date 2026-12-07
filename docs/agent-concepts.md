@@ -2443,12 +2443,14 @@ connects an agent to functions, A2A connects an agent to another agent that has 
   `-32601 Method not found`; bad JSON, a bad request and missing parameters get `-32700`, `-32600` and `-32602`.
   Bodies over 64 KB are rejected, and requests run on a pool of 4 threads.
 - `A2aClient` fetches the card and calls `SendMessage` with an `A2A-Version: 1.0` header. It contacts only origins
-  on its allow-list, and that check covers the endpoint the card *points to*, not only the card's own address. It
+  on its allow-list (origins compare without case and with default ports filled in), and that check covers the
+  endpoint the card *points to*, not only the card's own address. It
   puts a timeout on every call, caps responses at 256 KB, and records each exchange's method, path and status, but
   never its content.
 - The main agent, asked to "Plan a 3-day trip to Tokyo with a budget of 500 euros in yen", reads the card's skills
   (fenced as untrusted), replies `DELEGATE: <message>` or `FINAL:`, and treats the remote reply as data, fenced in
-  `<remote_reply>`. `MAX_STEPS` is 4.
+  `<remote_reply>`. The model sees at most 2,000 characters of the skill list and of each reply, so a verbose or
+  hostile agent can't flood its context. `MAX_STEPS` is 4.
 - `main` starts the server, runs the main agent, prints each HTTP exchange and stops the server.
 
 **Going deeper.**

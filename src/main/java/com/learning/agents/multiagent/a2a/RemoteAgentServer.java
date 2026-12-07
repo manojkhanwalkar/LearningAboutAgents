@@ -10,6 +10,8 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.URI;
+import java.net.URISyntaxException;
 import java.nio.charset.StandardCharsets;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -70,8 +72,17 @@ public final class RemoteAgentServer implements AutoCloseable {
 
   /** The server's base URL, such as {@code http://127.0.0.1:41234}. */
   public String baseUrl() {
-    var address = server.getAddress();
-    return "http://" + address.getHostString() + ":" + address.getPort();
+    return baseUrl(server.getAddress());
+  }
+
+  /** The base URL for {@code address}, with an IPv6 host in brackets. */
+  static String baseUrl(InetSocketAddress address) {
+    try {
+      return new URI("http", null, address.getHostString(), address.getPort(), null, null, null)
+          .toString();
+    } catch (URISyntaxException e) {
+      throw new IllegalArgumentException("Bad server address " + address, e);
+    }
   }
 
   /** The agent card: who this agent is, where to reach it, and what it can do. */
@@ -101,6 +112,7 @@ public final class RemoteAgentServer implements AutoCloseable {
   private void card(HttpExchange exchange) throws IOException {
     try (exchange) {
       if (!exchange.getRequestMethod().equals("GET")) {
+        exchange.getResponseHeaders().set("Allow", "GET");
         send(exchange, 405, "{}");
         return;
       }
@@ -111,6 +123,7 @@ public final class RemoteAgentServer implements AutoCloseable {
   private void rpc(HttpExchange exchange) throws IOException {
     try (exchange) {
       if (!exchange.getRequestMethod().equals("POST")) {
+        exchange.getResponseHeaders().set("Allow", "POST");
         send(exchange, 405, "{}");
         return;
       }
