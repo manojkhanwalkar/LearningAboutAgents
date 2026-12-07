@@ -1,6 +1,6 @@
 # Agent concepts, one sample at a time
 
-This guide walks through every sample in the repository. It is split into eleven parts, each about one theme, and
+This guide walks through every sample in the repository. It is split into themed parts, each about one theme, and
 each part builds on the ones before it. Every chapter explains one idea behind LLM agents and points at the class
 that implements it, so read it next to the code and run the sample as you go.
 
@@ -23,6 +23,7 @@ that implements it, so read it next to the code and run the sample as you go.
    9. **[LangGraph4j features](part9-langgraph.md)**: parallel branches, subgraphs, time travel, streaming, durable resume.
    10. **[Running agents in production](part10-production.md)**: evaluation, trajectories, observability, cascades, caching, record and replay.
    11. **[Beyond text](part11-multimodal.md)**: vision.
+   12. **[RAG in depth](part12-rag-in-depth.md)**: the retrieval pipeline taken apart on a shared corpus: chunking (more chapters as they are built).
 
 Keep the **[glossary](glossary.md)** open as you read.
 
@@ -104,3 +105,4 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 44 | [SQL agent](part7-tools-and-agents.md#44-sql-agent--toolssqlagent) | `tools.SqlAgent` | Part 7 |
 | 45 | [Vision](part11-multimodal.md#45-vision--chatvisionagent) | `chat.VisionAgent` | Part 11 |
 | 46 | [Agent-to-agent protocol](part7-tools-and-agents.md#46-agent-to-agent-protocol--multiagenta2aa2aagents) | `multiagent.a2a.A2aAgents` | Part 7 |
+| 47 | [Chunking strategies](part12-rag-in-depth.md#47-chunking-strategies--ragchunkinglab) | `rag.ChunkingLab` | Part 12 |

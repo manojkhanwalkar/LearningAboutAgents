@@ -1,6 +1,7 @@
 # Part 11 — Beyond text: images
 
-[Guide home](README.md) · Previous: [Part 10, running agents in production](part10-production.md)
+[Guide home](README.md) · Previous: [Part 10, running agents in production](part10-production.md) · Next:
+[Part 12, RAG in depth](part12-rag-in-depth.md)
 
 Every other sample in this guide is text in, text out. A vision model also takes an image with the prompt, which
 opens up screenshots, scanned forms and charts as input. The patterns don't change: the model's reply is still
@@ -95,4 +96,4 @@ chart, so it knows the true numbers and can score every value the model reads.
   you about checking derived answers separately?
 - An image can contain text. How does that connect to [Part 8, safety](part8-safety.md)?
 
-**Back to:** [the guide home](README.md).
+**Next:** [Part 12, RAG in depth](part12-rag-in-depth.md): the retrieval pipeline taken apart, stage by stage.

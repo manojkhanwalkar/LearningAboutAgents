@@ -198,7 +198,7 @@ that either method finds can make the shortlist. It usually beats either method 
   "My card payment failed with E-4012. Can I get my money back?" from the hybrid top 3 with `[doc-id]` citations,
   using chapter 12's grounded prompt.
 - *The placeholder embedding problem.* `HashingEmbeddingModel` matches shared words only, so it can't show the
-  paraphrase win. `ConceptEmbeddingModel`, inside the sample, maps words to 10 concept dimensions ("refund",
+  paraphrase win. `llm.ConceptEmbeddingModel`, given this sample's own concept list, maps words to 10 concept dimensions ("refund",
   "money", "reimburse" and "repayment" share one) plus an "other" dimension for unknown words. `main` still goes
   through `LlmProvider.resolveEmbeddings`, so `LLM_BACKEND=ollama` uses real embeddings.
 

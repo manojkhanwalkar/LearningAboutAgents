@@ -1,0 +1,184 @@
+[
+  {
+    "question": "How many days of paid leave do I get each year?",
+    "relevant": [
+      "p-leave"
+    ],
+    "answer": [
+      "25 days of paid annual leave"
+    ]
+  },
+  {
+    "question": "Can I keep unused holiday for next year?",
+    "relevant": [
+      "p-leave"
+    ],
+    "answer": [
+      "Up to 5 unused days carry over"
+    ]
+  },
+  {
+    "question": "What is the daily meal allowance on business trips?",
+    "relevant": [
+      "p-expenses"
+    ],
+    "answer": [
+      "60 euros per day"
+    ]
+  },
+  {
+    "question": "How long do I have to file an expense claim?",
+    "relevant": [
+      "p-expenses"
+    ],
+    "answer": [
+      "within 30 days of the purchase"
+    ]
+  },
+  {
+    "question": "How many days a week can I work from home?",
+    "relevant": [
+      "p-remote"
+    ],
+    "answer": [
+      "three days per week"
+    ]
+  },
+  {
+    "question": "What should I do if my laptop is stolen?",
+    "relevant": [
+      "p-security"
+    ],
+    "answer": [
+      "reported to the security team within 24 hours"
+    ]
+  },
+  {
+    "question": "How much is the on-call allowance?",
+    "relevant": [
+      "p-oncall"
+    ],
+    "answer": [
+      "300 euros"
+    ]
+  },
+  {
+    "question": "How are refunds calculated for an annual plan cancelled after the first month?",
+    "relevant": [
+      "p-refunds"
+    ],
+    "answer": [
+      "refunded pro rata",
+      "minus a 10 percent early-termination fee"
+    ]
+  },
+  {
+    "question": "How long is customer data kept after an account is closed?",
+    "relevant": [
+      "p-retention"
+    ],
+    "answer": [
+      "deleted within 90 days"
+    ]
+  },
+  {
+    "question": "Which hotels can I book in a capital city?",
+    "relevant": [
+      "p-travel"
+    ],
+    "answer": [
+      "180 euros per night in capital cities"
+    ]
+  },
+  {
+    "question": "How much does Ledger Team cost?",
+    "relevant": [
+      "ledger-pricing"
+    ],
+    "answer": [
+      "Ledger Team costs 39 euros per month"
+    ]
+  },
+  {
+    "question": "Where is Ledger data stored for EU customers?",
+    "relevant": [
+      "ledger-overview"
+    ],
+    "answer": [
+      "Frankfurt"
+    ]
+  },
+  {
+    "question": "Can Ledger export to DATEV?",
+    "relevant": [
+      "ledger-integrations"
+    ],
+    "answer": [
+      "DATEV"
+    ]
+  },
+  {
+    "question": "How often can Beacon check a website?",
+    "relevant": [
+      "beacon-overview",
+      "beacon-pricing"
+    ],
+    "answer": [
+      "30 seconds"
+    ]
+  },
+  {
+    "question": "How does Beacon avoid false alarms?",
+    "relevant": [
+      "beacon-alerts"
+    ],
+    "answer": [
+      "two locations confirm the failure"
+    ]
+  },
+  {
+    "question": "What does a dedicated Courier IP cost?",
+    "relevant": [
+      "courier-pricing"
+    ],
+    "answer": [
+      "30 euros per month"
+    ]
+  },
+  {
+    "question": "Who leads the Payments team?",
+    "relevant": [
+      "team-payments"
+    ],
+    "answer": [
+      "Jonas Weber"
+    ]
+  },
+  {
+    "question": "Why were Ledger customers charged twice in January?",
+    "relevant": [
+      "inc-double-charge"
+    ],
+    "answer": [
+      "without an idempotency key"
+    ]
+  },
+  {
+    "question": "What caused the Courier API certificate outage?",
+    "relevant": [
+      "inc-cert-expiry"
+    ],
+    "answer": [
+      "renewed by hand"
+    ]
+  },
+  {
+    "question": "What are Support's opening hours?",
+    "relevant": [
+      "team-support"
+    ],
+    "answer": [
+      "08:00 to 20:00 CET"
+    ]
+  }
+]

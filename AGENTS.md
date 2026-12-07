@@ -59,7 +59,7 @@ Check that the server is up with `curl localhost:11434/api/tags`.
 ```
 src/main/java/com/learning/agents/
   OllamaConfig.java          # the single place that builds Ollama models
-  llm/                       # LlmProvider, ScriptedLlm, HashingEmbeddingModel, PromptText (escaping, truncation), TextLists (list parsing),
+  llm/                       # LlmProvider, ScriptedLlm, HashingEmbeddingModel, ConceptEmbeddingModel, PromptText (escaping, truncation), TextLists (list parsing),
                              # Replies (labelled-reply parsing), StreamingLlm and OllamaStreamingLlm (token streaming)
   chat/                      # prompt -> reply patterns: memory, structured output, guardrails, voting, indirect injection
   tools/                     # LangChain4j AI Services + @Tool examples, tool retrieval, code execution, tool permissions;
@@ -76,6 +76,8 @@ src/main/java/com/learning/agents/
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part11-*.md (chapters by theme), glossary.md
+src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software docs (frontmatter + ## sections),
+                             # index.txt and queries.json (labelled questions), loaded by rag.Corpus
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
 ```
 

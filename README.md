@@ -114,6 +114,12 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `context.ContextCompactionAgent` | **Context compaction**: clears stale tool results, summarizes old steps and keeps a notes scratchpad so a long run stays under a token budget | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.context.ContextCompactionAgent` |
 | `context.SkillsAgent` | **Skills**: the model sees only skill descriptions, loads a skill's instructions when needed and reads its extra files on demand (progressive disclosure) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.context.SkillsAgent` |
 
+**RAG in depth** (on the shared corpus in `src/main/resources/corpus/`)
+
+| Example | Concept | Run |
+|---|---|---|
+| `rag.ChunkingLab` | **Chunking strategies**: fixed, recursive, sentence-window and parent-child chunking on the same queries, with recall@3, MRR and answer completeness for each | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.ChunkingLab` |
+
 **Multimodal**
 
 | Example | Concept | Run |

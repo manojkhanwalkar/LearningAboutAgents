@@ -1,12 +1,10 @@
 package com.learning.agents.rag;
 
+import com.learning.agents.llm.ConceptEmbeddingModel;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.rag.KeywordRetriever.Doc;
-import dev.langchain4j.data.embedding.Embedding;
-import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
-import dev.langchain4j.model.output.Response;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
@@ -212,77 +210,21 @@ public class HybridSearchRag {
   }
 
   /**
-   * A placeholder embedding model that knows a little about meaning: words map to a handful of
-   * concepts, so "refund", "money back" and "reimburse" land close together, while words it doesn't
-   * know (error codes, product names) only count toward a shared "other" dimension. Real embedding
-   * models do this across thousands of dimensions; this one is just enough to show the paraphrase
-   * win that {@code HashingEmbeddingModel} cannot.
+   * The concepts the placeholder embedding model knows for this corpus: words in one set mean
+   * roughly the same thing, so "refund", "money back" and "reimburse" land close together.
    */
-  static final class ConceptEmbeddingModel implements EmbeddingModel {
-
-    private static final List<Set<String>> CONCEPTS =
-        List.of(
-            Set.of("refund", "refunds", "money", "reimburse", "repayment", "repay", "back"),
-            Set.of("purchase", "purchases", "order", "bought", "buy"),
-            Set.of("parcel", "package", "delivery", "deliveries", "courier", "arrive", "turned"),
-            Set.of("password", "credentials", "locked", "sign", "login", "reset"),
-            Set.of("invoice", "invoices", "receipt", "receipts", "billing", "bill"),
-            Set.of("cancel", "end", "subscription", "close", "terminate"),
-            Set.of("card", "bank", "payment", "issuer", "declined", "pay"),
-            Set.of("download", "pdf", "history"),
-            Set.of("warranty", "defects", "repair", "replace", "faulty", "broken"),
-            Set.of("adapter", "sockets", "travel"));
-
-    /** Weight of words outside every concept; small, so concept words dominate the direction. */
-    private static final float OTHER_WEIGHT = 0.2f;
-
-    @Override
-    public Response<List<Embedding>> embedAll(List<TextSegment> segments) {
-      return Response.from(segments.stream().map(s -> embedText(s.text())).toList());
-    }
-
-    @Override
-    public int dimension() {
-      return CONCEPTS.size() + 1;
-    }
-
-    /**
-     * Embeds {@code text} as one count per concept plus {@link #OTHER_WEIGHT} per unknown word,
-     * scaled to unit length. Text with no words embeds as the pure "other" direction, so it is
-     * never a zero vector.
-     */
-    static Embedding embedText(String text) {
-      float[] v = new float[CONCEPTS.size() + 1];
-      for (String word : text.toLowerCase(Locale.ROOT).split("[^\\p{L}\\p{N}]+", -1)) {
-        if (word.isEmpty()) {
-          continue;
-        }
-        boolean known = false;
-        for (int c = 0; c < CONCEPTS.size(); c++) {
-          if (CONCEPTS.get(c).contains(word)) {
-            v[c] += 1f;
-            known = true;
-          }
-        }
-        if (!known) {
-          v[CONCEPTS.size()] += OTHER_WEIGHT;
-        }
-      }
-      double norm = 0;
-      for (float x : v) {
-        norm += x * x;
-      }
-      if (norm == 0) {
-        v[CONCEPTS.size()] = 1f;
-        return Embedding.from(v);
-      }
-      float scale = (float) (1 / Math.sqrt(norm));
-      for (int i = 0; i < v.length; i++) {
-        v[i] *= scale;
-      }
-      return Embedding.from(v);
-    }
-  }
+  static final List<Set<String>> CONCEPTS =
+      List.of(
+          Set.of("refund", "refunds", "money", "reimburse", "repayment", "repay", "back"),
+          Set.of("purchase", "purchases", "order", "bought", "buy"),
+          Set.of("parcel", "package", "delivery", "deliveries", "courier", "arrive", "turned"),
+          Set.of("password", "credentials", "locked", "sign", "login", "reset"),
+          Set.of("invoice", "invoices", "receipt", "receipts", "billing", "bill"),
+          Set.of("cancel", "end", "subscription", "close", "terminate"),
+          Set.of("card", "bank", "payment", "issuer", "declined", "pay"),
+          Set.of("download", "pdf", "history"),
+          Set.of("warranty", "defects", "repair", "replace", "faulty", "broken"),
+          Set.of("adapter", "sockets", "travel"));
 
   /** Canned answer for the default question, citing the two articles hybrid search finds. */
   static ScriptedLlm placeholder() {
@@ -305,7 +247,8 @@ public class HybridSearchRag {
    */
   public static void main(String[] args) {
     var rag =
-        new HybridSearchRag(ARTICLES, LlmProvider.resolveEmbeddings(new ConceptEmbeddingModel()));
+        new HybridSearchRag(
+            ARTICLES, LlmProvider.resolveEmbeddings(new ConceptEmbeddingModel(CONCEPTS)));
     var ranked = new LinkedHashMap<String, Rankings>();
     QUERIES.forEach(q -> ranked.put(q.query(), rag.rankings(q.query())));
     System.out.printf(
