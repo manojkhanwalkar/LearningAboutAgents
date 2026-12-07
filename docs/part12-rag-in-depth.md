@@ -10,7 +10,7 @@ from one chapter can be compared with the next.
 flowchart LR
     D["documents"] --> C["47. chunk<br/>how text is split"]
     C --> I["index<br/>embed and store"]
-    Q["question"] --> T["rewrite the query"]
+    Q["question"] --> T["48. rewrite the query<br/>multi-query, HyDE, step-back"]
     T --> S["search"]
     I --> S
     S --> A["answer from<br/>the retrieved chunks"]
@@ -32,7 +32,7 @@ The placeholder embedding model is `llm.ConceptEmbeddingModel` with this corpus'
 "stolen" and "lost") plus hashed word dimensions, so both paraphrases and exact terms match without Ollama. With
 `LLM_BACKEND=ollama`, the chapters use `OLLAMA_EMBEDDING_MODEL` instead.
 
-**Read in this order: 47**, with the rest of this part's chapters added as they are built.
+**Read in this order: 47 → 48**, with the rest of this part's chapters added as they are built.
 
 ---
 
@@ -106,6 +106,76 @@ same corpus four ways and scores them side by side.
 - Store each chunk's parent or neighbours with it, so you can search small and answer big without a second lookup.
 - Measure answer completeness on your own questions, not just document recall, before changing the chunker.
 
+## 48. Query transformations — `rag.QueryTransformRag`
+
+**The idea.** People don't ask questions the way documents are written. "My machine got nicked on the train" and a
+policy that says "lost or stolen devices must be reported" share almost no words and only a loose meaning, so a
+search with the question as typed can miss the one document that answers it. A *query transformation* spends one
+model call rewriting the question into something that searches better, before retrieval runs.
+
+**How the sample does it.** It indexes the shared corpus with chapter 47's recursive chunker and compares four ways
+of searching:
+- **Plain**: the question as typed, the baseline.
+- **Multi-query**: the model writes 3 other phrasings ("stolen laptop", "lost device report", ...), parsed with
+  `TextLists.items`. The question and each phrasing are searched, and the rankings are fused with reciprocal rank
+  fusion (`rag.RankFusion`, moved here from chapter 39 so both share it).
+- **HyDE** (hypothetical document embeddings): the model writes a short passage that *would* answer the question,
+  and that passage is searched instead. It may be invented; it only needs to sound like the documents.
+- **Step-back**: the model writes the more general question behind this one (`QUESTION: What is the policy for lost
+  or stolen work devices?`). Its results come first, as background, followed by the original question's.
+- Every rewrite falls back to the plain question if the reply is blank or has no usable line, and a HyDE passage is
+  cut at 600 characters.
+- `main` scores each technique on recall@3 over two sets: the 20 shared questions, and 5 *hard* questions written
+  the way people talk (slang, vague words, too much detail). It also prints the extra model calls each costs, and,
+  for one hard question, what each technique searched and found.
+
+**The flow, step by step.** For "my machine got nicked on the train, what now?":
+1. **Plain** embeds the question and searches. "Machine", "nicked" and "train" match nothing useful; the top 3 are
+   Ledger and incident pages, and `p-security` isn't among them.
+2. **Multi-query**: one model call returns three phrasings. Each of the four strings is searched, giving four
+   rankings, and RRF merges them. `p-security` ranks high in three of the four lists, so it reaches the top 3.
+3. **HyDE**: one model call returns "Lost or stolen devices, such as a work laptop, must be reported to the security
+   team within 24 hours." That passage shares the security policy's own words, and `p-security` ranks first.
+4. **Step-back**: one model call returns the general question. Its search puts `p-security` first; the original
+   question's results follow, without duplicates.
+5. Over all five hard questions, recall@3 is 0.20 for plain, 0.80 for multi-query, and 1.00 for HyDE and step-back.
+   On the 20 shared questions, which are already worded like the documents, all four score 1.00. Each transform
+   costs one extra model call per question.
+
+**Going deeper.**
+- *Why HyDE works.* A question and its answer look different: one is short and asks, the other states facts in the
+  documents' own vocabulary. Embedding a plausible answer moves the search into "answer space", where the real
+  document sits. The fake answer can be wrong in its details and still find the right document, because retrieval
+  only needs the vocabulary and topic to match. The danger is a confidently wrong passage that points at the wrong
+  topic.
+- *Why multi-query uses fusion, and why step-back doesn't.* Multi-query's phrasings are peers, so RRF rewards the
+  documents most of them agree on. Step-back's two queries aren't peers: the general one finds the principle, the
+  original one adds specifics. Fusing them with RRF would let a document that is mediocre in *both* lists outrank
+  the one the general question puts first, which is exactly what happened in this sample's first version (step-back
+  scored 0.20 until its results were ranked first instead of fused).
+- *The cost is a model call before every search.* That adds latency to every question, including the easy ones the
+  shared set shows don't need it. Production systems often transform only when the first search comes back weak (a
+  low top score, or a grader that says no, as in chapter 16).
+- *Rewrites can drift.* A rewrite that changes the meaning ("refund" becoming "return policy") searches for the
+  wrong thing confidently. Keeping the original question in the search set, as multi-query and step-back do here,
+  limits the damage.
+
+**What to look for.**
+- The table: every technique scores 1.00 on the shared questions but only plain stays at 0.20 on the hard ones.
+- For the stolen-machine question, the `searched` line under each technique: the rewrites are what turn a miss into
+  a hit.
+
+**Try this.**
+- Run with `LLM_BACKEND=ollama` and a real embedding model, where every question gets a real rewrite. Does the
+  shared set still score the same?
+- Ask your own vague question with `-Dexec.args="..."` and compare the four rankings.
+- Change step-back to fuse with RRF and watch its hard-set recall drop.
+
+**In production.**
+- Transform conditionally: search plainly first and rewrite only when the results look weak.
+- Cache rewrites for repeated questions; they are a model call each time otherwise.
+- Log the rewritten queries next to the original ones, so a bad rewrite can be found when an answer goes wrong.
+
 ---
 
 ## Check yourself
@@ -113,3 +183,5 @@ same corpus four ways and scores them side by side.
 - Why can every strategy have the same recall@3 and still produce different answers?
 - What does parent-child retrieval search, and what does it hand to the model?
 - When does overlap rescue a boundary answer, and when doesn't it?
+- Why does HyDE search with a made-up answer, and why can that still find the right document?
+- Multi-query fuses its searches with RRF; step-back doesn't. Why?

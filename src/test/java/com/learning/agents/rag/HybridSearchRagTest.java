@@ -23,7 +23,7 @@ class HybridSearchRagTest {
 
   @Test
   void rrfOrdersBySummedReciprocalRanks() {
-    var fused = HybridSearchRag.rrf(List.of(List.of("a", "b", "c"), List.of("b", "c", "a")), 60);
+    var fused = RankFusion.rrf(List.of(List.of("a", "b", "c"), List.of("b", "c", "a")), 60);
 
     // b: 1/62 + 1/61; a: 1/61 + 1/63; c: 1/63 + 1/62
     assertEquals(List.of("b", "a", "c"), fused);
@@ -31,15 +31,15 @@ class HybridSearchRagTest {
 
   @Test
   void documentInOnlyOneListStillCountsButLessThanOneInBoth() {
-    var fused = HybridSearchRag.rrf(List.of(List.of("solo", "both"), List.of("both")), 60);
+    var fused = RankFusion.rrf(List.of(List.of("solo", "both"), List.of("both")), 60);
 
     assertEquals(List.of("both", "solo"), fused);
-    assertEquals(List.of(), HybridSearchRag.rrf(List.of(List.of(), List.of()), 60));
+    assertEquals(List.of(), RankFusion.rrf(List.of(List.of(), List.of()), 60));
   }
 
   @Test
   void tiesGoToTheIdThatSortsFirst() {
-    var fused = HybridSearchRag.rrf(List.of(List.of("zeta"), List.of("alpha")), 60);
+    var fused = RankFusion.rrf(List.of(List.of("zeta"), List.of("alpha")), 60);
 
     assertEquals(List.of("alpha", "zeta"), fused);
   }
@@ -50,9 +50,9 @@ class HybridSearchRagTest {
     var rankings = List.of(List.of("x", "y"), List.of("z", "w", "y"));
 
     // K = 60: y = 1/62 + 1/63 beats x = z = 1/61, so agreement wins.
-    assertEquals(List.of("y", "x", "z", "w"), HybridSearchRag.rrf(rankings, 60));
+    assertEquals(List.of("y", "x", "z", "w"), RankFusion.rrf(rankings, 60));
     // K = 0: x = z = 1 beat y = 1/2 + 1/3, so a single top rank wins.
-    assertEquals(List.of("x", "z", "y", "w"), HybridSearchRag.rrf(rankings, 0));
+    assertEquals(List.of("x", "z", "y", "w"), RankFusion.rrf(rankings, 0));
   }
 
   @Test

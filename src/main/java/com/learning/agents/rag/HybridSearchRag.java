@@ -5,8 +5,6 @@ import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.rag.KeywordRetriever.Doc;
 import dev.langchain4j.model.embedding.EmbeddingModel;
-import java.util.Comparator;
-import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -145,28 +143,7 @@ public class HybridSearchRag {
   Rankings rankings(String query) {
     var byKeyword = keywordRanking(query);
     var byVector = vectorRanking(query);
-    return new Rankings(byKeyword, byVector, rrf(List.of(byKeyword, byVector), RRF_K));
-  }
-
-  /**
-   * Reciprocal rank fusion: each document scores the sum over rankings of {@code 1 / (k + rank)},
-   * ranks counted from 1, and a ranking that lacks a document adds nothing. Ties go to the id that
-   * sorts first, so the result is deterministic.
-   */
-  static List<String> rrf(List<List<String>> rankings, int k) {
-    var scores = new HashMap<String, Double>();
-    for (List<String> ranking : rankings) {
-      for (int i = 0; i < ranking.size(); i++) {
-        scores.merge(ranking.get(i), 1.0 / (k + i + 1), Double::sum);
-      }
-    }
-    return scores.entrySet().stream()
-        .sorted(
-            Comparator.comparing(Map.Entry<String, Double>::getValue)
-                .reversed()
-                .thenComparing(Map.Entry::getKey))
-        .map(Map.Entry::getKey)
-        .toList();
+    return new Rankings(byKeyword, byVector, RankFusion.rrf(List.of(byKeyword, byVector), RRF_K));
   }
 
   /**
