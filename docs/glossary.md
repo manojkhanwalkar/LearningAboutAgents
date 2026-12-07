@@ -19,6 +19,7 @@
 | **Fan-out / fan-in** | Several branches leaving one node and running in parallel, then joining at one node |
 | **Sub-agent** | An agent run in its own fresh context for one task, returning only a short report to the agent that called it |
 | **Subgraph** | A complete graph used as a single node of a bigger graph |
+| **Step-back prompting** | Asking the model for the more general question behind a specific one, and retrieving for that too |
 | **Streaming** | Delivering output piece by piece as it is produced instead of all at the end |
 | **MCP** | Model Context Protocol: a standard way for an agent to discover and call tools on a separate server |
 | **Handoff** | One agent passing the conversation directly to another, with no central supervisor |
@@ -47,6 +48,7 @@
 | **Open / closed loop** | Executing a plan without looking back, versus adjusting after each step from what it revealed |
 | **Self-preference bias** | A model judging text that resembles its own output more favourably |
 | **Retry storm** | Many clients or layers retrying at once, turning a brief failure into a sustained overload |
+| **HyDE (hypothetical document embeddings)** | Searching with a model-written passage that would answer the question, since it resembles the documents more than the question does |
 | **Idempotency key** | An id sent with a write so the receiver applies it once, however many times it is retried |
 | **Indirect prompt injection** | Instructions hidden in content the agent reads (an email, a page, a tool result) rather than typed by the user |
 | **Dual LLM** | A planner that can act but never sees untrusted text, plus a quarantined reader that sees it but has no tools |
