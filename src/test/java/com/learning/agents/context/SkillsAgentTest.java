@@ -193,6 +193,21 @@ class SkillsAgentTest {
   }
 
   @Test
+  void boldLoadLineLoadsTheSkill() {
+    var prompts = new ArrayList<String>();
+    var result =
+        agent(
+                prompt -> {
+                  prompts.add(prompt);
+                  return prompts.size() == 1 ? "**LOAD: brand-voice**" : "FINAL: done";
+                })
+            .run("anything");
+
+    assertEquals("LOAD: brand-voice", result.steps().getFirst().action());
+    assertTrue(prompts.getLast().contains("<skill name=\"brand-voice\">"));
+  }
+
+  @Test
   void taskIsFenced() {
     var agent = agent(prompt -> "FINAL: ok");
 

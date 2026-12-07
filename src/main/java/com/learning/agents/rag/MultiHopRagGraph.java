@@ -217,11 +217,7 @@ public class MultiHopRagGraph {
         PromptText.escape(question),
         facts(hops),
         PromptText.escape(subQuestion),
-        docs.stream()
-            .map(d ->
-                "<doc id=\"%s\">%s</doc>"
-                    .formatted(RagAgent.escapeId(d.id()), PromptText.escape(d.text())))
-            .collect(Collectors.joining("\n")));
+        RagAgent.docTags(docs));
   }
 
   /**
@@ -262,15 +258,14 @@ public class MultiHopRagGraph {
         .collect(Collectors.joining(" "));
   }
 
-  /**
-   * The baseline: one search on the original question and one answer from what it found. Returns
-   * the ids of the documents found and the answer.
-   */
-  static Map.Entry<List<String>, String> singleShot(
-      Function<String, String> llm, List<Doc> docs, String question) {
+  /** The single-search baseline's outcome: the ids of the documents it found, and its answer. */
+  record SingleShot(List<String> docIds, String answer) {}
+
+  /** The baseline: one search on the original question and one answer from what it found. */
+  static SingleShot singleShot(Function<String, String> llm, List<Doc> docs, String question) {
     var hits = new KeywordRetriever(docs).search(question, HITS);
-    String answer = llm.apply(RagAgent.prompt(PromptText.escape(question), hits)).strip();
-    return Map.entry(hits.stream().map(h -> h.doc().id()).toList(), answer);
+    String answer = llm.apply(RagAgent.prompt(question, hits)).strip();
+    return new SingleShot(hits.stream().map(h -> h.doc().id()).toList(), answer);
   }
 
   /** Canned replies keyed on each prompt's header and sub-question. */
@@ -298,8 +293,8 @@ public class MultiHopRagGraph {
     var baseline = singleShot(llm, DOCS, question);
     System.out.println("Question: " + question);
     System.out.println();
-    System.out.println("Single search found " + baseline.getKey());
-    System.out.println("  answer: " + baseline.getValue());
+    System.out.println("Single search found " + baseline.docIds());
+    System.out.println("  answer: " + baseline.answer());
     System.out.println();
 
     var result =

@@ -219,7 +219,10 @@ public class CodeExecutionAgent {
   private static String cap(String text) {
     return text.length() <= MAX_OUTPUT_CHARS
         ? text
-        : text.substring(0, MAX_OUTPUT_CHARS) + "\n[output cut at " + MAX_OUTPUT_CHARS + " chars]";
+        : PromptText.truncate(text, MAX_OUTPUT_CHARS)
+            + "\n[output cut at "
+            + MAX_OUTPUT_CHARS
+            + " chars]";
   }
 
   /** A runner seam so tests of the loop needn't start JVMs. */

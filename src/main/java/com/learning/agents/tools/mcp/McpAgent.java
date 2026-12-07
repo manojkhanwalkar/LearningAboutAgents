@@ -145,16 +145,14 @@ public class McpAgent {
       failed = result.isError();
     } catch (RuntimeException e) {
       // LangChain4j throws McpApplicationErrorException when a tool reports an error (and other
-      // exceptions when the
-      // call fails), so result.isError() above is a safety net. Either way the error is information
-      // for the model,
-      // which can retry with other arguments, so it goes back as an observation instead of ending
-      // the run.
+      // exceptions when the call fails), so result.isError() above is a safety net. Either way the
+      // error is information for the model, which can retry with other arguments, so it goes back
+      // as an observation instead of ending the run.
       text = e.getMessage() == null ? e.getClass().getSimpleName() : e.getMessage();
       failed = true;
     }
     if (text.length() > MAX_RESULT_CHARS) {
-      text = text.substring(0, MAX_RESULT_CHARS) + "…";
+      text = PromptText.truncate(text, MAX_RESULT_CHARS) + "…";
     }
     return (failed ? "error: " : "") + text;
   }

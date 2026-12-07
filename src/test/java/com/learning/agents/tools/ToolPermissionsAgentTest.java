@@ -104,6 +104,20 @@ class ToolPermissionsAgentTest {
   }
 
   @Test
+  void writesToUnknownTasksDoNotUseUpTheLimit() {
+    var tracker = new Tracker(false);
+    var policy = policy(tracker, false, new ArrayList<>());
+
+    for (int i = 0; i < ToolPermissionsAgent.MAX_WRITES * 2; i++) {
+      assertEquals("no task T-9" + i, policy.call("close_task", "T-9" + i));
+    }
+
+    assertEquals("T-1 closed", policy.call("close_task", "T-1"));
+    assertEquals("refused: dry run found no task", policy.audit.getFirst().decision());
+    assertEquals(List.of("close_task:T-1"), List.copyOf(tracker.results.keySet()), "misses unsent");
+  }
+
+  @Test
   void destructiveCallRunsWhenApproved() {
     var asked = new ArrayList<String>();
     var tracker = new Tracker(false);

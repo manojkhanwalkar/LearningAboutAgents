@@ -176,7 +176,7 @@ public class SkillsAgent {
         .apply(ROOT + skill + "/" + file)
         .map(text ->
             text.length() > MAX_FILE_CHARS
-                ? PromptText.escape(text.substring(0, MAX_FILE_CHARS))
+                ? PromptText.escape(PromptText.truncate(text, MAX_FILE_CHARS))
                     + "\n[cut at "
                     + MAX_FILE_CHARS
                     + " characters]"
@@ -188,7 +188,7 @@ public class SkillsAgent {
   /** Escapes model-written text for an error message and cuts it to {@link #MAX_ECHO_CHARS}. */
   private static String echo(String text) {
     return PromptText.escape(
-        text.length() > MAX_ECHO_CHARS ? text.substring(0, MAX_ECHO_CHARS) + "..." : text);
+        text.length() > MAX_ECHO_CHARS ? PromptText.truncate(text, MAX_ECHO_CHARS) + "..." : text);
   }
 
   /** Builds the prompt: every skill's description, the protocol, then what was loaded or read. */
