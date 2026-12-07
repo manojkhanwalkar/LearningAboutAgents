@@ -134,18 +134,19 @@ START → retrieve → grade ─┬─ some relevant ────────→
 **The flow, step by step.**
 For "Does my PTO roll forward?":
 
-1. **retrieve** embeds the question and gets 3 chunks. "PTO" appears in none of the documents, so they are weak
-   matches.
-2. **grade** asks, chunk by chunk, "Does this document help answer the question? Reply yes or no." Every reply is
-   "no".
+1. **retrieve** embeds the question and asks for up to 3 chunks scoring at least 0.55. "PTO" appears in none of
+   the documents, so with the placeholder's embeddings no chunk reaches that score and nothing comes back. (A real
+   embedding model may return a few weak matches instead; **grade** would then answer "no" to each.)
+2. **grade** asks, chunk by chunk, "Does this document help answer the question? Reply yes or no." With no chunks,
+   it makes no calls and 0 chunks pass.
 3. `afterGrading`: nothing passed, and no rewrites have been made yet, so the edge goes to **rewrite**.
 4. **rewrite** asks for plainer words. The model writes "unused paid leave days carry over next year".
-5. **retrieve** and **grade** again. This time the leave-policy chunk gets a "Yes".
+5. **retrieve** again finds 3 chunks, and **grade** asks about each one. Only the leave-policy chunk gets a "Yes".
 6. **generate** answers from that chunk: "Yes: up to 5 unused days of leave carry over to next year
    [leave-policy]."
 
-"What's the dress code?" fails grading twice, uses up both rewrites, and goes to **give_up**, which answers
-honestly instead of guessing.
+"What's the dress code?" finds nothing three times (the question, then two rewrites), uses up both rewrites
+(`MAX_REWRITES`), and goes to **give_up**, which answers honestly instead of guessing.
 
 **Going deeper.**
 - *Retrieval as a feedback loop.* Plain RAG is open loop (chapter 7's term): it retrieves once and trusts the result.
