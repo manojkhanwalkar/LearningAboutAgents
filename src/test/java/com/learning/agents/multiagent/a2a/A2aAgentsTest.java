@@ -211,8 +211,8 @@ class A2aAgentsTest {
   }
 
   @Test
-  void cutNeverSplitsASurrogatePair() {
-    assertEquals("a…", A2aAgents.cut("a\uD83D\uDE00b", 2));
+  void cutNeverSplitsSurrogatePairs() {
+    assertEquals("a…", A2aAgents.cut("a😀b", 2));
     assertEquals("ab", A2aAgents.cut("ab", 2));
   }
 
