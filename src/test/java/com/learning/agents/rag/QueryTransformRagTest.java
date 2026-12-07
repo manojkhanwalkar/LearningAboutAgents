@@ -51,12 +51,52 @@ class QueryTransformRagTest {
   }
 
   @Test
+  void multiQueryKeepsThreeDistinctPhrasingsIgnoringCaseAndEchoes() {
+    String reply = STOLEN + "\nStolen laptop\nstolen laptop\nlost device\nlaptop gone\nextra";
+
+    var r = rag(p -> reply).multiQuery(STOLEN);
+
+    assertEquals(List.of(STOLEN, "Stolen laptop", "lost device", "laptop gone"), r.searches());
+  }
+
+  @Test
   void stepBackPutsTheGeneralQuestionsResultsFirst() {
     var r = PLACEHOLDER.stepBack("I need somewhere to sleep in Berlin next week, what is allowed?");
 
     assertEquals("What is the hotel policy for business travel?", r.searches().getFirst());
     assertEquals("p-travel", r.ranking().getFirst());
     assertEquals(r.ranking().size(), r.ranking().stream().distinct().count());
+  }
+
+  @Test
+  void stepBackKeepsTheOriginalTopHitWhenTheGeneralQuestionDrifts() {
+    String dinner = "Does the cap cover a client dinner in Paris where we ordered wine?";
+    var drifted = rag(p -> "QUESTION: What is the policy for lost or stolen work devices?");
+    String originalTop = drifted.plain(dinner).ranking().getFirst();
+
+    var r = drifted.stepBack(dinner);
+
+    assertEquals("p-expenses", originalTop);
+    assertEquals("p-security", r.ranking().getFirst(), "the general question's top hit leads");
+    assertTrue(r.ranking().subList(0, 3).contains(originalTop), r.ranking().toString());
+  }
+
+  @Test
+  void interleaveAlternatesStartingWithTheFirstAndKeepsEachIdOnce() {
+    assertEquals(
+        List.of("a", "x", "b", "c", "y"),
+        QueryTransformRag.interleave(List.of("a", "b", "c"), List.of("x", "a", "y")));
+    assertEquals(List.of("x"), QueryTransformRag.interleave(List.of(), List.of("x")));
+  }
+
+  @Test
+  void rewrittenQueriesAreCapped() {
+    String longLine = "y".repeat(5_000);
+    var multi = rag(p -> longLine).multiQuery(STOLEN);
+    var step = rag(p -> "QUESTION: " + longLine).stepBack(STOLEN);
+
+    assertEquals(QueryTransformRag.MAX_QUERY_CHARS, multi.searches().get(1).length());
+    assertEquals(QueryTransformRag.MAX_QUERY_CHARS, step.searches().getFirst().length());
   }
 
   @Test
@@ -90,6 +130,13 @@ class QueryTransformRagTest {
       assertTrue(QueryTransformRag.recall(t, QueryTransformRag.HARD_QUERIES) > plainHard, t.name());
       assertEquals(1.0, QueryTransformRag.recall(t, CORPUS.queries()), 1e-9, t.name());
     }
+    // The placeholder has no rewrite for the shared questions, so there every transform falls back
+    // to the plain query: the shared-set scores show the fallback, not the transform.
+    for (var q : CORPUS.queries()) {
+      for (var t : techniques) {
+        assertEquals(List.of(q.question()), t.retrieve().apply(q.question()).searches(), t.name());
+      }
+    }
   }
 
   @Test
@@ -109,6 +156,10 @@ class QueryTransformRagTest {
 
     assertTrue(out.contains("plain                 1.00          0.20"));
     assertTrue(out.contains("HyDE                  1.00          1.00"));
-    assertTrue(out.contains("searched [\"stolen laptop\"") || out.contains("\"stolen laptop\""));
+    assertTrue(out.contains("\"stolen laptop\", \"lost device report\""), out);
+    assertTrue(
+        out.contains(
+            "searched [\"What is the policy for lost or stolen work devices?\", \"" + STOLEN),
+        out);
   }
 }

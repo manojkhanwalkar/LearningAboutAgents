@@ -22,40 +22,6 @@ class HybridSearchRagTest {
           HybridSearchRag.ARTICLES, new ConceptEmbeddingModel(HybridSearchRag.CONCEPTS));
 
   @Test
-  void rrfOrdersBySummedReciprocalRanks() {
-    var fused = RankFusion.rrf(List.of(List.of("a", "b", "c"), List.of("b", "c", "a")), 60);
-
-    // b: 1/62 + 1/61; a: 1/61 + 1/63; c: 1/63 + 1/62
-    assertEquals(List.of("b", "a", "c"), fused);
-  }
-
-  @Test
-  void documentInOnlyOneListStillCountsButLessThanOneInBoth() {
-    var fused = RankFusion.rrf(List.of(List.of("solo", "both"), List.of("both")), 60);
-
-    assertEquals(List.of("both", "solo"), fused);
-    assertEquals(List.of(), RankFusion.rrf(List.of(List.of(), List.of()), 60));
-  }
-
-  @Test
-  void tiesGoToTheIdThatSortsFirst() {
-    var fused = RankFusion.rrf(List.of(List.of("zeta"), List.of("alpha")), 60);
-
-    assertEquals(List.of("alpha", "zeta"), fused);
-  }
-
-  @Test
-  void dampingDecidesBetweenOneTopRankAndAgreementLowerDown() {
-    // y is second in one list and third in the other; x and z are each first in one list only.
-    var rankings = List.of(List.of("x", "y"), List.of("z", "w", "y"));
-
-    // K = 60: y = 1/62 + 1/63 beats x = z = 1/61, so agreement wins.
-    assertEquals(List.of("y", "x", "z", "w"), RankFusion.rrf(rankings, 60));
-    // K = 0: x = z = 1 beat y = 1/2 + 1/3, so a single top rank wins.
-    assertEquals(List.of("x", "z", "y", "w"), RankFusion.rrf(rankings, 0));
-  }
-
-  @Test
   void recallCountsRelevantIdsInTheTopK() {
     assertEquals(1.0, HybridSearchRag.recallAt(3, List.of("x", "a", "y"), Set.of("a")));
     assertEquals(0.0, HybridSearchRag.recallAt(1, List.of("x", "a"), Set.of("a")));

@@ -27,7 +27,7 @@ import java.util.stream.Collectors;
 public class HybridSearchRag {
 
   /** RRF's damping constant: the usual default, which keeps the top few ranks from dominating. */
-  static final int RRF_K = 60;
+  static final int RRF_K = RankFusion.DEFAULT_K;
 
   /** How many results each method contributes to the fusion. */
   static final int CANDIDATES = 5;

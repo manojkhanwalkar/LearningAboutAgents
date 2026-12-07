@@ -122,25 +122,33 @@ of searching:
 - **HyDE** (hypothetical document embeddings): the model writes a short passage that *would* answer the question,
   and that passage is searched instead. It may be invented; it only needs to sound like the documents.
 - **Step-back**: the model writes the more general question behind this one (`QUESTION: What is the policy for lost
-  or stolen work devices?`). Its results come first, as background, followed by the original question's.
-- Every rewrite falls back to the plain question if the reply is blank or has no usable line, and a HyDE passage is
-  cut at 600 characters.
+  or stolen work devices?`). Both questions are searched and their rankings interleaved, the general one first:
+  its top hit, then the original's, then the general one's second, and so on.
+- Every rewrite falls back to the plain question if the reply is blank or has no usable line. A HyDE passage is cut
+  at 600 characters, and each rewritten query at 200.
 - `main` scores each technique on recall@3 over two sets: the 20 shared questions, and 5 *hard* questions written
   the way people talk (slang, vague words, too much detail). It also prints the extra model calls each costs, and,
   for one hard question, what each technique searched and found.
+- **Read the numbers as a demonstration, not a benchmark.** The hard questions were picked because plain search
+  misses them, and the placeholder's rewrites are canned replies written for those 5 questions. For any other
+  question, the 20 shared ones included, the placeholder returns nothing and every transform falls back to the
+  plain query, so the shared-set scores are plain search's. Run with `LLM_BACKEND=ollama` to see what a real model's
+  rewrites do.
 
 **The flow, step by step.** For "my machine got nicked on the train, what now?":
 1. **Plain** embeds the question and searches. "Machine", "nicked" and "train" match nothing useful; the top 3 are
    Ledger and incident pages, and `p-security` isn't among them.
 2. **Multi-query**: one model call returns three phrasings. Each of the four strings is searched, giving four
-   rankings, and RRF merges them. `p-security` ranks high in three of the four lists, so it reaches the top 3.
+   rankings, and RRF merges them. `p-security` is first in the three phrasings' lists but missing from the
+   question's own, so it comes third: `inc-beacon-false-alerts`, at ranks 2 to 6 in all four lists, scores more.
+   RRF rewards agreement over a single top rank.
 3. **HyDE**: one model call returns "Lost or stolen devices, such as a work laptop, must be reported to the security
    team within 24 hours." That passage shares the security policy's own words, and `p-security` ranks first.
-4. **Step-back**: one model call returns the general question. Its search puts `p-security` first; the original
-   question's results follow, without duplicates.
+4. **Step-back**: one model call returns the general question. Its search puts `p-security` first, and the
+   interleaving puts the original question's top hit (`ledger-overview`) second.
 5. Over all five hard questions, recall@3 is 0.20 for plain, 0.80 for multi-query, and 1.00 for HyDE and step-back.
-   On the 20 shared questions, which are already worded like the documents, all four score 1.00. Each transform
-   costs one extra model call per question.
+   On the 20 shared questions all four score 1.00, because the placeholder doesn't rewrite them and each transform
+   falls back to the plain query. Each transform costs one extra model call per question.
 
 **Going deeper.**
 - *Why HyDE works.* A question and its answer look different: one is short and asks, the other states facts in the
@@ -150,18 +158,21 @@ of searching:
   topic.
 - *Why multi-query uses fusion, and why step-back doesn't.* Multi-query's phrasings are peers, so RRF rewards the
   documents most of them agree on. Step-back's two queries aren't peers: the general one finds the principle, the
-  original one adds specifics. Fusing them with RRF would let a document that is mediocre in *both* lists outrank
-  the one the general question puts first, which is exactly what happened in this sample's first version (step-back
-  scored 0.20 until its results were ranked first instead of fused).
+  original one adds specifics, and in the step-back paper both contexts go to the model. With only two lists, RRF
+  lets a document that is mediocre in *both* outrank each list's top hit, which is exactly what happened in this
+  sample's first version (step-back scored 0.20, the same as plain). Interleaving keeps both top hits in the top 3.
+  Putting all the general question's results first scores the same here, but then the original question never
+  reaches the top 3, and a general question that drifts off topic takes the whole top 3 with it.
 - *The cost is a model call before every search.* That adds latency to every question, including the easy ones the
   shared set shows don't need it. Production systems often transform only when the first search comes back weak (a
   low top score, or a grader that says no, as in chapter 16).
 - *Rewrites can drift.* A rewrite that changes the meaning ("refund" becoming "return policy") searches for the
   wrong thing confidently. Keeping the original question in the search set, as multi-query and step-back do here,
-  limits the damage.
+  limits the damage: step-back's interleaving always keeps the original question's top hit in the top 3.
 
 **What to look for.**
-- The table: every technique scores 1.00 on the shared questions but only plain stays at 0.20 on the hard ones.
+- The table: on the hard questions only plain stays at 0.20. The shared column is plain search four times over,
+  since the placeholder doesn't rewrite those questions.
 - For the stolen-machine question, the `searched` line under each technique: the rewrites are what turn a miss into
   a hit.
 
@@ -169,12 +180,14 @@ of searching:
 - Run with `LLM_BACKEND=ollama` and a real embedding model, where every question gets a real rewrite. Does the
   shared set still score the same?
 - Ask your own vague question with `-Dexec.args="..."` and compare the four rankings.
-- Change step-back to fuse with RRF and watch its hard-set recall drop.
+- Change step-back to fuse with RRF and watch its hard-set recall drop to 0.20.
 
 **In production.**
 - Transform conditionally: search plainly first and rewrite only when the results look weak.
 - Cache rewrites for repeated questions; they are a model call each time otherwise.
-- Log the rewritten queries next to the original ones, so a bad rewrite can be found when an answer goes wrong.
+- Keep the rewritten queries with the original question in the request's trace, under the same privacy and
+  retention rules as the question (they repeat its content), so a bad rewrite can be found when an answer goes wrong.
+  Plain application logs get sizes and timings only, as chapter 31's observability does.
 
 ---
 

@@ -7,7 +7,8 @@ import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.llm.TextLists;
 import com.learning.agents.rag.Corpus.LabelledQuery;
 import dev.langchain4j.model.embedding.EmbeddingModel;
-import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -25,7 +26,7 @@ import java.util.function.Predicate;
  *   question --plain-----------------------------------------> search --------> ranking
  *            --multi-query: LLM writes 3 phrasings --> search each --> RRF ---> ranking
  *            --HyDE: LLM writes a fake answer -------> search with it -------> ranking
- *            --step-back: LLM writes a broader question --> its results, then the question's
+ *            --step-back: LLM writes a broader question --> both searched, interleaved ---> ranking
  * </pre>
  */
 public class QueryTransformRag {
@@ -35,11 +36,14 @@ public class QueryTransformRag {
 
   static final int TOP = 3;
 
-  /** The most extra phrasings multi-query keeps from one reply. */
-  static final int MAX_PHRASINGS = 4;
+  /** The most extra phrasings multi-query keeps from one reply, as many as its prompt asks for. */
+  static final int MAX_PHRASINGS = 3;
 
   /** The most characters of a HyDE passage that are embedded. */
   static final int MAX_PASSAGE_CHARS = 600;
+
+  /** The most characters of a model-written search query (a phrasing or a general question). */
+  static final int MAX_QUERY_CHARS = 200;
 
   /**
    * Questions written the way people ask, not the way documents are written: slang, vague words or
@@ -91,19 +95,26 @@ public class QueryTransformRag {
   }
 
   /**
-   * Multi-query: the model writes up to {@link #MAX_PHRASINGS} other phrasings; the question and
-   * each phrasing are searched, and the rankings are fused with RRF. A reply with no usable lines
-   * falls back to the question alone.
+   * Multi-query: the model writes other phrasings, of which the first {@link #MAX_PHRASINGS}
+   * distinct ones are kept (blank lines, the echoed question and repeats in another case don't
+   * count); the question and each phrasing are searched, and the rankings are fused with RRF. A
+   * reply with no usable lines falls back to the question alone.
    */
   Retrieval multiQuery(String question) {
     String reply = llm.apply(multiQueryPrompt(question));
-    var searches = new ArrayList<String>();
-    searches.add(question);
-    TextLists.items(reply, MAX_PHRASINGS).stream()
-        .map(String::strip)
-        .filter(s -> !s.isEmpty() && !s.equalsIgnoreCase(question))
-        .distinct()
-        .forEach(searches::add);
+    // Keyed on lower case, so an echoed question or a repeat in other case is searched once.
+    var unique = new LinkedHashMap<String, String>();
+    unique.put(question.strip().toLowerCase(Locale.ROOT), question);
+    for (String line : TextLists.items(reply, Integer.MAX_VALUE)) {
+      if (unique.size() > MAX_PHRASINGS) {
+        break;
+      }
+      String phrasing = PromptText.truncate(line, MAX_QUERY_CHARS).strip();
+      if (!phrasing.isEmpty()) {
+        unique.putIfAbsent(phrasing.toLowerCase(Locale.ROOT), phrasing);
+      }
+    }
+    var searches = List.copyOf(unique.values());
     var rankings = searches.stream().map(this::search).toList();
     return new Retrieval(RankFusion.rrf(rankings, RankFusion.DEFAULT_K), searches, 1);
   }
@@ -121,23 +132,40 @@ public class QueryTransformRag {
   }
 
   /**
-   * Step-back: the model writes the more general question behind this one ({@code QUESTION:}). Its
-   * results come first, as background, followed by the original question's (duplicates dropped), as
-   * in the step-back paper, where both contexts go to the model. Fusing the two with RRF instead
-   * would let documents that are mediocre in both lists outrank the one the general question puts
-   * first. A reply without that line falls back to the question alone.
+   * Step-back: the model writes the more general question behind this one ({@code QUESTION:}). Both
+   * are searched and their rankings interleaved, the general question's first (duplicates dropped),
+   * so the top results hold both contexts, as in the step-back paper, where both go to the model.
+   * The general question's top hit leads; the original question's top hit stays near the top, so a
+   * general question that drifted off topic can't push it out. Fusing the two with RRF instead
+   * would let documents that are mediocre in both lists outrank both top hits. A reply without that
+   * line falls back to the question alone.
    */
   Retrieval stepBack(String question) {
     var general =
         Replies.lineAfter(llm.apply(stepBackPrompt(question)), "QUESTION:")
-            .map(String::strip)
+            .map(g -> PromptText.truncate(g, MAX_QUERY_CHARS).strip())
             .filter(Predicate.not(String::isEmpty));
     if (general.isEmpty()) {
       return new Retrieval(search(question), List.of(question), 1);
     }
-    var ranking = new ArrayList<>(search(general.get()));
-    search(question).stream().filter(id -> !ranking.contains(id)).forEach(ranking::add);
-    return new Retrieval(List.copyOf(ranking), List.of(general.get(), question), 1);
+    return new Retrieval(
+        interleave(search(general.get()), search(question)), List.of(general.get(), question), 1);
+  }
+
+  /**
+   * Alternates {@code first} and {@code second}, starting with {@code first}, keeping each id once.
+   */
+  static List<String> interleave(List<String> first, List<String> second) {
+    var merged = new LinkedHashSet<String>();
+    for (int i = 0; i < Math.max(first.size(), second.size()); i++) {
+      if (i < first.size()) {
+        merged.add(first.get(i));
+      }
+      if (i < second.size()) {
+        merged.add(second.get(i));
+      }
+    }
+    return List.copyOf(merged);
   }
 
   /** The four techniques, the plain query first. */
@@ -256,6 +284,10 @@ public class QueryTransformRag {
             LlmProvider.resolveEmbeddings(Corpus.embeddingModel()),
             corpus);
 
+    String question = args.length > 0 ? String.join(" ", args) : DEFAULT_QUESTION;
+    // Run each technique on the shown question once; its extra calls don't depend on the question.
+    var shown = rag.techniques().stream().map(t -> t.retrieve().apply(question)).toList();
+
     System.out.printf(
         Locale.ROOT,
         "%-12s %13s %13s %22s%n",
@@ -263,22 +295,23 @@ public class QueryTransformRag {
         "shared (20)",
         "hard (5)",
         "extra calls per query");
-    for (Technique t : rag.techniques()) {
+    for (int i = 0; i < shown.size(); i++) {
+      Technique t = rag.techniques().get(i);
       System.out.printf(
           Locale.ROOT,
           "%-12s %13.2f %13.2f %22d%n",
           t.name(),
           recall(t, corpus.queries()),
           recall(t, HARD_QUERIES),
-          t.retrieve().apply(DEFAULT_QUESTION).extraCalls());
+          shown.get(i).extraCalls());
     }
     System.out.println("(recall@3; the placeholder only knows rewrites for the hard questions)");
 
-    String question = args.length > 0 ? String.join(" ", args) : DEFAULT_QUESTION;
     System.out.println();
     System.out.println("Question: " + question);
-    for (Technique t : rag.techniques()) {
-      Retrieval r = t.retrieve().apply(question);
+    for (int i = 0; i < shown.size(); i++) {
+      Technique t = rag.techniques().get(i);
+      Retrieval r = shown.get(i);
       System.out.printf(
           Locale.ROOT,
           "  %-12s top 3 %s%n               searched %s%n",

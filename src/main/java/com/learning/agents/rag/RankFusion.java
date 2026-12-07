@@ -20,8 +20,14 @@ public final class RankFusion {
    * Reciprocal rank fusion: each id scores the sum over rankings of {@code 1 / (k + rank)}, ranks
    * counted from 1, and a ranking that lacks an id adds nothing. Ties go to the id that sorts
    * first, so the result is deterministic.
+   *
+   * @throws IllegalArgumentException if {@code k} is negative, which would make a top rank score
+   *     infinite or negative
    */
   public static List<String> rrf(List<List<String>> rankings, int k) {
+    if (k < 0) {
+      throw new IllegalArgumentException("k must be >= 0: " + k);
+    }
     var scores = new HashMap<String, Double>();
     for (List<String> ranking : rankings) {
       for (int i = 0; i < ranking.size(); i++) {
