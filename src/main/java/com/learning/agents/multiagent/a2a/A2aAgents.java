@@ -100,6 +100,12 @@ public class A2aAgents {
     return PromptText.escape(cut(name, MAX_NAME_CHARS)).replace("\"", "&quot;");
   }
 
+  /**
+   * Builds the main agent's prompt: the card's name and skills fenced in {@code <agent_card>}, the
+   * task, and the history so far. Card text is cut ({@link #MAX_NAME_CHARS}, {@link
+   * #MAX_CARD_CHARS}) and escaped, since another party wrote it; history entries arrive already
+   * escaped.
+   */
   static String prompt(String task, AgentCard card, List<String> history) {
     String skills =
         PromptText.escape(

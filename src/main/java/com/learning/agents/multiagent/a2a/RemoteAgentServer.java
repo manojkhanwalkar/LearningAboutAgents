@@ -120,6 +120,9 @@ public final class RemoteAgentServer implements AutoCloseable {
     }
   }
 
+  /**
+   * Serves {@code POST /a2a}: 405 for other verbs, 413 for an oversized body, else 200 JSON-RPC.
+   */
   private void rpc(HttpExchange exchange) throws IOException {
     try (exchange) {
       if (!exchange.getRequestMethod().equals("POST")) {
@@ -136,7 +139,11 @@ public final class RemoteAgentServer implements AutoCloseable {
     }
   }
 
-  /** Handles one JSON-RPC request body and returns the response body. */
+  /**
+   * Handles one JSON-RPC request body and returns the response body. Problems come back as JSON-RPC
+   * errors ({@link #PARSE_ERROR}, {@link #INVALID_REQUEST}, {@link #METHOD_NOT_FOUND}, {@link
+   * #INVALID_PARAMS}, or {@link #INTERNAL_ERROR} when the model throws), never as exceptions.
+   */
   String handle(byte[] body) throws IOException {
     JsonNode request;
     try {

@@ -20,7 +20,8 @@ import java.util.stream.StreamSupport;
 /**
  * A minimal A2A 1.0 client over HTTP + JSON-RPC. It only contacts origins on its allow-list (both
  * the card's URL and the endpoint the card points to), puts a timeout on every call, caps response
- * sizes, and records each exchange's method, path and status, never its content.
+ * sizes, and records each exchange's method, path and status, never its content. Thread-safe; close
+ * it to release its HTTP client's threads.
  */
 public final class A2aClient implements AutoCloseable {
 
@@ -102,7 +103,14 @@ public final class A2aClient implements AutoCloseable {
     return uri;
   }
 
-  /** Fetches and parses the agent card published under {@code baseUrl}. */
+  /**
+   * Fetches and parses the agent card published under {@code baseUrl}, using its first (preferred)
+   * interface.
+   *
+   * @throws SecurityException if {@code baseUrl}'s origin is not on the allow-list
+   * @throws IOException on a network error, a timeout, a non-200 status, an oversized response, or
+   *     a card whose first interface is not JSONRPC
+   */
   public AgentCard fetchCard(String baseUrl) throws IOException, InterruptedException {
     URI uri = allowed(baseUrl + RemoteAgentServer.CARD_PATH);
     var request = HttpRequest.newBuilder(uri).timeout(timeout).GET().build();
@@ -124,7 +132,14 @@ public final class A2aClient implements AutoCloseable {
         skills);
   }
 
-  /** Sends {@code text} to the agent with {@code SendMessage} and returns its reply text. */
+  /**
+   * Sends {@code text} to the agent with {@code SendMessage} and returns its reply text (the reply
+   * message's text parts, one per line).
+   *
+   * @throws SecurityException if the card's endpoint is not on the allow-list; nothing is sent
+   * @throws A2aException if the agent answers with a JSON-RPC error
+   * @throws IOException on a network error, a timeout, a non-200 status or an oversized response
+   */
   public String send(AgentCard card, String text) throws IOException, InterruptedException {
     return send(card.rpcUrl(), "SendMessage", text);
   }
@@ -160,6 +175,10 @@ public final class A2aClient implements AutoCloseable {
         .collect(Collectors.joining("\n"));
   }
 
+  /**
+   * Sends {@code request}, logs the exchange, and returns at most {@link #MAX_RESPONSE_BYTES} of
+   * the body; throws if the body is larger or the status is not 200.
+   */
   private byte[] call(HttpRequest request) throws IOException, InterruptedException {
     HttpResponse<InputStream> response =
         http.send(request, HttpResponse.BodyHandlers.ofInputStream());
