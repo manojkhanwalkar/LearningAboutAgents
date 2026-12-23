@@ -55,6 +55,9 @@
 | **Agentic RAG** | RAG where the model chooses whether, how and how often to search, using retrieval tools, instead of code retrieving once before the model sees the question |
 | **Retrieval budget** | A code-set limit on searches, reads and steps per question; a call over it returns `DENIED: budget` to the model |
 | **Reformulation** | Rewording a search after a poor result (different words, or a keyword search replaced by a semantic one) |
+| **Adaptive RAG** | RAG that picks a retrieval route per question (none, single-shot, multi-hop or web search) instead of running one pipeline for all, and moves to a stronger route when the answer fails a check |
+| **Route classifier** | The model call that names a route (`ROUTE: label`); code maps the label to a node, and an unknown label falls back to the middle route |
+| **Escalation** | Re-answering a question that failed its check by the next stronger route, up to a code-set limit; with nothing stronger left, the run says it could not verify |
 | **GraphRAG** | Extracting entities and relations into a graph at index time, so relationship questions are answered by walking the graph and broad questions from summaries of connected groups |
 | **Triple** | One extracted relationship, `subject | relation | object`, kept with the document it came from |
 | **Self-query** | Having a model turn a question into structured metadata filters (product, year, region) plus a cleaned search query, so only matching chunks are searched |
