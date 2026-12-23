@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.learning.agents.MainRunner;
 import com.learning.agents.rag.Corpus;
 import com.learning.agents.rag.RagAgent;
+import com.learning.agents.rag.RagEvaluator;
 import com.learning.agents.rag.agentic.SelfRagGraph.Outcome;
 import com.learning.agents.rag.agentic.SelfRagGraph.Support;
 import com.learning.agents.rag.agentic.SelfRagState.Chunk;
@@ -436,6 +437,49 @@ class SelfRagGraphTest {
     assertEquals(SelfRagGraph.NO_EVIDENCE, SelfRagGraph.bound("y".repeat(600) + "."));
     assertEquals(RagAgent.NO_ANSWER, SelfRagGraph.bound("  " + RagAgent.NO_ANSWER + " "));
     assertEquals("", SelfRagGraph.bound("   "));
+  }
+
+  @Test
+  void listItemsStaySeparateSentencesSoEachIsJudgedWhole() throws Exception {
+    String item = "- " + "word ".repeat(60) + "[p-leave]";
+    String draft = item + "\n" + item + "\n" + item.replace("[p-leave]", "TAIL-CLAIM [p-leave]");
+    var llm =
+        with(
+            positive(draft),
+            "Judge the sentence",
+            p -> p.contains("TAIL-CLAIM") ? "SUPPORTED: none" : "SUPPORTED: full");
+
+    var r = run(llm, SelfRagGraphTest::one, "Q?");
+
+    assertEquals(5, r.probe().count("Judge the sentence"));
+    assertFalse(r.state().answer().contains("TAIL-CLAIM"), r.state().answer());
+    assertEquals(item + "\n" + item, r.state().answer());
+    assertEquals(3, RagEvaluator.sentences(SelfRagGraph.bound(draft)).size());
+  }
+
+  @Test
+  void joinSplitsBackIntoTheSameSentences() {
+    var sentences = List.of("- one [a]", "Two.", "Three!", "- four", "Five?");
+    assertEquals(sentences, RagEvaluator.sentences(SelfRagGraph.join(sentences)));
+    assertEquals("A. B.", SelfRagGraph.join(List.of("A.", "B.")));
+  }
+
+  @Test
+  void sentencePastTheCapsIsUnsupportedWithoutModelCall() {
+    var calls = new ArrayList<String>();
+    Function<String, String> llm =
+        p -> {
+          calls.add(p);
+          return "SUPPORTED: full";
+        };
+    String tooLong = "x".repeat(SelfRagGraph.MAX_SENTENCE_CHARS + 1);
+
+    assertEquals(Support.NONE, SelfRagGraph.judge(llm, "q", 0, tooLong, List.of(LEAVE_CHUNK)));
+    assertEquals(
+        Support.NONE,
+        SelfRagGraph.judge(llm, "q", SelfRagGraph.MAX_SENTENCES, "Fine.", List.of(LEAVE_CHUNK)));
+    assertEquals(List.of(), calls);
+    assertEquals(Support.FULL, SelfRagGraph.judge(llm, "q", 0, "Fine.", List.of(LEAVE_CHUNK)));
   }
 
   @Test

@@ -18,6 +18,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -51,7 +52,9 @@ import org.bsc.langgraph4j.StateGraph;
  * <p>Every label parser is strict and fail-closed: a malformed reply means the cautious choice
  * (retrieve, not relevant, not supported, not useful). Chunks, the question and the draft are
  * untrusted: each is escaped inside a tag and every prompt says the text is data, not instructions.
- * No sentence that is not shown to be supported is shipped, and every loop has a limit.
+ * On the retrieval path no sentence that is not judged {@code full} is shipped, and every loop has
+ * a limit. An answer made without retrieval ({@code RETRIEVE: no}) has no chunks to be checked
+ * against, so it skips {@code check_support} and is taken on trust: only its usefulness is rated.
  */
 public class SelfRagGraph {
 
@@ -226,10 +229,10 @@ public class SelfRagGraph {
             node_async(state -> {
               var labels = new ArrayList<String>();
               if (!refusal(state.answer())) {
-                for (String sentence : RagEvaluator.sentences(state.answer())) {
+                var sentences = RagEvaluator.sentences(state.answer());
+                for (int i = 0; i < sentences.size(); i++) {
                   labels.add(
-                      parseSupport(
-                              llm.apply(supportPrompt(state.question(), sentence, state.chunks())))
+                      judge(llm, state.question(), i, sentences.get(i), state.chunks())
                           .name()
                           .toLowerCase(Locale.ROOT));
                 }
@@ -421,13 +424,47 @@ public class SelfRagGraph {
     return a.isEmpty() || a.equalsIgnoreCase(RagAgent.NO_ANSWER) || a.equalsIgnoreCase(NO_EVIDENCE);
   }
 
-  /** Joins kept sentences, or says there was no evidence when none are left. */
+  /**
+   * Judges sentence number {@code index} (from 0) of the answer. A sentence past {@link
+   * #MAX_SENTENCES} or longer than {@link #MAX_SENTENCE_CHARS} is {@link Support#NONE} without a
+   * model call: it is never judged on a part of it, so no unjudged text can pass as supported.
+   */
+  static Support judge(
+      Function<String, String> llm,
+      String question,
+      int index,
+      String sentence,
+      List<Chunk> chunks) {
+    if (index >= MAX_SENTENCES || sentence.length() > MAX_SENTENCE_CHARS) {
+      return Support.NONE;
+    }
+    return parseSupport(llm.apply(supportPrompt(question, sentence, chunks)));
+  }
+
+  /**
+   * Joins kept sentences, or says there was no evidence when none are left. A sentence that ends in
+   * {@code .}, {@code !} or {@code ?} is followed by a space, any other (a list item, a line
+   * without a full stop) by a line break, so {@link RagEvaluator#sentences} splits the result into
+   * exactly the same sentences: a space there would merge two list items into one sentence longer
+   * than {@link #MAX_SENTENCE_CHARS}, and its tail would never be judged.
+   */
   static String join(List<String> sentences) {
-    return sentences.isEmpty() ? NO_EVIDENCE : String.join(" ", sentences);
+    if (sentences.isEmpty()) {
+      return NO_EVIDENCE;
+    }
+    var joined = new StringBuilder(sentences.getFirst());
+    for (int i = 1; i < sentences.size(); i++) {
+      String previous = sentences.get(i - 1);
+      char last = previous.charAt(previous.length() - 1);
+      joined
+          .append(last == '.' || last == '!' || last == '?' ? " " : "\n")
+          .append(sentences.get(i));
+    }
+    return joined.toString();
   }
 
   /** Asks for one partly supported sentence to be rewritten; empty when the reply is unusable. */
-  private static java.util.Optional<String> rewrite(
+  private static Optional<String> rewrite(
       Function<String, String> llm, String sentence, List<Chunk> chunks) {
     return Replies.lineAfter(llm.apply(rewritePrompt(sentence, chunks)), "REWRITTEN:")
         .map(String::strip)

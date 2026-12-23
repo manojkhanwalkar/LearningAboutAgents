@@ -299,10 +299,18 @@ flowchart TD
   a prompt at 3000. The decision to retrieve is made from the question alone, so no chunk can influence it.
 - **Support is checked one sentence at a time** (as in chapter 53). The draft is bounded first: at most 10
   sentences, none over 500 characters. What is cut is never shipped, so a long draft cannot hide an unchecked claim.
+  Kept sentences are joined so that they split back into the same sentences (a list item without a full stop is
+  followed by a line break, not a space), and a sentence past either cap is labelled `none` with no model call, so no
+  sentence is ever judged on a part of it.
 - **`revise` is code with one model call per partly supported sentence.** `full` sentences are kept in order, `none`
   sentences are removed, and a `partial` one is rewritten only if the reply is one non-empty sentence under 500
-  characters; otherwise it is removed. After `MAX_REVISIONS` the remaining unsupported sentences are dropped
-  (`drop_unsupported`), so the loop always ends and nothing unsupported ships.
+  characters; otherwise it is removed. The revised answer goes back to `check_support`, so a rewrite that adds a
+  claim is judged like any other sentence. After `MAX_REVISIONS` the remaining unsupported sentences are dropped
+  (`drop_unsupported`), so the loop always ends and nothing unsupported ships on the retrieval path.
+- **An answer without retrieval is taken on trust.** After `RETRIEVE: no` there are no chunks to check it against,
+  so it skips `check_support` (as chapter 55's `none` route skips its judge); only `USEFUL` rates it, and a low score
+  sends the run to the re-retrieval. A question misjudged as `RETRIEVE: no` (or worded to push the model there) gets
+  an unchecked answer.
 - **Removal never leaves an empty or misleading answer.** If every sentence goes, the answer becomes `I could not
   find supporting evidence for an answer to that.` That statement (like the plain refusal) is rated 1 by code with no
   model call, so it falls through to the re-retrieval and, after that, the unknown statement.
@@ -329,7 +337,7 @@ flowchart TD
    question. `rewrite_query` searches again, the same thing happens (`USEFUL: 2`), and the run ends with `unknown` and
    the statement that names the question. 1 re-retrieval, 16 model calls.
 4. **Totals.** `total LLM calls: 31`. The critique is not free: the first answer cost 12 calls, where a plain RAG
-   answer costs 2.
+   answer (`rag.RagAgent`) costs 1.
 
 **Going deeper.**
 - *Critique labels versus a judge at the end.* Chapter 55 asks once, after the answer. Self-RAG asks at four points,
@@ -351,8 +359,9 @@ flowchart TD
 - `LLM calls`: 12, 3 and 16, and `total LLM calls: 31`.
 
 **Try this.**
-- Ask your own question with `-Dexec.args="..."`: the placeholder says `RETRIEVE: yes`, no chunk is graded relevant,
-  and the run ends with the unknown statement for your question.
+- Ask your own question with `-Dexec.args="..."`: the placeholder says `RETRIEVE: yes` and grades only `p-leave` and
+  `team-payments` relevant; it has no draft for your question either way, so the run ends with the unknown statement
+  for your question.
 - Set `MAX_REVISIONS` to 0 and watch the leave question drop the unsupported sentence without a revision.
 - Make the placeholder `Judge the sentence` reply `SUPPORTED: partial` and watch the rewrite fail, the sentence get
   dropped and the run end with the unknown statement.
