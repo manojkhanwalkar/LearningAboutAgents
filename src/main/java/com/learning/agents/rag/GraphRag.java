@@ -5,6 +5,7 @@ import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.rag.Corpus.Doc;
 import dev.langchain4j.model.embedding.EmbeddingModel;
+import java.text.Normalizer;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Comparator;
@@ -62,6 +63,12 @@ public class GraphRag {
 
   static final int MAX_SUMMARY_CHARS = 400;
 
+  /**
+   * The most groups summarized for one global answer, largest first, so a graph of many small
+   * groups can't turn one question into hundreds of model calls and an oversized prompt.
+   */
+  static final int MAX_GROUPS = 10;
+
   /** Chunks vector RAG retrieves, as many documents as the graph answer's edges may span. */
   static final int VECTOR_CHUNKS = 5;
 
@@ -91,11 +98,16 @@ public class GraphRag {
               "Which team owns the billing service, and who leads it?", List.of("team-payments")));
 
   /**
-   * Lower-cases, turns every run of non-letters and non-digits into one space, drops a leading
-   * "the".
+   * Composes accents (Unicode NFKC, so a decomposed "Tomás" is the same name as a precomposed one),
+   * lower-cases, turns every run of characters that are not letters, accents or digits into one
+   * space, drops a leading "the".
    */
   static String normalize(String name) {
-    String n = name.toLowerCase(Locale.ROOT).replaceAll("[^\\p{L}\\p{N}]+", " ").strip();
+    String n =
+        Normalizer.normalize(name, Normalizer.Form.NFKC)
+            .toLowerCase(Locale.ROOT)
+            .replaceAll("[^\\p{L}\\p{M}\\p{N}]+", " ")
+            .strip();
     return n.startsWith("the ") ? n.substring(4).strip() : n;
   }
 
@@ -184,7 +196,7 @@ public class GraphRag {
     /** Connected groups of entities, largest first (ties by first name). */
     List<Set<String>> components() {
       var seen = new HashSet<String>();
-      var groups = new ArrayList<Set<String>>();
+      var groups = new ArrayList<TreeSet<String>>();
       for (String root : adjacency.keySet()) {
         if (seen.contains(root)) {
           continue;
@@ -204,10 +216,10 @@ public class GraphRag {
         groups.add(group);
       }
       groups.sort(
-          Comparator.<Set<String>>comparingInt(Set::size)
+          Comparator.<TreeSet<String>>comparingInt(TreeSet::size)
               .reversed()
-              .thenComparing(g -> ((TreeSet<String>) g).first()));
-      return groups;
+              .thenComparing(TreeSet::first));
+      return List.copyOf(groups);
     }
 
     /** The entities whose normalized name appears as whole words in {@code text}. */
@@ -328,7 +340,8 @@ public class GraphRag {
    * Answers from the graph. A question that names an entity is local: the edges within {@link
    * #DEPTH} hops (at most {@link #MAX_EDGES_USED}) are grouped by source document and given to
    * chapter 12's grounded prompt, so the documents cited are exactly those of the edges used. A
-   * question that names none is global: one summary per large group, each made once.
+   * question that names none is global: one summary per large group (at most {@link #MAX_GROUPS},
+   * largest first), each made once.
    */
   GraphAnswer ask(String question) {
     Set<String> entities = graph.entitiesIn(question);
@@ -355,8 +368,8 @@ public class GraphRag {
     var ids = new ArrayList<String>();
     int n = 0;
     for (Set<String> group : graph.components()) {
-      if (group.size() < MIN_GROUP_SIZE) {
-        continue;
+      if (group.size() < MIN_GROUP_SIZE || n == MAX_GROUPS) {
+        break;
       }
       String id = "group-" + ++n;
       ids.add(id);
@@ -464,8 +477,9 @@ public class GraphRag {
   /**
    * Canned replies. Extraction: triples for the documents in {@code TRIPLES} (a few lines that are
    * not triples are mixed in to show them skipped), none for the rest. Summaries: one per group,
-   * keyed on a name inside it. Answers: only when the context holds the facts the question needs,
-   * so retrieval decides whether a turn answers.
+   * keyed on a name inside it. Answers: only when the context holds every fact the reply states, as
+   * prose or as triples, so retrieval decides whether a turn answers. The global question is
+   * answered only from group summaries, so vector RAG refuses it by construction.
    */
   static ScriptedLlm placeholder() {
     var script = ScriptedLlm.create();
@@ -521,8 +535,9 @@ public class GraphRag {
                     && p.contains("Question: " + QUESTIONS.get(0).question())
                     && p.contains("Amara Okafor")
                     && p.contains("Tomás Rivera")
-                    && (p.contains("Growth team warns Platform")
-                        || p.contains("Growth | warns | Platform")),
+                    && (p.contains("announced to Platform and SRE")
+                        || (p.contains("Growth | announces large campaigns to | Platform")
+                            && p.contains("Growth | announces large campaigns to | SRE"))),
             p ->
                 "Growth warns Platform, led by Amara Okafor, and SRE, led by Tomás Rivera"
                     + " [team-growth] [team-platform] [team-sre].")
@@ -530,8 +545,12 @@ public class GraphRag {
             p ->
                 p.startsWith("Answer the question")
                     && p.contains("Question: " + QUESTIONS.get(1).question())
-                    && (p.contains("Ledger integrates with Stripe")
-                        || p.contains("Ledger | integrates with | Stripe")),
+                    && (p.contains("integrations with Stripe and PayPal")
+                        || (p.contains("Payments | integrates with | Stripe")
+                            && p.contains("Payments | integrates with | PayPal")))
+                    && (p.contains("Ledger integrates with Stripe and PayPal")
+                        || (p.contains("Ledger | integrates with | Stripe")
+                            && p.contains("Ledger | integrates with | PayPal"))),
             p ->
                 "Ledger integrates with Stripe and PayPal, the providers Payments works with"
                     + " [ledger-integrations] [team-payments].")
@@ -539,6 +558,7 @@ public class GraphRag {
             p ->
                 p.startsWith("Answer the question")
                     && p.contains("Question: " + QUESTIONS.get(2).question())
+                    && p.contains("billing")
                     && p.contains("Jonas Weber"),
             p -> "Payments owns the billing service and is led by Jonas Weber [team-payments].")
         .otherwise(RagAgent.NO_ANSWER);

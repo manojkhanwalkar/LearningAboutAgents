@@ -443,7 +443,7 @@ nothing ("What are the main risks across teams?") are answered from model-writte
 - **Indexing.** One model call per document (30) asks for `subject | relation | object` lines. `parseTriples` keeps
   lines with exactly three non-blank parts (a bullet or number in front is removed), skips the rest, cuts a reply
   at 30 triples, and rejects names over 80 characters and relations over 60. Names are **normalized** (lower case, runs
-  of punctuation to one space, a leading "the" dropped), so "Payments Service" and "payments service" are one node;
+  of punctuation to one space, accents composed, a leading "the" dropped), so "Payments Service" and "payments service" are one node;
   the first spelling is what's shown. Each edge keeps its **source document id**. The graph is a map of adjacency
   lists, refuses self-loops, repeats and empty names, and stops at 2,000 edges.
 - **Local questions** name an entity: `entitiesIn` finds the entities whose names appear as whole words. A
@@ -451,14 +451,19 @@ nothing ("What are the main risks across teams?") are answered from model-writte
   the walk. At most 40 edges are grouped by source document and given to chapter 12's grounded prompt, so the
   documents the answer **cites are exactly the documents of the edges used** (computed in code, not read from the model's reply).
 - **Global questions** name no entity. The connected components of the graph (a walk that visits each entity once)
-  with at least 3 entities each get one model-written summary, made the first time it's needed and then kept; the
-  answer is written from those summaries, cited `group-1`, `group-2`, ....
+  with at least 3 entities each get one model-written summary, made the first time it's needed and then kept; at
+  most the 10 largest groups are used, so a graph of many small groups can't turn one question into hundreds of
+  model calls and an oversized prompt. The answer is written from those summaries, cited `group-1`, `group-2`, ....
 - **Comparison.** `main` asks each of three relationship questions of both the graph and a vector index
   (chapter 47's recursive chunks, top 5), and prints the documents each used and their recall against the documents
   that hold the evidence. Question 3 is a control: one document holds the whole answer.
 - The placeholder extracts canned triples, written from what the documents say, for 8 documents; its replies include a
-  line that isn't a triple, so you see the skip count (9). Its answers are given **only when the context holds the
-  facts the question needs**, so what retrieval found decides whether an answer is given.
+  line that isn't a triple, so you see the skip count (9). Its answers are given **only when the context holds every
+  fact the answer states**, as prose or as triples, so what retrieval found decides whether an answer is given. The
+  exception is the global question, which it answers only from group summaries (see step 7).
+- Like chapters 47 to 50, the sample indexes every document whatever its `access` value; there are no users here.
+  Three of the documents behind its answers are `restricted` incident notes (`inc-eu-latency`, `inc-double-charge`,
+  `inc-cert-expiry`).
 - Every prompt escapes its untrusted text inside a tag and says it is data (document text in extraction,
   relationship lines in a summary).
 
@@ -472,13 +477,17 @@ nothing ("What are the main risks across teams?") are answered from model-writte
 4. **Answer** with those edges as context: Growth warns Platform (led by Amara Okafor) and SRE (led by Tomás
    Rivera), citing the three team pages. Recall of the evidence documents: **1.00**.
 5. **Vector RAG** retrieves five chunks from `team-sre`, `team-growth`, `team-security`, `team-payments` and
-   `team-platform`. It misses the incident note, never sees the warning, and (in this sample) refuses: recall **0.75**.
+   `team-platform`: the mission and people section of each team page. The Growth chunk it gets is not the one that
+   says large campaigns are announced to Platform and SRE, and it misses the incident note, so it never sees the
+   warning and refuses: recall **0.75** (recall counts documents, so `team-growth` counts as found even though the
+   chunk that mattered wasn't).
 6. **Question 2**, "Which products use the same payment providers as the Payments team?", is answered by walking
    Payments to Stripe and PayPal and on to Ledger (graph recall 1.00); vector RAG finds `team-payments` but not
    `ledger-integrations` (0.50). **Question 3**, one team and its leader in one document, is answered by both.
 7. **Global.** "What are the main risks across teams?" names no entity. Four groups have 3 entities or more (campaigns,
    payments, security, the certificate incident); each is summarized once, and the answer cites `group-1` to `group-4`.
-   Vector RAG finds no passage about "risks across teams" and refuses.
+   Vector RAG refuses here by construction: the placeholder answers this question only from group summaries, which
+   vector RAG never has. A real model would list whatever risks its five chunks mention, from at most five documents.
 
 **Going deeper.**
 - *What the graph buys.* Multi-hop joins by name (Growth to Platform to Amara Okafor) and an answer whose citations are the
@@ -486,7 +495,9 @@ nothing ("What are the main risks across teams?") are answered from model-writte
   "Platform" in another.
 - *What it costs.* One extraction call per document (more as the corpus grows), an index to keep in step with the
   documents, and every extraction error becomes a wrong edge. Extraction quality is the whole game: a missed
-  relation can't be walked, a wrongly merged name joins two things that should be apart.
+  relation can't be walked, a wrongly merged name joins two things that should be apart. Because names merge across
+  documents, any document can add edges to any entity (`Payments | led by | someone else`): the escaping keeps
+  injected text from posing as instructions, but not from becoming a wrong fact, so keep each edge's source in view.
 - *Normalization is a design decision.* Merging "Payments Service" with "payments service" is safe; merging "Payments"
   with "Payments team" or "Stripe" with "stripe.com" needs an alias table or an entity-resolution step, which the sample doesn't do.
 - *Local versus global is a routing question.* Here it is "does the question name an entity?". Real systems often ask a
@@ -511,7 +522,9 @@ nothing ("What are the main risks across teams?") are answered from model-writte
 **In production.**
 - Keep the edge's source document and a confidence with it, and re-extract only the documents that changed.
 - Resolve entities (aliases, IDs) before merging nodes, and review the highest-degree nodes by hand.
-- Apply chapter 51's access filter to edges as well: an edge from a restricted document is restricted too.
+- Apply chapter 51's access filter to edges as well: an edge from a restricted document is restricted too. Here that
+  would drop `Growth | warns | Platform` (from `inc-eu-latency`) for a user who may not read restricted documents.
+  A group summary is restricted if any of its edges is, so build summaries per access level, or from permitted edges only.
 
 ---
 

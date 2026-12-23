@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.learning.agents.MainRunner;
 import com.learning.agents.rag.GraphRag.Edge;
 import com.learning.agents.rag.GraphRag.KnowledgeGraph;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
@@ -80,6 +81,10 @@ class GraphRagTest {
         GraphRag.normalize("Payments Service"), GraphRag.normalize("  payments   service "));
     assertEquals("billing service", GraphRag.normalize("The Billing-Service"));
     assertEquals("tomás rivera", GraphRag.normalize("Tomás Rivera"));
+    assertEquals(
+        "tomás rivera",
+        GraphRag.normalize(Normalizer.normalize("Tomás Rivera", Normalizer.Form.NFD)),
+        "a decomposed accent is the same name");
     assertEquals("", GraphRag.normalize("!!!"));
   }
 
@@ -229,9 +234,11 @@ class GraphRagTest {
   void documentsOfEdgesCutByTheLimitAreNotCited() {
     var titles = IntStream.range(0, 3).mapToObj(i -> CORPUS.docs().get(i).title()).toList();
     int each = GraphRag.MAX_EDGES_USED / 2;
+    var prompts = new ArrayList<String>();
     var rag =
         rag(p -> {
           if (!p.startsWith("Extract")) {
+            prompts.add(p);
             return "ok";
           }
           for (int d = 0; d < 3; d++) {
@@ -249,6 +256,8 @@ class GraphRagTest {
 
     assertEquals(GraphRag.MAX_EDGES_USED, answer.edgesUsed());
     assertEquals(List.of(CORPUS.docs().get(0).id(), CORPUS.docs().get(1).id()), answer.cited());
+    assertTrue(prompts.getFirst().contains("<doc id=\"" + CORPUS.docs().get(1).id() + "\">"));
+    assertFalse(prompts.getFirst().contains("<doc id=\"" + CORPUS.docs().get(2).id() + "\">"));
   }
 
   @Test
@@ -287,6 +296,66 @@ class GraphRagTest {
     assertTrue(answer.global());
     assertTrue(answer.cited().isEmpty());
     assertEquals(0, rag.summaryCalls());
+  }
+
+  @Test
+  void onlyTheLargestGroupsAreSummarized() {
+    String first = "Title: " + CORPUS.docs().get(0).title() + "\n";
+    String many =
+        IntStream.range(0, GraphRag.MAX_GROUPS + 5)
+            .mapToObj(i -> "a" + i + " | r | b" + i + "\nb" + i + " | r | c" + i)
+            .collect(Collectors.joining("\n"));
+    var prompts = new ArrayList<String>();
+    var rag =
+        rag(p -> {
+          if (p.startsWith("Extract")) {
+            return p.contains(first) ? many : "";
+          }
+          if (p.startsWith("Summarize")) {
+            return "s";
+          }
+          prompts.add(p);
+          return "ok";
+        });
+
+    var answer = rag.ask("What are the risks?");
+
+    assertEquals(GraphRag.MAX_GROUPS, rag.summaryCalls());
+    assertEquals(GraphRag.MAX_GROUPS, answer.cited().size());
+    assertTrue(prompts.getFirst().contains("group-" + GraphRag.MAX_GROUPS + "\""));
+    assertFalse(prompts.getFirst().contains("group-" + (GraphRag.MAX_GROUPS + 1) + "\""));
+  }
+
+  @Test
+  void placeholderAnswersOnlyWhenTheContextHoldsEveryFactItStates() {
+    var llm = GraphRag.placeholder();
+    String q1 = GraphRag.QUESTIONS.get(0).question();
+    String leaders = "Platform is led by Amara Okafor. SRE is led by Tomás Rivera.";
+    Function<String, String> ask =
+        text ->
+            llm.apply(
+                RagAgent.prompt(
+                    q1, List.of(new KeywordRetriever.Hit(new KeywordRetriever.Doc("d", text), 0))));
+
+    assertFalse(
+        ask.apply(leaders + " Large campaigns are announced to Platform and SRE.")
+            .startsWith("I don't know"),
+        "the Growth page's prose is enough, from any retriever");
+    assertEquals(
+        RagAgent.NO_ANSWER,
+        ask.apply(leaders + "\nGrowth | warns | Platform"),
+        "the incident note says nothing about SRE");
+    assertEquals(
+        RagAgent.NO_ANSWER,
+        llm.apply(
+            RagAgent.prompt(
+                GraphRag.QUESTIONS.get(1).question(),
+                List.of(
+                    new KeywordRetriever.Hit(
+                        new KeywordRetriever.Doc(
+                            "d", "Ledger integrates with Stripe and PayPal, so invoices..."),
+                        0)))),
+        "without Payments' providers there is nothing to compare");
   }
 
   @Test
@@ -359,6 +428,7 @@ class GraphRagTest {
         control.reply().contains("[team-payments]"), "a single-document question needs no graph");
   }
 
+  /** The vector refusal here is by construction: the placeholder answers only from summaries. */
   @Test
   void globalQuestionsNeedTheSummaries() {
     assertTrue(PLACEHOLDER.ask(GraphRag.GLOBAL_QUESTION).reply().contains("[group-2]"));
