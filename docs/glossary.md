@@ -61,6 +61,9 @@
 | **Self-RAG** | RAG where the model critiques its own retrieval and generation at each step with short labels (retrieve or not, chunk relevant, sentence supported, answer useful), and code revises, drops or re-retrieves on them |
 | **Critique label (reflection token)** | One line such as `SUPPORTED: partial` that the model emits about its own work; code parses it strictly and treats a malformed one as the cautious choice |
 | **Usefulness check** | A 1 to 5 rating of whether an answer helps with the question, separate from whether it is supported; a low score triggers one re-retrieval, then an honest "I do not know" |
+| **Deep research** | An agent that plans sub-questions, researches each in several sources (in parallel), checks the notes for gaps and contradictions, and writes a report in which every claim is cited |
+| **Sub-question** | One part of a broad question that a single worker can research on its own; the plan holds 3 to 5 |
+| **Contradiction check** | A step that finds notes from different sources that disagree; code verifies the cited ids and resolves the conflict in favour of the trusted source |
 | **GraphRAG** | Extracting entities and relations into a graph at index time, so relationship questions are answered by walking the graph and broad questions from summaries of connected groups |
 | **Triple** | One extracted relationship, `subject | relation | object`, kept with the document it came from |
 | **Self-query** | Having a model turn a question into structured metadata filters (product, year, region) plus a cleaned search query, so only matching chunks are searched |
