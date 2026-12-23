@@ -16,6 +16,7 @@ flowchart LR
     T --> S["search"]
     I --> S
     U["51. access filter<br/>from the user, in code"] --> S
+    G["52. graph of entities<br/>walk relationships"] --> A
     S --> A["answer from<br/>the retrieved chunks"]
 ```
 
@@ -35,7 +36,7 @@ The placeholder embedding model is `llm.ConceptEmbeddingModel` with this corpus'
 "stolen" and "lost") plus hashed word dimensions, so both paraphrases and exact terms match without Ollama. With
 `LLM_BACKEND=ollama`, the chapters use `OLLAMA_EMBEDDING_MODEL` instead.
 
-**Read in this order: 47 → 48 → 49 → 50 → 51**, with the rest of this part's chapters added as they are built.
+**Read in this order: 47 → 48 → 49 → 50 → 51 → 52**, with the rest of this part's chapters added as they are built.
 
 ---
 
@@ -429,6 +430,104 @@ two different jobs:
 
 ---
 
+## 52. GraphRAG — `rag.GraphRag`
+
+**The idea.** Vector search finds passages that *look like* the question. Some questions aren't answered by any
+passage: "Which teams does Growth warn before large campaigns, and who leads them?" needs the Growth page, an incident
+note, and two other teams' pages, joined by the names they share. *GraphRAG* does that joining at index time. A model
+reads each document and writes down its relationships as triples (`Growth | warns | Platform`); the triples form a
+graph; a question that names something in the graph is answered by *walking* from it. Broad questions that name
+nothing ("What are the main risks across teams?") are answered from model-written **summaries of connected groups**.
+
+**How the sample does it.**
+- **Indexing.** One model call per document (30) asks for `subject | relation | object` lines. `parseTriples` keeps
+  lines with exactly three non-blank parts (a bullet or number in front is removed), skips the rest, cuts a reply
+  at 30 triples, and rejects names over 80 characters and relations over 60. Names are **normalized** (lower case, runs
+  of punctuation to one space, accents composed, a leading "the" dropped), so "Payments Service" and "payments service" are one node;
+  the first spelling is what's shown. Each edge keeps its **source document id**. The graph is a map of adjacency
+  lists, refuses self-loops, repeats and empty names, and stops at 2,000 edges.
+- **Local questions** name an entity: `entitiesIn` finds the entities whose names appear as whole words. A
+  breadth-first walk follows edges in either direction up to **2 hops**, expanding each entity once so a cycle ends
+  the walk. At most 40 edges are grouped by source document and given to chapter 12's grounded prompt, so the
+  documents the answer **cites are exactly the documents of the edges used** (computed in code, not read from the model's reply).
+- **Global questions** name no entity. The connected components of the graph (a walk that visits each entity once)
+  with at least 3 entities each get one model-written summary, made the first time it's needed and then kept; at
+  most the 10 largest groups are used, so a graph of many small groups can't turn one question into hundreds of
+  model calls and an oversized prompt. The answer is written from those summaries, cited `group-1`, `group-2`, ....
+- **Comparison.** `main` asks each of three relationship questions of both the graph and a vector index
+  (chapter 47's recursive chunks, top 5), and prints the documents each used and their recall against the documents
+  that hold the evidence. Question 3 is a control: one document holds the whole answer.
+- The placeholder extracts canned triples, written from what the documents say, for 8 documents; its replies include a
+  line that isn't a triple, so you see the skip count (9). Its answers are given **only when the context holds every
+  fact the answer states**, as prose or as triples, so what retrieval found decides whether an answer is given. The
+  exception is the global question, which it answers only from group summaries (see step 7).
+- Like chapters 47 to 50, the sample indexes every document whatever its `access` value; there are no users here.
+  Three of the documents behind its answers are `restricted` incident notes (`inc-eu-latency`, `inc-double-charge`,
+  `inc-cert-expiry`).
+- Every prompt escapes its untrusted text inside a tag and says it is data (document text in extraction,
+  relationship lines in a summary).
+
+**The flow, step by step.** Question: "Which teams does Growth warn before large campaigns, and who leads them?"
+1. **Index.** Extraction over the 30 documents gives 27 edges over 29 entities, for example `Growth | led by | Hannah
+   Schmidt` (`team-growth`), `Growth | warns | Platform` (`inc-eu-latency`) and `Platform | led by | Amara Okafor`
+   (`team-platform`).
+2. **Find the entity.** "growth" is in the graph. The question has no other entity name.
+3. **Walk.** Hop 1 from Growth: its leader, its campaigns, and Platform and SRE. Hop 2 from Platform and SRE: their
+   leaders. That is 13 edges from four documents: `team-growth`, `inc-eu-latency`, `team-platform`, `team-sre`.
+4. **Answer** with those edges as context: Growth warns Platform (led by Amara Okafor) and SRE (led by Tomás
+   Rivera), citing the three team pages. Recall of the evidence documents: **1.00**.
+5. **Vector RAG** retrieves five chunks from `team-sre`, `team-growth`, `team-security`, `team-payments` and
+   `team-platform`: the mission and people section of each team page. The Growth chunk it gets is not the one that
+   says large campaigns are announced to Platform and SRE, and it misses the incident note, so it never sees the
+   warning and refuses: recall **0.75** (recall counts documents, so `team-growth` counts as found even though the
+   chunk that mattered wasn't).
+6. **Question 2**, "Which products use the same payment providers as the Payments team?", is answered by walking
+   Payments to Stripe and PayPal and on to Ledger (graph recall 1.00); vector RAG finds `team-payments` but not
+   `ledger-integrations` (0.50). **Question 3**, one team and its leader in one document, is answered by both.
+7. **Global.** "What are the main risks across teams?" names no entity. Four groups have 3 entities or more (campaigns,
+   payments, security, the certificate incident); each is summarized once, and the answer cites `group-1` to `group-4`.
+   Vector RAG refuses here by construction: the placeholder answers this question only from group summaries, which
+   vector RAG never has. A real model would list whatever risks its five chunks mention, from at most five documents.
+
+**Going deeper.**
+- *What the graph buys.* Multi-hop joins by name (Growth to Platform to Amara Okafor) and an answer whose citations are the
+  evidence edges. A vector search matches words in one passage and has no notion that "Platform" in one document is
+  "Platform" in another.
+- *What it costs.* One extraction call per document (more as the corpus grows), an index to keep in step with the
+  documents, and every extraction error becomes a wrong edge. Extraction quality is the whole game: a missed
+  relation can't be walked, a wrongly merged name joins two things that should be apart. Because names merge across
+  documents, any document can add edges to any entity (`Payments | led by | someone else`): the escaping keeps
+  injected text from posing as instructions, but not from becoming a wrong fact, so keep each edge's source in view.
+- *Normalization is a design decision.* Merging "Payments Service" with "payments service" is safe; merging "Payments"
+  with "Payments team" or "Stripe" with "stripe.com" needs an alias table or an entity-resolution step, which the sample doesn't do.
+- *Local versus global is a routing question.* Here it is "does the question name an entity?". Real systems often ask a
+  model, or combine both answers. Global answers are only as good as the group summaries, and a summary is a
+  model's reading of edges, not of the documents.
+- *The walk's limits are the safety valves:* depth 2, at most 40 edges, at most 2,000 edges in the graph. A
+  hub entity with hundreds of edges would flood the prompt; real graphs weight or prune edges.
+- *Where the placeholder flatters the graph.* Its triples are written for these questions from what the documents
+  say. A real model's extraction is noisier. Run with `LLM_BACKEND=ollama` and compare recall.
+
+**What to look for.**
+- The graph line: 29 entities, 27 edges, 30 calls, and 9 reply lines that weren't triples.
+- For each question, `cites [...]` for the graph against `docs [...]` for vector RAG, with the recall in brackets.
+- The control question, where both answer: graph retrieval isn't a replacement for vector search.
+
+**Try this.**
+- Ask your own question with `-Dexec.args="Who leads Platform?"`: a question that names an entity is local; the
+  recall brackets disappear because the question has no labelled evidence.
+- Change `DEPTH` to 1 and watch the leaders drop out of question 1.
+- Add a triple that closes a cycle and check that the walk still ends.
+
+**In production.**
+- Keep the edge's source document and a confidence with it, and re-extract only the documents that changed.
+- Resolve entities (aliases, IDs) before merging nodes, and review the highest-degree nodes by hand.
+- Apply chapter 51's access filter to edges as well: an edge from a restricted document is restricted too. Here that
+  would drop `Growth | warns | Platform` (from `inc-eu-latency`) for a user who may not read restricted documents.
+  A group summary is restricted if any of its edges is, so build summaries per access level, or from permitted edges only.
+
+---
+
 ## Check yourself
 
 - Why can every strategy have the same recall@3 and still produce different answers?
@@ -442,3 +541,5 @@ two different jobs:
 - What does the rewrite prompt treat as data, and why?
 - Why is the access filter applied inside the search rather than to its results, and why not by the model?
 - What does `parse` do with a `FILTERS` reply that includes `{"access": "restricted"}`?
+- Why are the documents a graph answer cites taken from the edges used, not from the model's reply?
+- Which kind of question is answered from group summaries, and what can go wrong with a summary?
