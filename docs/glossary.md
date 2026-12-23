@@ -80,4 +80,9 @@
 | **Contract net** | A market-style swarm: a manager announces a task, agents bid a price and confidence, the manager awards it by a fixed rule, and a failed task is announced again without the agent that failed it |
 | **Announcement** | One offer of a task to the agents that may bid on it (not at their task cap, not already failed on it); a re-announcement is a new announcement of the same task |
 | **Award rule** | The fixed code that picks the winning bid: lowest price divided by confidence, at most 2 tasks per agent, ties to a fixed agent order; the price is declared in code, never taken from the reply |
+| **Work queue** | One shared, bounded queue that identical workers pull tickets from; with it come leases, retries, a dead-letter list and idempotent results, because workers die and stall |
+| **Lease** | A time-limited claim on a ticket (2 seconds in the sample), with a token; when it runs out the ticket goes back to the queue and the old token is stale |
+| **Dead-letter queue** | Where a ticket goes after its last allowed attempt (3), with the reason (an error class or `lease expired`), so a poison ticket is set aside and reported instead of retried forever |
+| **Idempotent result** | A result stored by ticket id where the first writer wins and a later one is ignored, so running the same work twice changes nothing |
+| **At-least-once** | Delivery or execution that may repeat but never silently drops; paired with idempotent results it is effectively once for the outcome, though the work itself can run twice |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |
