@@ -120,6 +120,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 |---|---|---|
 | `rag.ChunkingLab` | **Chunking strategies**: fixed, recursive, sentence-window and parent-child chunking on the same queries, with recall@3, MRR and answer completeness for each | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.ChunkingLab` |
 | `rag.QueryTransformRag` | **Query transformations**: multi-query with fusion, HyDE and step-back prompting compared with the plain query, with their recall and extra LLM calls | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.QueryTransformRag` |
+| `rag.ContextualRetrievalRag` | **Contextual retrieval**: an LLM adds document context to each chunk before indexing; compared with plain chunks on the same queries, with indexing cost | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.ContextualRetrievalRag` |
 
 **Multimodal**
 
