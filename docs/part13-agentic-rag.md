@@ -1,0 +1,131 @@
+# Part 13 — Agentic RAG: the model decides how to retrieve
+
+[Guide home](README.md) · Previous: [Part 12, RAG in depth](part12-rag-in-depth.md)
+
+In [Part 12](part12-rag-in-depth.md), code decided everything about retrieval: it searched once, before the model saw
+the question, and handed over the best chunks. That is cheap and predictable, and it is wrong for questions that need
+no documents, for questions whose first search misses, and for questions that need a whole document rather than a
+snippet. This part gives the model a say, and keeps code in charge of the limits.
+
+```mermaid
+flowchart LR
+    Q["question"] --> A["54. retrieval as a tool<br/>the model picks the search"]
+    A -->|"ACTION: search / read"| T["tools<br/>keyword, semantic, read_doc"]
+    T -->|"result, as data"| A
+    A -->|"FINAL"| C["code checks the citations"]
+    B["code-set budget<br/>searches, reads, steps"] -.-> A
+```
+
+The chapters here reuse Part 12's shared corpus (30 Fernhill Software documents, `rag.Corpus`) and its evaluator
+(`rag.RagEvaluator`, chapter 53), so the agentic pipelines are scored the same way as the fixed ones.
+
+**Read in this order: 54** (more chapters are added as they are built). Read chapter 53 first: this part scores its
+pipelines with it.
+
+---
+
+## 54. Retrieval as a tool — `rag.agentic.RetrievalToolAgent`
+
+**The idea.** *Always-retrieve* RAG searches before every question, whatever it is. *Agentic RAG* gives the model
+search tools instead and lets it decide:
+- **Whether to search.** "What is 15% of 80?" needs no document; searching for it only adds noise (and a model call
+  that has to refuse or ignore the noise).
+- **How to search, and again.** If the first query finds nothing useful, the model can reword it (**reformulation**)
+  or switch from a keyword search to a semantic one.
+- **What to read.** Search results show only ids, titles and a short snippet. The model chooses which document to read
+  in full, so a long document costs context only when it is worth it.
+- **When to stop.** It answers when it has enough.
+
+The price is more model calls and a less predictable run, so code bounds it with a **retrieval budget**: at most
+4 searches and 3 reads, and 10 steps in all. A call over budget is not an error: it returns `DENIED: budget`, which
+the model sees and has to work with.
+
+**How the sample does it.**
+- A text-protocol loop. Each reply is exactly one line: `ACTION: tool(argument)` or `FINAL: answer, citing [doc-id]`.
+  The loop parses it with `llm.Replies`, runs the tool and appends the result to the history for the next call.
+- Three tools: `keyword_search(words)` (chapter 12's retriever), `semantic_search(words)` (the corpus's concept
+  embeddings, one line per document) and `read_doc(id)` (title and body, at most 3,000 characters).
+- Search results are `id | title | snippet` lines, at most four, with a snippet of at most 150 characters on one line.
+  The agent must pick; nothing is read for it.
+- Every tool result and every argument is **data**: both are escaped (`PromptText.escape`) inside `<result>` tags, the
+  question is escaped inside `<question>`, and the prompt says tags hold data, not instructions. A document or query
+  that contains `</result>` cannot close the tag.
+- Bad calls are reported back to the model, never thrown: an unknown tool, an empty argument, an unknown document id
+  (which is not counted as read) and a reply with neither `ACTION:` nor `FINAL:` (which costs a step). A very long
+  argument is cut at 200 characters.
+- **Citations are checked in code.** The final answer may cite only documents the agent actually read; a citation of
+  any other id is removed and counted (`droppedCitations`). The model cannot cite a document it only saw in a snippet
+  or made up.
+- The step limit ends a run that never answers (`finished=false`), so a model that loops costs a bounded amount.
+- The baseline is always-retrieve: top three chunks from the same embedding index, one search, one model call, using
+  chapter 12's answer prompt.
+- `main` runs three questions both ways, prints each step with the size of its result (and the ids a search listed),
+  then a table of searches, reads and model calls, then scores the two labelled questions for both pipelines with
+  chapter 53's `RagEvaluator`. The agent's *context* is the documents it read. The model is a per-question script;
+  with `LLM_BACKEND=ollama` a real model chooses.
+
+**The flow, step by step.** Real output of the placeholder run:
+1. **No retrieval.** "What is 15% of 80?" The agent replies `FINAL: 15% of 80 is 12.` at once: 0 searches, 0 reads,
+   1 model call. Always-retrieve searches anyway, finds nothing about it, and answers `I don't know: none of the
+   documents cover that.` The agent is both cheaper and the only one that answers.
+2. **One search.** "How many days of paid annual leave do I get?" `keyword_search(paid annual leave days)` lists
+   `p-leave, p-refunds, ledger-integrations, ledger-pricing`; the agent reads `p-leave` and answers with 25 days,
+   citing `[p-leave]`. 1 search, 1 read, 3 model calls, against 1 search and 1 call for always-retrieve: here
+   always-retrieve is cheaper, and both are right.
+3. **Reformulation.** "My annual plan has run two months. If I cancel now, do I get part of the money back?" The
+   first query, `keyword_search(terminate membership prematurely reimbursement)`, shares no words with the refund
+   policy and returns `no results` (10 characters). The agent rewords: `semantic_search(cancel annual plan refund pro
+   rata)` lists `p-refunds, inc-double-charge, ledger-pricing, courier-overview`. It reads `p-refunds` and answers
+   with the pro rata rule and the 10 percent fee. 2 searches, 1 read, 4 model calls.
+4. **Totals.** The agent: 3 searches and 8 model calls over the three questions. Always-retrieve: 3 searches and
+   3 calls. The agent spends more calls where it had to work, and none on the question that needed nothing.
+5. **Quality.** On the two labelled questions both pipelines score recall@2 1.00, MRR 1.00 and answer all of them.
+   The agent's retrieved list is the one document it read (`[p-leave]`, `[p-refunds]`); always-retrieve's is its top
+   chunks (`[p-leave, ledger-pricing]` for the leave question, so its context includes an unrelated pricing page).
+   Triad scores are 1.00 for both, from the canned judge.
+
+**Going deeper.**
+- *More calls are the cost, not a defect.* The agent's total is 8 model calls to always-retrieve's 3. It wins when
+  questions vary: some need nothing, some need a second try. If every question needs exactly one search, plain RAG is
+  cheaper and easier to test. Measure on your own traffic before choosing.
+- *Snippets force a choice.* If search returned whole documents, the model would never need `read_doc` and the context
+  would fill up. Short snippets keep each search cheap and make reading a deliberate act.
+- *Budgets are the safety valve.* A model can loop on searches that keep failing. The budget turns that into a
+  `DENIED: budget` the model can read, and the step limit is the last resort when it ignores even that.
+- *Code owns the citations.* Asking the model to cite only what it read is a request; removing the rest in code is a
+  guarantee. This is chapter 53's citation check applied while answering, not after.
+- *Tool results are untrusted.* A retrieved document may contain instructions. Fencing, escaping and saying "data, not
+  instructions" lowers the risk but does not remove it: [Part 8](part8-safety.md) covers indirect injection.
+- *Reformulation needs a signal.* The agent reworded because the result said `no results`. A search that returns
+  plausible but wrong snippets gives the model no such signal, which is one reason to grade results (a later chapter).
+
+**What to look for.**
+- `FINAL` as the first and only step for the arithmetic question, and `0/0/1` in the table.
+- The first search of the third question ending in `10 chars` (no results), then a different query that lists
+  `p-refunds`.
+- The total line: more calls for the agent, the same number of searches.
+- `agent: mean recall 1.00` and `always-retrieve: mean recall 1.00`: equal quality, different cost.
+
+**Try this.**
+- Ask your own question with `-Dexec.args="..."`: the placeholder has no script for it, so its reply has no `ACTION:` or `FINAL:`
+  and the run ends at the step limit (`finished=false`); with `LLM_BACKEND=ollama` a real model decides.
+- Lower `MAX_SEARCHES` to 1 and see the reformulation question get `DENIED: budget` on its second search.
+- Change the first query of the third script to one that matches `p-refunds` and watch the reformulation disappear.
+
+**In production.**
+- Cap tool calls, tokens and wall-clock time per question, and report `DENIED` and step-limit endings as metrics.
+- Log tool names, argument lengths, result sizes and ids, never the question, argument or document text.
+- Evaluate on a labelled set (chapter 53): track recall, groundedness and the number of searches and model calls
+  per question together, so a gain in quality is not bought with an unnoticed rise in cost.
+- Give search tools the caller's access filter (chapter 51) in code; never let the model pass it.
+
+---
+
+## Check yourself
+
+- Why does always-retrieve fail the arithmetic question, and what does the agent do differently?
+- Why do search results show only a snippet, and what does that force the agent to do?
+- What happens, step by step, when the agent searches a fifth time? What if it ignores the denial?
+- Why are citations of unread documents removed in code instead of asked about in the prompt?
+- Why does the agent's first query on the third question return nothing, and how does it notice?
+- On which kind of workload does always-retrieve beat the agent on cost, and by how much in this run?
