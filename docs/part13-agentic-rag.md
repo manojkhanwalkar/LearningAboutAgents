@@ -1,6 +1,6 @@
 # Part 13 — Agentic RAG: the model decides how to retrieve
 
-[Guide home](README.md) · Previous: [Part 12, RAG in depth](part12-rag-in-depth.md)
+[Guide home](README.md) · Previous: [Part 12, RAG in depth](part12-rag-in-depth.md) · Next: [Part 14, Swarms](part14-swarms.md)
 
 In [Part 12](part12-rag-in-depth.md), code decided everything about retrieval: it searched once, before the model saw
 the question, and handed over the best chunks. That is cheap and predictable, and it is wrong for questions that need

@@ -72,11 +72,12 @@ src/main/java/com/learning/agents/
   reasoning/                 # plan-and-execute, Reflexion, Tree of Thoughts
   langgraph/                 # LangGraph4j features: parallel branches, subgraphs, time travel, streaming, durable resume
   multiagent/                # handoffs (swarm), debate, sub-agents as tools; multiagent/a2a/ agent-to-agent (A2A) client and server
+  multiagent/swarm/          # decentralized coordination: blackboard, contract net, work queue, Delphi, and swarm guards
   ops/                       # evaluation (answers and trajectories), model cascade and retries, observability and budgets,
                              # semantic cache, record and replay
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
-                             # core-ideas.md, part1-…part13-*.md (chapters by theme), glossary.md
+                             # core-ideas.md, part1-…part14-*.md (chapters by theme), glossary.md
 src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software docs (frontmatter + ## sections),
                              # index.txt and queries.json (labelled questions), loaded by rag.Corpus
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
