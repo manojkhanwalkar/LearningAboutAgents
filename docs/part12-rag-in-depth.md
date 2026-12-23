@@ -9,7 +9,8 @@ from one chapter can be compared with the next.
 ```mermaid
 flowchart LR
     D["documents"] --> C["47. chunk<br/>how text is split"]
-    C --> I["index<br/>embed and store"]
+    C --> X["49. add context<br/>one model call per chunk"]
+    X --> I["index<br/>embed and store"]
     Q["question"] --> T["48. rewrite the query<br/>multi-query, HyDE, step-back"]
     T --> S["search"]
     I --> S
@@ -32,7 +33,7 @@ The placeholder embedding model is `llm.ConceptEmbeddingModel` with this corpus'
 "stolen" and "lost") plus hashed word dimensions, so both paraphrases and exact terms match without Ollama. With
 `LLM_BACKEND=ollama`, the chapters use `OLLAMA_EMBEDDING_MODEL` instead.
 
-**Read in this order: 47 → 48**, with the rest of this part's chapters added as they are built.
+**Read in this order: 47 → 48 → 49**, with the rest of this part's chapters added as they are built.
 
 ---
 
@@ -189,6 +190,82 @@ of searching:
   retention rules as the question (they repeat its content), so a bad rewrite can be found when an answer goes wrong.
   Plain application logs get sizes and timings only, as chapter 31's observability does.
 
+## 49. Contextual retrieval — `rag.ContextualRetrievalRag`
+
+**The idea.** Chopping a document into chunks loses what the chunk was *about*. "Monitors above the plan limit are
+paused, never billed." is a clear rule, but nothing in it says it belongs to Beacon's pricing page. Ask "What does
+Beacon pricing say about going over the limit?" and a search has no word to connect the question to that chunk.
+*Contextual retrieval* repairs this at indexing time: before a chunk is indexed, a model reads the whole document
+and the chunk and writes a sentence or two placing the chunk ("This passage is from Beacon: pricing."). The context
+is put in front of the chunk, and the pair is what gets embedded and keyword-indexed.
+
+**How the sample does it.**
+- It builds two indexes over the 30-document corpus with chapter 47's recursive chunker (77 chunks): a **plain** one,
+  and a **contextual** one whose chunker (`ContextualChunker`) wraps the same chunker and makes one model call per
+  chunk. The prompt carries the whole document and the chunk, each escaped inside its own tag (`<document>`,
+  `<chunk>`), so text in either can't close the tag. A document is cut at 6,000 characters in the prompt.
+- The context is **prepended**: the indexed text is `context + "\n" + chunk`. What the answering model gets back when
+  the chunk is retrieved is still the original chunk, so the context improves *finding* without being mistaken for
+  a fact in the document.
+- Both indexes are searched with **hybrid search** (chapter 39's idea, here over chunks): the vector search and the
+  keyword search (TF-IDF) each return 10 chunks, and reciprocal rank fusion (`rag.RankFusion`) merges them.
+- Contexts are **cached** by a SHA-256 hash of the document's title and body plus the chunk, in
+  `target/contextual-<backend>.tsv` (one file per backend, so the placeholder's contexts are never reused for a real
+  model). A rerun makes no model calls, and `main` prints how many it made and how many came from the cache. Edit a
+  document and only its chunks are generated again. A blank reply is not cached, so it is retried next time; the
+  chunk is then indexed without context. A context is cut to one line of at most 300 characters, and a cache file
+  is read up to 10,000 entries.
+- The placeholder reads the document title from the prompt and answers `This passage is from the document "<title>".`
+  for every chunk, so it needs no per-chunk script.
+- `main` scores **answer@3** (a top-3 chunk holds the complete answer phrase) for each index, on the 20 shared
+  questions and on 3 *ambiguous* questions. Document recall would hide the problem: another chunk of the right
+  document usually reaches the top 3 anyway, while the chunk holding the answer does not.
+
+**The flow, step by step.** For "What does Beacon pricing say about going over the limit?":
+1. **Indexing.** For the chunk `beacon-pricing#r1` (`## Overage / Monitors above the plan limit are paused, never
+   billed.`), the model is shown the whole pricing page and the chunk, and writes the context. The contextual
+   index stores "This passage is from the document "Beacon: pricing". ## Overage Monitors above ...".
+2. **Plain search.** The question's words are "Beacon", "pricing", "going over the limit". The chunk contains
+   none of "Beacon" or "pricing", so the top 3 are `team-growth#r0` (it mentions pricing experiments),
+   `ledger-overview#r1` and `ledger-pricing#r0`. The answer isn't there.
+3. **Contextual search.** The same chunk now contains "Beacon" and "pricing", in the keyword index and in the
+   embedding. It ranks first. The model is handed only the original chunk.
+4. Over the 3 ambiguous questions, answer@3 is 0.00 for plain and 1.00 for contextual. On the 20 shared questions
+   both score 0.85: those chunks mostly name their subject already, so context adds little.
+5. The cost is 77 model calls the first time, none after, and a longer text to embed per chunk.
+
+**Going deeper.**
+- *Why it is an indexing-time fix.* Query transformation (chapter 48) pays a model call on every question.
+  Contextual retrieval pays once per chunk, when the document is indexed, and every later search is as fast as a
+  plain one. It suits corpora that are read far more often than they change.
+- *Why both the embedding and the keywords need it.* Context helps the embedding place the chunk in the right
+  topic, and gives the keyword index the product name and document title it never had. Published results (Anthropic's
+  "contextual retrieval" write-up) found the keyword half adds a lot on top of embeddings alone.
+- *The cost is real.* One call per chunk, each carrying the whole document, is the expensive part. Prompt caching
+  of the document (the same prefix for every chunk of it) cuts it sharply with a hosted model; a local model has no
+  such discount, hence the file cache here.
+- *Contexts can be wrong.* A model may write a confident but wrong sentence ("a Courier passage" for a Beacon
+  chunk), and that wrong context is now baked into the index. Keeping the original chunk as what the answering
+  model sees limits the harm to *ranking*.
+- *This placeholder is generous.* Its context is exactly the title, which is the missing word in these questions.
+  A real model writes a different sentence: run with `LLM_BACKEND=ollama` and compare.
+
+**What to look for.**
+- The table: the ambiguous column goes from 0.00 to 1.00, and the shared column does not move.
+- The line above the table: the first run makes 77 calls, the second run 0 calls and 77 cached.
+- For the Beacon question, `plain` and `contextual` top 3: only the second holds `beacon-pricing#r1`.
+
+**Try this.**
+- Delete `target/contextual-placeholder.tsv` and rerun to see the 77 calls again.
+- Ask your own question with `-Dexec.args="Courier pricing: when do I pay?"` and compare the two lists.
+- Change the placeholder to return a *wrong* title and watch the ambiguous score fall.
+
+**In production.**
+- Generate contexts in a batch job when documents change, not at query time, and store them with the chunks.
+- Use prompt caching for the document part of the prompt and cap the context length, as here.
+- Treat contexts as derived data: they repeat document content, so they carry the document's access level and
+  retention rules.
+
 ---
 
 ## Check yourself
@@ -198,3 +275,5 @@ of searching:
 - When does overlap rescue a boundary answer, and when doesn't it?
 - Why does HyDE search with a made-up answer, and why can that still find the right document?
 - Multi-query fuses its searches with RRF; step-back doesn't. Why?
+- Why is the context put in front of the chunk for indexing, but not shown to the answering model?
+- Why does answer@3 expose the problem that document recall hides?

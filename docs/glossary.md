@@ -48,6 +48,7 @@
 | **Open / closed loop** | Executing a plan without looking back, versus adjusting after each step from what it revealed |
 | **Self-preference bias** | A model judging text that resembles its own output more favourably |
 | **Retry storm** | Many clients or layers retrying at once, turning a brief failure into a sustained overload |
+| **Contextual retrieval** | Having a model write a sentence or two placing each chunk in its document, and indexing that context together with the chunk, so a chunk that never names its subject can still be found |
 | **HyDE (hypothetical document embeddings)** | Searching with a model-written passage that would answer the question, since it resembles the documents more than the question does |
 | **Idempotency key** | An id sent with a write so the receiver applies it once, however many times it is retried |
 | **Indirect prompt injection** | Instructions hidden in content the agent reads (an email, a page, a tool result) rather than typed by the user |
