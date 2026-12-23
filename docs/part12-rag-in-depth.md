@@ -365,11 +365,13 @@ two different jobs:
 - The sample indexes the shared corpus plus one restricted document, `legal-eu-refunds` (a legal memo on the 2025 EU
   refund change), kept in the sample so the numbers in the earlier chapters don't move.
 - **Self-query.** One model call gets the question (escaped inside its tag, "data, not instructions") and the allowed
-  keys and values, read from the corpus. It replies with a `FILTERS:` JSON line and a `QUERY:` line, parsed with
-  `llm.Replies`. `parse` keeps only `product`, `year` and `region`, only when the value is a known one (a string in
-  any case, or a four-digit year that occurs in the corpus), and drops everything else: unknown keys like `access`,
-  an invented product, nested values, a non-object, bad JSON, a `FILTERS` line over 500 characters. A blank or
-  missing `QUERY:` falls back to the question; the query is cut at 300 characters.
+  keys and values, read only from the documents *this user* may read (`vocabulary(user)`), since a value that occurs
+  only in restricted documents (region `us`, year 2026 here) would tell a contractor those documents exist. It replies
+  with a `FILTERS:` JSON line and a `QUERY:` line, parsed with `llm.Replies`. `parse` keeps only `product`, `year` and
+  `region`, only when the value is one of the user's known values (a string in any case, or a four-digit year), and
+  drops everything else: unknown keys like `access`, an invented product, nested values, a non-object, bad JSON, a
+  `FILTERS` line over 500 characters. A blank or missing `QUERY:` falls back to the question; the query is cut at 300
+  characters. The cleaned query is only searched: the answer step gets the question as asked.
 - **Matching rules.** A `product` filter also matches documents whose product is `all`, and a `region` filter also
   matches `global` ones, because a global refund policy applies in the EU too. `year` is the year of the document's date.
 - **Access control.** `EMPLOYEE` may read `public`, `internal` and `restricted`; `CONTRACTOR` only `public`. The access
@@ -386,8 +388,10 @@ two different jobs:
 2. **Employee.** The filter is `access in {public, internal, restricted}` and `region in {eu, global}` and `year = 2025`.
    The search returns chunks of `p-refunds` (global, 2025, public) and `legal-eu-refunds` (EU, 2025, restricted).
    The answer comes from the memo: a 14-day right of withdrawal and refunds within 5 business days, not 10.
-3. **Contractor.** Same filters, but the access clause is `access in {public}`. The memo's chunks can't match, so the top
-   documents are only `p-refunds`, and the answer is the general 30-day guarantee. Nothing tells the contractor the memo exists.
+3. **Contractor.** Every document a contractor may read is `global`, so their prompt offers no region and `parse` drops
+   `eu`: the filters are only `year=2025`, and the access clause is `access in {public}`. The memo's chunks can't match, so
+   the top documents are only `p-refunds`, and the answer is the general 30-day guarantee. Nothing tells the contractor
+   the memo exists.
 4. **A hostile filter.** If the model's reply asked for `{"access": "restricted"}`, `parse` drops the key, and even if it
    didn't, the contractor's access clause would still apply. The test `contractorNeverGetsRestrictedChunkEvenWhenModelAsks` does this.
 
@@ -404,7 +408,8 @@ two different jobs:
 - *Metadata is only as good as the ingestion.* Filters work if every chunk got the right `region`, `year` and `access`
   when it was indexed; a chunk with no `access` value should be treated as restricted, not public.
 - *Leaks through the answer path.* The filter protects retrieval. Anything else that can see restricted text, a cache,
-  a log or a shared conversation memory, has to apply the same rule.
+  a log or a shared conversation memory, has to apply the same rule. So does the self-query prompt: the values it offers
+  are metadata, and metadata of documents a user may not read is itself restricted.
 
 **What to look for.**
 - The two blocks side by side: same question, same filters, different documents, different answer.
