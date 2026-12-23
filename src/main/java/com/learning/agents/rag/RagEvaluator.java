@@ -73,13 +73,13 @@ public class RagEvaluator {
   private static final Pattern SCORE = Pattern.compile("^([0-2])(?!\\.?[0-9])");
 
   /** One retrieved passage and the document it came from. */
-  record Chunk(String docId, String text) {}
+  public record Chunk(String docId, String text) {}
 
   /** What a pipeline produced for one question. */
-  record RagResult(String answer, List<Chunk> chunks, List<String> cited) {}
+  public record RagResult(String answer, List<Chunk> chunks, List<String> cited) {}
 
   /** A labelled question: the documents that answer it. */
-  record Case(String question, List<String> relevant) {}
+  public record Case(String question, List<String> relevant) {}
 
   /**
    * One judge verdict.
@@ -95,7 +95,7 @@ public class RagEvaluator {
    * (there is nothing to measure against); triad and citation fields are null when the pipeline
    * refused (there was no answer to judge).
    */
-  record CaseReport(
+  public record CaseReport(
       String question,
       List<String> retrieved,
       Double recall,
@@ -110,23 +110,24 @@ public class RagEvaluator {
       int unreadable) {}
 
   /** One pipeline's report: every question, and the means. */
-  record Report(String name, List<CaseReport> cases) {
+  public record Report(String name, List<CaseReport> cases) {
     /** Mean recall@K over the labelled questions, or null when none is labelled. */
-    Double meanRecall() {
+    public Double meanRecall() {
       return average(cases.stream().map(CaseReport::recall));
     }
 
     /** MRR over the labelled questions, or null when none is labelled. */
-    Double meanReciprocalRank() {
+    public Double meanReciprocalRank() {
       return average(cases.stream().map(CaseReport::reciprocalRank));
     }
 
-    long answered() {
+    /** Cases the pipeline answered rather than refused. */
+    public long answered() {
       return cases.stream().filter(c -> !c.refused()).count();
     }
 
     /** Mean of a score over the answered questions, or null when there were none. */
-    Double mean(Function<CaseReport, Double> score) {
+    public Double mean(Function<CaseReport, Double> score) {
       return average(cases.stream().filter(c -> !c.refused()).map(score));
     }
 
@@ -136,11 +137,13 @@ public class RagEvaluator {
       return stats.getCount() == 0 ? null : stats.getAverage();
     }
 
-    int judgeCalls() {
+    /** Judge calls made for the whole report. */
+    public int judgeCalls() {
       return cases.stream().mapToInt(CaseReport::judgeCalls).sum();
     }
 
-    int unreadable() {
+    /** Judge replies that could not be read, over all cases. */
+    public int unreadable() {
       return cases.stream().mapToInt(CaseReport::unreadable).sum();
     }
   }
@@ -150,12 +153,12 @@ public class RagEvaluator {
   /**
    * {@code judge} is the model that scores answers; ideally a different one from the pipeline's.
    */
-  RagEvaluator(Function<String, String> judge) {
+  public RagEvaluator(Function<String, String> judge) {
     this.judge = judge;
   }
 
   /** The document ids cited as {@code [id]} in {@code answer}, in order, without repeats. */
-  static List<String> citations(String answer) {
+  public static List<String> citations(String answer) {
     var ids = new LinkedHashSet<String>();
     Matcher m = CITATION.matcher(answer);
     while (m.find()) {
@@ -173,7 +176,7 @@ public class RagEvaluator {
    * The share of cited documents that were in the retrieved context. An answer with no citation
    * scores 0 (nothing can be checked); a document cited but not given lowers the score.
    */
-  static double citationPrecision(List<String> cited, List<Chunk> chunks) {
+  public static double citationPrecision(List<String> cited, List<Chunk> chunks) {
     if (cited.isEmpty()) {
       return 0;
     }
@@ -283,7 +286,7 @@ public class RagEvaluator {
   }
 
   /** Evaluates {@code pipeline} on every case. */
-  Report evaluate(String name, Function<String, RagResult> pipeline, List<Case> cases) {
+  public Report evaluate(String name, Function<String, RagResult> pipeline, List<Case> cases) {
     var reports = new ArrayList<CaseReport>();
     for (Case c : cases) {
       reports.add(evaluateCase(pipeline.apply(c.question()), c));
@@ -407,7 +410,7 @@ public class RagEvaluator {
    * context; a sentence is unsupported only if it is {@link #PLANTED}; answer relevance is 0 for a
    * refusal. A real judge would read the texts, so these numbers show the mechanics.
    */
-  static ScriptedLlm judgePlaceholder() {
+  public static ScriptedLlm judgePlaceholder() {
     return ScriptedLlm.create()
         .when(
             p -> p.startsWith("Judge groundedness") && p.contains("<sentence>" + PLANTED),
@@ -429,7 +432,7 @@ public class RagEvaluator {
   }
 
   /** Prints one pipeline's per-question lines and unsupported sentences. */
-  static void print(Report r) {
+  public static void print(Report r) {
     System.out.println("== " + r.name() + " ==");
     for (CaseReport c : r.cases()) {
       System.out.printf(
