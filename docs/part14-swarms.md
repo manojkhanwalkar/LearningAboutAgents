@@ -3,8 +3,8 @@
 [Guide home](README.md) · Previous: [Part 13, Agentic RAG](part13-agentic-rag.md)
 
 So far one piece of code or one manager decided who does what. Chapter 27 showed the opposite end: agents hand the
-conversation to each other and nobody is in charge. A **swarm** takes that further: there is no manager, and
-specialists coordinate through something they share (a board, a bid, a queue) instead of talking to each other. That
+conversation to each other and nobody is in charge. A **swarm** takes that further: there is no lead agent (at most a small piece of fixed code, a controller or a
+manager, that applies a rule), and specialists coordinate through something they share (a board, a bid, a queue) instead of talking to each other. That
 removes the single point of control, and with it the single place that stops a runaway. So every swarm in this part
 has a global limit on rounds and on model calls, set in code.
 
@@ -198,14 +198,16 @@ price in tokens per call: `GENERALIST` 800, `WRITER` 400, `LOCALIZER` 300, `CHEC
   that.)
 - **Bids are parsed strictly.** `Replies.lineAfter(reply, "BID:")` must be an integer price, a comma, and a confidence
   that is `1`, `1.0` or `0.d` to `0.ddd` in ASCII digits. `0`, `0.000`, `-1`, `NaN`, `1.5`, `1e3`, `.8`, `100%`, a
-  fullwidth digit, extra text or a missing line is **invalid, not a great bid**. Confidence is kept as an integer number
+  fullwidth digit, a price with a leading zero, extra text or a missing line is **invalid, not a great bid**. So is a
+  reply with a second `BID:` line or with both a bid and a `DECLINE`: the first line found could be one the model
+  copied from the task text (the same rule as chapter 58). Confidence is kept as an integer number
   of thousandths and two scores are compared by cross-multiplication (`p1 * c2 < p2 * c1`), so a confidence of 0 can
   never divide by zero or give an infinite score, and a tie is a real tie, with no floating-point rounding.
 - **The score is printed** as `price * 1000 / confidence-in-thousandths` with one decimal, formatted with `Locale.ROOT`;
   it is for people, the comparison itself uses integers.
 - **Bids in parallel**, one virtual thread per asked agent against one shared deadline (`DEFAULT_TIMEOUT`, 30 seconds);
   results are read in agent order. The parsing and waiting helpers are shared with chapter 58 (`BlackboardSwarm.await`
-  and `clean` are now package-private; their behaviour did not change).
+  and `Reply` are now package-private, `clean` and `labelLines` already were; their behaviour did not change).
 - **A failure is a missing `RESULT:` line**, an exception or a timeout. Then the contractor's slot is given back, the
   money for the failed call is counted as *wasted*, and the task goes to the back of the queue with that agent excluded.
   It is retried at most `MAX_REANNOUNCEMENTS = 2` times.
@@ -217,7 +219,9 @@ price in tokens per call: `GENERALIST` 800, `WRITER` 400, `LOCALIZER` 300, `CHEC
   of 40 model calls (`DEFAULT_MAX_LLM_CALLS`); an announcement starts only if all its calls (one bid per asked agent
   plus one for the work) fit. A task nobody bids on, or whose candidates are used up, or that was cut off by a limit is
   listed as **unassigned with the reason** (`no valid bid`, `no agent left to ask`, `re-announcement limit`,
-  `round limit`, `call budget`), never dropped. The run also prints why it stopped.
+  `round limit`, `call budget`, `interrupted`), never dropped. The run also prints why it stopped. An interrupt during
+  the bids stops the run with no award and no work call; one during the work stops it without blaming the contractor
+  (no exclusion, no re-announcement), and the issued call's price counts as wasted.
 - `main` allocates the checklist, or one task from `-Dexec.args`. With `LLM_BACKEND=ollama` a real model plays every
   agent, but the prices stay in code.
 
@@ -233,7 +237,7 @@ price in tokens per call: `GENERALIST` 800, `WRITER` 400, `LOCALIZER` 300, `CHEC
 ```
 
 1. **Announcements 1 and 2.** The cheap `WRITER` beats the 800-token `GENERALIST` on both, even though the generalist is
-   more confident (0.950 against 0.800): 500.0 against 842.1.
+   more confident (0.950 against 0.800): 500.0 against 842.1, then 500.0 against 888.9.
 2. **A tie in announcement 2.** `WRITER` and `CHECKER` both score exactly 500.0 (400 / 0.8 and 200 / 0.4). The fixed
    order puts `WRITER` first, so it wins; the order, not timing, decides ties.
 3. **The cap, announcements 3 to 5.** `WRITER` now holds two tasks, so it is not asked (`not asked: WRITER (at cap)`),
@@ -248,10 +252,12 @@ price in tokens per call: `GENERALIST` 800, `WRITER` 400, `LOCALIZER` 300, `CHEC
    `LLM calls: 24 (18 bids + 6 work), cap 40`, `Stopped: COMPLETE after 6 of 12 announcements`, `Unassigned: none`.
 
 **Going deeper.**
-- *The baseline is generous to the market.* "Everything to the strongest agent" is 5 tasks times 800 and ignores both
-  its per-agent cap and any failure of its own; it is a reference point, not a guarantee. The saving here (2400 against
-  4000) depends on cheap agents being good enough at the right tasks, and on bids that reflect that. The bids also cost
-  calls: 18 bid calls for 6 announcements; with real models the bid call is cheap if the question is short.
+- *The comparison flatters the market.* Both numbers price work calls only. The market also made 18 bid calls for 6
+  announcements, which are counted but not priced, and the baseline needs none; with real models a bid call is cheap
+  only if the question is short. "Everything to the strongest agent" is 5 tasks times 800, ignoring its per-agent cap
+  (under the cap it could not take all 5) and any failure of its own. So 2400 against 4000 is an upper bound on the
+  saving, not a measurement; it also depends on cheap agents being good enough at the right tasks, and on bids that
+  reflect that.
 - *Order matters.* Tasks are announced one after the other, so the cap is filled by the earlier tasks. A task that is
   announced later may find the best agent at its cap. A smarter allocator could look at all tasks at once; the sample
   keeps the simple rule that is easy to explain and test.

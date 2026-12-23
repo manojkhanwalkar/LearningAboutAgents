@@ -38,11 +38,14 @@ import java.util.regex.Pattern;
  *       exactly; any other price (a lowball <em>or</em> a surcharge) makes the bid invalid, counts
  *       as a decline and is reported. The price used for scoring and for cost is always the
  *       declared one, so a bidder cannot win by undercutting itself.
- *   <li>The line is parsed strictly: an integer price, a comma, and a confidence that is {@code 1},
- *       {@code 1.0} or {@code 0.d} to {@code 0.ddd} in ASCII digits, above 0. NaN, negative, zero,
- *       above 1, fullwidth digits, decoration, extra text or a missing line is an invalid bid,
- *       never a great one. Confidence is kept as an integer number of thousandths and scores are
- *       compared by cross-multiplication, so there is no division by zero and no rounding in a tie.
+ *   <li>The line is parsed strictly: an integer price (no leading zero), a comma, and a confidence
+ *       that is {@code 1}, {@code 1.0} or {@code 0.d} to {@code 0.ddd} in ASCII digits, above 0.
+ *       Markdown and case around the {@code BID:} label are accepted ({@code **BID: 800, 0.9**});
+ *       NaN, negative, zero, above 1, fullwidth digits, decoration inside the value, extra text, a
+ *       missing line, a second {@code BID:} line or a bid next to a {@code DECLINE} is an invalid
+ *       bid, never a great one. Confidence is kept as an integer number of thousandths and scores
+ *       are compared by cross-multiplication, so there is no division by zero and no rounding in a
+ *       tie.
  *   <li>Task text and every reply are untrusted. Task text is escaped inside a tag and labelled as
  *       data; a reply is only read for its own labelled lines, and a contractor's {@code RESULT} is
  *       capped and stored, never fed into a later prompt or an award.
@@ -60,7 +63,10 @@ public final class ContractNetSwarm {
   /** The most times one task is announced again after its contractor failed. */
   public static final int MAX_REANNOUNCEMENTS = 2;
 
-  /** The most tasks one agent may hold at a time. */
+  /**
+   * The most tasks one agent may be awarded in a run; a finished task keeps its slot, a failed one
+   * gives it back.
+   */
   public static final int MAX_TASKS_PER_AGENT = 2;
 
   /** The default cap on model calls in one run (bids plus work). */
@@ -77,7 +83,7 @@ public final class ContractNetSwarm {
 
   private static final Pattern NAME = Pattern.compile("[A-Z][A-Z0-9_]{0,19}");
   private static final Pattern BID_LINE =
-      Pattern.compile("([0-9]{1,6}) ?, ?(1(?:\\.0{1,3})?|0\\.[0-9]{1,3})");
+      Pattern.compile("([1-9][0-9]{0,5}) ?, ?(1(?:\\.0{1,3})?|0\\.[0-9]{1,3})");
 
   /** One task on the checklist: a short upper-case id and a description (untrusted text). */
   public record Task(String id, String description) {
@@ -172,7 +178,9 @@ public final class ContractNetSwarm {
   /**
    * The result of a run. {@code cost} is the price of finished work, {@code wasted} the price of
    * work that failed, and {@code baseline} what giving every task to the first (most capable) agent
-   * would cost, ignoring the per-agent cap and assuming it never fails.
+   * would cost, ignoring the per-agent cap and assuming it never fails. All three price work calls
+   * only: the {@code bidCalls} the market needs (and the baseline does not) are counted but not
+   * priced, so {@code baseline - spent()} overstates the saving.
    */
   public record Run(
       List<Announcement> announcements,
@@ -309,13 +317,9 @@ public final class ContractNetSwarm {
         int number = announcements.size() + 1;
         var bids = collectBids(executor, asked, pending.task());
         bidCalls += asked.size();
-        Bid winner = null;
-        for (Bid bid : bids) {
-          if (bid.kind() == Kind.BID && (winner == null || bid.beats(winner))) {
-            winner = bid;
-          }
-        }
-        if (winner == null) {
+        if (Thread.currentThread().isInterrupted()) {
+          // Missing bids are invalid, but a cut-short announcement must not end as "no valid bid"
+          // or lead to a work call: the task goes back as unassigned, interrupted.
           announcements.add(
               new Announcement(
                   number,
@@ -323,15 +327,52 @@ public final class ContractNetSwarm {
                   pending.attempt(),
                   bids,
                   notAsked,
-                  "no valid bid: unassigned"));
-          unassigned.add(
-              new Unassigned(
-                  pending.task().id(), asked.isEmpty() ? "no agent left to ask" : "no valid bid"));
+                  "stop: interrupted"));
+          queue.addFirst(pending);
+          stop = Stop.INTERRUPTED;
+          leftoverReason = "interrupted";
+          break;
+        }
+        Bid winner = null;
+        for (Bid bid : bids) {
+          if (bid.kind() == Kind.BID && (winner == null || bid.beats(winner))) {
+            winner = bid;
+          }
+        }
+        if (winner == null) {
+          String reason = asked.isEmpty() ? "no agent left to ask" : "no valid bid";
+          announcements.add(
+              new Announcement(
+                  number,
+                  pending.task().id(),
+                  pending.attempt(),
+                  bids,
+                  notAsked,
+                  reason + ": unassigned"));
+          unassigned.add(new Unassigned(pending.task().id(), reason));
           continue;
         }
         load.merge(winner.agent(), 1, Integer::sum);
         workCalls++;
         String result = work(executor, pending.task(), winner);
+        if (result.isEmpty() && Thread.currentThread().isInterrupted()) {
+          // Not the contractor's failure: do not exclude it or re-announce. The call was issued,
+          // so its price counts as wasted; the task is left over as interrupted.
+          load.merge(winner.agent(), -1, Integer::sum);
+          wasted += winner.price();
+          announcements.add(
+              new Announcement(
+                  number,
+                  pending.task().id(),
+                  pending.attempt(),
+                  bids,
+                  notAsked,
+                  "awarded " + winner.agent() + ", stop: interrupted during work"));
+          queue.addFirst(pending);
+          stop = Stop.INTERRUPTED;
+          leftoverReason = "interrupted";
+          break;
+        }
         if (result.isEmpty()) {
           load.merge(winner.agent(), -1, Integer::sum);
           wasted += winner.price();
@@ -418,12 +459,21 @@ public final class ContractNetSwarm {
 
   /**
    * Reads a bid reply strictly: {@code BID: price, confidence} with the declared price and a
-   * confidence in (0, 1], or a line that is just {@code DECLINE}. Anything else is invalid.
+   * confidence in (0, 1], or a line that is just {@code DECLINE}. Anything else is invalid, and so
+   * is a reply with more than one {@code BID:} line or with both a bid and a decline: the first
+   * line found could be one echoed from the task text.
    */
   static Bid parseBid(Agent agent, String reply) {
+    if (BlackboardSwarm.labelLines(reply, "BID:") > 1) {
+      // The first one could be a line echoed from the task text, ahead of the agent's own.
+      return new Bid(agent.name(), Kind.INVALID, 0, 0, "more than one BID line");
+    }
+    boolean declined = reply.lines().anyMatch(ContractNetSwarm::isDecline);
     var raw = Replies.lineAfter(reply, "BID:");
+    if (raw.isPresent() && declined) {
+      return new Bid(agent.name(), Kind.INVALID, 0, 0, "both BID and DECLINE");
+    }
     if (raw.isEmpty()) {
-      boolean declined = reply.lines().anyMatch(ContractNetSwarm::isDecline);
       return declined
           ? new Bid(agent.name(), Kind.DECLINE, 0, 0, "")
           : new Bid(agent.name(), Kind.INVALID, 0, 0, "no BID line");
