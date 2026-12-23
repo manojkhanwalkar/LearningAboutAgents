@@ -193,7 +193,8 @@ public final class BlackboardSwarm {
     }
   }
 
-  private record Reply(String text, String problem) {}
+  /** A model reply, or why there is none ({@code problem} is empty when the call succeeded). */
+  record Reply(String text, String problem) {}
 
   private final Function<String, String> llm;
   private final int maxRounds;
@@ -323,7 +324,11 @@ public final class BlackboardSwarm {
     return List.copyOf(bids);
   }
 
-  private static Reply await(Future<String> future, long deadline) {
+  /**
+   * Waits for {@code future} until the {@code System.nanoTime()} {@code deadline}. A timeout
+   * cancels the call; an interrupt re-sets the thread's flag. Shared with {@link ContractNetSwarm}.
+   */
+  static Reply await(Future<String> future, long deadline) {
     try {
       return new Reply(
           future.get(Math.max(0, deadline - System.nanoTime()), TimeUnit.NANOSECONDS), "");
