@@ -11,6 +11,7 @@ import java.util.Deque;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 
 /**
@@ -38,8 +39,10 @@ public class ConversationalRag {
   /** The most characters of a standalone question that are searched. */
   static final int MAX_QUERY_CHARS = 300;
 
-  static final int CANDIDATES = 10;
+  /** Chunks retrieved per turn and given to the answering prompt. */
   static final int TOP = 3;
+
+  private static final Pattern LINE_BREAKS = Pattern.compile("\\h*(?:\\R\\h*)+");
 
   /**
    * Added to the shared corpus for this sample only, so the numbers in the other chapters don't
@@ -127,23 +130,11 @@ public class ConversationalRag {
                 .filter(q -> !q.isEmpty())
                 .orElse(question);
       }
-      var chunks = index.search(standalone, CANDIDATES);
-      var hits =
-          chunks.stream()
-              .limit(TOP)
-              .map(c -> new KeywordRetriever.Doc(c.docId(), c.context()))
-              .distinct()
-              .map(d -> new KeywordRetriever.Hit(d, 0))
-              .toList();
-      String reply = llm.apply(RagAgent.prompt(standalone, hits)).strip();
+      var chunks = index.search(standalone, TOP);
+      String reply = ChunkingLab.answer(llm, standalone, chunks);
       remember(new Turn("User", question));
       remember(new Turn("Assistant", reply));
-      return new Answer(
-          question,
-          standalone,
-          ChunkingLab.docRanking(chunks.subList(0, Math.min(TOP, chunks.size()))),
-          reply,
-          calls);
+      return new Answer(question, standalone, ChunkingLab.docRanking(chunks), reply, calls);
     }
 
     private void remember(Turn turn) {
@@ -161,12 +152,14 @@ public class ConversationalRag {
 
   /**
    * Asks for the question made standalone, as a {@code QUESTION:} line. The conversation and the
-   * question are escaped inside their own tags, and the prompt says they are data.
+   * question are escaped inside their own tags, and the prompt says they are data. Each message is
+   * put on one line, so a message (an answer quoting a document, say) can't start a line of its own
+   * that poses as another {@code User:} turn.
    */
   static String rewritePrompt(List<Turn> history, String question) {
     String conversation =
         history.stream()
-            .map(t -> t.role() + ": " + PromptText.truncate(t.text(), MAX_TURN_CHARS))
+            .map(t -> t.role() + ": " + oneLine(PromptText.truncate(t.text(), MAX_TURN_CHARS)))
             .collect(Collectors.joining("\n"));
     return String.format(
         Locale.ROOT,
@@ -179,6 +172,11 @@ public class ConversationalRag {
         """,
         PromptText.escape(conversation),
         PromptText.escape(question));
+  }
+
+  /** {@code text} with each run of line breaks (and the spaces around them) turned into a space. */
+  private static String oneLine(String text) {
+    return LINE_BREAKS.matcher(text).replaceAll(" ");
   }
 
   /**

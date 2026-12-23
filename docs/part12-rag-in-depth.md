@@ -323,7 +323,10 @@ the ones I don't use?", then "Does that apply to freelancers too?".
 - *When not to rewrite.* A question that is already standalone ("How many days of leave?") gains nothing and costs
   a call. A cheap check, such as a pronoun or very short question, can skip it. The sample skips only turn 1.
 - *The history is untrusted.* Earlier answers include document text, so they are escaped inside the prompt as
-  data, like the question. See chapter 24's indirect injection.
+  data, like the question, and each message is put on one line, so text in an answer can't pose as a `User:` turn.
+  The rewrite is model text written from that history, and it becomes the question the answering prompt sees: it is
+  capped, escaped there too, and printed, but a document that steers the rewrite steers the question. See chapter
+  35's indirect prompt injection.
 
 **What to look for.**
 - The two blocks: the same three questions, with the rewriting block answered and the other mostly refusing.
