@@ -24,7 +24,7 @@ that implements it, so read it next to the code and run the sample as you go.
    10. **[Running agents in production](part10-production.md)**: evaluation, trajectories, observability, cascades, caching, record and replay.
    11. **[Beyond text](part11-multimodal.md)**: vision.
    12. **[RAG in depth](part12-rag-in-depth.md)**: the retrieval pipeline taken apart on a shared corpus: chunking, query transformations, contextual retrieval, conversational RAG, metadata filters and access control, GraphRAG, evaluation.
-   13. **[Agentic RAG](part13-agentic-rag.md)**: the model decides when and how to retrieve: retrieval as a tool, adaptive RAG that routes each question and escalates, Self-RAG that critiques each step, and a research agent that plans, searches in parallel and cites every claim.
+   13. **[Agentic RAG](part13-agentic-rag.md)**: the model decides when and how to retrieve: retrieval as a tool, adaptive RAG that routes each question and escalates, Self-RAG that critiques each step, and a research agent that plans, searches in parallel and has every citation checked in code.
 
 Keep the **[glossary](glossary.md)** open as you read.
 

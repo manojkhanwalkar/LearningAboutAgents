@@ -14,11 +14,14 @@ import dev.langchain4j.model.embedding.EmbeddingModel;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Collection;
+import java.util.HashSet;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
+import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
@@ -35,24 +38,26 @@ import java.util.stream.Collectors;
  * contradictions, and writes a report in which code checks every citation.
  *
  * <pre>
- *   plan        3 to 5 sub-questions
+ *   plan        3 to 5 sub-questions asked for; numbered lines kept, at most 5
  *   research    one worker per sub-question, in parallel: search(words) over all sources,
  *               then NOTES: lines, each citing result ids       (ids not seen are dropped)
  *   gap_check   GAP: follow-up question / CONTRADICTION: text [id] [id]
  *               gaps start one more research round, at most MAX_ROUNDS times
  *   write       sections, one cited claim per line              (invented ids and uncited
- *                                                                claims are removed by code)
+ *                                                                sentences are removed by code)
  * </pre>
  *
  * <p>Sources sit behind {@link Source}: the internal corpus (hybrid keyword and vector search), an
  * in-memory orders table and a fake web, which is labelled untrusted. Everything a source returns
- * is data: it is escaped and fenced in tags, and a contradiction between sources is resolved in
- * code in favour of the trusted one.
+ * is data: it is escaped and fenced in tags, and its trust label and id come from code (a source
+ * cannot reuse another's id). For a verified contradiction the report names, the model's wording
+ * stands; one it leaves out is added by code, preferring the trusted source.
  *
  * <p>Concurrency: the agent keeps no state between runs. A run starts one worker per sub-question
  * (at most {@link #MAX_SUB_QUESTIONS}, which is also the concurrency cap) on virtual threads, each
- * with its own deadline; a worker that fails or times out contributes no notes. Results are read in
- * sub-question order. Each phase has its own thread-safe {@link ObservedLlm}.
+ * with a deadline shared by the round; a worker that fails or times out contributes no notes, and
+ * one past the deadline makes no further model call. Results are read in sub-question order. Each
+ * phase has its own thread-safe {@link ObservedLlm}.
  */
 public class ResearchAgent {
 
@@ -79,6 +84,11 @@ public class ResearchAgent {
   static final int MAX_QUESTION_CHARS = 200;
   static final int MAX_QUERY_CHARS = 200;
   static final int MAX_REPORT_CHARS = 4_000;
+
+  /** The most contradictions kept in one run, and the most ids one may name. */
+  static final int MAX_CONTRADICTIONS = 3;
+
+  static final int MAX_CONTRADICTION_IDS = 4;
   static final Duration DEFAULT_WORKER_TIMEOUT = Duration.ofSeconds(30);
 
   static final String CORPUS_LABEL = "internal corpus";
@@ -92,6 +102,12 @@ public class ResearchAgent {
   private static final Pattern CITATION = Pattern.compile("\\[[^\\[\\]\\s]{1,80}]");
   private static final Pattern LEADING_MARK = Pattern.compile("^(?:\\d+[.)]|[-*])\\s*");
   private static final Pattern SEARCH_CALL = Pattern.compile("^search\\((.*)\\)$", Pattern.DOTALL);
+
+  /** A result id a source may use: short, and no quote, bracket, tag or space to break a fence. */
+  private static final Pattern VALID_ID = Pattern.compile("[A-Za-z0-9._:/-]{1,80}");
+
+  /** Between two sentences of a report line; a citation after the full stop stays with it. */
+  private static final Pattern SENTENCE_BREAK = Pattern.compile("(?<=[.!?])\\s+(?=[^\\[\\s])");
 
   /** One search result: an id the notes and report may cite, where it came from and its text. */
   record Hit(String id, String source, boolean trusted, String text) {}
@@ -154,6 +170,9 @@ public class ResearchAgent {
 
   /** Uses {@code llm} for every phase and searches {@code sources}, in that order. */
   ResearchAgent(Function<String, String> llm, List<Source> sources, Duration workerTimeout) {
+    if (sources.isEmpty() || workerTimeout.isNegative() || workerTimeout.isZero()) {
+      throw new IllegalArgumentException("need at least one source and a positive worker timeout");
+    }
     this.llm = llm;
     this.sources = List.copyOf(sources);
     this.workerTimeout = workerTimeout;
@@ -320,13 +339,16 @@ public class ResearchAgent {
     var notes = new ArrayList<Note>();
     var evidence = new LinkedHashMap<String, Hit>();
     var contradictions = new LinkedHashMap<String, Contradiction>();
+    // One Hit per id for the whole run: the first source to return an id owns it, so a later
+    // source (the web, say) cannot reuse a trusted id and flip its label.
+    var registry = new ConcurrentHashMap<String, Hit>();
     int failed = 0;
     int rounds = 0;
     int firstOfRound = 0;
     var gaps = List.<String>of();
     while (true) {
       var batch = List.copyOf(asked.subList(firstOfRound, asked.size()));
-      var results = researchAll(batch, firstOfRound, work);
+      var results = researchAll(batch, firstOfRound, work, registry);
       for (Worker w : results) {
         notes.addAll(w.notes());
         evidence.putAll(w.seen());
@@ -343,7 +365,9 @@ public class ResearchAgent {
 
       String verdict = check.apply(gapPrompt(asked, notes, evidence));
       for (Contradiction c : parseContradictions(verdict, notes)) {
-        contradictions.putIfAbsent(String.join("|", c.ids().stream().sorted().toList()), c);
+        if (contradictions.size() < MAX_CONTRADICTIONS) {
+          contradictions.putIfAbsent(String.join("|", c.ids().stream().sorted().toList()), c);
+        }
       }
       gaps = parseGaps(verdict, asked);
       trace.add(
@@ -392,9 +416,12 @@ public class ResearchAgent {
   /**
    * Runs one worker per question on virtual threads. Every worker has the same deadline, measured
    * from the start; one that fails or runs out of time becomes a worker with no notes. Results come
-   * back in question order.
+   * back in question order. A timed-out worker is interrupted, and it also stops by itself before
+   * its next model call once the deadline has passed; closing the executor waits for the call in
+   * flight, which the model's own timeout bounds.
    */
-  private List<Worker> researchAll(List<String> questions, int firstNumber, ObservedLlm observed) {
+  private List<Worker> researchAll(
+      List<String> questions, int firstNumber, ObservedLlm observed, Map<String, Hit> registry) {
     long deadline = System.nanoTime() + workerTimeout.toNanos();
     var results = new ArrayList<Worker>();
     try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
@@ -402,7 +429,7 @@ public class ResearchAgent {
       for (int i = 0; i < questions.size(); i++) {
         String q = questions.get(i);
         int number = firstNumber + i + 1;
-        futures.add(executor.submit(() -> work(q, number, observed)));
+        futures.add(executor.submit(() -> work(q, number, observed, deadline, registry)));
       }
       for (int i = 0; i < futures.size(); i++) {
         results.add(await(futures.get(i), deadline, questions.get(i)));
@@ -423,26 +450,36 @@ public class ResearchAgent {
     return new Worker(question, List.of(), Map.of(), true);
   }
 
-  /** One worker's loop: search up to {@link #MAX_SEARCHES} times, then write cited notes. */
-  private Worker work(String question, int number, Function<String, String> model) {
+  /**
+   * One worker's loop: search up to {@link #MAX_SEARCHES} times, then write cited notes. It stops,
+   * as a failed worker, before a model call once it is interrupted or past {@code deadline}.
+   */
+  private Worker work(
+      String question,
+      int number,
+      Function<String, String> model,
+      long deadline,
+      Map<String, Hit> registry) {
     var seen = new LinkedHashMap<String, Hit>();
     var history = new StringBuilder();
     int searches = 0;
     for (int step = 0; step < MAX_WORKER_STEPS; step++) {
+      if (Thread.currentThread().isInterrupted() || System.nanoTime() - deadline >= 0) {
+        return new Worker(question, List.of(), Map.of(), true);
+      }
       String reply = model.apply(workerPrompt(question, history.toString(), searches));
-      int n = reply.indexOf("NOTES:");
-      int a = reply.indexOf("ACTION:");
-      if (n >= 0 && (a < 0 || n < a)) {
+      var decided = firstLabel(reply, "NOTES:", "ACTION:");
+      if (decided.isPresent() && decided.get().label().equals("NOTES:")) {
         return new Worker(question, parseNotes(reply, number, seen), seen, false);
       }
-      Matcher m = SEARCH_CALL.matcher(Replies.lineAfter(reply, "ACTION:").orElse("").strip());
+      Matcher m = SEARCH_CALL.matcher(decided.map(Label::rest).orElse(""));
       if (!m.matches() || searches >= MAX_SEARCHES) {
         history.append("(reply `ACTION: search(words)` or `NOTES:` lines)\n");
         continue;
       }
       String query = PromptText.truncate(m.group(1).strip(), MAX_QUERY_CHARS);
       searches++;
-      var hits = searchAll(query);
+      var hits = searchAll(query, registry);
       history.append("ACTION: ").append(PromptText.escape("search(" + query + ")")).append('\n');
       if (hits.isEmpty()) {
         history.append("<result n=\"").append(searches).append("\">no results</result>\n");
@@ -464,17 +501,32 @@ public class ResearchAgent {
     return new Worker(question, List.of(), seen, false);
   }
 
-  /** Searches every source; one that throws contributes nothing. Results are capped. */
-  private List<Hit> searchAll(String query) {
-    var hits = new ArrayList<Hit>();
+  /**
+   * Searches every source; one that throws contributes nothing. Each hit takes its label and trust
+   * from its {@link Source}, not from the hit; an id that is not a {@link #VALID_ID}, or that
+   * another source already returned in this run, is dropped. Results and their text are capped.
+   */
+  private List<Hit> searchAll(String query, Map<String, Hit> registry) {
+    var hits = new LinkedHashMap<String, Hit>();
     for (Source s : sources) {
       try {
-        hits.addAll(s.search(query, MAX_RESULTS / sources.size() + 1));
+        for (Hit h : s.search(query, MAX_RESULTS / sources.size() + 1)) {
+          if (!VALID_ID.matcher(h.id()).matches()) {
+            continue;
+          }
+          var hit =
+              new Hit(
+                  h.id(), s.label(), s.trusted(), PromptText.truncate(h.text(), MAX_RESULT_CHARS));
+          Hit owner = registry.putIfAbsent(h.id(), hit);
+          if (owner == null || owner.source().equals(hit.source())) {
+            hits.putIfAbsent(h.id(), owner == null ? hit : owner);
+          }
+        }
       } catch (RuntimeException expected) {
         // A broken source must not stop the others; the worker just sees fewer results.
       }
     }
-    return hits.stream().limit(MAX_RESULTS).toList();
+    return hits.values().stream().limit(MAX_RESULTS).toList();
   }
 
   // ---- prompts
@@ -586,18 +638,61 @@ public class ResearchAgent {
 
   // ---- parsing and checks
 
-  /** Numbered or bulleted lines as sub-questions: at most five, no repeats. */
+  /** A labelled line: which label it starts with and the rest of the line. */
+  record Label(String label, String rest) {}
+
+  /**
+   * The text after {@code label} when {@code line} starts with it: any case, after leading Markdown
+   * or punctuation ({@code - **GAP:** x}), with the emphasis around the label removed.
+   */
+  static Optional<String> labelled(String line, String label) {
+    int i = 0;
+    while (i < line.length() && !Character.isLetterOrDigit(line.charAt(i))) {
+      i++;
+    }
+    if (!line.regionMatches(true, i, label, 0, label.length())) {
+      return Optional.empty();
+    }
+    String rest = line.substring(i + label.length()).replaceFirst("^[*_\\s]+", "");
+    if (line.substring(0, i).contains("*")) {
+      rest = rest.replaceFirst("[*_]+$", "");
+    }
+    return Optional.of(rest.strip());
+  }
+
+  /**
+   * The first line of {@code reply} that starts with one of {@code labels}, as {@link #labelled}.
+   */
+  static Optional<Label> firstLabel(String reply, String... labels) {
+    for (String line : reply.lines().toList()) {
+      for (String label : labels) {
+        var rest = labelled(line, label);
+        if (rest.isPresent()) {
+          return Optional.of(new Label(label, rest.get()));
+        }
+      }
+    }
+    return Optional.empty();
+  }
+
+  /**
+   * Numbered or bulleted lines as sub-questions: at most five, no repeats (any case). Other lines,
+   * such as "Here is the plan:", are ignored; with no such line the question itself is the plan.
+   */
   static List<String> parseQuestions(String reply, String fallback) {
-    var out = new LinkedHashSet<String>();
-    reply
-        .lines()
-        .map(String::strip)
-        .map(l -> LEADING_MARK.matcher(l).replaceFirst("").strip())
-        .filter(l -> !l.isEmpty())
-        .map(l -> PromptText.truncate(l, MAX_QUESTION_CHARS))
-        .forEach(out::add);
-    var list = out.stream().limit(MAX_SUB_QUESTIONS).toList();
-    return list.isEmpty() ? List.of(PromptText.truncate(fallback, MAX_QUESTION_CHARS)) : list;
+    var out = new ArrayList<String>();
+    var known = new HashSet<String>();
+    for (String line : reply.lines().map(String::strip).toList()) {
+      Matcher mark = LEADING_MARK.matcher(line);
+      if (!mark.lookingAt()) {
+        continue;
+      }
+      String q = PromptText.truncate(line.substring(mark.end()).strip(), MAX_QUESTION_CHARS);
+      if (!q.isEmpty() && out.size() < MAX_SUB_QUESTIONS && known.add(q.toLowerCase(Locale.ROOT))) {
+        out.add(q);
+      }
+    }
+    return out.isEmpty() ? List.of(PromptText.truncate(fallback, MAX_QUESTION_CHARS)) : out;
   }
 
   /** The worker's NOTES: lines, keeping only citations of results the worker was shown. */
@@ -614,35 +709,48 @@ public class ResearchAgent {
     return notes;
   }
 
-  /** The GAP: lines as new sub-questions: not already asked, at most five. */
+  /**
+   * The GAP: lines as new sub-questions: not already asked, not "none", at most {@link
+   * #MAX_SUB_QUESTIONS}.
+   */
   static List<String> parseGaps(String reply, List<String> asked) {
     var known = asked.stream().map(q -> q.toLowerCase(Locale.ROOT)).collect(Collectors.toSet());
     var gaps = new LinkedHashSet<String>();
     for (String line : reply.lines().toList()) {
-      String s = LEADING_MARK.matcher(line.strip()).replaceFirst("").strip();
-      if (s.regionMatches(true, 0, "GAP:", 0, 4)) {
-        String q = PromptText.truncate(s.substring(4).strip(), MAX_QUESTION_CHARS);
-        if (!q.isEmpty() && !known.contains(q.toLowerCase(Locale.ROOT)) && gaps.size() < 5) {
-          gaps.add(q);
-        }
+      var rest = labelled(line, "GAP:");
+      if (rest.isEmpty()) {
+        continue;
+      }
+      String q = PromptText.truncate(rest.get(), MAX_QUESTION_CHARS);
+      String key = q.toLowerCase(Locale.ROOT);
+      boolean none = key.replaceAll("[^a-z/]", "").matches("none|n/a|nothing");
+      if (!q.isEmpty() && !none && !known.contains(key) && gaps.size() < MAX_SUB_QUESTIONS) {
+        gaps.add(q);
       }
     }
     return List.copyOf(gaps);
   }
 
-  /** The CONTRADICTION: lines whose ids (at least two) are all cited by some note. */
+  /**
+   * The CONTRADICTION: lines whose ids (two to {@link #MAX_CONTRADICTION_IDS}) are all cited by
+   * some note; at most {@link #MAX_CONTRADICTIONS}.
+   */
   static List<Contradiction> parseContradictions(String reply, List<Note> notes) {
     var cited = notes.stream().flatMap(n -> n.ids().stream()).collect(Collectors.toSet());
     var out = new ArrayList<Contradiction>();
     for (String line : reply.lines().toList()) {
-      String s = LEADING_MARK.matcher(line.strip()).replaceFirst("").strip();
-      if (s.regionMatches(true, 0, "CONTRADICTION:", 0, 14)) {
-        String body = s.substring(14).strip();
-        var ids = RagEvaluator.citations(body);
-        String text = CITATION.matcher(body).replaceAll("").replaceAll("\\s+", " ").strip();
-        if (ids.size() >= 2 && cited.containsAll(ids) && !text.isEmpty()) {
-          out.add(new Contradiction(PromptText.truncate(text, MAX_NOTE_CHARS), ids));
-        }
+      var rest = labelled(line, "CONTRADICTION:");
+      if (rest.isEmpty() || out.size() >= MAX_CONTRADICTIONS) {
+        continue;
+      }
+      String body = rest.get();
+      var ids = RagEvaluator.citations(body);
+      String text = CITATION.matcher(body).replaceAll("").replaceAll("\\s+", " ").strip();
+      if (ids.size() >= 2
+          && ids.size() <= MAX_CONTRADICTION_IDS
+          && cited.containsAll(ids)
+          && !text.isEmpty()) {
+        out.add(new Contradiction(PromptText.truncate(text, MAX_QUESTION_CHARS), ids));
       }
     }
     return out;
@@ -652,56 +760,99 @@ public class ResearchAgent {
   record Checked(String text, int claims, int uncited, int invalid) {}
 
   /**
-   * Checks the model's report in code. A citation whose id is in no note is removed; a claim line
-   * left with no citation is dropped; a heading with no claim is dropped; the text is capped. A
-   * verified contradiction that no kept line cites both sides of is added under "Conflicting
-   * sources", preferring the trusted side.
+   * Checks the model's report in code, sentence by sentence. A citation whose id is in no note is
+   * removed; a sentence left with no citation is dropped (a line keeps its cited sentences); a
+   * heading with no claim is dropped. A verified contradiction that no kept line cites every id of
+   * is added under "Conflicting sources", preferring the trusted side; room for that section is
+   * kept, so the report cap cuts the model's lines, never it. The check proves that each kept
+   * sentence cites an id from the notes, not that the source supports it, and it does not check
+   * which side the model's own wording of a contradiction prefers.
    */
   static Checked checkReport(
       String raw, List<Note> notes, Map<String, Hit> evidence, List<Contradiction> conflicts) {
     var valid = notes.stream().flatMap(n -> n.ids().stream()).collect(Collectors.toSet());
-    var lines = new ArrayList<String>();
-    int claims = 0;
     int uncited = 0;
     int invalid = 0;
     String heading = null;
+    var pending = new ArrayList<String>();
     for (String line : raw.lines().map(String::strip).filter(l -> !l.isEmpty()).toList()) {
       if (line.startsWith("#")) {
         heading = line;
         continue;
       }
-      String claim = line;
-      for (String id : RagEvaluator.citations(line)) {
-        if (!valid.contains(id)) {
-          claim = claim.replace("[" + id + "]", "");
-          invalid++;
+      var sentences = new ArrayList<String>();
+      for (String sentence : SENTENCE_BREAK.splitAsStream(line).toList()) {
+        String s = sentence;
+        for (String id : RagEvaluator.citations(sentence)) {
+          if (!valid.contains(id)) {
+            s = s.replace("[" + id + "]", "");
+            invalid++;
+          }
+        }
+        s = s.replaceAll("\\s+", " ").replace(" .", ".").strip();
+        if (RagEvaluator.citations(s).isEmpty()) {
+          uncited++;
+        } else {
+          sentences.add(s);
         }
       }
-      claim = claim.replaceAll("\\s+", " ").replace(" .", ".").strip();
-      if (RagEvaluator.citations(claim).isEmpty()) {
-        uncited++;
+      if (sentences.isEmpty()) {
         continue;
       }
       if (heading != null) {
-        lines.add(heading);
+        pending.add(heading);
         heading = null;
       }
-      lines.add(claim);
-      claims++;
+      pending.add(String.join(" ", sentences));
     }
-    var added = new ArrayList<String>();
-    for (Contradiction c : conflicts) {
-      boolean named = lines.stream().anyMatch(l -> c.ids().stream().allMatch(id -> l.contains(id)));
-      if (!named) {
-        added.add(conflictLine(c, evidence));
+    // Room is kept for the largest section (every contradiction added), so the cap never cuts it.
+    int room =
+        MAX_REPORT_CHARS
+            - conflictSection(List.of(), conflicts, evidence).stream()
+                .mapToInt(l -> l.length() + 1)
+                .sum();
+    var lines = new ArrayList<String>();
+    var claimLines = new ArrayList<String>();
+    int used = 0;
+    for (int i = 0; i < pending.size(); i++) {
+      String l = pending.get(i);
+      boolean isHeading = l.startsWith("#");
+      String next = isHeading && i + 1 < pending.size() ? pending.get(i + 1) : "";
+      int need = l.length() + 1 + (isHeading ? next.length() + 1 : 0);
+      if (used + need > room) {
+        break;
+      }
+      lines.add(l);
+      used += l.length() + 1;
+      if (!isHeading) {
+        claimLines.add(l);
       }
     }
-    if (!added.isEmpty()) {
-      lines.add("## Conflicting sources");
-      lines.addAll(added);
-      claims += added.size();
+    var section = conflictSection(claimLines, conflicts, evidence);
+    lines.addAll(section);
+    int claims = claimLines.size() + Math.max(0, section.size() - 1);
+    return new Checked(String.join("\n", lines).strip(), claims, uncited, invalid);
+  }
+
+  /**
+   * The "Conflicting sources" section: one line for each contradiction that no line of {@code
+   * claims} cites every id of; empty when there is none.
+   */
+  private static List<String> conflictSection(
+      List<String> claims, List<Contradiction> conflicts, Map<String, Hit> evidence) {
+    var section = new ArrayList<String>();
+    for (Contradiction c : conflicts) {
+      boolean named =
+          claims.stream()
+              .anyMatch(l -> new HashSet<>(RagEvaluator.citations(l)).containsAll(c.ids()));
+      if (!named) {
+        section.add(conflictLine(c, evidence));
+      }
     }
-    return new Checked(cap(lines), claims, uncited, invalid);
+    if (!section.isEmpty()) {
+      section.addFirst("## Conflicting sources");
+    }
+    return section;
   }
 
   private static String conflictLine(Contradiction c, Map<String, Hit> evidence) {
@@ -719,18 +870,6 @@ public class ResearchAgent {
 
   private static String ids(List<String> ids) {
     return ids.stream().map(id -> " [" + id + "]").collect(Collectors.joining());
-  }
-
-  /** The lines joined, cut at a line boundary so the text is at most the report cap. */
-  private static String cap(List<String> lines) {
-    var out = new StringBuilder();
-    for (String l : lines) {
-      if (out.length() + l.length() + 1 > MAX_REPORT_CHARS) {
-        break;
-      }
-      out.append(l).append('\n');
-    }
-    return out.toString().strip();
   }
 
   // ---- placeholder
