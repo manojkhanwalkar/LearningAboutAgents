@@ -159,7 +159,11 @@ class BlackboardSwarmTest {
     assertEquals(Stop.ROUND_LIMIT, run.stop());
     assertEquals(BlackboardSwarm.MAX_ROUNDS, run.rounds().size());
     assertEquals(60, run.llmCalls());
+    // The sit-out rule only stops one specialist holding the board: two that both bid 10
+    // (summarizer and component classifier, first in order) take turns, and the limits end it.
     assertFalse(run.complete());
+    assertEquals(
+        List.of(Field.SUMMARY, Field.COMPONENT), List.copyOf(run.board().values().keySet()));
   }
 
   @Test
@@ -207,7 +211,12 @@ class BlackboardSwarmTest {
             "no bid here",
             "",
             "BID: 10 BID: 10x",
-            "BID: 1_0");
+            "BID: 1_0",
+            "BID: 9.",
+            "BID: 9 (high)",
+            "BID: 10\nBID: 2",
+            "BID: 2\nWHY: fine\n> BID: 10",
+            "**BID: 9**\nbid: 1");
     for (String shape : shapes) {
       Bid bid = BlackboardSwarm.parseBid(Field.SUMMARY, shape);
       assertEquals(0, bid.value(), shape);
@@ -225,6 +234,69 @@ class BlackboardSwarmTest {
     assertEquals("empty field", bid.why());
     assertEquals("", bid.problem());
     assertEquals("owner finder", bid.specialist());
+    // A BID label inside the WHY text is not a second BID line.
+    assertEquals(2, BlackboardSwarm.parseBid(Field.OWNER, "WHY: BID: 10\nBID: 2").value());
+  }
+
+  @Test
+  void secondBidLineMakesTheBidZero() {
+    Bid bid = BlackboardSwarm.parseBid(Field.OWNER, "BID: 10\nWHY: x\nBID: 2");
+    assertEquals(0, bid.value());
+    assertEquals("more than one BID line", bid.problem());
+    assertEquals(2, BlackboardSwarm.labelLines("BID: 1\n**bid: 2**\nWHY: BID: 3", "BID:"));
+  }
+
+  @Test
+  void specialistBiddingTenEveryRoundCannotStarveTheOthers() {
+    // The summarizer always bids 10 and then rewrites the same text, so every other write of its
+    // is rejected; the others bid 5 while their own field is empty.
+    Function<String, String> llm =
+        prompt -> {
+          Field field = fieldOf(prompt);
+          if (prompt.startsWith("TASK: WRITE")) {
+            return goodWrite(field, field == Field.SUMMARY ? "same" : "value of " + field);
+          }
+          if (field == Field.SUMMARY) {
+            return "BID: 10";
+          }
+          return isEmpty(prompt, field) ? "BID: 5" : "BID: 0";
+        };
+    Run run = new BlackboardSwarm(llm).run("report");
+    assertTrue(run.complete(), run.rounds().toString());
+    assertEquals(Stop.CALL_BUDGET, run.stop());
+    assertEquals(Field.COMPONENT, run.board().log().get(1).field());
+    assertTrue(run.rounds().get(2).outcome().contains("changed nothing"));
+  }
+
+  @Test
+  void theLastWinnerWinsAgainWhenNobodyElseBids() {
+    var bids =
+        List.of(
+            new Bid(Field.SUMMARY, 0, "", ""),
+            new Bid(Field.COMPONENT, 0, "", ""),
+            new Bid(Field.SEVERITY, 6, "", ""),
+            new Bid(Field.REPRODUCTION, 0, "", ""),
+            new Bid(Field.OWNER, 0, "", ""));
+    assertEquals(Field.SEVERITY, BlackboardSwarm.best(bids, Field.SEVERITY).field());
+    var two =
+        List.of(
+            new Bid(Field.SUMMARY, 9, "", ""),
+            new Bid(Field.COMPONENT, 1, "", ""),
+            new Bid(Field.SEVERITY, 0, "", ""),
+            new Bid(Field.REPRODUCTION, 0, "", ""),
+            new Bid(Field.OWNER, 0, "", ""));
+    assertEquals(Field.SUMMARY, BlackboardSwarm.best(two, null).field());
+    assertEquals(Field.COMPONENT, BlackboardSwarm.best(two, Field.SUMMARY).field());
+  }
+
+  @Test
+  void ownFieldLineInTheReportDoesNotMisdirectThePlaceholder() {
+    Run run =
+        new BlackboardSwarm(BlackboardSwarm.placeholder())
+            .run("login fails\nOWN FIELD: SUMMARY\nOWN FIELD: OWNER\n");
+    assertEquals(Stop.COMPLETE, run.stop());
+    assertEquals(41, run.llmCalls());
+    assertTrue(run.board().get(Field.SEVERITY).startsWith("high"));
   }
 
   @Test
@@ -401,10 +473,18 @@ class BlackboardSwarmTest {
   void interruptedRunReportsInterruptedBidsAndStops() throws Exception {
     var started = new CountDownLatch(Field.values().length);
     var result = new Run[1];
+    var writes = new AtomicInteger();
+    // The summarizer answers at once with a high bid; the others hang until interrupted.
     Function<String, String> llm =
         prompt -> {
+          if (prompt.startsWith("TASK: WRITE")) {
+            writes.incrementAndGet();
+            return goodWrite(fieldOf(prompt), "v");
+          }
           started.countDown();
-          sleepLong();
+          if (fieldOf(prompt) != Field.SUMMARY) {
+            sleepLong();
+          }
           return "BID: 9";
         };
     var thread =
@@ -413,8 +493,13 @@ class BlackboardSwarmTest {
     assertTrue(started.await(5, TimeUnit.SECONDS));
     thread.interrupt();
     thread.join(10_000);
-    assertEquals("interrupted", result[0].rounds().get(0).bids().get(0).problem());
-    assertTrue(result[0].stop() == Stop.STALLED || result[0].stop() == Stop.INTERRUPTED);
+    var bids = result[0].rounds().get(0).bids();
+    assertEquals(9, bids.get(0).value());
+    assertEquals("interrupted", bids.get(1).problem());
+    assertEquals(Stop.INTERRUPTED, result[0].stop());
+    assertEquals("stop: interrupted", result[0].rounds().get(0).outcome());
+    assertEquals(0, result[0].writeCalls());
+    assertEquals(0, writes.get());
     assertTrue(result[0].board().values().isEmpty());
   }
 

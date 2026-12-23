@@ -22,23 +22,29 @@ import java.util.function.Function;
 import java.util.regex.Pattern;
 
 /**
- * A blackboard swarm: five specialists turn a messy bug report into a triaged ticket without ever
- * talking to each other. They share one board (a record with a field per part of the ticket and a
- * change log). Each round the controller asks every specialist the same cheap question, "can you
- * add something? {@code BID: 0-10}", in parallel on virtual threads; the highest bid writes one
- * field, and the loop ends when the board is complete and nobody bids above {@value #STOP_BID}.
+ * A blackboard swarm: five specialists turn a messy bug report into a triaged ticket without
+ * messaging each other. They share one board (a record with a field per part of the ticket and a
+ * change log). The board is still a channel between them: every value one specialist writes is
+ * shown to all the others in later rounds, so it is fenced and escaped like the report. Each round
+ * the controller asks every specialist the same cheap question, "can you add something? {@code BID:
+ * 0-10}", in parallel on virtual threads; the highest bid writes one field, and the loop ends when
+ * the board is complete and nobody bids above {@value #STOP_BID}.
  *
  * <p>Nobody is in charge of stopping a swarm, so the controller is the guard: at most {@value
  * #MAX_ROUNDS} rounds and a cap on the total number of model calls (every call is counted and
  * reported). The controller is small and fixed code, not a model: it only reads bids, picks the
- * highest (ties go to the fixed specialist order, summarizer first), and writes.
+ * highest (ties go to the fixed specialist order, summarizer first), and writes. The winner of a
+ * round sits out the next one whenever another specialist bids above 0, so one specialist that
+ * always bids 10 (and rewrites, or fails to write) cannot starve the others.
  *
  * <p>Trust rules:
  *
  * <ul>
- *   <li>Bids come only from a specialist's own reply, parsed strictly: a line {@code BID: n} with n
- *       an integer 0 to 10 and nothing else on the line. A missing, decorated, out-of-range or
- *       fullwidth number, a failure or a timeout counts as 0, never as a high bid, and is reported.
+ *   <li>Bids come only from a specialist's own reply, parsed strictly: exactly one line {@code BID:
+ *       n} (Markdown around the label, as in {@code **BID: 7**}, is allowed) with n an integer 0 to
+ *       10 and nothing else after it. A missing, decorated ({@code 9.}, {@code 9 (high)}),
+ *       out-of-range or fullwidth number, a second {@code BID:} line, a failure or a timeout counts
+ *       as 0, never as a high bid, and is reported.
  *   <li>A specialist may write only its own field. A write naming another field is rejected.
  *   <li>The bug report and the board are untrusted: escaped inside tags and labelled as data.
  *   <li>Parallel bidders only read a prompt built from an immutable board snapshot; only the
@@ -228,6 +234,7 @@ public final class BlackboardSwarm {
     int bidCalls = 0;
     int writeCalls = 0;
     Stop stop = Stop.ROUND_LIMIT;
+    Field lastWinner = null;
     var executor = Executors.newVirtualThreadPerTaskExecutor();
     try {
       for (int number = 1; number <= maxRounds; number++) {
@@ -241,17 +248,25 @@ public final class BlackboardSwarm {
         }
         List<Bid> bids = collectBids(executor, text, board);
         bidCalls += specialists;
-        Bid best = best(bids);
-        if (board.isComplete() && best.value() <= STOP_BID) {
+        if (Thread.currentThread().isInterrupted()) {
+          // The missing bids count as 0, but a cut-short round must not stop as STALLED or write.
+          rounds.add(new Round(number, bids, "stop: interrupted"));
+          stop = Stop.INTERRUPTED;
+          break;
+        }
+        int top = bids.stream().mapToInt(Bid::value).max().orElse(0);
+        if (board.isComplete() && top <= STOP_BID) {
           rounds.add(new Round(number, bids, "stop: board complete, no bid above " + STOP_BID));
           stop = Stop.COMPLETE;
           break;
         }
-        if (best.value() == 0) {
+        if (top == 0) {
           rounds.add(new Round(number, bids, "stop: nobody can add anything"));
           stop = Stop.STALLED;
           break;
         }
+        Bid best = best(bids, lastWinner);
+        lastWinner = best.field();
         writeCalls++;
         var outcome = write(executor, text, board, best, number);
         if (outcome.board() != null) {
@@ -265,11 +280,19 @@ public final class BlackboardSwarm {
     return new Run(board, List.copyOf(rounds), stop, bidCalls, writeCalls, board.isComplete());
   }
 
-  /** The highest bid; the first one in specialist order wins a tie. */
-  private static Bid best(List<Bid> bids) {
-    Bid best = bids.get(0);
+  /**
+   * The highest bid; the first one in specialist order wins a tie. The last round's winner sits out
+   * when anyone else bids above 0, so a specialist that bids 10 every round cannot hold the board.
+   */
+  static Bid best(List<Bid> bids, Field sitsOut) {
+    Bid best = highest(bids.stream().filter(b -> b.field() != sitsOut).toList());
+    return best != null && best.value() > 0 ? best : highest(bids);
+  }
+
+  private static Bid highest(List<Bid> bids) {
+    Bid best = null;
     for (Bid bid : bids) {
-      if (bid.value() > best.value()) {
+      if (best == null || bid.value() > best.value()) {
         best = bid;
       }
     }
@@ -318,10 +341,15 @@ public final class BlackboardSwarm {
 
   /**
    * Reads {@code BID: n} strictly. The line must hold only an integer 0 to 10 in ASCII digits, so
-   * {@code BID: 7/10}, {@code BID: 11}, {@code BID: 07} and a fullwidth number are all worth 0.
+   * {@code BID: 7/10}, {@code BID: 11}, {@code BID: 07}, {@code BID: 9.} and a fullwidth number are
+   * all worth 0. A reply with more than one {@code BID:} line is worth 0 too: the first one could
+   * be a line echoed from the report or the board.
    */
   static Bid parseBid(Field field, String reply) {
     String why = clean(Replies.lineAfter(reply, "WHY:").orElse(""), MAX_REASON_CHARS);
+    if (labelLines(reply, "BID:") > 1) {
+      return new Bid(field, 0, why, "more than one BID line");
+    }
     var raw = Replies.lineAfter(reply, "BID:");
     if (raw.isEmpty()) {
       return new Bid(field, 0, why, "no BID line");
@@ -330,6 +358,24 @@ public final class BlackboardSwarm {
       return new Bid(field, 0, why, "malformed BID");
     }
     return new Bid(field, Integer.parseInt(raw.get()), why, "");
+  }
+
+  /**
+   * Counts the lines that start with {@code label} (any case) after leading spaces, Markdown or
+   * punctuation: the lines {@link Replies#lineAfter} could pick.
+   */
+  static int labelLines(String reply, String label) {
+    int count = 0;
+    for (String line : reply.split("\n", -1)) {
+      int i = 0;
+      while (i < line.length() && !Character.isLetterOrDigit(line.charAt(i))) {
+        i++;
+      }
+      if (line.regionMatches(true, i, label, 0, label.length())) {
+        count++;
+      }
+    }
+    return count;
   }
 
   /** What a write did: the new board when it was accepted (else null) and a log line. */
@@ -507,10 +553,15 @@ public final class BlackboardSwarm {
       "REASON: the reproduction steps show it fails every time, so I raise it\n"
           + "VALUE: high - login fails every time for work emails, users are blocked";
 
-  /** The field a placeholder prompt is addressed to (the summarizer if none is named). */
+  /**
+   * The field a placeholder prompt is addressed to (the summarizer if none is named). Only the
+   * prompt's own third line counts, so an {@code OWN FIELD:} line inside the report changes
+   * nothing.
+   */
   private static Field addressedTo(String prompt) {
+    String header = prompt.lines().skip(2).findFirst().orElse("");
     return Arrays.stream(Field.values())
-        .filter(f -> prompt.contains("OWN FIELD: " + f.name() + "\n"))
+        .filter(f -> header.equals("OWN FIELD: " + f.name()))
         .findFirst()
         .orElse(Field.SUMMARY);
   }

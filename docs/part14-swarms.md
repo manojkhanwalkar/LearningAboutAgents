@@ -53,15 +53,24 @@ picks the highest and writes. It decides *who goes next*, never *what is written
   chapter 57), all against the same prompt, one shared deadline per round (`DEFAULT_TIMEOUT`, 30 seconds). Replies are
   read in specialist order, so the result does not depend on which thread finishes first.
 - **Bids are parsed strictly.** `Replies.lineAfter(reply, "BID:")` must give exactly an integer 0 to 10 in ASCII digits.
-  `BID: 7/10`, `BID: 11`, `BID: -1`, `BID: 07`, `BID: 7 because...`, a fullwidth number, a missing line, and a reply
-  that starts with a sentence before `BID:` all count as **0 and are reported** in the round (`malformed BID`,
-  `no BID line`). A specialist that throws (`failed`) or misses the deadline (`timed out`) is also 0. Nothing is
-  ever clamped *up* to a valid bid.
+  `BID: 7/10`, `BID: 11`, `BID: -1`, `BID: 07`, `BID: 9.`, `BID: 9 (high)`, `BID: 7 because...`, a fullwidth
+  number, a missing line and a sentence before `BID:` on the same line (`Sure, BID: 7`) all count as **0 and are
+  reported** in the round (`malformed BID`, `no BID line`). So does a reply with **two `BID:` lines**
+  (`more than one BID line`): the first could be a line the model echoed from the report or the board. Markdown
+  around the label and any case are read as `Replies` reads every label, so `**BID: 7**` and `bid: 7` count as 7,
+  and so does `BID: 7` on its own line after a sentence. A specialist that throws (`failed`) or misses the deadline
+  (`timed out`) is also 0. Nothing is ever clamped *up* to a valid bid.
 - **Ties go to a fixed order.** The order is the order of `Field`: summarizer, component classifier, severity assessor,
   reproduction writer, owner finder. Equal bids are never decided by thread timing.
+- **The last winner sits out one round** whenever another specialist bids above 0. Without that, a specialist that
+  bids 10 every round would win every round, and since a rejected write still uses up the round, it could hold the
+  board until the call cap while every other field stayed empty. With it, the others get every second round. It
+  only stops *one* specialist: two that both bid 10 every round take turns and can still crowd out lower bids, and
+  then the round and call limits end the run. The rule never changes the stop decision, which looks at every bid.
 - **A specialist writes only its own field.** The winner is asked for `FIELD:`, `REASON:` and `VALUE:`. Code rejects
   the write if `FIELD:` is missing or names anything but the winner's field, if the value is empty, or if it equals what
-  is on the board (a write that changes nothing). A rejected write uses up the round but changes nothing.
+  is on the board (a write that changes nothing). A rejected write uses up the round but changes nothing, and its
+  writer sits out the next round if anyone else bids.
 - **Only the controller writes.** `Board` is an immutable record; `with(...)` returns a new board and appends a
   `Change(round, specialist, field, oldSize, newSize, reason)`. Bidders only read a prompt built from a snapshot.
 - **The report and the board are untrusted.** Both go inside `<report>` and `<board>` through `PromptText.escape`, and
@@ -72,7 +81,8 @@ picks the highest and writes. It decides *who goes next*, never *what is written
   characters are removed, and nothing logs a prompt or a reply.
 - **Guards for a swarm nobody manages.** `MAX_ROUNDS = 10` and a cap of 48 model calls (`DEFAULT_MAX_LLM_CALLS`). A
   round starts only if all of its calls fit: five bids and one write. The run prints why it stopped (`COMPLETE`,
-  `STALLED` when every bid is 0 but the board is not complete, `ROUND_LIMIT`, `CALL_BUDGET` or `INTERRUPTED`) and the
+  `STALLED` when every bid is 0 but the board is not complete, `ROUND_LIMIT`, `CALL_BUDGET`, or `INTERRUPTED` when
+  the calling thread is interrupted, even in the middle of a round, which then writes nothing) and the
   number of calls. With 6 calls per round the call cap of 48 allows 8 rounds, so in this sample the call cap bites
   before the round limit when specialists never stop bidding; pass your own limits to the constructor to see either.
 - `main` triages a built-in report, or the one in `-Dexec.args`. With `LLM_BACKEND=ollama` a real model plays all five
@@ -101,17 +111,20 @@ severity, reproduction, owner):
 4. **Round 7, the stop.** All five fields are filled and every bid is 0, so the run ends with `Stopped: COMPLETE after
    7 of 10 rounds`.
 5. **Accounting.** `LLM calls: 41 (35 bids + 6 writes), cap 48`: 7 rounds of 5 bids, and 6 writes (the last round
-   needs none). No specialist ever saw another specialist's reply, only the board.
+   needs none). No specialist saw another one's bid or reason. It did see what the others *wrote*: the board
+   holds their values, and that is how they influence each other (severity revised itself after reading the
+   reproduction steps).
 
 **Going deeper.**
 - *The controller is the only coordinator, and it is dumb on purpose.* It does not know what a good ticket is. That
   keeps the swarm easy to test (every rule above is a unit test with scripted bids) and means a bad specialist can
-  waste a round but never take control.
+  waste rounds (every second one, with the sit-out rule) but never choose who writes another field or what it says.
 - *Bids are cheap, writes are not.* Five short bid calls per round is the price of not having a planner. If bids cost
   too much, give the cheap question to a small model and keep the write for a larger one (chapter 30).
 - *A bid is a claim, not a fact.* A model can bid high on a field it has nothing to add to. The stop rule (no bid above
-  3 on a full board) and the round limit are what make that harmless; the rejected "no change" write is what stops two
-  specialists from swapping the same value forever.
+  3 on a full board), the sit-out rule and the round and call limits are what make that harmless. The rejected
+  "no change" write makes a do-nothing win visible in the round log; a specialist that keeps changing its value (say
+  between two wordings) is accepted every time and is ended only by those limits.
 - *Parallel bids only read.* That is why there is no lock: the snapshot is immutable and the single writer is the
   controller. A design where specialists write directly would need the concurrency rules of chapter 7 and would make
   tie-breaking depend on timing.
@@ -136,10 +149,12 @@ severity, reproduction, owner):
 **In production.**
 - Keep a round limit and a call (or token) budget on every swarm, and alert when a run ends on either: it means the
   specialists never agreed the work was done.
-- Treat the board as an attack surface: whatever one specialist writes is read by the others. Escape it, cap it, and
-  never let it choose who writes or what a field is called.
+- Treat the board as an attack surface: "no agent talks to another directly" is not isolation, because whatever one
+  specialist writes is read by all the others. Text injected into one field (from the report, through a fooled
+  writer) reaches every later prompt. Escape it, cap it, and never let it choose who writes or what a field is called.
 - Put a timeout on every model call and count a timeout as no bid, not as a retry that blocks the round. One retry
-  layer only (chapter 30).
+  layer only (chapter 30). A timed-out call is cancelled with an interrupt; a model client that ignores it keeps
+  running in the background until it returns, but the swarm never reads its reply and counts it as a call made.
 - Log rounds, bids, field names, sizes and stop reasons; never the report, the values or the replies.
 
 ---
@@ -156,4 +171,5 @@ severity, reproduction, owner):
 - Why does the run in this chapter use 41 calls and not 60?
 - Which limit ends a run in which every specialist always bids 10 with the default settings, and why not the round limit?
 - What does `STALLED` mean, and how is it different from `COMPLETE`?
+- A specialist bids 10 every round and rewrites the same text. Which rounds does it win, and why not all of them?
 - Why is the board an immutable record, and who is allowed to write it?
