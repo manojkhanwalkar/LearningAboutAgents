@@ -345,8 +345,16 @@ public class ChunkingLab {
    * prompt ({@link RagAgent#prompt}), one {@code <doc>} per distinct context.
    */
   static String answer(Function<String, String> llm, Index index, String question) {
+    return answer(llm, question, index.search(question, TOP));
+  }
+
+  /**
+   * Answers {@code question} from {@code chunks} already retrieved, with chapter 12's grounded
+   * prompt ({@link RagAgent#prompt}), one {@code <doc>} per distinct context.
+   */
+  static String answer(Function<String, String> llm, String question, List<Chunk> chunks) {
     var hits =
-        index.search(question, TOP).stream()
+        chunks.stream()
             .map(c -> new KeywordRetriever.Doc(c.docId(), c.context()))
             .distinct()
             .map(d -> new KeywordRetriever.Hit(d, 0))
