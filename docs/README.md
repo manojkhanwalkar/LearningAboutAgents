@@ -25,6 +25,7 @@ that implements it, so read it next to the code and run the sample as you go.
    11. **[Beyond text](part11-multimodal.md)**: vision.
    12. **[RAG in depth](part12-rag-in-depth.md)**: the retrieval pipeline taken apart on a shared corpus: chunking, query transformations, contextual retrieval, conversational RAG, metadata filters and access control, GraphRAG, evaluation.
    13. **[Agentic RAG](part13-agentic-rag.md)**: the model decides when and how to retrieve: retrieval as a tool, adaptive RAG that routes each question and escalates, Self-RAG that critiques each step, and a research agent that plans, searches in parallel and has every citation checked in code.
+   14. **[Swarms](part14-swarms.md)**: agents that coordinate without a manager: a shared blackboard where the best bid writes, with round and call limits because nobody else stops the swarm.
 
 Keep the **[glossary](glossary.md)** open as you read.
 
@@ -117,3 +118,4 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 55 | [Adaptive RAG](part13-agentic-rag.md#55-adaptive-rag--ragagenticadaptiveraggraph) | `rag.agentic.AdaptiveRagGraph` | Part 13 |
 | 56 | [Self-RAG](part13-agentic-rag.md#56-self-rag--ragagenticselfraggraph) | `rag.agentic.SelfRagGraph` | Part 13 |
 | 57 | [Research agent](part13-agentic-rag.md#57-research-agent--ragagenticresearchagent) | `rag.agentic.ResearchAgent` | Part 13 |
+| 58 | [Blackboard swarm](part14-swarms.md#58-blackboard-swarm--multiagentswarmblackboardswarm) | `multiagent.swarm.BlackboardSwarm` | Part 14 |

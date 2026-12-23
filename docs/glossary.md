@@ -74,4 +74,7 @@
 | **Indirect prompt injection** | Instructions hidden in content the agent reads (an email, a page, a tool result) rather than typed by the user |
 | **Dual LLM** | A planner that can act but never sees untrusted text, plus a quarantined reader that sees it but has no tools |
 | **Lethal trifecta** | Private data, untrusted content and outward communication in one agent: enough to leak the data |
+| **Blackboard** | A shared record (one field per part of the result, plus a change log) that agents read and improve instead of messaging each other; each write is by one agent, to its own field |
+| **Bid** | A specialist's answer to "can you add something?", a whole number 0 to 10 read strictly from its own reply; a malformed bid, a failure or a timeout counts as 0 |
+| **Controller** | The small fixed-code loop in a swarm that collects bids, picks the highest (ties by a fixed order), applies one write and stops the run; it is not a model and it holds the round and call limits |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |
