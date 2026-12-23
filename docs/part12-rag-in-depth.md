@@ -11,7 +11,8 @@ flowchart LR
     D["documents"] --> C["47. chunk<br/>how text is split"]
     C --> X["49. add context<br/>one model call per chunk"]
     X --> I["index<br/>embed and store"]
-    Q["question"] --> T["48. rewrite the query<br/>multi-query, HyDE, step-back"]
+    Q["question"] --> W["50. make it standalone<br/>using the conversation"]
+    W --> T["48. rewrite the query<br/>multi-query, HyDE, step-back"]
     T --> S["search"]
     I --> S
     S --> A["answer from<br/>the retrieved chunks"]
@@ -33,7 +34,7 @@ The placeholder embedding model is `llm.ConceptEmbeddingModel` with this corpus'
 "stolen" and "lost") plus hashed word dimensions, so both paraphrases and exact terms match without Ollama. With
 `LLM_BACKEND=ollama`, the chapters use `OLLAMA_EMBEDDING_MODEL` instead.
 
-**Read in this order: 47 → 48 → 49**, with the rest of this part's chapters added as they are built.
+**Read in this order: 47 → 48 → 49 → 50**, with the rest of this part's chapters added as they are built.
 
 ---
 
@@ -275,6 +276,71 @@ is put in front of the chunk, and the pair is what gets embedded and keyword-ind
 
 ---
 
+## 50. Conversational RAG — `rag.ConversationalRag`
+
+**The idea.** People ask follow-ups. "Does that apply to freelancers too?" is a perfectly good question in a
+conversation about leave and no question at all to a search engine: "that" is defined by the earlier turns, and the
+search sees only the last message. *Conversational RAG* rewrites each follow-up into a **standalone question**
+("Do contractors get paid annual leave, like employees?") using the recent conversation, and searches with that.
+The same idea as chapter 48's query rewriting, but the extra context the rewrite needs is the conversation.
+
+**How the sample does it.**
+- `ConversationalRag` indexes the shared corpus plus one extra document, `p-contractors` (the contractor policy, in
+  the corpus file format), with chapter 47's recursive chunker. The extra document lives in the sample, so the
+  numbers in chapters 47 to 49 don't move.
+- A `Conversation` keeps the last 4 messages (two questions and two answers) word for word, as chapter 11 does;
+  unlike chapter 11 it doesn't summarise what falls off, since a rewrite only needs the recent turns.
+- **Turn 1 costs no rewrite call**: with no history there is nothing to resolve. Later turns make one model call.
+  The prompt holds the conversation and the question, each escaped inside its own tag, says they are data, and asks
+  for one line, `QUESTION: ...`, parsed with `llm.Replies`. A remembered message is cut at 400 characters in the
+  prompt, and the rewrite at 300. A blank reply, or one with no `QUESTION:` line, falls back to the question as typed.
+- The standalone question is searched, and the top 3 chunks go to chapter 12's grounded prompt (answer only from
+  the documents, cite `[doc-id]`, refuse otherwise). The answer is stored in the history.
+- `main` runs the same three scripted turns twice, **with** and **without** rewriting, printing for each turn the raw
+  question, what was searched, the retrieved documents and the answer.
+- The placeholder has a rewrite for each follow-up, and an answer for each set of retrieved text (anything else
+  gets the refusal), so a turn answers only if retrieval found the right text.
+
+**The flow, step by step.** The conversation is "How many days of paid annual leave do I get?", then "What happens to
+the ones I don't use?", then "Does that apply to freelancers too?".
+1. **Turn 1** is searched as typed and finds `p-leave`: 25 days [p-leave]. No rewrite call.
+2. **Turn 2, with rewriting.** The model sees the conversation and writes "What happens to unused annual leave days
+   at the end of the year?". That finds the carry-over section of `p-leave`: up to 5 days carry over.
+   **Without rewriting**, "the ones I don't use" matches nothing; the top documents are `ledger-overview` and
+   `p-expenses`, and the answer is the refusal.
+3. **Turn 3, with rewriting.** "that" and "freelancers" become "Do contractors get paid annual leave, like
+   employees?", which finds `p-contractors`: no paid annual leave [p-contractors]. **Without**, the top
+   documents are incident notes and `p-expenses`, and again the refusal.
+4. With rewriting all three turns are answered, with two rewrite calls in total; without it only the first is.
+
+**Going deeper.**
+- *Why not just send the whole conversation to the search?* Older turns dilute the query: a long history
+  matches many documents weakly. A rewrite keeps only what the last question needs. Searching the question
+  plus the previous one is a cheaper heuristic that breaks as soon as the referent is two turns back.
+- *Rewrites drift.* A rewrite can add something the user never said. The answer prompt receives the standalone
+  question, so a wrong rewrite shows up in the answer; showing it to the user ("Searching for: ...") is a cheap
+  check.
+- *When not to rewrite.* A question that is already standalone ("How many days of leave?") gains nothing and costs
+  a call. A cheap check, such as a pronoun or very short question, can skip it. The sample skips only turn 1.
+- *The history is untrusted.* Earlier answers include document text, so they are escaped inside the prompt as
+  data, like the question. See chapter 24's indirect injection.
+
+**What to look for.**
+- The two blocks: the same three questions, with the rewriting block answered and the other mostly refusing.
+- The `searched` line for turns 2 and 3: the rewrite is the only thing that changed.
+
+**Try this.**
+- Ask your own question with `-Dexec.args="..."`: a single question has no history, so no rewrite happens.
+- Run with `LLM_BACKEND=ollama` and a real model: are its rewrites as good as the canned ones?
+- Make the rewrite reply empty and watch turns 2 and 3 fall back to the raw question.
+
+**In production.**
+- Show the standalone question to the user, and log its size, not its text (it repeats the question).
+- Skip the rewrite for questions that are already standalone, and cache it per conversation turn.
+- Keep the history short and bounded, and drop it when a new topic starts.
+
+---
+
 ## Check yourself
 
 - Why can every strategy have the same recall@3 and still produce different answers?
@@ -284,3 +350,5 @@ is put in front of the chunk, and the pair is what gets embedded and keyword-ind
 - Multi-query fuses its searches with RRF; step-back doesn't. Why?
 - Why is the context put in front of the chunk for indexing, but not shown to the answering model?
 - Why does answer@3 expose the problem that document recall hides?
+- Why does turn 1 of a conversation need no rewrite call?
+- What does the rewrite prompt treat as data, and why?
