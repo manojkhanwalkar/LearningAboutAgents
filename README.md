@@ -128,6 +128,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `rag.agentic.RetrievalToolAgent` | **Retrieval as a tool**: the agent chooses when and how to search, reformulates poor queries and reads full docs under a budget; compared with always-retrieve RAG | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.agentic.RetrievalToolAgent` |
 | `rag.agentic.AdaptiveRagGraph` | **Adaptive RAG**: a classifier routes each question to no retrieval, single-shot, multi-hop or web search, and a failed groundedness check escalates to a stronger route. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.agentic.AdaptiveRagGraph` |
 | `rag.agentic.SelfRagGraph` | **Self-RAG**: the model decides whether to retrieve, grades chunks, checks each sentence for support and revises unsupported ones before answering. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.agentic.SelfRagGraph` |
+| `rag.agentic.ResearchAgent` | Research agent: plans sub-questions, searches several sources in parallel, checks gaps and contradictions, and writes a report whose citations are checked in code. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.agentic.ResearchAgent` |
 
 **Multimodal**
 
