@@ -52,7 +52,10 @@ public class GraphRag {
   /** The most edges the graph holds, so a runaway model can't grow it without bound. */
   static final int MAX_EDGES = 2_000;
 
+  /** The longest entity name, in chars, that {@link #parseTriples} accepts. */
   static final int MAX_ENTITY_CHARS = 80;
+
+  /** The longest relation, in chars, that {@link #parseTriples} accepts. */
   static final int MAX_RELATION_CHARS = 60;
 
   /** Groups smaller than this (entities) are not summarized: there is little to say about them. */
@@ -61,6 +64,7 @@ public class GraphRag {
   /** The most edges shown to the model when it summarizes one group. */
   static final int MAX_GROUP_EDGES = 30;
 
+  /** A group summary is cut to this many chars before it goes into the answer prompt. */
   static final int MAX_SUMMARY_CHARS = 400;
 
   /**
@@ -235,6 +239,7 @@ public class GraphRag {
       return edges.stream().filter(e -> group.contains(e.from())).toList();
     }
 
+    /** The first spelling seen for a normalized entity name, or the name itself if unknown. */
     String name(String entity) {
       return display.getOrDefault(entity, entity);
     }
@@ -244,10 +249,12 @@ public class GraphRag {
       return name(e.from()) + " | " + e.relation() + " | " + name(e.to());
     }
 
+    /** Edges held, at most {@link #MAX_EDGES}. */
     int edgeCount() {
       return edges.size();
     }
 
+    /** Entities with at least one edge. */
     int entityCount() {
       return adjacency.size();
     }
@@ -299,6 +306,7 @@ public class GraphRag {
             new ChunkingLab.RecursiveChunker(ChunkingLab.RECURSIVE_MAX), embeddings, corpus.docs());
   }
 
+  /** The graph built from the corpus. */
   KnowledgeGraph graph() {
     return graph;
   }
