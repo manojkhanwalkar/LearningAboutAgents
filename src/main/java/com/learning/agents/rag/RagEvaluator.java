@@ -185,7 +185,7 @@ public class RagEvaluator {
   }
 
   /** Splits an answer into sentences, without blank pieces. All are kept; judging caps them. */
-  static List<String> sentences(String answer) {
+  public static List<String> sentences(String answer) {
     return SENTENCE_END
         .splitAsStream(answer.strip())
         .map(String::strip)
