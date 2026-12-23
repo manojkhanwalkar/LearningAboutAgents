@@ -58,3 +58,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 50 | [Conversational RAG](part12-rag-in-depth.md#50-conversational-rag--ragconversationalrag) | `rag.ConversationalRag` | Part 12 |
 | 51 | [Metadata filters and access control](part12-rag-in-depth.md#51-metadata-filters-and-access-control--ragfilteredrag) | `rag.FilteredRag` | Part 12 |
 | 52 | [GraphRAG](part12-rag-in-depth.md#52-graphrag--raggraphrag) | `rag.GraphRag` | Part 12 |
+| 53 | [Evaluating RAG](part12-rag-in-depth.md#53-evaluating-rag--ragragevaluator) | `rag.RagEvaluator` | Part 12 |

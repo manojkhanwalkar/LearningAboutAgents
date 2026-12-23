@@ -17,6 +17,7 @@ flowchart LR
     I --> S
     U["51. access filter<br/>from the user, in code"] --> S
     G["52. graph of entities<br/>walk relationships"] --> A
+    E["53. evaluate<br/>retrieval and generation, apart"] -.-> A
     S --> A["answer from<br/>the retrieved chunks"]
 ```
 
@@ -36,7 +37,7 @@ The placeholder embedding model is `llm.ConceptEmbeddingModel` with this corpus'
 "stolen" and "lost") plus hashed word dimensions, so both paraphrases and exact terms match without Ollama. With
 `LLM_BACKEND=ollama`, the chapters use `OLLAMA_EMBEDDING_MODEL` instead.
 
-**Read in this order: 47 → 48 → 49 → 50 → 51 → 52**, with the rest of this part's chapters added as they are built.
+**Read in this order: 47 → 53 → 48 → 49 → 50 → 51 → 52.** Chapter 53 comes second so you can measure every technique after it. (Its number is last because it was written last.), with the rest of this part's chapters added as they are built.
 
 ---
 
@@ -528,6 +529,86 @@ nothing ("What are the main risks across teams?") are answered from model-writte
 
 ---
 
+## 53. Evaluating RAG — `rag.RagEvaluator`
+
+**The idea.** When a RAG answer is wrong, two different things may have failed. *Retrieval* may have fetched the
+wrong text, or *generation* may have said something the right text doesn't support. A single "was the answer good?"
+score can't tell them apart, and the fix for each is different (better chunking or query rewriting for the first;
+a stricter prompt or a better model for the second). So measure them separately:
+- **Retrieval**, with no model at all: for each question the documents that answer it are labelled in advance, and
+  the retrieved documents are compared with them: **recall@k** (how many of the right documents are in the top k) and
+  **MRR** (how high the first right document ranks).
+- **Generation**, scored by an LLM **judge** that must reply `SCORE: 0-2` and `REASON:`: the **RAG triad**.
+  *Context relevance*: was the fetched text useful for the question? *Groundedness*: is every sentence of the answer
+  supported by the fetched text? *Answer relevance*: does the answer address the question?
+- **Citation precision**, in code, no model: of the documents the answer cites (`[doc-id]`), how many were
+  actually in the context it was given. A citation to a document it never saw is a made-up source.
+
+**How the sample does it.**
+- A pipeline is any `Function<String, RagResult>`; a `RagResult` holds the answer, the retrieved chunks (each with its
+  document id) and the cited ids. Two small adapters wrap **chapter 12's** `RagAgent` (keyword search) and
+  **chapter 15's** `EmbeddingRagAgent` (rewrite, vector search, rerank) over the same handbook, so the evaluator needs
+  no change to either.
+- **Groundedness is judged one sentence at a time** (at most 10), against the context alone. The score is the mean of
+  the per-sentence scores over 2, and every sentence the judge scores 0 is reported **by name**, so you see *which*
+  claim was unsupported, not just that something was.
+- A judge reply is parsed with `llm.Replies`: a `SCORE:` line starting with 0, 1 or 2. Anything else ("3", "-1",
+  "1.5", "two", nothing) is **unreadable**: it scores 0, is counted in the report, and for groundedness fails closed (the
+  sentence is treated as unsupported).
+- A refusal ("I don't know ...") has no answer to judge: it makes no judge call, and the triad and citation scores for it
+  are `n/a`. Retrieval is still scored. Averages of the triad and citations are over the *answered* questions.
+- Every judge prompt escapes the question, the context, the sentence and the answer inside their own tags and says
+  they are data, not instructions, and long inputs are cut (context 4,000 characters, a sentence 500).
+- `main` evaluates both pipelines on four labelled questions and prints each question's retrieval and scores, then a
+  summary table. **One unsupported sentence is planted**: the embedding pipeline's answer to the leave question
+  gets "Unused days are also paid out in cash every January." appended, which no document says. The sample's
+  judge is a canned placeholder that marks exactly that sentence 0; a real judge reads the texts.
+
+**The flow, step by step.**
+1. **Retrieval.** The keyword pipeline finds the leave and remote-work pages but nothing for the USB question (no
+   shared words); the embedding pipeline finds the leave and security pages, and nothing for working from home.
+   Each scores recall@2 0.75 and MRR 0.75 over the four questions. The numbers are equal but the failures are different.
+2. **Answers.** Each pipeline's canned model answers two questions and refuses two; the refusals are counted as
+   `answered 2/4`, not as zero scores.
+3. **Triad.** For an answered question the judge is called once for context relevance, once per sentence for
+   groundedness and once for answer relevance: 6 calls for the keyword pipeline, 8 for the embedding one (its planted answer has two sentences).
+4. **The planted sentence.** The embedding pipeline's leave answer has two sentences. The first is supported (score 2),
+   the second is not (score 0): groundedness is 0.50 for that question, 0.75 averaged over its two answers, and the
+   report prints `UNSUPPORTED: Unused days are also paid out in cash every January.`
+5. **Citations.** Both pipelines cite only documents they retrieved: precision 1.00.
+6. **Reading the table.** Equal retrieval, but the embedding pipeline's lower groundedness is a *generation* problem. Changing
+   the retriever would not fix it.
+
+**Going deeper.**
+- *Why judge sentences, not the whole answer.* An answer with one invented sentence among five true ones gets a
+  high overall score from a judge reading it whole. Per-sentence judging turns "mostly fine" into a list of claims
+  to check, and lets a pipeline be gated on "no unsupported sentence".
+- *Judges are models and can be wrong.* They favour fluent text, long answers and their own style. Use a different
+  model from the generator, check a sample of verdicts by hand, and treat a score as evidence, not truth. The sample counts unreadable replies for that reason.
+- *Labelled documents are the expensive part.* Recall and MRR need someone to say which documents answer each question
+  (`corpus/queries.json` does that for the shared corpus). Keep the set small, varied and versioned; a pipeline
+  tuned to its own eval set looks better than it is.
+- *Retrieval metrics do not see chunking.* Recall is over documents, so a pipeline can score 1.00 while the answering
+  chunk is the wrong one; chapter 47's answer@3 looks at the text instead.
+- *Citation precision checks that the source was given, not that it supports the sentence.* Groundedness covers that.
+
+**What to look for.**
+- The two retrieval columns equal and the groundedness column different: that is the diagnosis.
+- `UNSUPPORTED:` under the embedding pipeline's leave question, and nowhere else.
+- `refused (no answer to judge)` lines, and the `answered 2/4` they cause.
+
+**Try this.**
+- Ask your own question with `-Dexec.args="..."`: it has no labelled documents, so recall shows 0, but the triad is judged.
+- Change the planted sentence to something the handbook supports and watch the report go clean.
+- Make the judge placeholder reply `SCORE: 3` and see the unreadable count and the fail-closed groundedness.
+
+**In production.**
+- Run the evaluator in CI on a fixed labelled set and fail the build when recall, groundedness or citation precision drops.
+- Sample live traffic, judge it offline, and keep the judge's prompts and model version with the scores so results stay comparable.
+- Log the scores and sizes, never the question or answer text (chapter 31's rule).
+
+---
+
 ## Check yourself
 
 - Why can every strategy have the same recall@3 and still produce different answers?
@@ -543,3 +624,5 @@ nothing ("What are the main risks across teams?") are answered from model-writte
 - What does `parse` do with a `FILTERS` reply that includes `{"access": "restricted"}`?
 - Why are the documents a graph answer cites taken from the edges used, not from the model's reply?
 - Which kind of question is answered from group summaries, and what can go wrong with a summary?
+- Two pipelines have the same recall@2 but different groundedness. Which part of each should you work on?
+- Why is groundedness judged one sentence at a time, and what does the evaluator do with a judge reply it cannot read?
