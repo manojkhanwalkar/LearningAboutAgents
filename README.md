@@ -124,6 +124,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `rag.ConversationalRag` | **Conversational RAG**: follow-up questions rewritten into standalone ones before retrieval, compared with retrieving on the raw follow-up | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.ConversationalRag` |
 | `rag.FilteredRag` | **Metadata filters and access control**: an LLM extracts filters from the question; per-user access rules filter chunks in code before ranking | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.FilteredRag` |
 | `rag.GraphRag` | **GraphRAG**: LLM-extracted entity graph, multi-hop traversal for relationship questions and group summaries for broad ones, compared with vector RAG | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.GraphRag` |
+| `rag.RagEvaluator` | **Evaluating RAG**: retrieval recall and MRR, an LLM-judged triad (context relevance, groundedness per sentence, answer relevance) and citation precision, comparing two pipelines | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.RagEvaluator` |
 
 **Multimodal**
 
