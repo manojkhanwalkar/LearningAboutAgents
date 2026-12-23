@@ -58,6 +58,9 @@
 | **Adaptive RAG** | RAG that picks a retrieval route per question (none, single-shot, multi-hop or web search) instead of running one pipeline for all, and moves to a stronger route when the answer fails a check |
 | **Route classifier** | The model call that names a route (`ROUTE: label`); code maps the label to a node, and an unknown label falls back to the middle route |
 | **Escalation** | Re-answering a question that failed its check by the next stronger route, up to a code-set limit; with nothing stronger left, the run says it could not verify |
+| **Self-RAG** | RAG where the model critiques its own retrieval and generation at each step with short labels (retrieve or not, chunk relevant, sentence supported, answer useful), and code revises, drops or re-retrieves on them |
+| **Critique label (reflection token)** | One line such as `SUPPORTED: partial` that the model emits about its own work; code parses it strictly and treats a malformed one as the cautious choice |
+| **Usefulness check** | A 1 to 5 rating of whether an answer helps with the question, separate from whether it is supported; a low score triggers one re-retrieval, then an honest "I do not know" |
 | **GraphRAG** | Extracting entities and relations into a graph at index time, so relationship questions are answered by walking the graph and broad questions from summaries of connected groups |
 | **Triple** | One extracted relationship, `subject | relation | object`, kept with the document it came from |
 | **Self-query** | Having a model turn a question into structured metadata filters (product, year, region) plus a cleaned search query, so only matching chunks are searched |

@@ -127,6 +127,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `rag.RagEvaluator` | **Evaluating RAG**: retrieval recall and MRR, an LLM-judged triad (context relevance, groundedness per sentence, answer relevance) and citation precision, comparing two pipelines | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.RagEvaluator` |
 | `rag.agentic.RetrievalToolAgent` | **Retrieval as a tool**: the agent chooses when and how to search, reformulates poor queries and reads full docs under a budget; compared with always-retrieve RAG | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.agentic.RetrievalToolAgent` |
 | `rag.agentic.AdaptiveRagGraph` | **Adaptive RAG**: a classifier routes each question to no retrieval, single-shot, multi-hop or web search, and a failed groundedness check escalates to a stronger route. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.agentic.AdaptiveRagGraph` |
+| `rag.agentic.SelfRagGraph` | **Self-RAG**: the model decides whether to retrieve, grades chunks, checks each sentence for support and revises unsupported ones before answering. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.agentic.SelfRagGraph` |
 
 **Multimodal**
 
