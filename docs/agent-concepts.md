@@ -56,3 +56,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 48 | [Query transformations](part12-rag-in-depth.md#48-query-transformations--ragquerytransformrag) | `rag.QueryTransformRag` | Part 12 |
 | 49 | [Contextual retrieval](part12-rag-in-depth.md#49-contextual-retrieval--ragcontextualretrievalrag) | `rag.ContextualRetrievalRag` | Part 12 |
 | 50 | [Conversational RAG](part12-rag-in-depth.md#50-conversational-rag--ragconversationalrag) | `rag.ConversationalRag` | Part 12 |
+| 51 | [Metadata filters and access control](part12-rag-in-depth.md#51-metadata-filters-and-access-control--ragfilteredrag) | `rag.FilteredRag` | Part 12 |

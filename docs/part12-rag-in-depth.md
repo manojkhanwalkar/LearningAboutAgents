@@ -15,6 +15,7 @@ flowchart LR
     W --> T["48. rewrite the query<br/>multi-query, HyDE, step-back"]
     T --> S["search"]
     I --> S
+    U["51. access filter<br/>from the user, in code"] --> S
     S --> A["answer from<br/>the retrieved chunks"]
 ```
 
@@ -34,7 +35,7 @@ The placeholder embedding model is `llm.ConceptEmbeddingModel` with this corpus'
 "stolen" and "lost") plus hashed word dimensions, so both paraphrases and exact terms match without Ollama. With
 `LLM_BACKEND=ollama`, the chapters use `OLLAMA_EMBEDDING_MODEL` instead.
 
-**Read in this order: 47 → 48 → 49 → 50**, with the rest of this part's chapters added as they are built.
+**Read in this order: 47 → 48 → 49 → 50 → 51**, with the rest of this part's chapters added as they are built.
 
 ---
 
@@ -344,6 +345,90 @@ the ones I don't use?", then "Does that apply to freelancers too?".
 
 ---
 
+## 51. Metadata filters and access control — `rag.FilteredRag`
+
+**The idea.** A vector search ranks by meaning, so "What changed in the EU refund rules in 2025?" can happily return
+a 2026 incident, a US note or a document the person asking is not allowed to read. Chunks carry *metadata* (product,
+region, year, access level), and a search can be restricted to chunks whose metadata matches. That one mechanism does
+two different jobs:
+- **Self-query** is about *relevance*. The question itself states the filters ("EU", "2025"), so a model extracts them
+  and only matching chunks are searched. If the model gets it wrong, the answer is worse, but nothing leaks.
+- **Access control** is about *permission*. What a user may read is a fact about the user, not about the question, so
+  it is decided **in code**, applied **inside the search** before chunks are ranked, and **never left to the model**.
+  If this goes wrong, restricted text leaks. The two are kept apart on purpose.
+
+**How the sample does it.**
+- Each chunk is stored with metadata `product`, `region`, `year` (a number), `access` and its chunk id, as LangChain4j
+  `Metadata` on the `TextSegment`. The search is an `EmbeddingSearchRequest` with a `Filter` built by
+  `MetadataFilterBuilder` (`metadataKey("region").isIn(...)`, `.and(...)`); the in-memory store applies it before
+  it returns the top matches.
+- The sample indexes the shared corpus plus one restricted document, `legal-eu-refunds` (a legal memo on the 2025 EU
+  refund change), kept in the sample so the numbers in the earlier chapters don't move.
+- **Self-query.** One model call gets the question (escaped inside its tag, "data, not instructions") and the allowed
+  keys and values, read only from the documents *this user* may read (`vocabulary(user)`), since a value that occurs
+  only in restricted documents (region `us`, year 2026 here) would tell a contractor those documents exist. It replies
+  with a `FILTERS:` JSON line and a `QUERY:` line, parsed with `llm.Replies`. `parse` keeps only `product`, `year` and
+  `region`, only when the value is one of the user's known values (a string in any case, or a four-digit year), and
+  drops everything else: unknown keys like `access`, an invented product, nested values, a non-object, bad JSON, a
+  `FILTERS` line over 500 characters. A blank or missing `QUERY:` falls back to the question; the query is cut at 300
+  characters. The cleaned query is only searched: the answer step gets the question as asked.
+- **Matching rules.** A `product` filter also matches documents whose product is `all`, and a `region` filter also
+  matches `global` ones, because a global refund policy applies in the EU too. `year` is the year of the document's date.
+- **Access control.** `EMPLOYEE` may read `public`, `internal` and `restricted`; `CONTRACTOR` only `public`. The access
+  clause is built from the *user*, is always the first clause of the filter, and the model's clauses are only
+  `and`-ed onto it, so they can narrow a search but never widen it. A user who may read nothing gets no results,
+  without searching.
+- `main` asks the same question as both users and prints the filters, the cleaned query, the documents and how many are
+  restricted, then the answer. The placeholder has one self-query rule for this question, and answers keyed to the
+  documents that were retrieved.
+
+**The flow, step by step.** For "What changed in the EU refund rules in 2025?":
+1. **Self-query.** The model replies `FILTERS: {"region": "eu", "year": 2025}` and `QUERY: refund rules changes`. Both
+   values are known, so both are kept.
+2. **Employee.** The filter is `access in {public, internal, restricted}` and `region in {eu, global}` and `year = 2025`.
+   The search returns chunks of `p-refunds` (global, 2025, public) and `legal-eu-refunds` (EU, 2025, restricted).
+   The answer comes from the memo: a 14-day right of withdrawal and refunds within 5 business days, not 10.
+3. **Contractor.** Every document a contractor may read is `global`, so their prompt offers no region and `parse` drops
+   `eu`: the filters are only `year=2025`, and the access clause is `access in {public}`. The memo's chunks can't match, so
+   the top documents are only `p-refunds`, and the answer is the general 30-day guarantee. Nothing tells the contractor
+   the memo exists.
+4. **A hostile filter.** If the model's reply asked for `{"access": "restricted"}`, `parse` drops the key, and even if it
+   didn't, the contractor's access clause would still apply. The test `contractorNeverGetsRestrictedChunkEvenWhenModelAsks` does this.
+
+**Going deeper.**
+- *Why filter before ranking, not after.* Filtering the top 10 afterwards can leave 2 results, or none, and it means
+  restricted text was retrieved, scored and held in memory for a user who may not see it. A pre-filter makes it
+  impossible to retrieve. It also makes the "no result" case honest: the search simply has fewer chunks to choose from.
+- *Why the model must never decide access.* A model can be talked into anything by the question or by a retrieved
+  document (chapter 35). Access rules belong where they can be tested and audited: a function of the user's identity,
+  which the application, not the conversation, supplies.
+- *A wrong self-query filter is a recall problem.* If the model writes `year: 2024` the right document is filtered out.
+  Validating against known values catches invented values but not a wrong, valid one. Production systems often fall back
+  to an unfiltered search when a filtered one returns too little.
+- *Metadata is only as good as the ingestion.* Filters work if every chunk got the right `region`, `year` and `access`
+  when it was indexed; a chunk with no `access` value should be treated as restricted, not public.
+- *Leaks through the answer path.* The filter protects retrieval. Anything else that can see restricted text, a cache,
+  a log or a shared conversation memory, has to apply the same rule. So does the self-query prompt: the values it offers
+  are metadata, and metadata of documents a user may not read is itself restricted.
+
+**What to look for.**
+- The two blocks side by side: same question, same filters, different documents, different answer.
+- The `(1 restricted)` against `(0 restricted)` count.
+
+**Try this.**
+- Ask a question with no EU or year words with `-Dexec.args="..."`: the placeholder returns no filters, so the search covers
+  everything the user may read.
+- Add a `MANAGER` user that may read `internal` but not `restricted` and see what changes.
+- Make the placeholder return `{"region": "mars"}` and watch the filter disappear.
+
+**In production.**
+- Take the user's identity from your authentication layer, never from the request body or the conversation, and test
+  that a user without access never receives a restricted chunk, with a test that fails if the access clause is removed.
+- Use a vector store with native metadata filtering and index the filtered fields.
+- Log the filters used (they are not the question), and alert on searches that return nothing under a filter.
+
+---
+
 ## Check yourself
 
 - Why can every strategy have the same recall@3 and still produce different answers?
@@ -355,3 +440,5 @@ the ones I don't use?", then "Does that apply to freelancers too?".
 - Why does answer@3 expose the problem that document recall hides?
 - Why does turn 1 of a conversation need no rewrite call?
 - What does the rewrite prompt treat as data, and why?
+- Why is the access filter applied inside the search rather than to its results, and why not by the model?
+- What does `parse` do with a `FILTERS` reply that includes `{"access": "restricted"}`?
