@@ -75,7 +75,7 @@ public class RagAgent {
    * Builds the grounded prompt: the retrieved documents as {@link #docTags}, citation and refusal
    * rules, then the question, escaped.
    */
-  static String prompt(String question, List<Hit> hits) {
+  public static String prompt(String question, List<Hit> hits) {
     String context = docTags(hits.stream().map(Hit::doc).toList());
     return String.format(
         Locale.ROOT,

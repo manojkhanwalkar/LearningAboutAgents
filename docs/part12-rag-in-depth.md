@@ -1,6 +1,6 @@
 # Part 12 — RAG in depth: taking the retrieval pipeline apart
 
-[Guide home](README.md) · Previous: [Part 11, beyond text](part11-multimodal.md)
+[Guide home](README.md) · Previous: [Part 11, beyond text](part11-multimodal.md) · Next: [Part 13, Agentic RAG](part13-agentic-rag.md)
 
 [Part 5](part5-retrieval-and-memory.md) used retrieval as a whole: search, put the results in the prompt, answer from
 them. This part takes that pipeline apart and looks at each stage on its own, on one shared corpus, so the numbers
@@ -37,8 +37,7 @@ The placeholder embedding model is `llm.ConceptEmbeddingModel` with this corpus'
 "stolen" and "lost") plus hashed word dimensions, so both paraphrases and exact terms match without Ollama. With
 `LLM_BACKEND=ollama`, the chapters use `OLLAMA_EMBEDDING_MODEL` instead.
 
-**Read in this order: 47 → 53 → 48 → 49 → 50 → 51 → 52**, with the rest of this part's chapters added as they are built.
-Chapter 53 comes second so you can measure every technique after it; its number is last because it was written last.
+**Read in this order: 47 → 53 → 48 → 49 → 50 → 51 → 52.** Chapter 53 comes second so you can measure every technique after it. (Its number is last because it was written last.)
 
 ---
 
@@ -639,3 +638,5 @@ a stricter prompt or a better model for the second). So measure them separately:
 - Which kind of question is answered from group summaries, and what can go wrong with a summary?
 - Two pipelines have the same recall@2 but different groundedness. Which part of each should you work on?
 - Why is groundedness judged one sentence at a time, and what does the evaluator do with a judge reply it cannot read?
+
+**Next:** [Part 13, Agentic RAG](part13-agentic-rag.md): the model decides when and how to retrieve.

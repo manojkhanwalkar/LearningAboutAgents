@@ -52,6 +52,9 @@
 | **RAG triad** | Three LLM-judged scores for a RAG answer: context relevance (was useful text fetched?), groundedness (is every claim supported by it?) and answer relevance (does it answer the question?) |
 | **Groundedness** | How far the retrieved context supports an answer: the mean of per-sentence judge scores (0 to 2, over 2), judged one sentence at a time so the unsupported ones can be named |
 | **MRR (mean reciprocal rank)** | The average of 1 / (rank of the first relevant document), over the questions: 1 for first place, 1/2 for second |
+| **Agentic RAG** | RAG where the model chooses whether, how and how often to search, using retrieval tools, instead of code retrieving once before the model sees the question |
+| **Retrieval budget** | A code-set limit on searches, reads and steps per question; a call over it returns `DENIED: budget` to the model |
+| **Reformulation** | Rewording a search after a poor result (different words, or a keyword search replaced by a semantic one) |
 | **GraphRAG** | Extracting entities and relations into a graph at index time, so relationship questions are answered by walking the graph and broad questions from summaries of connected groups |
 | **Triple** | One extracted relationship, `subject | relation | object`, kept with the document it came from |
 | **Self-query** | Having a model turn a question into structured metadata filters (product, year, region) plus a cleaned search query, so only matching chunks are searched |
