@@ -203,18 +203,23 @@ is put in front of the chunk, and the pair is what gets embedded and keyword-ind
 - It builds two indexes over the 30-document corpus with chapter 47's recursive chunker (77 chunks): a **plain** one,
   and a **contextual** one whose chunker (`ContextualChunker`) wraps the same chunker and makes one model call per
   chunk. The prompt carries the whole document and the chunk, each escaped inside its own tag (`<document>`,
-  `<chunk>`), so text in either can't close the tag. A document is cut at 6,000 characters in the prompt.
+  `<chunk>`), so text in either can't close the tag, and says both are data, not instructions. A document is cut at
+  6,000 characters in the prompt.
 - The context is **prepended**: the indexed text is `context + "\n" + chunk`. What the answering model gets back when
   the chunk is retrieved is still the original chunk, so the context improves *finding* without being mistaken for
   a fact in the document.
 - Both indexes are searched with **hybrid search** (chapter 39's idea, here over chunks): the vector search and the
   keyword search (TF-IDF) each return 10 chunks, and reciprocal rank fusion (`rag.RankFusion`) merges them.
-- Contexts are **cached** by a SHA-256 hash of the document's title and body plus the chunk, in
-  `target/contextual-<backend>.tsv` (one file per backend, so the placeholder's contexts are never reused for a real
-  model). A rerun makes no model calls, and `main` prints how many it made and how many came from the cache. Edit a
-  document and only its chunks are generated again. A blank reply is not cached, so it is retried next time; the
-  chunk is then indexed without context. A context is cut to one line of at most 300 characters, and a cache file
-  is read up to 10,000 entries.
+- Contexts are **cached** by a SHA-256 hash of the context prompt (the instructions, the document and the chunk), in
+  `target/contextual-placeholder.tsv`, or `target/contextual-ollama-<model>.tsv` with Ollama (one file per backend and
+  model, so the placeholder's contexts are never reused for a real model, nor one model's for another). A rerun makes
+  no model calls, and `main` prints how many it made and how many came from the cache. Edit a document, or the
+  prompt's wording, and only the affected chunks are generated again. The cache is saved even when a model call
+  fails part-way, so the contexts already paid for are kept. A blank reply is not cached, so it is retried next time;
+  the chunk is then indexed without context. A context is cut to one line of at most 300 characters. The cache holds
+  at most 10,000 entries and drops the least recently used (contexts of edited documents age out), and a cache file
+  larger than that could ever be is ignored rather than read into memory. The file is replaced by an atomic rename,
+  so two runs at once never corrupt it; the last one to finish wins.
 - The placeholder reads the document title from the prompt and answers `This passage is from the document "<title>".`
   for every chunk, so it needs no per-chunk script.
 - `main` scores **answer@3** (a top-3 chunk holds the complete answer phrase) for each index, on the 20 shared
@@ -258,7 +263,9 @@ is put in front of the chunk, and the pair is what gets embedded and keyword-ind
 **Try this.**
 - Delete `target/contextual-placeholder.tsv` and rerun to see the 77 calls again.
 - Ask your own question with `-Dexec.args="Courier pricing: when do I pay?"` and compare the two lists.
-- Change the placeholder to return a *wrong* title and watch the ambiguous score fall.
+- Change the placeholder to return a *wrong* title, delete `target/contextual-placeholder.tsv` (the cache is keyed by
+  the prompt, not by the code that answers it, so it would hand back the old contexts), and watch the ambiguous score
+  fall.
 
 **In production.**
 - Generate contexts in a batch job when documents change, not at query time, and store them with the chunks.
