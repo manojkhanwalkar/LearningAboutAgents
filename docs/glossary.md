@@ -50,7 +50,7 @@
 | **Retry storm** | Many clients or layers retrying at once, turning a brief failure into a sustained overload |
 | **Contextual retrieval** | Having a model write a sentence or two placing each chunk in its document, and indexing that context together with the chunk, so a chunk that never names its subject can still be found |
 | **RAG triad** | Three LLM-judged scores for a RAG answer: context relevance (was useful text fetched?), groundedness (is every claim supported by it?) and answer relevance (does it answer the question?) |
-| **Groundedness** | The share of an answer's sentences that the retrieved context supports, judged one sentence at a time so the unsupported ones can be named |
+| **Groundedness** | How far the retrieved context supports an answer: the mean of per-sentence judge scores (0 to 2, over 2), judged one sentence at a time so the unsupported ones can be named |
 | **MRR (mean reciprocal rank)** | The average of 1 / (rank of the first relevant document), over the questions: 1 for first place, 1/2 for second |
 | **GraphRAG** | Extracting entities and relations into a graph at index time, so relationship questions are answered by walking the graph and broad questions from summaries of connected groups |
 | **Triple** | One extracted relationship, `subject | relation | object`, kept with the document it came from |

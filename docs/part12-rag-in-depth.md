@@ -37,7 +37,8 @@ The placeholder embedding model is `llm.ConceptEmbeddingModel` with this corpus'
 "stolen" and "lost") plus hashed word dimensions, so both paraphrases and exact terms match without Ollama. With
 `LLM_BACKEND=ollama`, the chapters use `OLLAMA_EMBEDDING_MODEL` instead.
 
-**Read in this order: 47 → 53 → 48 → 49 → 50 → 51 → 52.** Chapter 53 comes second so you can measure every technique after it. (Its number is last because it was written last.), with the rest of this part's chapters added as they are built.
+**Read in this order: 47 → 53 → 48 → 49 → 50 → 51 → 52**, with the rest of this part's chapters added as they are built.
+Chapter 53 comes second so you can measure every technique after it; its number is last because it was written last.
 
 ---
 
@@ -549,16 +550,27 @@ a stricter prompt or a better model for the second). So measure them separately:
   document id) and the cited ids. Two small adapters wrap **chapter 12's** `RagAgent` (keyword search) and
   **chapter 15's** `EmbeddingRagAgent` (rewrite, vector search, rerank) over the same handbook, so the evaluator needs
   no change to either.
-- **Groundedness is judged one sentence at a time** (at most 10), against the context alone. The score is the mean of
-  the per-sentence scores over 2, and every sentence the judge scores 0 is reported **by name**, so you see *which*
-  claim was unsupported, not just that something was.
-- A judge reply is parsed with `llm.Replies`: a `SCORE:` line starting with 0, 1 or 2. Anything else ("3", "-1",
-  "1.5", "two", nothing) is **unreadable**: it scores 0, is counted in the report, and for groundedness fails closed (the
-  sentence is treated as unsupported).
-- A refusal ("I don't know ...") has no answer to judge: it makes no judge call, and the triad and citation scores for it
-  are `n/a`. Retrieval is still scored. Averages of the triad and citations are over the *answered* questions.
+- **Groundedness is judged one sentence at a time**, against the context alone (the question is shown too, so a
+  short sentence like "No." can be judged). The score is the mean of the per-sentence scores over 2, and every
+  sentence the judge scores 0 is reported **by name**, so you see *which* claim was unsupported, not just that
+  something was. At most 10 sentences of 500 characters or less are judged; a sentence past the 10th, or a longer
+  one, gets no judge call and counts as unsupported (fail closed), so a long answer can't hide a claim the judge
+  never read.
+- A judge reply is parsed with `llm.Replies`: the first `SCORE:` line, starting with 0, 1 or 2 (`2`, `2.`, `2/2`,
+  `**SCORE: 2**`). Anything else ("3", "-1", "1.5", "2.0", "two", a fullwidth digit, nothing) is **unreadable**: it
+  scores 0, is counted in the report's `unread` column, and for groundedness fails closed (the sentence is treated
+  as unsupported).
+- A refusal has no answer to judge: it makes no judge call, and the question prints `refused (no answer to judge)`.
+  Only the exact refusal both pipelines are told to give ("I don't know: none of the documents cover that.") or a
+  blank answer counts; an answer that merely *starts* "I don't know" is judged, so it can't skip the check.
+  Retrieval is still scored.
+- Averages of the triad and citations are over the *answered* questions only, so a pipeline that refuses the hard
+  questions can score higher than one that tries them: always read those columns next to `answered`. In the sample
+  the two pipelines answer *different* pairs of questions.
 - Every judge prompt escapes the question, the context, the sentence and the answer inside their own tags and says
-  they are data, not instructions, and long inputs are cut (context 4,000 characters, a sentence 500).
+  they are data, not instructions, to be ignored as instructions; long inputs are cut (context and answer 4,000
+  characters). This lowers the risk of an answer or a document talking the judge into a score, but can't rule it
+  out: the scores are evidence, not a control.
 - `main` evaluates both pipelines on four labelled questions and prints each question's retrieval and scores, then a
   summary table. **One unsupported sentence is planted**: the embedding pipeline's answer to the leave question
   gets "Unused days are also paid out in cash every January." appended, which no document says. The sample's
@@ -571,7 +583,8 @@ a stricter prompt or a better model for the second). So measure them separately:
 2. **Answers.** Each pipeline's canned model answers two questions and refuses two; the refusals are counted as
    `answered 2/4`, not as zero scores.
 3. **Triad.** For an answered question the judge is called once for context relevance, once per sentence for
-   groundedness and once for answer relevance: 6 calls for the keyword pipeline, 8 for the embedding one (its planted answer has two sentences).
+   groundedness and once for answer relevance: 6 calls for the keyword pipeline, 8 for the embedding one (both of
+   its answers have two sentences: the planted one, and "No. USB drives ...", where "No." is a sentence).
 4. **The planted sentence.** The embedding pipeline's leave answer has two sentences. The first is supported (score 2),
    the second is not (score 0): groundedness is 0.50 for that question, 0.75 averaged over its two answers, and the
    report prints `UNSUPPORTED: Unused days are also paid out in cash every January.`
@@ -598,9 +611,9 @@ a stricter prompt or a better model for the second). So measure them separately:
 - `refused (no answer to judge)` lines, and the `answered 2/4` they cause.
 
 **Try this.**
-- Ask your own question with `-Dexec.args="..."`: it has no labelled documents, so recall shows 0, but the triad is judged.
+- Ask your own question with `-Dexec.args="..."`: it has no labelled documents, so recall and MRR show `n/a`, but the triad is judged.
 - Change the planted sentence to something the handbook supports and watch the report go clean.
-- Make the judge placeholder reply `SCORE: 3` and see the unreadable count and the fail-closed groundedness.
+- Make the judge placeholder reply `SCORE: 3` and see the `unread` count and the fail-closed groundedness.
 
 **In production.**
 - Run the evaluator in CI on a fixed labelled set and fail the build when recall, groundedness or citation precision drops.
