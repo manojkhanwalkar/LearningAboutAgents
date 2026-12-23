@@ -160,12 +160,56 @@ public class RetrievalToolAgent {
         .collect(Collectors.joining("\n"));
   }
 
-  private String readDoc(String id) {
-    Doc d = docs.get(id.strip());
-    if (d == null) {
-      return "ERROR: no document with id '" + PromptText.truncate(id.strip(), 60) + "'";
+  /** What {@code read_doc} returns for an id that is not in the corpus; it costs no read. */
+  private static String unknownDoc(String id) {
+    return "ERROR: no document with id '" + PromptText.truncate(id, 60) + "'";
+  }
+
+  /**
+   * {@code arg} without one pair of matching quotes around it ({@code "p-leave"}, {@code 'x'} or
+   * {@code `x`}): models often quote arguments, and a quoted id would match no document.
+   */
+  static String unquote(String arg) {
+    if (arg.length() >= 2) {
+      char q = arg.charAt(0);
+      if ((q == '"' || q == '\'' || q == '`') && arg.charAt(arg.length() - 1) == q) {
+        return arg.substring(1, arg.length() - 1).strip();
+      }
     }
-    return render(d);
+    return arg;
+  }
+
+  /**
+   * {@code reply} from its first line that starts (after Markdown or punctuation, in any case) with
+   * {@code ACTION:} or {@code FINAL:}, or empty when no line does. Which label comes first decides
+   * the step, so a label mentioned mid-sentence ("before my FINAL: answer") does not count, the
+   * same rule {@link Replies} uses to read the line. Each line is looked at once.
+   */
+  static String fromFirstLabel(String reply) {
+    int start = 0;
+    while (start < reply.length()) {
+      int end = reply.indexOf('\n', start);
+      if (end < 0) {
+        end = reply.length();
+      }
+      String line = reply.substring(start, end);
+      if (startsWithLabel(line, "FINAL:") || startsWithLabel(line, "ACTION:")) {
+        return reply.substring(start);
+      }
+      start = end + 1;
+    }
+    return "";
+  }
+
+  /** Whether {@code text}'s first line starts with {@code label} after leading decoration. */
+  private static boolean startsWithLabel(String text, String label) {
+    int i = 0;
+    while (i < text.length()
+        && text.charAt(i) != '\n'
+        && !Character.isLetterOrDigit(text.charAt(i))) {
+      i++;
+    }
+    return text.regionMatches(true, i, label, 0, label.length());
   }
 
   /**
@@ -188,10 +232,9 @@ public class RetrievalToolAgent {
     for (int step = 0; step < MAX_STEPS; step++) {
       String reply = llm.apply(prompt(question, history.toString(), resultNo));
       calls++;
-      int a = reply.indexOf("ACTION:");
-      int f = reply.indexOf("FINAL:");
-      if (f >= 0 && (a < 0 || f < a)) {
-        String raw = Replies.after(reply, "FINAL:").orElse("").strip();
+      String labelled = fromFirstLabel(reply);
+      if (startsWithLabel(labelled, "FINAL:")) {
+        String raw = Replies.after(labelled, "FINAL:").orElse("").strip();
         String answer = raw;
         int dropped = 0;
         for (String id : RagEvaluator.citations(raw)) {
@@ -214,14 +257,14 @@ public class RetrievalToolAgent {
             steps,
             true);
       }
-      Matcher m = CALL.matcher(Replies.lineAfter(reply, "ACTION:").orElse("").strip());
+      Matcher m = CALL.matcher(Replies.lineAfter(labelled, "ACTION:").orElse("").strip());
       if (!m.matches()) {
         steps.add("ERROR: reply had no ACTION: tool(argument) or FINAL: line");
         history.append("(your last reply had no ACTION: or FINAL: line)\n");
         continue;
       }
       String tool = m.group(1);
-      String arg = PromptText.truncate(m.group(2).strip(), MAX_ARG_CHARS);
+      String arg = PromptText.truncate(unquote(m.group(2).strip()), MAX_ARG_CHARS);
       String result;
       boolean isSearch = tool.equals("keyword_search") || tool.equals("semantic_search");
       if ((isSearch || tool.equals("read_doc")) && arg.isEmpty()) {
@@ -236,14 +279,14 @@ public class RetrievalToolAgent {
           result = tool.equals("keyword_search") ? keywordSearch(arg) : semanticSearch(arg);
         }
       } else if (tool.equals("read_doc")) {
-        if (read.size() >= MAX_READS && !read.contains(arg)) {
+        if (!docs.containsKey(arg)) {
+          result = unknownDoc(arg);
+        } else if (read.size() >= MAX_READS && !read.contains(arg)) {
           result = "DENIED: budget";
           denied++;
         } else {
-          result = readDoc(arg);
-          if (docs.containsKey(arg)) {
-            read.add(arg);
-          }
+          result = render(docs.get(arg));
+          read.add(arg);
         }
       } else {
         result = "ERROR: unknown tool '" + PromptText.truncate(tool, 40) + "'";

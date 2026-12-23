@@ -42,20 +42,23 @@ the model sees and has to work with.
 
 **How the sample does it.**
 - A text-protocol loop. Each reply is exactly one line: `ACTION: tool(argument)` or `FINAL: answer, citing [doc-id]`.
-  The loop parses it with `llm.Replies`, runs the tool and appends the result to the history for the next call.
+  The loop parses it with `llm.Replies`, runs the tool and appends the result to the history for the next call. The
+  first line that *starts* with `ACTION:` or `FINAL:` (in any case, after Markdown) decides the step, so a label
+  mentioned mid-sentence does not end the run. Quotes around an argument (`read_doc("p-leave")`) are dropped.
 - Three tools: `keyword_search(words)` (chapter 12's retriever), `semantic_search(words)` (the corpus's concept
   embeddings, one line per document) and `read_doc(id)` (title and body, at most 3,000 characters).
 - Search results are `id | title | snippet` lines, at most four, with a snippet of at most 150 characters on one line.
   The agent must pick; nothing is read for it.
-- Every tool result and every argument is **data**: both are escaped (`PromptText.escape`) inside `<result>` tags, the
-  question is escaped inside `<question>`, and the prompt says tags hold data, not instructions. A document or query
+- Every tool result and every argument is **data**: results are escaped (`PromptText.escape`) inside `<result>` tags,
+  arguments are escaped on their `ACTION:` line inside `<history>`, the question is escaped inside `<question>`, and the prompt says tags hold data, not instructions. A document or query
   that contains `</result>` cannot close the tag.
 - Bad calls are reported back to the model, never thrown: an unknown tool, an empty argument, an unknown document id
-  (which is not counted as read) and a reply with neither `ACTION:` nor `FINAL:` (which costs a step). A very long
+  (which is counted neither as a read nor as a denial, even at the read limit) and a reply with neither `ACTION:` nor `FINAL:` (which costs a step). A very long
   argument is cut at 200 characters.
-- **Citations are checked in code.** The final answer may cite only documents the agent actually read; a citation of
-  any other id is removed and counted (`droppedCitations`). The model cannot cite a document it only saw in a snippet
-  or made up.
+- **Citations are checked in code.** The final answer may cite only documents the agent actually read; a `[doc-id]`
+  citation of any other id is removed and counted (`droppedCitations`). The model cannot cite a document it only saw in
+  a snippet or made up. Only the `[doc-id]` form is checked, the same form chapter 53 counts: a list such as
+  `[p-leave, p-refunds]` is neither checked nor scored, so a stricter version would reject it.
 - The step limit ends a run that never answers (`finished=false`), so a model that loops costs a bounded amount.
 - The baseline is always-retrieve: top three chunks from the same embedding index, one search, one model call, using
   chapter 12's answer prompt.

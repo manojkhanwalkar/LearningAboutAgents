@@ -247,6 +247,68 @@ class RetrievalToolAgentTest {
     assertTrue(run.finished());
   }
 
+  @Test
+  void labelMentionedMidSentenceDoesNotEndTheRun() {
+    var llm =
+        new Script(
+            "I will read first, before my FINAL: answer.\nACTION: read_doc(p-leave)",
+            "FINAL: 25 days [p-leave]");
+
+    Run run = agent(llm).ask("q");
+
+    assertEquals(List.of("p-leave"), run.readIds());
+    assertEquals("25 days [p-leave]", run.answer());
+    assertEquals(2, run.llmCalls());
+  }
+
+  @Test
+  void finalLineAfterActionMentionedMidSentenceIsTheAnswer() {
+    Run run = agent(new Script("No ACTION: is needed here.\nFINAL: 12")).ask("q");
+
+    assertTrue(run.finished());
+    assertEquals("12", run.answer());
+    assertEquals(1, run.llmCalls());
+  }
+
+  @Test
+  void labelsAreReadInAnyCaseAndDecoration() {
+    var llm = new Script("**Action:** read_doc(p-leave)", "Final: 25 days [p-leave]");
+
+    Run run = agent(llm).ask("q");
+
+    assertEquals(List.of("p-leave"), run.readIds());
+    assertEquals("25 days [p-leave]", run.answer());
+  }
+
+  @Test
+  void quotedArgumentsAreUnquoted() {
+    var llm =
+        new Script("ACTION: read_doc(\"p-leave\")", "ACTION: keyword_search('leave')", "FINAL: ok");
+
+    Run run = agent(llm).ask("q");
+
+    assertEquals(List.of("p-leave"), run.readIds());
+    assertEquals(List.of("leave"), run.queries());
+    assertEquals("\"", RetrievalToolAgent.unquote("\""));
+    assertEquals("\"a'", RetrievalToolAgent.unquote("\"a'"));
+  }
+
+  @Test
+  void unknownIdAtTheReadLimitIsAnErrorNotDenial() {
+    var llm =
+        new Script(
+            "ACTION: read_doc(p-leave)",
+            "ACTION: read_doc(p-refunds)",
+            "ACTION: read_doc(p-remote)",
+            "ACTION: read_doc(nope)",
+            "FINAL: done");
+
+    Run run = agent(llm).ask("q");
+
+    assertEquals(0, run.denied());
+    assertTrue(llm.prompts.get(4).contains("ERROR: no document with id 'nope'"));
+  }
+
   // ---- caps
 
   @Test
