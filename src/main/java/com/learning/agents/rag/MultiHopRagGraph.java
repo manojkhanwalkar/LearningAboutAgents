@@ -24,6 +24,8 @@ import org.bsc.langgraph4j.GraphInput;
 import org.bsc.langgraph4j.GraphStateException;
 import org.bsc.langgraph4j.RunnableConfig;
 import org.bsc.langgraph4j.StateGraph;
+import org.bsc.langgraph4j.state.AgentStateFactory;
+import org.bsc.langgraph4j.state.Channel;
 
 /**
  * Multi-hop RAG. Some questions need a fact you can only search for after finding another fact:
@@ -88,9 +90,30 @@ public class MultiHopRagGraph {
    */
   public static CompiledGraph<MultiHopState> build(Function<String, String> llm, List<Doc> docs)
       throws GraphStateException {
+    return graph(llm, docs, MultiHopState.SCHEMA, MultiHopState::new).compile();
+  }
+
+  /**
+   * The same graph, uncompiled and generic in its state, so a bigger graph can add it as a subgraph
+   * with {@code addNode(id, graph)} (see AGENTS.md). The parent's state class must extend {@link
+   * MultiHopState}, and its schema must include {@link MultiHopState#SCHEMA}.
+   *
+   * @param llm maps a prompt to a reply
+   * @param docs the documents the retriever searches
+   * @param schema the channels of the state class {@code S}
+   * @param factory builds {@code S} from its initial values
+   * @return the graph definition, not yet compiled
+   * @throws GraphStateException if LangGraph4j rejects the graph definition
+   */
+  public static <S extends MultiHopState> StateGraph<S> graph(
+      Function<String, String> llm,
+      List<Doc> docs,
+      Map<String, Channel<?>> schema,
+      AgentStateFactory<S> factory)
+      throws GraphStateException {
     var retriever = new KeywordRetriever(docs);
     Map<String, Doc> byId = docs.stream().collect(Collectors.toMap(Doc::id, d -> d));
-    return new StateGraph<>(MultiHopState.SCHEMA, MultiHopState::new)
+    return new StateGraph<>(schema, factory)
         .addNode(
             "plan",
             node_async(state -> {
@@ -147,8 +170,7 @@ public class MultiHopRagGraph {
             "read",
             edge_async(state -> state.done() ? "answer" : "retrieve"),
             Map.of("retrieve", "retrieve", "answer", "answer"))
-        .addEdge("answer", END)
-        .compile();
+        .addEdge("answer", END);
   }
 
   /** What to do after a read: the next sub-question, or why the hops stop. */

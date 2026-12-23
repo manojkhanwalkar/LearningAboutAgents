@@ -441,4 +441,48 @@ class RagEvaluatorTest {
     assertFalse(out.contains("Can I work from home"), out);
     assertTrue(out.contains("recall@2 n/a  rr n/a"), "no labels, no retrieval scores: " + out);
   }
+
+  // ---- the strict yes or no for pipelines that act on groundedness
+
+  @Test
+  void groundedOnlyWhenEverySentenceIsFullySupported() {
+    var chunks = List.of(chunk("a"));
+    var ok = new RagResult("It is so [a].", chunks, List.of("a"));
+
+    assertTrue(EVALUATOR.isGrounded("q", ok));
+    assertFalse(
+        EVALUATOR.isGrounded(
+            "q", new RagResult("It is so. " + RagEvaluator.PLANTED, chunks, List.of())),
+        "one unsupported sentence fails the answer");
+  }
+
+  @Test
+  void notGroundedWhenThereIsNothingToJudgeOrTheJudgeIsUnsure() {
+    var chunks = List.of(chunk("a"));
+
+    assertFalse(EVALUATOR.isGrounded("q", new RagResult(RagEvaluator.REFUSAL, chunks, List.of())));
+    assertFalse(EVALUATOR.isGrounded("q", new RagResult("It is so.", List.of(), List.of())));
+    assertFalse(EVALUATOR.isGrounded("q", new RagResult("", chunks, List.of())));
+    var partly = new RagEvaluator(p -> "SCORE: 1\nREASON: partly");
+    assertFalse(partly.isGrounded("q", new RagResult("It is so.", chunks, List.of())));
+    var garbled = new RagEvaluator(p -> "fine");
+    assertFalse(garbled.isGrounded("q", new RagResult("It is so.", chunks, List.of())));
+  }
+
+  @Test
+  void notGroundedWhenTheAnswerExceedsTheJudgingCaps() {
+    var chunks = List.of(chunk("a"));
+    String many = "One fact. ".repeat(RagEvaluator.MAX_SENTENCES + 1);
+    String longSentence = "w".repeat(RagEvaluator.MAX_SENTENCE_CHARS + 1);
+    var calls = new ArrayList<String>();
+    var counting =
+        new RagEvaluator(p -> {
+          calls.add(p);
+          return "SCORE: 2\nREASON: ok";
+        });
+
+    assertFalse(counting.isGrounded("q", new RagResult(many, chunks, List.of())));
+    assertFalse(counting.isGrounded("q", new RagResult(longSentence, chunks, List.of())));
+    assertTrue(calls.isEmpty(), "capped answers are refused without a judge call");
+  }
 }

@@ -228,6 +228,31 @@ public class RagEvaluator {
             MAX_CONTEXT_CHARS));
   }
 
+  /**
+   * A strict yes or no for pipelines that act on groundedness, such as adaptive RAG. True only if
+   * the answer is not a refusal, there is context, the answer is within the sentence limits, and
+   * the judge scores every sentence 2. A missing context, an unreadable verdict, a long answer and
+   * a partly supported sentence all count as not grounded (fail closed). Stops at the first
+   * sentence that fails, so a failing answer costs fewer judge calls.
+   */
+  public boolean isGrounded(String question, RagResult result) {
+    var sentences = sentences(result.answer());
+    if (refused(result.answer()) || result.chunks().isEmpty() || sentences.size() > MAX_SENTENCES) {
+      return false;
+    }
+    for (String sentence : sentences) {
+      if (sentence.length() > MAX_SENTENCE_CHARS) {
+        return false;
+      }
+      Verdict v =
+          parseVerdict(judge.apply(groundednessPrompt(question, sentence, result.chunks())));
+      if (!v.valid() || v.score() < 2) {
+        return false;
+      }
+    }
+    return true;
+  }
+
   /** Asks how useful the context is for the question. Everything judged is escaped in a tag. */
   static String contextRelevancePrompt(String question, List<Chunk> chunks) {
     return String.format(

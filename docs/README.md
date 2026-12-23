@@ -24,7 +24,7 @@ that implements it, so read it next to the code and run the sample as you go.
    10. **[Running agents in production](part10-production.md)**: evaluation, trajectories, observability, cascades, caching, record and replay.
    11. **[Beyond text](part11-multimodal.md)**: vision.
    12. **[RAG in depth](part12-rag-in-depth.md)**: the retrieval pipeline taken apart on a shared corpus: chunking, query transformations, contextual retrieval, conversational RAG, metadata filters and access control, GraphRAG, evaluation.
-   13. **[Agentic RAG](part13-agentic-rag.md)**: the model decides when and how to retrieve: retrieval as a tool (more chapters as they are built).
+   13. **[Agentic RAG](part13-agentic-rag.md)**: the model decides when and how to retrieve: retrieval as a tool, adaptive RAG that routes each question and escalates (more chapters as they are built).
 
 Keep the **[glossary](glossary.md)** open as you read.
 
@@ -114,3 +114,4 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 52 | [GraphRAG](part12-rag-in-depth.md#52-graphrag--raggraphrag) | `rag.GraphRag` | Part 12 |
 | 53 | [Evaluating RAG](part12-rag-in-depth.md#53-evaluating-rag--ragragevaluator) | `rag.RagEvaluator` | Part 12 |
 | 54 | [Retrieval as a tool](part13-agentic-rag.md#54-retrieval-as-a-tool--ragagenticretrievaltoolagent) | `rag.agentic.RetrievalToolAgent` | Part 13 |
+| 55 | [Adaptive RAG](part13-agentic-rag.md#55-adaptive-rag--ragagenticadaptiveraggraph) | `rag.agentic.AdaptiveRagGraph` | Part 13 |

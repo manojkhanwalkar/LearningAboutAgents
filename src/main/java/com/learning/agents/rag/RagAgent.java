@@ -25,7 +25,7 @@ import java.util.stream.Collectors;
 public class RagAgent {
 
   static final int TOP_K = 2;
-  static final String NO_ANSWER = "I don't know: none of the documents cover that.";
+  public static final String NO_ANSWER = "I don't know: none of the documents cover that.";
 
   /**
    * The knowledge base. In a real system this is loaded from files or a database and indexed once.
