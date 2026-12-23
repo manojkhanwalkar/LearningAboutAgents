@@ -176,7 +176,14 @@ class AdaptiveRagGraphTest {
   @Test
   void noneAnswerThatAsksForDocumentsEscalatesAndBlankDoesToo() throws Exception {
     var ok = "You get 25 days of paid annual leave [p-leave].";
-    for (String first : List.of(AdaptiveRagGraph.NEED_DOCS, "need_docs", "  ")) {
+    for (String first :
+        List.of(
+            AdaptiveRagGraph.NEED_DOCS,
+            "need_docs",
+            "  ",
+            "NEED_DOCS.",
+            "**NEED_DOCS**",
+            "I would need company documents: NEED_DOCS")) {
       var llm =
           (Function<String, String>)
               p ->
@@ -311,6 +318,19 @@ class AdaptiveRagGraphTest {
             AdaptiveRagGraphTest::yes,
             "Q?");
 
+    assertEquals(AdaptiveRagGraph.MAX_ANSWER_CHARS, o.answer().length());
+  }
+
+  @Test
+  void hugeMultiHopAnswerIsCappedLikeTheOthers() throws Exception {
+    String sentence = "p".repeat(440) + " [team-payments]. ";
+    Outcome o =
+        ask(
+            routing("ROUTE: multi_hop", sentence.repeat(5)),
+            AdaptiveRagGraphTest::yes,
+            "Who leads Payments?");
+
+    assertTrue(o.verified());
     assertEquals(AdaptiveRagGraph.MAX_ANSWER_CHARS, o.answer().length());
   }
 

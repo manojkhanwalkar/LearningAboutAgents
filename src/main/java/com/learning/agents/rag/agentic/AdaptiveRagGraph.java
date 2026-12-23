@@ -30,6 +30,7 @@ import org.bsc.langgraph4j.CompiledGraph;
 import org.bsc.langgraph4j.GraphInput;
 import org.bsc.langgraph4j.GraphStateException;
 import org.bsc.langgraph4j.RunnableConfig;
+import org.bsc.langgraph4j.StateGraph;
 
 /**
  * Adaptive RAG. Questions differ in difficulty, so one pipeline is wasteful for some and too weak
@@ -49,8 +50,10 @@ import org.bsc.langgraph4j.RunnableConfig;
  *
  * <p>Code owns the routing: the model's reply only names a label, an unknown label means {@code
  * simple}, and web pages are untrusted text that is escaped and fenced, so a page can't change the
- * route. The check is fail-closed: an answer that is not shown to be grounded is not returned as if
- * it were.
+ * route. The check on the retrieval routes is fail-closed: an answer that is not shown to be
+ * grounded is not returned as if it were. A {@code none} answer has nothing to be grounded in, so
+ * it is taken on trust unless it asks for documents: the classifier is the only guard on that
+ * route.
  */
 public class AdaptiveRagGraph {
 
@@ -160,7 +163,7 @@ public class AdaptiveRagGraph {
             pages.stream().map(p -> new KeywordRetriever.Doc(p.id(), p.text())).toList());
     var evaluator = new RagEvaluator(judge);
 
-    return new org.bsc.langgraph4j.StateGraph<>(AdaptiveState.SCHEMA, AdaptiveState::new)
+    return new StateGraph<>(AdaptiveState.SCHEMA, AdaptiveState::new)
         .addNode(
             "classify",
             node_async(state -> {
@@ -207,8 +210,10 @@ public class AdaptiveRagGraph {
         .addNode(
             "check",
             node_async(state -> {
-              boolean ok = checkPasses(evaluator, state, byId);
-              return Map.of(AdaptiveState.VERIFIED, ok);
+              // Capped here too, so the multi-hop subgraph's answer gets the same limit.
+              String answer = cap(state.answer().orElse(""));
+              boolean ok = checkPasses(evaluator, state, answer, byId);
+              return Map.of(AdaptiveState.VERIFIED, ok, AdaptiveState.ANSWER, answer);
             }))
         .addNode(
             "escalate",
@@ -293,15 +298,18 @@ public class AdaptiveRagGraph {
   }
 
   /**
-   * Whether the answer passes. A {@code none} answer has no documents to be grounded in, so it
-   * passes unless it is blank or asks for documents ({@link #NEED_DOCS}). Every other route needs
-   * the groundedness judge to find each sentence supported by the context it was built from.
+   * Whether {@code answer}, the capped answer of the current route, passes. A {@code none} answer
+   * has no documents to be grounded in, so it passes unless it is blank or asks for documents
+   * ({@link #NEED_DOCS}): it is taken on trust, not verified. Every other route needs the
+   * groundedness judge to find each sentence supported by the context it was built from.
    */
   private static boolean checkPasses(
-      RagEvaluator evaluator, AdaptiveState state, Map<String, KeywordRetriever.Doc> byId) {
-    String answer = state.answer().orElse("");
+      RagEvaluator evaluator,
+      AdaptiveState state,
+      String answer,
+      Map<String, KeywordRetriever.Doc> byId) {
     if (state.route().equals(NONE)) {
-      return !answer.isBlank() && !answer.strip().equalsIgnoreCase(NEED_DOCS);
+      return !answer.isBlank() && !asksForDocs(answer);
     }
     List<Source> context =
         state.route().equals(MULTI_HOP)
@@ -314,6 +322,16 @@ public class AdaptiveRagGraph {
     var chunks = context.stream().map(s -> new Chunk(s.id(), s.text())).toList();
     return evaluator.isGrounded(
         state.question(), new RagResult(answer, chunks, RagEvaluator.citations(answer)));
+  }
+
+  /**
+   * Whether a direct answer asks for documents: it contains {@link #NEED_DOCS} anywhere, in any
+   * case. Models decorate the marker ({@code NEED_DOCS.}, {@code **NEED_DOCS**}, a sentence around
+   * it), and an exact match would let such a reply pass the check as an answer; a loose match only
+   * costs an escalation, so it fails safe.
+   */
+  static boolean asksForDocs(String answer) {
+    return answer.toUpperCase(Locale.ROOT).contains(NEED_DOCS);
   }
 
   private static String cap(String answer) {

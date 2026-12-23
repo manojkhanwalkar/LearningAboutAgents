@@ -167,8 +167,9 @@ flowchart TD
   chapter 53 (`RagEvaluator.isGrounded`): every sentence must score 2 against the context the answer was built from
   (for multi-hop, the documents its hops found). It is **fail closed**: a refusal, no context, an unreadable judge
   reply, a partly supported sentence, more than 10 sentences or a sentence over 500 characters all fail. A `none`
-  answer has no documents to be grounded in, so it passes unless it is blank or `NEED_DOCS`, which the model may reply
-  instead of guessing when it would need company documents.
+  answer has no documents to be grounded in, so it is taken on trust: it passes unless it is blank or contains
+  `NEED_DOCS` (in any case, so `NEED_DOCS.` or `**NEED_DOCS**` counts too), which the model may reply instead of
+  guessing when it would need company documents. Its `verified : true` means "not rejected", not "checked".
 - **Escalation is a function of code.** `escalate(route, escalations)` returns the next route, or nothing when
   the limit (`MAX_ESCALATIONS = 2`) is reached or the route has nothing stronger. `web` stays `web`: another web
   search would not be stronger, so a failed web answer is not retried.
@@ -183,7 +184,8 @@ flowchart TD
   its tag, and it could not change the route anyway, because only the classifier's reply on the *question* picks one.
 - `main` runs five questions, one per route plus one the classifier sends to `simple` although it needs two hops, and
   prints the route taken, escalations, whether the answer was verified, and model calls (answers and judge). With
-  `LLM_BACKEND=ollama` a real model classifies and answers; the judge is still the placeholder.
+  `LLM_BACKEND=ollama` the same real model classifies, answers and judges (in production, judge with a different
+  model).
 
 **The flow, step by step.** Real output of the placeholder run:
 1. **none.** "What is 15% of 80?" route `none`, 0 escalations, verified, 2 model calls (classify, answer): `15% of 80
@@ -212,8 +214,13 @@ flowchart TD
   where a wrong answer is worse than none; loosen it (accept a score of 1) only with measured evidence.
 - *Stronger means more calls, not smarter by default.* The order none, simple, multi_hop is ordered by cost and
   capability; web is a different source, not a stronger one, which is why it has no escalation.
-- *A limit stops loops.* Without `MAX_ESCALATIONS` a check that never passes would walk the routes forever; with it,
-  the worst case is three routes and an honest message.
+- *The route order ends, and the limit caps it.* Escalation only moves forward (none, simple, multi_hop) and stops at
+  multi_hop, so even a check that never passes walks at most three routes and ends with the honest message. With
+  three routes that order alone stops at two escalations, so `MAX_ESCALATIONS = 2` does not bind here; it is the
+  code-set cap that keeps the cost bounded when you lower it or add routes.
+- *`none` is only as good as the classifier.* Its answer is not judged, so a question misrouted to `none` (or worded to
+  push the classifier there) gets an unchecked answer. Route to `none` only questions you could check another way,
+  or judge its answer for self-consistency.
 - *Untrusted does not mean ignored.* Web text is useful and dangerous at once; fence it, cap it, and never let it
   influence control flow. [Part 8](part8-safety.md) covers indirect injection.
 
@@ -224,9 +231,9 @@ flowchart TD
 - `total LLM calls: 21` and `final routes: {none=1, simple=1, multi_hop=2, web=1}`.
 
 **Try this.**
-- Ask your own question with `-Dexec.args="..."`: the placeholder classifier falls back to `simple`, retrieval finds
-  nothing, the check fails, the run escalates once to multi_hop and ends with `could not verify` (`verified : false`,
-  route `simple -> multi_hop`).
+- Ask your own question with `-Dexec.args="..."`: the placeholder classifier falls back to `simple`, the placeholder
+  has no answer for it and replies the refusal, the check fails, the run escalates once to multi_hop and ends with
+  `could not verify` (`verified : false`, route `simple -> multi_hop`).
 - Change `MAX_ESCALATIONS` to 0 and watch the misrouted question end unverified: it is never escalated.
 - Make the placeholder judge answer `SCORE: 0` for everything and watch every retrieval route end in `could not verify` (`none` has no judge).
 - Put another hostile line in a `WEB_PAGES` entry and check that the route does not change.
