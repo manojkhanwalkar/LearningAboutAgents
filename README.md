@@ -122,6 +122,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `rag.QueryTransformRag` | **Query transformations**: multi-query with fusion, HyDE and step-back prompting compared with the plain query, with their recall and extra LLM calls | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.QueryTransformRag` |
 | `rag.ContextualRetrievalRag` | **Contextual retrieval**: an LLM adds document context to each chunk before indexing; compared with plain chunks on the same queries, with indexing cost | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.ContextualRetrievalRag` |
 | `rag.ConversationalRag` | **Conversational RAG**: follow-up questions rewritten into standalone ones before retrieval, compared with retrieving on the raw follow-up | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.ConversationalRag` |
+| `rag.FilteredRag` | **Metadata filters and access control**: an LLM extracts filters from the question; per-user access rules filter chunks in code before ranking | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.FilteredRag` |
 
 **Multimodal**
 
