@@ -77,4 +77,7 @@
 | **Blackboard** | A shared record (one field per part of the result, plus a change log) that agents read and improve instead of messaging each other; each write is by one agent, to its own field |
 | **Bid** | A specialist's answer to "can you add something?", a whole number 0 to 10 read strictly from its own reply; a malformed bid, a failure or a timeout counts as 0 |
 | **Controller** | The small fixed-code loop in a swarm that collects bids, picks the highest (ties by a fixed order), applies one write and stops the run; it is not a model and it holds the round and call limits |
+| **Contract net** | A market-style swarm: a manager announces a task, agents bid a price and confidence, the manager awards it by a fixed rule, and a failed task is announced again without the agent that failed it |
+| **Announcement** | One offer of a task to the agents that may bid on it (not at their task cap, not already failed on it); a re-announcement is a new announcement of the same task |
+| **Award rule** | The fixed code that picks the winning bid: lowest price divided by confidence, at most 2 tasks per agent, ties to a fixed agent order; the price is declared in code, never taken from the reply |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |
