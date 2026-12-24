@@ -148,7 +148,7 @@ public class LongTermMemoryAgent {
    * True if the text has a credential keyword, an API-key-shaped value, or a digit run that passes
    * the Luhn check.
    */
-  static boolean containsSecret(String text) {
+  public static boolean containsSecret(String text) {
     if (SENSITIVE.matcher(text).find() || KEY_LIKE.matcher(text).find()) {
       return true;
     }
