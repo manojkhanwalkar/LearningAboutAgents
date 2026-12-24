@@ -1315,7 +1315,7 @@ flowchart LR
     QU --> W
     W -->|"due event"| CL["classify<br/>(wake budget, one model call)"]
     CL -->|"over budget"| TH["throttled"]
-    CL --> A["act<br/>(allowlist, effect once per id)"]
+    CL --> A["act<br/>(allowlist, effect once per id and action)"]
     A --> CP["checkpoint<br/>(count, remember id)"]
     CP --> W
     W -->|"idle / day over / caps / stop"| END["end: queue left is abandoned"]
@@ -1347,26 +1347,31 @@ forward to the next event.
   **rejected**; an id already queued or among the last `MAX_SEEN = 32` processed ids is **deduped**; a time before the
   last handled event is **late**; a full queue **drops** it; otherwise its text is cut to 200 characters (counted as
   truncated) and queued.
-- **Untrusted text.** An event's text is cut, every run of whitespace (line breaks too) becomes one space so it cannot
-  start a line, and it is escaped with `PromptText.escape` inside `<event>` tags, with a line saying the content is data.
+- **Untrusted text.** An event's text is cut first, its zero-width and bidi format characters are removed, and every run
+  of whitespace or control characters (line breaks, Unicode line and paragraph separators and NEL too) becomes one space
+  so it cannot start a line, and it is escaped with `PromptText.escape` inside `<event>` tags, with a line saying the content is data.
   So a payload with `</event>` or a line starting `ACTION:` stays inside the tag as inert text. This stops that text from
   being read as a label or a closing tag. It does not stop a model from being talked into proposing something, which is
   why the next two points exist.
-- **The model proposes, code decides.** The model is asked for one `ACTION:` line. `read` accepts exactly one line over the
-  whole reply that starts (after leading punctuation) with `ACTION`; none or two is invalid, and an empty `ACTION:` line
+- **The model proposes, code decides.** The model is asked for one `ACTION:` line. `read` cuts the reply to 200 characters and
+  accepts exactly one line over the whole cut reply that starts (after leading punctuation) with `ACTION`; none or two is invalid, and an empty `ACTION:` line
   counts as one. The line must then be exactly `ACTION: reply`, `ACTION: escalate` or `ACTION: set_timer n` (`n` 1 to 4
   ASCII digits, no leading zero, 1 to 1440). `**ACTION: reply**`, `ACTION: reply 5`, `ACTION: set_timer 0` and fullwidth
   digits are invalid. A well-formed name outside the allowlist, such as `ACTION: delete_all`, is **refused**. Both
   invalid and refused replies cause no effect and are counted; the event still used its wake and its model call.
-- **Effects once per id.** `act` writes each effect to an outside `EffectSink` under the key `eventId:action`. A second
+- **Effects once per id and action.** `act` writes each effect to an outside `EffectSink` under the key `eventId:action`. A second
   write of the same key does nothing and is counted. The sink lives outside the graph state, like a mail server would,
-  so it survives a crash, and it holds at most one entry per processed event.
+  so it survives the simulated crash, and it holds at most one entry per processed event. Here it is an in-memory map
+  passed to the resumed run, and the crash is an exception in the same process; after a real process crash only a
+  receiver that keeps the keys itself would still suppress the repeat.
 - **Throttling.** At most `MAX_WAKES_PER_HOUR = 20` events wake the model per virtual hour (by the event's own time). A
   later event in that hour is **throttled**: counted, no model call, **dropped, not deferred**. An id that was only
   throttled is not remembered, so a later redelivery of it gets another chance.
 - **Hard caps on every path.** `MAX_EVENTS = 50` processed events, `MAX_LLM_CALLS = 50` model calls (one per processed
-  event), `MAX_STEPS = 400` loop steps, and the end of the day. `wait` also stops when a stop switch is set or the thread's
-  interrupt flag is set (the flag is read and left set). The idle path, a queue and a source that are empty, makes no
+  event), `MAX_STEPS = 400` loop steps, and the end of the day. `wait` also stops when a stop switch is set (ending
+  `stopped`) or the thread's interrupt flag is set (ending `interrupted`; the flag is read, not cleared, and set again
+  before `start` returns, because LangGraph4j's own waiting can clear it). A thread that is already interrupted when
+  `start` is called gets no run at all: LangGraph4j returns no state and `start` throws `IllegalStateException`. The idle path, a queue and a source that are empty, makes no
   model call. Whatever is queued when the run stops is **abandoned**: dropped and counted, not drained.
 - **The counters add up.** Every received event ends in exactly one of processed, deduped, dropped-full, late, rejected,
   throttled or abandoned, so the seven add up to received. A test checks this on the full scenario and on edge cases, and
@@ -1374,8 +1379,10 @@ forward to the next event.
 - **Crash and resume.** The source is replayed from a cursor saved in each checkpoint. `resume` loads the last checkpoint
   and reruns the node that was interrupted. After a crash at the `wait` right after a checkpoint nothing is repeated.
   After a crash inside `act`, after the effect was written but before the checkpoint, the event is acted on again, and the
-  sink suppresses the repeat. So delivery is **at least once**, and the effect is written **once per id inside the
-  dedup window**. That is not exactly-once: an id older than the last 32 processed is handled again.
+  sink suppresses the repeat. So delivery is **at least once**. A repeat inside the dedup window (the last 32 processed
+  ids) never reaches the model, and the sink writes each effect **once per event id and action**. That is not
+  exactly-once: an id older than the window is handled again, and if the model now picks a different action for it, that
+  action is a second effect.
 
 **The scenario.** One scripted day of 143 deliveries: an invoice question; a reminder request (the agent sets a 90-minute
 timer) delivered twice; an outage; an event with an invalid id; a reply the model garbles; a storm of 130 newsletters in
@@ -1429,8 +1436,8 @@ Reading the output:
    garbled reply. Both count as processed, so 30 processed gave 28 effects.
 3. **Run 2 is the same day without the storm**, with a checkpoint after every node: 15 received, 10 processed, 23 steps.
    Run 1 has no checkpoint files, so it shows the queue and the counters, not resume.
-4. **Run 3** crashes at the `wait` after the third processed event, with 3 effects written. The resumed run, built from
-   brand-new objects and the checkpoint file, ends in a world equal to run 2's, with the same effects and no repeat.
+4. **Run 3** crashes at the `wait` after the third processed event, with 3 effects written. The resumed run, built from a
+   new environment, clock, graph and saver, the checkpoint file and the same sink (the stand-in for the outside system), ends in a world equal to run 2's, with the same effects and no repeat.
 5. **Run 4** crashes inside the act of the third event (the outage), after its `escalate` was written. The resumed run
    acts on that event again, and the sink suppresses the second write (`repeats suppressed: 1`). The final world and the
    effects equal run 2's.
@@ -1439,7 +1446,9 @@ Reading the output:
 - **Not real time.** The virtual clock never waits, so this shows ordering, queueing and counting, not latency, timeouts or
   clock skew between a real sender and the agent.
 - **Not exactly-once.** Delivery repeats after a crash, dedup remembers 32 ids, and the sink key is the event id and the
-  action. An id older than the window, or a different id carrying the same message, is handled again.
+  action. An id older than the window, or a different id carrying the same message, is handled again, and a different action
+  for an old id is a second effect. The sink is an in-memory map, so it survives the simulated crash (an exception in
+  the same process), not a real one.
 - **Throttled and dropped events are lost.** Throttling and a full queue drop events for good; a real system would put
   them in a durable overflow or push back on the sender. The counts are there so the loss is visible, not so that it is fine.
 - **Ordering is only as good as the lateness rule.** A late event is dropped. Waiting for stragglers (a watermark with a

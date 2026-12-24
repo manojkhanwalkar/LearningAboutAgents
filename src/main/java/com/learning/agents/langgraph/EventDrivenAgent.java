@@ -40,7 +40,7 @@ import org.bsc.langgraph4j.serializer.std.ObjectStreamStateSerializer;
  *
  * <pre>
  *   START -> wait -> classify -> act -> checkpoint -> wait ... -> END
- *             (wait ends the run: idle, day over, event cap, step cap, interrupted)
+ *             (wait ends the run: idle, day over, event cap, step cap, stopped, interrupted)
  * </pre>
  *
  * <p>What it promises, and what it does not:
@@ -51,10 +51,13 @@ import org.bsc.langgraph4j.serializer.std.ObjectStreamStateSerializer;
  *       time of the last handled event is <em>late</em>: it is counted and dropped, never handled
  *       out of order.
  *   <li><b>Delivery.</b> The scripted source is replayed from a cursor saved in each checkpoint, so
- *       after a crash an event may be delivered again (at least once). Effects are keyed by event
- *       id, so a repeat does not repeat its side effect, and ids are remembered only for the last
- *       {@link Limits#maxSeen()} handled events: a repeat of an older id is handled again. That is
- *       effectively-once effects inside a window, not exactly-once.
+ *       after a crash an event may be delivered again (at least once). Ids of the last {@link
+ *       Limits#maxSeen()} processed events are remembered, so a repeat inside that window never
+ *       reaches the model; a repeat of an older id is handled again. Effects are keyed by event id
+ *       and action in the {@link EffectSink}, so the same action for the same id is written once,
+ *       but an old id the model now answers with a different action gets a second effect. The sink
+ *       here is an in-memory map that stands in for an outside system: it survives the simulated
+ *       crash (an exception in the same process), not a real one. That is not exactly-once.
  *   <li><b>Shutdown.</b> The run drops what is still queued when it stops, and counts it as
  *       abandoned. Nothing is drained.
  *   <li><b>Not real time.</b> Time is simulated. Nothing here waits on a real clock.
@@ -121,6 +124,9 @@ public class EventDrivenAgent {
   static final String INVALID = "invalid";
   static final String EFFECTS = "effects";
 
+  /** The end reason when the thread's interrupt flag stopped the run. */
+  static final String INTERRUPTED = "interrupted";
+
   /** The counters that partition {@link #RECEIVED}. */
   static final List<String> DISPOSITIONS =
       List.of(PROCESSED, DEDUPED, DROPPED_FULL, LATE, REJECTED, THROTTLED, ABANDONED);
@@ -131,7 +137,12 @@ public class EventDrivenAgent {
   private static final Pattern ACTION_LINE =
       Pattern.compile("ACTION: ([a-z_]{1,30})(?: ([0-9]+))?");
   private static final Pattern MINUTES = Pattern.compile("[1-9][0-9]{0,3}");
-  private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+
+  /** Whitespace and control runs, including Unicode line and paragraph separators and NEL. */
+  private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}\\p{Cc}]+");
+
+  /** Format characters: zero-width spaces and joiners, bidi overrides and isolates. */
+  private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}");
 
   private EventDrivenAgent() {}
 
@@ -245,8 +256,9 @@ public class EventDrivenAgent {
   /**
    * The fake tools' outside world. Each effect is written once per key, so a repeat is suppressed
    * and counted. It lives outside the graph state, like a real mail server or ticket system, so it
-   * survives a crash. It holds at most one entry per processed event, so at most {@link
-   * Limits#maxEvents()} entries.
+   * survives the simulated crash; being an in-memory map, it would not survive a real process
+   * crash, where the receiver itself must keep the keys. It holds at most one entry per processed
+   * event, so at most {@link Limits#maxEvents()} entries.
    */
   static final class EffectSink {
     private final Map<String, String> applied = new LinkedHashMap<>();
@@ -442,8 +454,11 @@ public class EventDrivenAgent {
       return w;
     }
     w.steps++;
-    if (env.stop().getAsBoolean() || Thread.currentThread().isInterrupted()) {
-      return finish(w, "interrupted");
+    if (env.stop().getAsBoolean()) {
+      return finish(w, "stopped");
+    }
+    if (Thread.currentThread().isInterrupted()) {
+      return finish(w, INTERRUPTED);
     }
     if (w.steps > env.limits().maxSteps()) {
       return finish(w, "step cap");
@@ -571,16 +586,15 @@ public class EventDrivenAgent {
   // ---------------------------------------------------------------- the model
 
   /**
-   * The prompt for one event. The text is cut, its whitespace runs (line breaks too) become single
-   * spaces so it cannot start a line, and it is escaped, so it can neither close its tag nor start
-   * a label line.
+   * The prompt for one event. The text is cut first, then its format characters (zero-width, bidi)
+   * are removed, its runs of whitespace and control characters (line breaks, Unicode line and
+   * paragraph separators and NEL too) become single spaces so it cannot start a line, and it is
+   * escaped, so it can neither close its tag nor start a label line.
    */
   static String prompt(Event e, long nowMs) {
-    String text =
-        PromptText.escape(
-            WHITESPACE
-                .matcher(PromptText.truncate(e.payload(), MAX_PAYLOAD_CHARS))
-                .replaceAll(" "));
+    String cut = PromptText.truncate(e.payload(), MAX_PAYLOAD_CHARS);
+    String visible = INVISIBLE.matcher(cut).replaceAll("");
+    String text = PromptText.escape(WHITESPACE.matcher(visible).replaceAll(" "));
     return String.join(
         "\n",
         "Decide what to do with one event.",
@@ -682,12 +696,14 @@ public class EventDrivenAgent {
     return RunnableConfig.builder().threadId(THREAD_ID).build();
   }
 
-  /** Starts a new run from an empty world; a crash propagates to the caller. */
+  /**
+   * Starts a new run from an empty world; a crash propagates to the caller.
+   *
+   * @throws IllegalStateException if the graph returned no state, which LangGraph4j does when the
+   *     calling thread is already interrupted; the interrupt flag is left set
+   */
   static World start(Env env, FileSystemSaver saver) throws Exception {
-    return build(env, saver)
-        .invoke(GraphInput.args(Map.of(EventState.WORLD, new World())), config())
-        .orElseThrow()
-        .world();
+    return run(build(env, saver), GraphInput.args(Map.of(EventState.WORLD, new World())));
   }
 
   /**
@@ -695,7 +711,25 @@ public class EventDrivenAgent {
    * source must be the same list as before: the checkpoint holds only a cursor into it.
    */
   static World resume(Env env, FileSystemSaver saver) throws Exception {
-    return build(env, saver).invoke(GraphInput.resume(), config()).orElseThrow().world();
+    return run(build(env, saver), GraphInput.resume());
+  }
+
+  /**
+   * Invokes the graph on this thread. A run that ended because the thread was interrupted sets the
+   * interrupt flag again before returning, because LangGraph4j's own waiting can clear it.
+   */
+  private static World run(CompiledGraph<EventState> graph, GraphInput input) {
+    var w =
+        graph
+            .invoke(input, config())
+            .orElseThrow(() ->
+                new IllegalStateException(
+                    "the graph returned no state (was the thread already interrupted?)"))
+            .world();
+    if (INTERRUPTED.equals(w.endReason())) {
+      Thread.currentThread().interrupt();
+    }
+    return w;
   }
 
   // ---------------------------------------------------------------- report
@@ -824,7 +858,8 @@ public class EventDrivenAgent {
    * Runs the full day without checkpoints, then the day without its storm three times with
    * checkpoint files in {@code target/event-driven/}: no crash, a crash at the wait after the third
    * processed event, and a crash inside the act of the third event, after its effect. The crashed
-   * runs resume with brand-new objects.
+   * runs resume with a new environment, clock, graph and saver, and the same {@link EffectSink},
+   * which stands in for the outside system.
    */
   public static void main(String[] args) throws Exception {
     var llm = LlmProvider.resolve(placeholder());
