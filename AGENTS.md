@@ -74,11 +74,16 @@ src/main/java/com/learning/agents/
   langgraph/                 # LangGraph4j features: parallel branches, subgraphs, time travel, streaming, durable resume
   multiagent/                # handoffs (swarm), debate, sub-agents as tools; multiagent/a2a/ agent-to-agent (A2A) client and server
   multiagent/swarm/          # decentralized coordination: blackboard, contract net, work queue, Delphi, and swarm guards
+  harness/                   # harness engineering (Part 16): MinimalHarness, the agent loop from scratch
+  harness/core/              # framework-free harness core: Message, Tool, ToolRegistry, AgentLoop, AgentEvent, StopReason,
+                             # and the sample workspace (SampleWorkspace, WorkspaceTests); no LangChain4j or LangGraph4j
   ops/                       # evaluation (answers and trajectories), model cascade and retries, observability and budgets,
                              # semantic cache, record and replay
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part15-*.md (chapters by theme), glossary.md
+src/main/resources/harness/workspace/  # the sample workspace for the harness examples: 3 sources, a task list and a test file;
+                             # each run copies it to a temporary directory
 src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software docs (frontmatter + ## sections),
                              # index.txt and queries.json (labelled questions), loaded by rag.Corpus
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
@@ -112,6 +117,8 @@ src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software
   warns about reflective final-field mutation, which a future JDK may turn into an error.
 - Retry only recoverable errors (timeouts, LangChain4j `RetriableException`) with full-jitter backoff, and keep one retry
   layer: build models with `OllamaConfig.chatModel(name, 0)` when your code retries.
+- Harness examples (`harness/`) build on `harness.core` and share its reply protocol, stop reasons and event stream; events hold
+  names and sizes only, and the JShell used by the sample workspace is not a security sandbox.
 - Never log or record prompt or reply text in observability code; sizes, timings and token counts only.
 - Parse labelled replies (`ANSWER:`, `FINAL:`, `HANDOFF:`) with `llm.Replies`, not a `(?m)^\W*LABEL:` regex, which is
   quadratic on long replies.

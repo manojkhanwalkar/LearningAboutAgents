@@ -168,6 +168,16 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 |---|---|---|
 | `chat.SchemaConstrainedOutput` | **Constrained decoding**: the same extraction by prompt only, by prompt and repair, and by JSON-schema constrained generation, counting syntax failures and wrong answers over 20 inputs. The placeholder's numbers are scripted to show each failure, not measured from a model. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.chat.SchemaConstrainedOutput` |
 
+**Harness engineering**
+
+Code around a model, not the model, is what makes an agent work: the loop, the tools, the checks and the stop rules.
+This group builds a small framework-free harness (`harness.core`) and extends it one part at a time; read it in order
+from [Part 16](docs/part16-harness-engineering.md).
+
+| Example | Concept | Run |
+|---|---|---|
+| `harness.MinimalHarness` | **The agent loop from scratch**: a framework-free harness with a tool registry, argument validation, named stop reasons and an event stream. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.MinimalHarness` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
