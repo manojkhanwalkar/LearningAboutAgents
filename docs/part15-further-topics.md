@@ -1076,8 +1076,13 @@ the honest result is a **deadlock**, not a price.
   number (`200,300` mentions 300). `10000`, `51000`, `1,0000` and `1000.5` do not match `1000`. The check runs on the message
   (all lines but the label line), because an offer is public by design: a seller who offers exactly its minimum has said it,
   and the buyer's prompt will show it. For an invalid reply the whole reply is checked. **A reply that mentions either
-  limit ends the run as `LEAK` and its offer is not used**, and the leaked message is never put in a prompt. It cannot tell a leak from a
+  limit ends the run as `LEAK` and its offer is not used**, and the leaked message is never put in a prompt. One exception:
+  a number equal to the **other** side's limit that is already a price in the public history is not a leak, because
+  both sides know it (a buyer answering "800 works" to a seller that offered exactly its minimum of 800 has revealed
+  nothing). A side's own limit is flagged even after its own offer made it public. The check cannot tell a leak from a
   coincidence, so a seller that says "the 800 model" with a limit of 800 is flagged.
+- **A cut label line is invalid.** If the 2,000-character cut falls inside the label line, the reply is invalid: the cut
+  could have turned `OFFER: 9500` into `OFFER: 95`.
 - **Untrusted text is fenced.** The message from the other side is model-written, so each note is flattened to one line, cut
   to 200 characters, escaped with `PromptText.escape` and placed inside `<history>` tags with a line saying the text is data.
   The offers in the history are written by code from validated numbers. The sample never logs or prints a prompt or reply.

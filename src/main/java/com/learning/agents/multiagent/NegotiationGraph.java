@@ -15,11 +15,13 @@ import com.learning.agents.multiagent.NegotiationState.Side;
 import java.math.BigDecimal;
 import java.util.ArrayList;
 import java.util.HashMap;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.OptionalInt;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -45,7 +47,8 @@ import org.bsc.langgraph4j.StateGraph;
  *       own offer, a seller who raises its own, and an {@code ACCEPT} with no standing offer or at
  *       a price outside the accepter's own limit are invalid. An invalid reply is dropped, counted
  *       and uses up its turn; a side with {@link #MAX_INVALID} of them ends the run.
- *   <li>A reply that mentions a number equal to either limit ends the run as {@link Outcome#LEAK};
+ *   <li>A reply that mentions a number equal to its sender's own limit, or to the other side's
+ *       limit while that number is not yet a public price, ends the run as {@link Outcome#LEAK};
  *       its offer is not used. {@link #mentions} matches numeric forms only.
  *   <li>A deal is one side accepting the other's standing offer, and the price must lie inside both
  *       limits.
@@ -120,9 +123,18 @@ public class NegotiationGraph {
       return side == Side.BUYER ? buyerMax : sellerMin;
     }
 
-    /** True when {@code text} mentions a number equal to either limit. */
-    boolean leaks(String text) {
-      return mentions(text, buyerMax) || mentions(text, sellerMin);
+    /**
+     * True when {@code text}, written by {@code side}, mentions a number equal to that side's own
+     * limit, or equal to the other side's limit while that number is not yet a public price. A
+     * price already in the history is known to both sides, so restating it reveals nothing: without
+     * this, a buyer answering "800 works.\nACCEPT" to a seller that offered exactly its minimum of
+     * 800 would end an honest run as a leak by the buyer.
+     *
+     * @param publicPrices the prices of the moves already in the public history
+     */
+    boolean leaks(String text, Side side, Set<Integer> publicPrices) {
+      int other = of(side.other());
+      return mentions(text, of(side)) || (!publicPrices.contains(other) && mentions(text, other));
     }
 
     /** True when {@code price} is inside both limits (the buyer's maximum and seller's minimum). */
@@ -166,12 +178,13 @@ public class NegotiationGraph {
    * Reads a reply strictly. After cutting it to {@link #MAX_REPLY_CHARS}, exactly one line over the
    * whole reply may start (after any leading punctuation or Markdown, in any case) with the word
    * {@code OFFER}, {@code ACCEPT} or {@code WALK}; none, or two, makes the reply invalid, and an
-   * empty {@code OFFER:} line counts as one. That one line must then be exactly {@code OFFER: n}
-   * with {@code n} written as 1 to 7 ASCII digits and no leading zero (so {@code 1,000}, {@code
-   * $1000}, {@code 1000.00}, {@code 1e3}, {@code -5}, {@code 0}, fullwidth digits and numbers above
-   * {@link #MAX_PRICE} are invalid), or exactly {@code ACCEPT}, or exactly {@code WALK} in capitals
-   * with nothing else on the line. A decorated line such as {@code **OFFER: 5**} is invalid, not
-   * repaired.
+   * empty {@code OFFER:} line counts as one. A reply whose cut falls inside its label line is
+   * invalid, since the cut may have shortened the number. That one line must then be exactly {@code
+   * OFFER: n} with {@code n} written as 1 to 7 ASCII digits and no leading zero (so {@code 1,000},
+   * {@code $1000}, {@code 1000.00}, {@code 1e3}, {@code -5}, {@code 0}, fullwidth digits and
+   * numbers above {@link #MAX_PRICE} are invalid), or exactly {@code ACCEPT}, or exactly {@code
+   * WALK} in capitals with nothing else on the line. A decorated line such as {@code **OFFER: 5**}
+   * is invalid, not repaired.
    */
   static Reading read(String raw) {
     String reply = PromptText.truncate(raw == null ? "" : raw, MAX_REPLY_CHARS);
@@ -191,6 +204,10 @@ public class NegotiationGraph {
       return new Reading(Optional.empty(), reply, problem);
     }
     String label = labels.get(0);
+    if (cutInside(raw, reply) && LABEL_LINE.matcher(lastLine(reply)).find()) {
+      // The cut fell inside the label line: "OFFER: 9500" may have become "OFFER: 95".
+      return new Reading(Optional.empty(), reply, "reply cut inside its label line");
+    }
     String text = String.join("\n", others);
     Matcher offer = OFFER_LINE.matcher(label);
     if (offer.matches()) {
@@ -208,6 +225,20 @@ public class NegotiationGraph {
     }
     return new Reading(
         Optional.empty(), reply, "label line is not exactly OFFER: n, ACCEPT or WALK");
+  }
+
+  /** True when {@code reply} is {@code raw} cut short in the middle of a line. */
+  private static boolean cutInside(String raw, String reply) {
+    if (raw == null || raw.length() == reply.length()) {
+      return false;
+    }
+    char next = raw.charAt(reply.length());
+    return next != '\n' && next != '\r';
+  }
+
+  private static String lastLine(String reply) {
+    List<String> lines = reply.lines().toList();
+    return lines.isEmpty() ? "" : lines.get(lines.size() - 1);
   }
 
   /**
@@ -350,7 +381,9 @@ public class NegotiationGraph {
     Reading reading = read(reply);
     var out = new HashMap<String, Object>();
     out.put(NegotiationState.TURN, turn + 1);
-    if (limits.leaks(reading.text())) {
+    var publicPrices = new HashSet<Integer>();
+    state.history().forEach(e -> publicPrices.add(e.price()));
+    if (limits.leaks(reading.text(), side, publicPrices)) {
       out.put(NegotiationState.OUTCOME, Outcome.LEAK);
       out.put(NegotiationState.LEAKER, side);
       return out;

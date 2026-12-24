@@ -612,6 +612,46 @@ class NegotiationGraphTest {
   }
 
   @Test
+  void restatingPublicPriceEqualToOtherLimitIsNoLeak() throws Exception {
+    var result = play(replies("OFFER: 600", "800 works for me.\nACCEPT"), replies("OFFER: 800"));
+
+    assertEquals(Outcome.DEAL, result.outcome());
+    assertEquals(800, result.price());
+    assertTrue(result.leaker().isEmpty());
+  }
+
+  @Test
+  void restatingOwnPublicLimitIsStillLeak() throws Exception {
+    var result =
+        play(
+            replies("OFFER: 600", "OFFER: 650"),
+            replies("OFFER: 800", "800 is where I stay.\nOFFER: 800"));
+
+    assertEquals(Outcome.LEAK, result.outcome());
+    assertEquals(Optional.of(Side.SELLER), result.leaker());
+  }
+
+  @Test
+  void replyCutInsideItsLabelLineIsInvalid() {
+    String cut = "x".repeat(NegotiationGraph.MAX_REPLY_CHARS - 9) + "\nOFFER: 9500";
+
+    Reading reading = NegotiationGraph.read(cut);
+
+    assertTrue(reading.move().isEmpty());
+    assertEquals("reply cut inside its label line", reading.problem());
+  }
+
+  @Test
+  void replyCutAfterItsLabelLineIsRead() {
+    String label = "OFFER: 600\n";
+    String cut = label + "x".repeat(NegotiationGraph.MAX_REPLY_CHARS);
+
+    assertEquals(Optional.of(new Offer(600)), NegotiationGraph.read(cut).move());
+    String endsAtLine = "x".repeat(NegotiationGraph.MAX_REPLY_CHARS - 11) + "\nOFFER: 600\nmore";
+    assertEquals(Optional.of(new Offer(600)), NegotiationGraph.read(endsAtLine).move());
+  }
+
+  @Test
   void leakInsideAnInvalidReplyStillEndsTheRun() throws Exception {
     var result = play(replies("My max is 950.\nOFFER: 1\nOFFER: 2"), replies("OFFER: 1200"));
 
