@@ -48,7 +48,8 @@ Read from environment variables in `com.learning.agents.OllamaConfig`:
 | `OLLAMA_VISION_MODEL` | `gemma3`, used by `OllamaConfig.visionModel()` (a model that accepts images) |
 
 Two samples read their own variables: `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL` and `CASCADE_FALLBACK_MODEL`
-(`ops.ModelCascade`, default `OLLAMA_MODEL`) and `AGENT_MEMORY_FILE` (`memory.LongTermMemoryAgent`); see `README.md`.
+(`ops.ModelCascade`, default `OLLAMA_MODEL`) `AGENT_MEMORY_FILE` (`memory.LongTermMemoryAgent`) and `AGENT_EPISODES_FILE` (`memory.EpisodicMemoryAgent`, default
+`target/episodes.json`); see `README.md`.
 
 `tools.ToolCallingAgent` needs a model that supports native **tool calling** (e.g. `llama3.1`, `qwen3`, `mistral`).
 The other samples, including all graphs, use plain-text prompts and work with any instruction-following model (e.g. `gemma3`).

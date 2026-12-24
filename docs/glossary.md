@@ -98,5 +98,7 @@
 | **Tree search (MCTS, LATS)** | Searching by repeating four steps: select a leaf, expand it with model-proposed steps, evaluate the new nodes and back the values up to every ancestor. Language agent tree search (LATS) does this over an agent's actions |
 | **UCT** | The score used to pick the next node to explore: the node's mean value plus an exploration bonus `c * sqrt(ln(parent visits) / visits)`; a node never visited is tried first |
 | **Reflection** | A one-line lesson the model writes about a failed attempt, stored in a bounded list and shown (as data) in later prompts so the next proposals can avoid it |
+| **Episodic memory** | Remembering what the agent did: past successful runs stored with an embedding and shown as worked examples when a similar task comes up |
+| **Procedural memory** | Remembering how to act: lessons or rules learned from mistakes, kept with use and failure counts so a bad one can be retired or removed |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |
