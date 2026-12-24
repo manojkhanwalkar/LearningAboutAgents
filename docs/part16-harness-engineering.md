@@ -431,6 +431,162 @@ Prices are illustrative constants and the cache is a model, not a measurement of
 
 ---
 
+## 75. Tool design — `harness.ToolDesignLab`
+
+```mermaid
+flowchart TB
+    W["temporary copy of the sample workspace<br/>+ 3 config files holding 'timeout = 30'"] --> A
+    W --> B
+    A["set A: run(cmd)<br/>grep, cat, ls, sed words;<br/>relative paths; ERR numbers"] --> L["same AgentLoop (chapter 73),<br/>same placeholder model"]
+    B["set B: search_files, read_file,<br/>replace_in_file; absolute paths;<br/>errors that say what to try"] --> L
+    A --> G["WorkspaceFiles: normalise, no links,<br/>UTF-8 text, size cap, atomic write"]
+    B --> G
+    L --> J["judge: read every file again;<br/>3 changed exactly, nothing else"]
+    J --> T["success, turns, tool errors"]
+```
+
+**The idea.** A tool is an interface, and its user is a model. A model cannot ask a colleague what `ERR 2` means, cannot
+see how a command was meant to be spelled, and reads a description once, at the start. The same care that makes a
+screen usable makes a tool usable: a name that says what it does, a description that says **when** to use it and shows
+an example, named arguments, an error that says what went wrong and what to try, and output that is no bigger than it
+needs to be. This sample runs one task with a badly designed tool set and a well designed one and prints success,
+turns and tool errors for each.
+
+**The comparison is scripted and proves nothing about real models.** The placeholder plays the story out on purpose:
+with set A it misreads an error and retries the wrong thing before it succeeds, and with set B it succeeds directly.
+The numbers below come from that script, not from the tools. `LLM_BACKEND=ollama` runs the same two sets against a real
+model, which is the real comparison; it was not run for this chapter, and a small model may fail either set.
+
+**The task.** The sample workspace gets three more files, `config/app.properties`, `docs/setup.md` and
+`src/Config.java`, each holding `timeout = 30` once. The task: change it to `timeout = 60` in every file that uses it
+and change nothing else. Each run starts from a fresh copy (chapter 73's `SampleWorkspace`) and deletes it afterwards.
+
+**How the sample does it.**
+- **Set A, designed badly on purpose** (`BadTools`). One tool, `run(cmd)`, described as "Runs a command." It reads four
+  commands, `grep PATTERN PATH`, `cat PATH`, `ls PATH` and `sed OLD NEW FILE`, with positional arguments and paths
+  relative to a directory the model is told nothing about. Every failure is a number: `ERR 2` means a wrong number of
+  words, an unknown command, a flag and a missing file alike. `grep` with no match and a `sed` that changed nothing say
+  nothing. `grep` has no match limit and `cat` shows the whole file. **`run` never starts a program.** It is a small
+  interpreter written in Java: words are split on white space (a double-quoted word keeps its spaces), nothing else is
+  interpreted, so `;`, `|`, `>`, `$(...)` and backticks are just characters in a word. A test asserts that the lab's
+  source files contain no `ProcessBuilder`, `Runtime`, `java.net` or JShell.
+- **Set B, designed for a model** (`GoodTools`). Three tools with one job each. `search_files(pattern, path)` finds the
+  files. `read_file(path, offset, limit)` shows numbered lines. `replace_in_file(path, old, new)` changes one match.
+  Each description starts with when to use the tool and ends with an example that holds the real workspace path.
+  Arguments are named, and the schema is checked by the loop before the tool runs (chapter 73).
+- **"Absolute paths required" means absolute inside the temporary workspace.** The task and every example show the
+  workspace's real path, such as `/tmp/harness-workspace-123`, and every path must start with it. A relative path is
+  refused with a message that shows what to use (`path 'a.txt' is relative; this tool needs an absolute path that
+  starts with <root>. Try <root>/a.txt`). `..` out of the root, another absolute path and anything through a symbolic
+  link are refused too.
+- **Errors say what to try.** A replacement whose `old` is not found says which line looks similar:
+  `No match for 'timeout=30' in Config.java; line 2 has: int timeout = 30;`. An offset past the end says how many lines
+  the file has. A zero or negative `offset` or `limit` says what the smallest value is. A binary or non-UTF-8 file, or
+  one over 20,000 bytes, is refused with a reason.
+- **Mistake-proofing.** `replace_in_file` changes a file only when `old` occurs **exactly once**. With more matches it
+  changes nothing and says how many there were. Matches are counted **without overlap**, left to right, so `aa` in `aaa`
+  is one match and in `aaaa` is two. An empty `old`, and an `old` equal to `new`, are refused. The write is atomic: the
+  new text goes to a temporary file in the same directory and is moved over the original in one step, with the original
+  permissions, so a reader never sees half a file and a failure leaves the original.
+- **Bounded output.** Set B's results are at most 900 characters, under the loop's own 1,000-character cap, so the loop
+  never has to cut them. `search_files` lists at most 10 matches of at most 100 characters each and says how many there
+  were in all. `read_file` shows at most 40 lines of at most 100 characters, and ends with
+  `[N more lines; call again with offset=K]`. A longer line is marked `[line cut]`. The search treats the pattern as
+  **literal text**, not a regular expression, so no pattern can make it slow.
+- **Set A's output is "unbounded" only as the model sees it.** Nothing in the tool tells the model about a limit, but
+  memory is protected: a command never returns more than 100,000 characters, and a file is never read over 20,000
+  bytes. What the model actually sees is the loop's cap of 1,000 characters with a `[cut: ...]` marker.
+- **One door to the disk** (`WorkspaceFiles`). Both sets reach files only through it, so being badly designed does not
+  make set A unsafe. Every path is normalised against the real path of the root and refused if it leaves it. Each step
+  from the root down must not be a symbolic link, and links are never followed, for reading or writing. Only regular
+  files are read, as strict UTF-8 without a NUL. A walk visits at most 500 files and 8 levels. Text that comes from the
+  model and goes into an error message is shortened to 60 characters and has control characters and line separators
+  replaced, and the loop escapes and fences every result as chapter 73 shows.
+- **Code judges.** After the run, code reads every file again. Success means the three config files hold exactly their
+  original text with `timeout = 30` replaced by `timeout = 60`, and nothing else differs: no other file changed, none
+  added or removed, no link created. What the model says in its final answer does not count.
+- **Counts that add up.** A run's tool errors are the turns that ended in `TOOL_ERROR`, `UNKNOWN_TOOL` or
+  `INVALID_ARGS`. A test checks them against the loop's events: turns started, tool runs, tool errors, successful
+  calls, bad replies and the final answer add up to the turn count.
+
+**What the placeholder does, and what it printed.**
+
+```
+
+Task: change 'timeout = 30' to 'timeout = 60' in every file.
+The comparison below is scripted and proves nothing about real models.
+
+Tool set A: one run(cmd), terse and unforgiving
+    turn 1: run -> TOOL_ERROR
+    turn 2: run -> TOOL_ERROR
+    turn 3: run -> TOOL_OK
+    turn 4: run -> TOOL_OK
+    turn 5: run -> TOOL_OK
+    turn 6: run -> TOOL_OK
+    stopped: FINAL_ANSWER
+  success: judged from the files, run stopped with FINAL_ANSWER
+  answer: Changed timeout = 30 to timeout = 60 in the 3 files.
+
+Tool set B: search_files, read_file, replace_in_file
+    turn 1: search_files -> TOOL_OK
+    turn 2: replace_in_file -> TOOL_OK
+    turn 3: replace_in_file -> TOOL_OK
+    turn 4: replace_in_file -> TOOL_OK
+    stopped: FINAL_ANSWER
+  success: judged from the files, run stopped with FINAL_ANSWER
+  answer: Changed timeout = 30 to timeout = 60 in the 3 files.
+
+                 success   turns  tool errors  bad replies  tool runs
+  set A (bad)    yes           7            2            0          6
+  set B (good)   yes           5            0            0          4
+```
+
+1. Set A takes **7 turns** and meets **2 tool errors**. The script's first call is `grep -r timeout .`; `grep` here has
+   no flags, and the answer is `ERR 2`. The script reads that as a problem with the path and retries with a different
+   path (`grep -r timeout src`), which is the same error. Only on the third call does it drop the flag (`grep timeout .`)
+   and get the three lines. Then three `sed` calls and the final answer.
+2. The three `sed` turns print nothing, which is what the bad design does: the model cannot tell a replacement that
+   worked from one that changed nothing. Only the code that reads the files afterwards knows.
+3. Set B takes **5 turns** with **0 tool errors**: one search, three replacements, the final answer. Four tool runs
+   against six.
+4. Both runs are judged a success by the code that reads the files. The difference is two wasted turns and two errors,
+   from a script written to show them. It is not a measurement of how often a real model would misread `ERR 2`.
+
+**Going deeper.**
+- *Names and descriptions are the first thing the model reads.* `run` says nothing about what it can do, so the model
+  must guess; `search_files` says it. A description that gives an example with the real path teaches the argument
+  format in one line.
+- *An error is the next prompt.* `ERR 2` gives the model nothing to act on, so it guesses. "No match for ... line 2 has
+  ..." tells it the next call. Write every error as advice for the next turn.
+- *Refuse rather than guess.* A replacement that changes every match is convenient and wrong when only one was meant.
+  Refusing costs a turn and tells the model how many matches there are.
+- *Bounds protect the context.* An unbounded listing fills the prompt and pushes out the task. Say that output was cut,
+  and say how to get the rest.
+- *Safety does not depend on design quality.* The path boundary is the same under both sets. A tool the model finds
+  confusing must still be unable to leave the workspace.
+- *What the boundary does not cover.* Another process changing the directory tree while a call runs, and hard links made
+  by such a process. No tool here creates links or starts a process.
+
+**What to look for.**
+- Two `TOOL_ERROR` turns at the start of run A and none in run B.
+- `sed` turns that return nothing, against replacements that say `Replaced 1 match in ...`.
+- The table: 7 turns and 2 errors against 5 turns and 0, with the line above it saying the comparison is scripted.
+
+**Try this.**
+- Add a fourth file with `timeout = 30` twice and see set B refuse with `old matches 2 times`. What does set A's `sed` do?
+- Make the placeholder for set B send a relative path and read the message. What would a model do with it?
+- Change `MAX_MATCHES` to 2 and see the `[showing 2 of 3 matches ...]` footer.
+- Run it with `LLM_BACKEND=ollama` on your own machine and compare turns over several runs.
+
+**In production.**
+- Write tool descriptions for the model: when to use the tool, one example, what it will not do.
+- Make every error say what went wrong and what to try. Never return a bare code.
+- Bound every result and say when you did; give a way to get the rest.
+- Refuse an ambiguous edit instead of guessing, and write files atomically.
+- Resolve every path against one root, never follow links, and test the escapes.
+
+---
+
 ## Check yourself
 
 Chapter 73:
@@ -455,3 +611,13 @@ Chapter 74:
 - Why do the layer tokens add up to the prompt total, and why can that differ slightly from estimating the whole prompt at once?
 - Why does moving a timestamp from the conversation to the first layer collapse the reused prefix when the prompt's size barely changes?
 - What would a real provider's cache do that `PrefixCacheModel` leaves out, and why are the dollar figures not a bill?
+
+Chapter 75:
+- Why is the comparison in this chapter scripted, and what does it not show about real models?
+- "Absolute paths required" in set B: absolute from where, and what does a relative path get back?
+- `replace_in_file` finds `aa` in `aaaa`. How many matches is that, why, and what happens?
+- Why does set A's `run` not need a shell, and what happens to `cat a.txt; touch x`?
+- A path is a symbolic link to a file inside the workspace. Is it read? Why does the answer not depend on where it points?
+- Why must the judge read the files rather than trust the final answer?
+- What are set A's real output limits, and what does the model actually see?
+- Why is the search pattern literal text and not a regular expression?
