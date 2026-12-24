@@ -96,7 +96,7 @@ public class DistillationDataset {
 
   private static final Logger log = LoggerFactory.getLogger(DistillationDataset.class);
   private static final String LABEL = "ANSWER:";
-  private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}]+");
+  private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}\\u0085]+");
   private static final Pattern NUMBER = Pattern.compile("[0-9]{1,9}");
   private static final Pattern WORD = Pattern.compile("[A-Za-z]{1,16}");
   private static final List<String> CATEGORIES =
@@ -336,8 +336,8 @@ public class DistillationDataset {
 
   /**
    * The key two texts must share to count as the same: lower case, every run of Unicode whitespace
-   * (including a no-break space) one space, ends trimmed. Punctuation, accents, digits and Unicode
-   * forms are left alone, so a paraphrase or an added "!" is a different text.
+   * (including a no-break space and U+0085) one space, ends trimmed. Punctuation, accents, digits
+   * and Unicode forms are left alone, so a paraphrase or an added "!" is a different text.
    */
   static String normalize(String text) {
     return WHITESPACE.matcher(text.toLowerCase(Locale.ROOT)).replaceAll(" ").strip();
@@ -797,7 +797,8 @@ public class DistillationDataset {
     Evaluation eval = evaluate(build.kept(), split.evaluation());
     out.printf(
         Locale.ROOT,
-        "Evaluation on %d held-out tasks (no evaluation task text is in the dataset):%n",
+        "Evaluation on %d held-out tasks (no kept task text equals one of theirs after case and"
+            + " space folding):%n",
         eval.tasks());
     out.printf(
         Locale.ROOT,

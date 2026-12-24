@@ -1182,7 +1182,7 @@ honest if no evaluation task leaks into it. **Nothing is trained and nothing is 
   does not balance the kinds: here the dataset has 13 arithmetic tasks and 17 tickets, the evaluation set 7 and 3.
 - **Ids are not content.** The same text under two ids can land on both sides, which would put an evaluation task into
   the dataset. So code also compares **normalized** prompts: lower case, every run of Unicode whitespace (a no-break space
-  included) turned into one space, the ends trimmed. That is all it does. Punctuation, accents, digits and Unicode forms
+  and U+0085 included) turned into one space, the ends trimmed. That is all it does. Punctuation, accents, digits and Unicode forms
   are left alone, so `Seven times twelve?` and `Seven times twelve ?`, a paraphrase, or a task with a changed number
   are different texts to the check and pass it. A dataset task whose normalized text equals an evaluation task's is
   rejected as a **leak**; one equal to an already kept task's is rejected as a **duplicate**.
@@ -1244,7 +1244,7 @@ Check: kept 23 + rejected 7 = 30 tasks
 Wrote 23 lines to target/distill/dataset.jsonl
 One line, as stored: {"id":"A03","prompt":"Maya has 45 stickers and gives away 18. How many are left?","completion":"Working: two short steps.\\nANSWER: 27","teacher":"placeholder-teacher","verified":true,"tokens":24}
 The same trace as chat messages: {"messages":[{"role":"user","content":"Maya has 45 stickers and gives away 18. How many are left?"},{"role":"assistant","content":"Working: two short steps.\\nANSWER: 27"}]}
-Evaluation on 10 held-out tasks (no evaluation task text is in the dataset):
+Evaluation on 10 held-out tasks (no kept task text equals one of theirs after case and space folding):
 Method                                   Asked  Accuracy     Unreadable Tokens/call Cost/task
 Student zero-shot                        10     4/10 (40%)   1          69          $0.000035
 Student few-shot (3 nearest traces)      10     7/10 (70%)   0          207         $0.000103
@@ -1392,7 +1392,6 @@ Chapter 71:
 - T09 is rejected as a secret and has no secret in it. Why, and what does that mean for the filter?
 - Why is a trace over 2,000 characters rejected and not cut?
 - What do `kept 23 + rejected 7 = 30` and the `Build` constructor have to do with each other?
-- Why is `
-` shown as `\n` in the printed line, and what would a raw right-to-left mark in a completion do to the file
+- Why is `\n` shown as `\\n` in the printed line, and what would a raw right-to-left mark in a completion do to the file
   and to the terminal?
 - Why can the table not tell you that few-shot traces make a student better, and what is left out of the cost per task?
