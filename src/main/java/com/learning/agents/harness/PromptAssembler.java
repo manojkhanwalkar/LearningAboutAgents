@@ -22,7 +22,8 @@ import java.util.Objects;
  * chars before anything else touches it, stripped of control, zero-width and bidirectional
  * characters, and escaped with {@link PromptText#escape}, so no text can write a {@code </layer>}
  * or a layer header of its own. Each piece of work is bounded by the input cap, so a megabyte of
- * text costs no more than {@value #MAX_INPUT_CHARS} chars.
+ * text costs no more than a {@value #MAX_INPUT_CHARS}-char text does (escaping and advisory notes
+ * can make the result longer than the cap; the budgets then cut it).
  *
  * <p><b>Order.</b> The safety layer, then by stability ({@code STATIC}, {@code SESSION}, {@code
  * TURN}), then higher priority first, then by name, so the order is the same on every call.
@@ -30,10 +31,11 @@ import java.util.Objects;
  * <p><b>Precedence is a heuristic, not a guarantee.</b> In an untrusted layer, a line that asks to
  * ignore, disable or override the safety rules or earlier instructions is <em>demoted</em>: it
  * stays in the prompt, prefixed with an advisory note, and is counted in the report. The match is a
- * list of English phrases over letters and digits; a paraphrase, another language or a look-alike
- * letter is not caught. Placing the safety layer first and fencing the others is advice to a model,
- * not enforcement: a model may still follow a hostile file. The code can promise only what it
- * writes into the prompt and what it reports.
+ * list of English phrases over whole words of letters and digits; a paraphrase, another language, a
+ * look-alike letter, a phrase split over two lines or glued to another word ({@code xignore}) is
+ * not caught. Placing the safety layer first and fencing the others is advice to a model, not
+ * enforcement: a model may still follow a hostile file. The code can promise only what it writes
+ * into the prompt and what it reports.
  *
  * <p><b>Trimming.</b> Tokens are estimated as chars / 4, rounded up, like {@code ObservedLlm}. A
  * layer's budget limits its escaped text, after any marker. A text over budget is cut at the last

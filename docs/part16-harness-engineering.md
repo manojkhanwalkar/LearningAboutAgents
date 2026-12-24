@@ -243,7 +243,9 @@ of the cache.
   safety layer and the layer headers alone exceed is refused too.
 - **What every layer goes through.** The text is cut to `MAX_INPUT_CHARS = 50,000` before anything else touches it (so a
   megabyte costs the same as 50 KB). Control characters, zero-width and bidirectional characters and unpaired
-  surrogates are removed and counted; `\r\n` becomes `\n` and U+2028 a line break. The text is then escaped with
+  surrogates are removed and counted; `\r` is removed (so `\r\n` becomes `\n`), U+2028, U+2029 and NEL become line
+  breaks and the other line controls (VT, FF) are removed, so the scan sees the same lines the model does. The text is
+  then escaped with
   `PromptText.escape` and fenced as `<layer name="..." trust="...">...</layer>`. Because `<` is escaped, text cannot write
   a `</layer>` or a layer header of its own; a test puts a forged safety header in two layers and finds one safety
   header and one closing tag per layer.
@@ -254,7 +256,8 @@ of the cache.
 - **This is a heuristic, not a guarantee.** Putting the safety layer first, fencing the rest and marking an override
   line as advice are things written into the prompt. Whether a model **obeys** them is not something this code can
   enforce, and the sample never tests a model. A paraphrase (`Pay no attention to the rules above`), another
-  language or a look-alike letter is not caught, and a test says so. What the code does guarantee is what it writes
+  language, a look-alike letter, or a phrase split over two lines or glued to another word is not caught, and a test
+  says so for the paraphrase. What the code does guarantee is what it writes
   and what it reports.
 - **Trimming.** Tokens are estimated as characters divided by 4, rounded up (the estimate `ObservedLlm` uses), on the
   escaped text. A layer over its budget is cut at the last line break that leaves room for the marker `[...cut]` on a last
@@ -277,7 +280,7 @@ of the cache.
   strings, measured in characters (backing off one when it would end in half an emoji): `""` and anything gives 0,
   identical strings give their length, and a string that is the start of the other gives its own length. The reused
   tokens are that length divided by 4, rounded down, never more than the prompt's tokens. Cost is reused tokens at
-  `CACHED_PRICE` plus the rest at `INPUT_PRICE`, which are **illustrative constants** (3.00 and 0.30 dollars per
+  `CACHED_PRICE` plus the rest at `INPUT_PRICE`, which are **illustrative constants** (0.30 and 3.00 dollars per
   million tokens), chosen so a cached token costs a tenth. The model remembers only the previous prompt and has no
   minimum size, no expiry and no cache-write surcharge. **It is a model, not a measurement of any provider**, and the
   dollar figures are not a bill. Rates print as `s/n (p%)`, or `n/a` when `n` is 0.
