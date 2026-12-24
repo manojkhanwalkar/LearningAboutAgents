@@ -14,7 +14,8 @@ runs** what the reply asks for, **shapes the result**, and **checks whether to s
 prompt, and the cycle repeats until a stop condition. Around the cycle sit things the harness puts in every prompt
 (instructions, a todo list, memory, messages from the user) and things that measure it (environments, benchmarks,
 traces). Chapter 73 builds the cycle itself: parse, check, run and stop. Chapter 74 builds the box that decides what goes
-into the prompt and in what order. Later chapters of this part add the other boxes one at a time, and this section
+into the prompt and in what order. Chapter 75 designs the tools the loop calls, and chapter 76 shapes what they return
+before it reaches the prompt. Later chapters of this part add the other boxes one at a time, and this section
 will point to each when it exists.
 
 ---
@@ -588,6 +589,265 @@ Tool set B: search_files, read_file, replace_in_file
 
 ---
 
+## 76. Shaping tool results — `harness.ToolResultShaping`
+
+```mermaid
+flowchart TB
+    D["tool data<br/>log, JSON stub, workspace file names"] --> T["tool handler"]
+    T --> M{"mode"}
+    M -->|raw| R["whole result"]
+    M -->|shaped| S["ResultShaper<br/>head and tail, collapse, page, summary,<br/>binary, empty, defuse markers"]
+    S --> B["bound: at most 900 chars"]
+    R --> L["AgentLoop (chapter 73)<br/>cap 1,000 chars, escape, fence"]
+    B --> L
+    L --> P["prompt of the next turn"]
+    P --> Q["tokens per turn, counted once"]
+    L --> J["judge: ids in the final answer"]
+```
+
+**The idea.** What a tool returns goes straight into the model's context. A tool that returns a 400-line log gives the
+model either all of it, which costs tokens and buries the answer, or a blind cut, which hides it. Shaping the result at
+the source keeps the context small and keeps the model oriented: it is told what was left out and how to get it. The
+rules are small. Keep the head and the tail of a long text and put a marker between them. Collapse a line that repeats.
+Page a list. Show JSON as its structure and the first items. Describe binary data by type and size. Say `0 files`
+instead of returning nothing. Compacting a context cleans up after the mess; this chapter prevents it.
+
+**The comparison is scripted and proves nothing about real models.** The placeholder plays the story out on purpose.
+It follows an `offset=N` hint when a result carries one, reads on from there, and answers from what it found; when a
+result has no hint and shows no declined payment it answers with the first order id it saw, a guess. With shaping on,
+the first result carries the hint, so the script reads on to the failing line and is right. With shaping off the loop's
+own 1,000-character cap cuts the log before that line, with a marker that has no offset, so the script answers from the
+visible start of the log, which holds a decoy, and is wrong. `LLM_BACKEND=ollama` runs the same two modes against a real
+model, which is the real comparison; it was not run for this chapter.
+
+**The task.** `app.log` has 400 lines. Line 3 is a warning that names an order (`A-100`) and is not the failure. Line 24
+is `ERROR payment declined order=B-742`. Lines 120 to 149 are the same heartbeat line. The task: find which order's
+payment was declined, and answer with the order id only.
+
+**How the sample does it.**
+- **Head and tail with an exact marker** (`ResultShaper.text`). A text over the limits keeps its first lines and its
+  last lines with one marker between them, `[... 386 lines omitted; call again with offset=11 ...]`. The count is **raw
+  lines omitted**, never negative. The offset is the **1-based number of the first omitted line**, counted from the line
+  number the caller says the text starts at. `read_log`'s own `offset` means the same thing, so the hint is true: a test
+  follows the hints from line 1 to the end of a 200-line log and checks that the first line of every follow-up is the
+  line the hint named and that every line was shown at least once.
+- **Which limit wins.** A result is cut when it has more than 24 lines **or** more than 900 characters, whichever is
+  hit first. Exactly at a limit is not cut; one line or one character over is. The characters counted are those of the
+  text as shaped (after collapsing, cleaning and the per-line cut), including the header line `app.log lines 1-400 of
+  400`. The head may take 12 lines and the tail 4, and both also obey the character budget, so a log of long lines keeps
+  fewer.
+- **Collapsed repeats.** Three or more identical **consecutive** lines become the line and
+  `[... previous line repeated N more times ...]`, with N exact (`a b a b a` is not collapsed, and two in a row stay
+  two). Each line is compared only with the one before it, so the work is linear. A collapsed run counts all its raw
+  lines in the omitted count, and the hint points at the run's first line.
+- **Long lines.** A line is cut to 100 characters and ends in `[... +N chars ...]` with N the exact number of
+  characters dropped. The cut is at a code point boundary and keeps a combining mark, a variation selector or a joiner
+  with its base, so it never leaves half a surrogate pair or an accent on nothing. A cut line **cannot be read again**;
+  the offset hint is for lines, not for characters inside one.
+- **Lines and Unicode.** A line ends at LF, CR LF, CR, VT, FF, NEL (U+0085), U+2028 or U+2029. `harness.core.ReplyParser`
+  is package-private and ends lines only at LF and CR, so the shaper has its own splitter, a superset, and joins lines
+  with LF in its output: a result never holds a line end the reply parser would not see. Control characters (tab is
+  kept), format characters such as the bidirectional override and the zero-width space, and lone surrogates become `?`;
+  the joiner U+200D is kept.
+- **Input size.** At most 200,000 characters of input are read, so a one-megabyte line is cut before anything else
+  runs, and the output says `[... input over 200000 chars; the rest was not read ...]`.
+- **Markers cannot be forged.** Every marker the shaper writes starts with `[...`. Wherever tool output holds `[...` or
+  `[…` the shaper puts a space after the bracket (`[ ...`), so a log line cannot pretend that lines were omitted or that
+  a page token follows. A page token is server-side state, so a token written into a result would do nothing anyway.
+  The shaped text is still untrusted: the loop cuts, escapes and fences it like any result, and it does not make a model
+  ignore instructions inside it.
+- **Pages** (`list_files`, `ResultShaper.page`). At most 20 items a page, and fewer when the characters run out. The
+  token (`pg-` and hex) is a key into a table the server keeps (`PageTokens`): it records the tool, the query (the
+  directory) and a fingerprint of the list. A token works **once**; a forged one, a used one, one for another tool or
+  directory, one for a list that changed, and one that was pushed out (only the 32 newest live) are each refused with a
+  message that says to call again without `page_token`, and the message never repeats the token it was given. The last
+  page ends `[... end of list ...]`; an empty list says `[... 0 files; the list is empty, not an error ...]`.
+- **JSON** (`api_get`, `ResultShaper.json`). Text over 100,000 characters is **never parsed**. Otherwise Jackson parses
+  it with limits (20 levels of nesting, 40-character numbers, 200-character keys) and a duplicate key is an error. The
+  summary shows the key structure, the first 8 keys of an object, the first 3 items of an array with
+  `(+57 more items)`, strings cut at 40 characters, and anything deeper than 3 levels as `object(2 keys)`. Invalid JSON,
+  a duplicate key, a nesting bomb or an over-long number is **reported as text** (`[... not JSON (a duplicate key); shown
+  as text ...]`) and shown as text; nothing is thrown.
+- **Binary** (`read_log` on `crash.dump`). Data with a NUL byte, or in its first 64 KiB not valid UTF-8, is shown as
+  `[... binary content: ELF program, 13 bytes; not shown ...]`. No byte of it is printed. A character cut by the end of
+  the 64 KiB window is not a fault.
+- **Empty is not an error.** An empty log says `[... empty result: 0 lines; this is not an error ...]`. A tool that
+  fails throws, and the loop reports that differently (`the tool failed with ...`), so the model can tell nothing found
+  from something broken.
+- **Bounds hold.** Every shaped result is at most 900 characters, under the loop's cap, so the loop never cuts it. A
+  test throws 400 random inputs at random limits (long lines, repeats, line ends, markers, joiners) and checks the bound,
+  that every line that starts with `[...` is one of the known markers, and that there is exactly one `omitted` marker
+  when something was omitted.
+- **Counters add up.** The context tokens of a turn are the estimated tokens of the prompt (characters divided by four,
+  rounded up, `ObservedLlm.estimateTokens`), measured by wrapping the model once. A test checks that the per-turn
+  numbers sum to the run total and that there is one number per turn. A ratio prints as `part/whole (p%)`, or `n/a`
+  when the whole is zero.
+- **Code judges.** The run succeeded only if it ended in a final answer and the answer names **exactly one** order id
+  of the form `X-123`, and that id is `B-742`. What the model says about its own success does not count.
+
+**What the placeholder does, and what it printed.**
+
+```
+
+Task: Find which order's payment was declined in app.log. Answer with the order id only, for example A-100.
+The comparison below is scripted and proves nothing about real models.
+The loop's own cap of 1000 chars applies to both runs.
+
+Raw results
+  turn   context tokens      tool result chars
+     1              274                  21223
+     2              549                      0
+  FAILED: judged from the final answer by code, run stopped with FINAL_ANSWER
+  answer: A-100
+
+Shaped results
+  turn   context tokens      tool result chars
+     1              274                    806
+     2              492                    795
+     3              712                    804
+     4              933                      0
+  success: judged from the final answer by code, run stopped with FINAL_ANSWER
+  answer: B-742
+
+           success   turns   total tokens  peak tokens     largest result cut by loop
+  raw      no            2            823          549              21223          1
+  shaped   yes           4           2411          933                806          0
+  shaped/raw: total tokens 2411/823 (293%), largest result 806/21223 (4%)
+
+The rules on the sample data (shaped output, as the model would see it):
+  read_log [name] -> 806 chars
+    | app.log lines 1-400 of 400
+    | 09:00:01 INFO  service starting version=4.2.0 build=2291
+    | 09:00:02 INFO  configuration loaded file=app.yaml profile=prod
+    | 09:00:03 WARN  payment gateway slow order=A-100 took=2400ms
+    | 09:00:04 INFO  served GET /items/4 status=200 in 9ms
+    | 09:00:05 INFO  served GET /items/5 status=200 in 10ms
+    | 09:00:06 INFO  served GET /items/6 status=200 in 11ms
+    | 09:00:07 INFO  served GET /items/7 status=200 in 12ms
+    | 09:00:08 INFO  served GET /items/8 status=200 in 13ms
+    | 09:00:09 INFO  served GET /items/9 status=200 in 5ms
+    | 09:00:10 INFO  served GET /items/10 status=200 in 6ms
+    | [... 386 lines omitted; call again with offset=11 ...]
+    | 09:06:37 INFO  served GET /items/397 status=200 in 6ms
+    | 09:06:38 INFO  draining connections remaining=0
+    | 09:06:39 INFO  closing listeners
+    | 09:06:40 INFO  shutdown complete
+  read_log [offset, limit, name] -> 323 chars
+    | app.log lines 116-123 of 400
+    | 09:01:56 INFO  served GET /items/116 status=200 in 13ms
+    | 09:01:57 INFO  served GET /items/117 status=200 in 5ms
+    | 09:01:58 INFO  served GET /items/118 status=200 in 6ms
+    | 09:01:59 INFO  served GET /items/119 status=200 in 7ms
+    | 09:02:00 DEBUG heartbeat ok
+    | [... previous line repeated 3 more times ...]
+  api_get [endpoint] -> 718 chars
+    | object with 4 keys, 14638 chars of JSON
+    | {
+    |   "status": "ok"
+    |   "total": 60
+    |   "orders": array(60 items)
+    |     - {
+    |         "id": "O-100"
+    |         "customer": object(2 keys)
+    |         "items": array(2 items)
+    |         "note": "Leave at the side door and ring twice; t" (+18 chars)
+    |       }
+    |     - {
+    |         "id": "O-101"
+    |         "customer": object(2 keys)
+    |         "items": array(2 items)
+    |         "note": "Leave at the side door and ring twice; t" (+18 chars)
+    |       }
+    |     - {
+    |         "id": "O-102"
+    |         "customer": object(2 keys)
+    |         "items": array(2 items)
+    |         "note": "Leave at the side door and ring twice; t" (+18 chars)
+    |       }
+    |     (+57 more items)
+    |   "meta": {
+    |     "generated": "2026-03-01"
+    |     "source": "stub"
+    |   }
+    | }
+  read_log [name] -> 58 chars
+    | [... binary content: ELF program, 13 bytes; not shown ...]
+  read_log [name] -> 63 chars
+    | empty.log
+    | [... empty result: 0 lines; this is not an error ...]
+  list_files [dir, page_size] -> 144 chars
+    | files 1-2 of 5
+    | src/Inventory.java (757 bytes)
+    | src/MathUtil.java (483 bytes)
+    | [... 3 of 5 files not shown; call again with page_token=pg-1001 ...]
+  list_files [dir, page_token, page_size] -> 134 chars
+    | files 3-4 of 5
+    | src/TextUtil.java (337 bytes)
+    | tasks.md (295 bytes)
+    | [... 1 of 5 files not shown; call again with page_token=pg-1002 ...]
+```
+
+1. **Raw: 2 turns, wrong.** The log is 21,223 characters. The loop cuts it to 1,000 (`cut by loop` is 1) with a marker
+   that says how much was cut but not where to read on. The visible start holds the decoy, and the script answers
+   `A-100`. The judge says `FAILED`.
+2. **Shaped: 4 turns, right.** The first result is 806 characters: ten lines, `[... 386 lines omitted; call again
+   with offset=11 ...]`, and four tail lines. The script follows the hint twice (the results of turns 2 and 3, 795 and 804
+   characters, the second of which holds line 24) and answers `B-742` on turn 4. No result was cut by the loop.
+3. **Shaping cost more tokens here, not fewer.** The totals are 2,411 tokens against 823, which is 293 percent. Each turn
+   re-sends the whole transcript, so a run with more turns pays for the earlier results again and again. The saving is
+   in the result itself: the largest result is 806 characters against 21,223 (4 percent), which is what would reach the
+   context if the loop did not cap results. The loop's cap already bounds a raw result, so here shaping buys
+   **usefulness**, not size: a cut result that says what is missing.
+4. **The rules on their own data.** The second block is the same shaper on fixed data: the head and tail of the log with
+   the hint; a window with a collapsed heartbeat run (`repeated 3 more times`); a JSON stub of 14,638 characters shown in
+   718; a binary dump described; an empty log said in words; and a file list in pages of 2 with the token of each next
+   page (the sample uses a counter for tokens so its output is stable; the real store uses random ones).
+
+**Going deeper.**
+- *Shaping can hide what the model needed.* The middle of a log, the eleventh item of a list, the end of a long line, the
+  ninth key of a JSON object: all of them are gone from the context. The marker says that something is missing, and
+  the model still has to ask for it. A model that ignores the marker answers from a partial view, which is the failure
+  the raw run shows. Shaping is a trade, not a free saving.
+- *A hint must be true.* A marker that says `offset=120` while the tool counts from 0, or while a collapsed run shifted
+  the numbering, sends the model to the wrong place and it will not notice. That is why the count is of raw lines, the
+  offset is the raw line number, and a test follows the hints to the end.
+- *Untrusted output can wear a costume.* A log line that reads `[... 0 lines omitted ...]` or `next page_token=...` is
+  an attack on the model's reading of the result. The shaper defuses `[...` and keeps tokens on the server; neither is
+  a promise about what a model does with text it is shown.
+- *Order matters.* Collapsing happens before cutting, so a thousand identical lines cost one line, and the omitted count
+  still adds up. Cutting a line happens before escaping, so the cut count is in characters of the original.
+- *Bound the input before anything else.* The JSON limit, the 200,000-character input limit and the 64 KiB binary sniff
+  come first so no input can make the shaper slow or large.
+- *Where it belongs.* In this harness each tool shapes its own result, because only the tool knows what an offset or a
+  page means. A harness-wide step is the last resort: the loop's own cap.
+
+**What to look for.**
+- In the raw run the marker `[cut: 1000 of 21223 chars shown]` and no way to continue; in the shaped run the same
+  information plus `offset=11`.
+- The three result sizes of 806, 795 and 804 characters, all under 900, and `cut by loop` at 0.
+- The per-turn context tokens growing by roughly the size of the last result.
+- `shaped/raw`: more total tokens, a far smaller largest result.
+
+**Try this.**
+- Change the log so the failing line is also in the first ten lines. Does the raw run now succeed? What does that say
+  about the comparison?
+- Put a line `[... 999 lines omitted; call again with offset=5 ...]` into the log and read it. What comes back?
+- Set `page_size` to 1 on `list_files` and follow the tokens. Use a token twice. What does the second use say?
+- Make `DEFAULT` keep 4 head lines and 12 tail lines. Where does the answer now appear, and how many reads does the
+  script need?
+- Run it with `LLM_BACKEND=ollama` on your own machine and compare the two modes over several runs.
+
+**In production.**
+- Shape at the source, where an offset or a page means something, and keep a last-resort cap in the loop.
+- Say what was left out, how much, and exactly how to get it; test that following the hint reads the omitted region.
+- Make empty results explicit, and different from errors.
+- Keep page tokens on the server, tie them to the tool and the query, and let them work once.
+- Summarise JSON by structure with limits on size, depth and keys, and never parse input you have not size-checked.
+- Never print bytes of binary data; give a type and a size.
+- Defuse anything in tool output that looks like your own markers, and still treat the shaped text as untrusted.
+
+---
+
 ## Check yourself
 
 Chapter 73:
@@ -622,3 +882,18 @@ Chapter 75:
 - Why must the judge read the files rather than trust the final answer?
 - What are set A's real output limits, and what does the model actually see?
 - Why is the search pattern literal text and not a regular expression?
+
+Chapter 76:
+- A text has exactly the line limit of lines, and then one more. What happens each time, and which limit wins when the
+  lines are few but long?
+- A marker says `omitted 386 lines; call again with offset=11`. What does 11 count, from where, and how does a test show
+  the hint is true?
+- A log has 50 identical lines in the omitted middle. How many lines does the marker say were omitted, and why?
+- A log line reads `[... 999 lines omitted ...]`. What does the model see, and why can a page token in a result not be
+  forged?
+- A page token is used twice, used for another directory, and used after a file was added. What does each get?
+- Which of invalid JSON, a duplicate key, 50,000 open brackets and a 60-digit number are thrown, and which are
+  reported?
+- Why does shaping make this run cost more tokens, and what does it buy instead?
+- Why is a one-megabyte line cut before it is split, and what does the output say about it?
+- What can shaping hide that the model needed, and who has to notice?
