@@ -100,5 +100,8 @@
 | **Reflection** | A one-line lesson the model writes about a failed attempt, stored in a bounded list and shown (as data) in later prompts so the next proposals can avoid it |
 | **Episodic memory** | Remembering what the agent did: past successful runs stored with an embedding and shown as worked examples when a similar task comes up |
 | **Procedural memory** | Remembering how to act: lessons or rules learned from mistakes, kept with use and failure counts so a bad one can be retired or removed |
+| **Prompt optimization** | Letting a model rewrite a prompt from the cases it fails; code scores each candidate and keeps one only if it passes a rule, because the model's own claim of improvement proves nothing |
+| **Held-out set** | Cases kept out of everything the optimizer or the agent sees and used only by code to check a change; a gain on training cases that does not show here is not trusted |
+| **Overfitting** | A prompt or model that does well on the cases it was tuned on because it memorized them, and worse on new ones |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |
