@@ -74,6 +74,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `rag.HybridSearchRag` | **Hybrid search**: keyword and embedding rankings merged with reciprocal rank fusion, with recall@3 for each method on labelled queries | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.HybridSearchRag` |
 | `rag.MultiHopRagGraph` | **Multi-hop RAG**: retrieve, extract a fact, write the next search from it, and repeat until the question can be answered; compared with a single search that fails | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.MultiHopRagGraph` |
 | `memory.LongTermMemoryAgent` | **Long-term memory**: facts extracted from user messages are saved to a JSON file and recalled by similarity in a later session, with secret filtering and `forget` | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.memory.LongTermMemoryAgent` |
+| `memory.EpisodicMemoryAgent` | **Episodic and procedural memory**: successful routings are retrieved as worked examples and failures become rules that are tracked and retired when they hurt; the placeholder's scripted success rate rises 25%, 50%, 100% over three sessions (memory file `target/episodes.json`, or `AGENT_EPISODES_FILE`) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.memory.EpisodicMemoryAgent` |
 
 **Reasoning and planning**
 
@@ -182,6 +183,7 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `OLLAMA_VISION_MODEL` | `gemma3` (`VisionAgent`, with `LLM_BACKEND=ollama`; needs a model that accepts images, such as `gemma3` 4B+ or `llava`) |
 | `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL`, `CASCADE_FALLBACK_MODEL` | `OLLAMA_MODEL` (`ModelCascade` tiers, with `LLM_BACKEND=ollama`) |
 | `AGENT_MEMORY_FILE` | a temporary file (`LongTermMemoryAgent`; set it to keep memory between runs) |
+| `AGENT_EPISODES_FILE` | `target/episodes.json`, deleted at the start of each run (`EpisodicMemoryAgent`; set it to keep memory between runs; you choose the path) |
 
 ```bash
 OLLAMA_MODEL=qwen3 ./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.ToolCallingAgent
