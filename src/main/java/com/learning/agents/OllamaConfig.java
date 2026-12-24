@@ -2,6 +2,9 @@ package com.learning.agents;
 
 import dev.langchain4j.http.client.HttpClientBuilder;
 import dev.langchain4j.http.client.HttpClientBuilderLoader;
+import dev.langchain4j.model.chat.request.ResponseFormat;
+import dev.langchain4j.model.chat.request.ResponseFormatType;
+import dev.langchain4j.model.chat.request.json.JsonSchema;
 import dev.langchain4j.model.ollama.OllamaChatModel;
 import dev.langchain4j.model.ollama.OllamaEmbeddingModel;
 import dev.langchain4j.model.ollama.OllamaStreamingChatModel;
@@ -99,6 +102,26 @@ public final class OllamaConfig {
         .modelName(modelName)
         .maxRetries(maxRetries)
         .temperature(0.2)
+        .httpClientBuilder(http(CHAT_TIMEOUT))
+        .logRequests(false)
+        .logResponses(false)
+        .build();
+  }
+
+  /**
+   * A chat model whose generation is constrained to {@code schema} (Ollama's structured outputs,
+   * through {@code responseFormat}). It has the same settings as {@link #chatModel(String)}. The
+   * schema classes carry types, enums, {@code required} and {@code additionalProperties}, not
+   * integer ranges or string lengths, so the reply still has to be validated in code. A server or
+   * model that does not support the option fails when the model is called, not when it is built.
+   */
+  public static OllamaChatModel schemaModel(String modelName, JsonSchema schema) {
+    return OllamaChatModel.builder()
+        .baseUrl(baseUrl())
+        .modelName(modelName)
+        .temperature(0.2)
+        .responseFormat(
+            ResponseFormat.builder().type(ResponseFormatType.JSON).jsonSchema(schema).build())
         .httpClientBuilder(http(CHAT_TIMEOUT))
         .logRequests(false)
         .logResponses(false)
