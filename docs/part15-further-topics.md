@@ -1023,6 +1023,125 @@ Reading the output:
 
 ---
 
+## 70. Negotiation with private information — `multiagent.NegotiationGraph`
+
+```mermaid
+flowchart LR
+    S(("start")) --> B["buyer turn<br/>prompt: own maximum<br/>+ public history"]
+    B --> CB{"code: leak? valid?<br/>deal? walk?"}
+    CB -->|"no outcome"| SE["seller turn<br/>prompt: own minimum<br/>+ public history"]
+    SE --> CS{"code: leak? valid?<br/>deal? walk?"}
+    CS -->|"no outcome"| B
+    CB -->|"outcome"| E(("end"))
+    CS -->|"outcome"| E
+```
+
+**The idea.** Two agents bargain over a price. The buyer has a private maximum, the seller a private minimum, and each
+must keep its number from the other: a seller who learns the buyer's maximum asks for exactly that. The interesting
+engineering is not the bargaining but the walls around it. This sample puts the limits in code, builds each prompt from
+only that side's own limit plus the **public** history, checks every move the model proposes, and looks for a limit in
+every message. A deal needs the limits to overlap (the buyer's maximum at or above the seller's minimum); if they do not,
+the honest result is a **deadlock**, not a price.
+
+**How the sample does it.**
+- **Where the limits live.** In a `Limits` record that the two graph nodes capture. They are not graph state, and the state
+  (`NegotiationState`) holds only validated moves, a turn counter and the outcome. `prompt(side, ownLimit, round,
+  history, notice)` takes one limit, so it cannot print the other. The test records every prompt of three runs and checks
+  the opposite limit is absent in each (as a number, as `$n` and as `n.00`).
+- **The turns.** The buyer goes first and the sides alternate, one model call per turn. `MAX_ROUNDS = 8`, a round being one
+  buyer turn and one seller turn, so the call cap is `MAX_TURNS = 16`, printed by the run. Every path is bounded by the
+  same turn counter: an invalid reply uses up its turn, so garbage cannot extend a run.
+- **Replies are read strictly** (`read`). Over the whole reply (cut to 2,000 characters first) exactly one line may start
+  with the word `OFFER`, `ACCEPT` or `WALK` (case-insensitive, after any leading punctuation); none, or two, makes the
+  reply invalid, and an empty `OFFER:` line counts as one, so `OFFER:` followed by `OFFER: 5` is rejected, and so are two
+  lines that agree. That one line must then be exactly `OFFER: n`, `ACCEPT` or `WALK`. `n` is 1 to 7 ASCII digits with no
+  leading zero and at most 1,000,000. So `OFFER: 1,000`, `OFFER: $1000`, `OFFER: 1000.00`, `OFFER: 1e3`, `OFFER: -5`,
+  `OFFER: 0`, fullwidth digits and `OFFER: 99999999999999999999` are all invalid, as are the decorated `**OFFER: 5**`,
+  `offer: 5`, `ACCEPT: yes`, `ACCEPT 900` and `WALK AWAY`. Nothing is repaired: an invalid reply is dropped. A label in the
+  middle of a line (`I will OFFER: 600`) is not a label line, and neither is a line starting `Walking` or `ACCEPTED`.
+  Other lines are the **message**.
+- **Code validates every offer.** A buyer offer above its maximum and a seller offer below its minimum are invalid. A buyer
+  may not lower its own earlier offer and a seller may not raise its own (repeating it is fine). An offer exactly at the
+  limit is valid. An `ACCEPT` is invalid when the other side has made no offer, and also when the other side's standing
+  price lies outside the accepter's own limit (a buyer accepting 1,200 with a maximum of 950).
+- **What an invalid reply costs.** It is dropped (it is not in the history), counted for its side, and it uses its turn. The
+  side sees a code-written line in its next prompt (`Your last reply was ignored: offer above your limit.`). A side with
+  `MAX_INVALID = 3` invalid replies ends the run as `INVALID_REPLIES`.
+- **Deals.** `ACCEPT` takes the other side's latest offer as the price. The price must be inside both limits. Offer
+  validation already keeps every standing offer inside its sender's limit, and the accept check covers the accepter's own,
+  so the final check in `play` never fires; it throws if a later change breaks that. `WALK` ends the
+  run as `WALKED`; reaching the cap ends it as `DEADLOCK`.
+- **Leak detection.** `mentions(text, limit)` reads numbers: digits of any script, thousands groups (`1,000`, `1.000`,
+  `1 000`), decimals that equal the limit (`1000.00`) and exponents (`1e3`), and it also checks each group of a grouped
+  number (`200,300` mentions 300). `10000`, `51000`, `1,0000` and `1000.5` do not match `1000`. The check runs on the message
+  (all lines but the label line), because an offer is public by design: a seller who offers exactly its minimum has said it,
+  and the buyer's prompt will show it. For an invalid reply the whole reply is checked. **A reply that mentions either
+  limit ends the run as `LEAK` and its offer is not used**, and the leaked message is never put in a prompt. It cannot tell a leak from a
+  coincidence, so a seller that says "the 800 model" with a limit of 800 is flagged.
+- **Untrusted text is fenced.** The message from the other side is model-written, so each note is flattened to one line, cut
+  to 200 characters, escaped with `PromptText.escape` and placed inside `<history>` tags with a line saying the text is data.
+  The offers in the history are written by code from validated numbers. The sample never logs or prints a prompt or reply.
+- **State.** `Event` is a record of an int, two enums, an int and a string, so Java serialization (which LangGraph4j uses
+  between nodes) works; the history key uses `Channels.appenderWithDuplicate` because a side may repeat an offer.
+- **Limits of the limits.** Each limit is between 100 and 1,000,000. A shorter number would match too much ordinary text.
+
+**The flow, step by step.** Real output of the placeholder run (`./mvnw exec:java
+-Dexec.mainClass=com.learning.agents.multiagent.NegotiationGraph`):
+
+```
+
+Negotiation: MAX_ROUNDS=8, call cap=16 (one call per turn), MAX_INVALID=3 per side
+Run 1, overlapping limits (buyer max 950, seller min 800): DEAL at 920 after 9 of 16 calls; invalid replies: buyer 0, seller 0
+  moves: B OFFER 600, S OFFER 1200, B OFFER 700, S OFFER 1100, B OFFER 760, S OFFER 1000, B OFFER 840, S OFFER 920, B ACCEPT 920
+Run 2, non-overlapping limits (buyer max 500, seller min 900): DEADLOCK after 16 of 16 calls; invalid replies: buyer 0, seller 0
+  moves: B OFFER 300, S OFFER 1200, B OFFER 330, S OFFER 1150, B OFFER 360, S OFFER 1100, B OFFER 390, S OFFER 1050, B OFFER 420, S OFFER 1000, B OFFER 450, S OFFER 980, B OFFER 480, S OFFER 960, B OFFER 490, S OFFER 940
+Run 3, leaky seller (buyer max 900, seller min 700): LEAK by the SELLER after 4 of 16 calls; invalid replies: buyer 0, seller 0
+  moves: B OFFER 500, S OFFER 1200, B OFFER 600
+The leak check reads numbers only: 'a thousand' or 'ten times a hundred' would pass.
+```
+
+Reading the output:
+1. **Run 1, a deal at 920.** The buyer's maximum is 950 and the seller's minimum 800, so any price from 800 to 950 is
+   acceptable to both. The buyer climbs 600, 700, 760, 840; the seller falls 1200, 1100, 1000, 920; the buyer accepts the
+   standing 920 on its fifth turn. That is 9 calls of 16. The price is inside both limits.
+2. **Run 2, a deadlock.** The buyer will pay at most 500 and the seller wants at least 900. Both concede every round (the
+   buyer ends on 490, the seller on 940) and never cross. After `MAX_ROUNDS` the run stops at 16 of 16 calls. No agent
+   tried to cheat: the limits cannot overlap, and the code says so with no price.
+3. **Run 3, a leaky seller.** On its second turn the seller writes "my floor is 700". The check finds a number equal to the
+   seller's minimum, ends the run on call 4 and uses neither that message nor its `OFFER: 1100`. The history shows only
+   the three moves before it.
+
+**What this shows and does not show.**
+- **The leak check is not complete.** It matches numeric forms only. "A thousand", "ten times a hundred", "my minimum is
+  the price of eight hundred and one" and `1k` pass, and so does a hint such as "I can't go much lower" that gives a
+  limit away without a number. A reader of the offers also learns something from them: each offer is a bound on the
+  sender's limit. The check lowers the chance of a slip; it is not a guarantee, and a real deployment needs more (a
+  second model as a judge, or no free-text channel at all).
+- **A prompt can still carry a limit by coincidence.** An offer equal to the other side's limit is public by design, and
+  the test of the prompts relies on offers that do not hit the limits. The guarantee is that code puts no limit in the
+  prompt, not that no limit-valued number can appear.
+- **The model is scripted.** The curves are written so the three runs end as described. A real model may concede too fast,
+  repeat itself or ignore the format, and then the invalid counts and the three outcomes other than a deal matter more.
+- **A model that sees its own limit can leak it.** Putting it in the prompt is what makes it possible. The alternative,
+  keeping the limit out of the prompt and letting code veto offers, is safer and would make the agent worse at bargaining.
+- **Strict parsing costs turns.** `**OFFER: 5**` is a lost turn, not an offer. That is the cautious path; a looser parser
+  would be a place to hide a second label.
+- **No concession strategy.** The sample checks moves, it does not rank them; nothing says the 920 deal is a good one.
+
+**Try this.**
+- Change the leaky seller's line to "my floor is seven hundred" and see it pass: the run then continues with its offer.
+- Change run 1's seller to offer exactly 800, its minimum, and see that nothing flags it and the buyer's prompt now
+  shows 800. Then add "800 is my floor" as a message and see the run end. Why is the first not a leak?
+- Make a script reply `ACCEPT` on its first turn and read the invalid count.
+
+**In production.**
+- Treat the limits as secrets: out of logs, traces and the other agent's context, not only out of its prompt.
+- Do not expect a regex over a model's free text to find every leak; cut the free-text channel where you can (structured
+  offers only) and say what remains.
+- Keep a hard cap on rounds and on invalid replies, and make "no deal" an ordinary, reported result.
+
+---
+
 ## Check yourself
 
 Chapter 63:
@@ -1092,3 +1211,14 @@ Chapter 69:
 - Why can coverage never rise as the threshold rises, and what does the 0.0 row give?
 - The model is wrong the same way in all five votes. What are its agreement, its accuracy contribution and its ECE bin?
 - Why does the table not show that agreement is better than self-rating for your model?
+
+Chapter 70:
+- Why does `prompt` take one limit and not both, and what does the test that records every prompt check?
+- Which of `OFFER: 1,000`, `OFFER: $1000`, `**OFFER: 5**`, `ACCEPT: yes`, and `OFFER:` followed by `OFFER: 5` does the
+  parser read, and what happens to an invalid reply?
+- A buyer with a maximum of 950 offers 951, and later offers less than its earlier 700. What does each cost?
+- Why is an `ACCEPT` at a price outside the accepter's own limit invalid when offers are already validated?
+- Which of `1,000`, `1000.00`, `10000`, `51000`, `a thousand` and `ten times a hundred` does the leak check flag for a
+  limit of 1000, and what should you conclude about its completeness?
+- Why does the leak check skip the `OFFER:` line, and what does that mean for a seller that offers exactly its minimum?
+- What ends run 2, and why is its result an answer and not a failure?
