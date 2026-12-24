@@ -179,6 +179,7 @@ from [Part 16](docs/part16-harness-engineering.md).
 | `harness.MinimalHarness` | **The agent loop from scratch**: a framework-free harness with a tool registry, argument validation, named stop reasons and an event stream. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.MinimalHarness` |
 | `harness.PromptAssembly` | **Prompt assembly**: layered system prompt with precedence rules, per-layer budgets and generated tool docs, plus a prefix-cache model that shows which layer order keeps the cache warm. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.PromptAssembly` |
 | `harness.ToolDesignLab` | **Tool design**: the same task with a poorly designed and a well designed tool set (names, descriptions, arguments, error messages, output bounds, mistake-proofing), compared on success, turns and errors. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.ToolDesignLab` |
+| `harness.ToolResultShaping` | **Shaping tool results**: truncation with offsets, paging, structure summaries, collapsed repeats and explicit empty results, compared with raw results on context size and success. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.ToolResultShaping` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
