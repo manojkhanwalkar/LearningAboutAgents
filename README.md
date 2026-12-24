@@ -153,6 +153,12 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `ops.TrajectoryEval` | **Trajectory evaluation**: scores an agent's tool-call path (exact, in-order and any-order match, redundant and forbidden calls) and shows two agents with the same answers but different paths | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.TrajectoryEval` |
 | `ops.RecordReplayLlm` | **Record and replay**: save real model replies to a cassette file and replay them in tests, so tests run offline against real output and prompt changes are caught | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.RecordReplayLlm` |
 
+**Further topics**
+
+| Example | Concept | Run |
+|---|---|---|
+| `chat.SchemaConstrainedOutput` | **Constrained decoding**: the same extraction by prompt only, by prompt and repair, and by JSON-schema constrained generation, counting syntax failures and wrong answers over 20 inputs. The placeholder's numbers are scripted to show each failure, not measured from a model. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.chat.SchemaConstrainedOutput` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash

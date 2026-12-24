@@ -26,6 +26,7 @@ that implements it, so read it next to the code and run the sample as you go.
    12. **[RAG in depth](part12-rag-in-depth.md)**: the retrieval pipeline taken apart on a shared corpus: chunking, query transformations, contextual retrieval, conversational RAG, metadata filters and access control, GraphRAG, evaluation.
    13. **[Agentic RAG](part13-agentic-rag.md)**: the model decides when and how to retrieve: retrieval as a tool, adaptive RAG that routes each question and escalates, Self-RAG that critiques each step, and a research agent that plans, searches in parallel and has every citation checked in code.
    14. **[Swarms](part14-swarms.md)**: agents that coordinate without a lead agent: a shared blackboard where the best bid writes, a contract net where agents bid a price and a scoring rule awards each task, a work queue where identical agents pull tickets with leases, retries, a dead-letter list and idempotent results, a Delphi crowd that estimates in rounds until it herds, and the guards (ping-pong, cycle, ownership and budget) that stop a swarm failing, with limits because nobody else stops the swarm.
+   15. **[Further topics](part15-further-topics.md)**: independent chapters that each take one idea further: constrained decoding, where a JSON schema is meant to remove syntax failures but cannot remove wrong answers, measured against asking and repairing.
 
 Keep the **[glossary](glossary.md)** open as you read.
 
@@ -47,7 +48,7 @@ Each part opens with a diagram of how its chapters relate, and ends with questio
 
 The chapter numbers are stable ids (the code's comments refer to them); the parts put them in a teaching order.
 
-- **The whole guide**: Parts 1 to 11 in order. The first three parts give you the vocabulary for the rest.
+- **The whole guide**: Parts 1 to 14 in order, then the independent chapters of Part 15 in any order. The first three parts give you the vocabulary for the rest.
 - **One hour**: [Part 1](part1-foundations.md) and [Part 3](part3-workflows.md).
 - **Building a question-answering bot**: Part 1, then chapters 10, 12 and 13 ([Part 2](part2-dependable-calls.md)),
   then [Part 5](part5-retrieval-and-memory.md), then chapter 29 ([Part 10](part10-production.md)).
@@ -123,3 +124,4 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 60 | [Work-queue swarm](part14-swarms.md#60-work-queue-swarm--multiagentswarmworkqueueswarm) | `multiagent.swarm.WorkQueueSwarm` | Part 14 |
 | 61 | [Delphi consensus](part14-swarms.md#61-delphi-consensus--multiagentswarmdelphiswarm) | `multiagent.swarm.DelphiSwarm` | Part 14 |
 | 62 | [Swarm failure modes and guards](part14-swarms.md#62-swarm-failure-modes-and-guards--multiagentswarmswarmguards) | `multiagent.swarm.SwarmGuards` | Part 14 |
+| 63 | [Constrained decoding](part15-further-topics.md#63-constrained-decoding--chatschemaconstrainedoutput) | `chat.SchemaConstrainedOutput` | Part 15 |

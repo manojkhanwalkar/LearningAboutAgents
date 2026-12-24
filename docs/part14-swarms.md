@@ -1,6 +1,6 @@
 # Part 14 — Swarms: agents that coordinate without a boss
 
-[Guide home](README.md) · Previous: [Part 13, Agentic RAG](part13-agentic-rag.md)
+[Guide home](README.md) · Previous: [Part 13, Agentic RAG](part13-agentic-rag.md) · Next: [Part 15, Further topics](part15-further-topics.md)
 
 So far one piece of code or one manager decided who does what. Chapter 27 showed the opposite end: agents hand the
 conversation to each other and nobody is in charge. A **swarm** takes that further: there is no lead agent (at most a small piece of fixed code, a controller or a

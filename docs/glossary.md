@@ -36,7 +36,7 @@
 | **Compaction** | Shrinking an agent's working context mid-task: clearing old tool output, summarizing old steps, dropping what is left |
 | **Context engineering** | Deciding what goes into each prompt, in what order and how it is fenced, and what is left out |
 | **Generator–verifier gap** | Checking an answer is usually easier than producing it, so a generator paired with a checker beats either alone |
-| **Constrained decoding** | Masking invalid tokens during generation so the output always fits a grammar or JSON schema |
+| **Constrained decoding** | Masking invalid tokens during generation so the output fits a grammar or JSON schema. It is meant to remove syntax failures (a reply cut off by a token limit still fails), never wrong answers, and only the parts of the schema the server's format can express (no integer ranges or string lengths in LangChain4j's classes), so the reply is still validated |
 | **Parent-child retrieval** | Searching small chunks (sentences) but handing the model their parent section ("small to big") |
 | **Prefill / decode** | The two phases of a model call: reading the prompt in parallel, then writing the reply one token at a time |
 | **Time to first token** | How long before the first piece of a reply appears; what users perceive as speed |
@@ -92,4 +92,6 @@
 | **Handoff cycle** | A task passing round agents until one is asked again about the same shared context (A, B, C, A, or A, B, A with nothing added); detected by a repeated (agent, state hash) pair |
 | **Circuit breaker** | A guard that stops a loop once a failure pattern appears (a ping-pong, a cycle, a spent budget) instead of letting it run on, and reports why |
 | **Ownership** | Exactly one agent being responsible for answering; when every agent declines, the router (code, not a model) picks an owner by a fixed rule and that owner may not decline |
+| **Syntax failure / schema violation / semantic error** | Three ways a structured reply can be wrong: it is not parseable JSON of the subset, it parses but breaks the schema (wrong type, enum, range, extra or missing property), or it is valid and still the wrong answer. Only the first two can be caught by a schema |
+| **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |

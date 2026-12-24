@@ -3,7 +3,10 @@ package com.learning.agents;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 
+import com.learning.agents.llm.JsonSpec;
+import dev.langchain4j.model.chat.request.ResponseFormatType;
 import java.lang.reflect.Field;
 import java.lang.reflect.Modifier;
 import java.net.http.HttpClient;
@@ -11,6 +14,7 @@ import java.time.Duration;
 import java.util.ArrayDeque;
 import java.util.Collections;
 import java.util.IdentityHashMap;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -47,6 +51,25 @@ class OllamaConfigTest {
     assertNotNull(OllamaConfig.chatModel("gemma3"));
     assertNotNull(OllamaConfig.embeddingModel());
     assertNotNull(OllamaConfig.visionModel());
+  }
+
+  @Test
+  void schemaModelCarriesTheSchemaAsItsResponseFormatWithoutConnecting() {
+    var spec =
+        JsonSpec.object()
+            .required("category", new JsonSpec.OneOf(List.of("billing", "bug")))
+            .required("priority", new JsonSpec.Int(1, 5))
+            .build();
+    var schema = spec.toLangChain4j("ticket");
+
+    var model = OllamaConfig.schemaModel("gemma3", schema);
+
+    var format = model.defaultRequestParameters().responseFormat();
+    assertEquals(ResponseFormatType.JSON, format.type());
+    assertEquals(schema, format.jsonSchema());
+    assertEquals("ticket", format.jsonSchema().name());
+    // The plain chat model has no response format, so the option is what schemaModel adds.
+    assertNull(OllamaConfig.chatModel("gemma3").defaultRequestParameters().responseFormat());
   }
 
   @Test
