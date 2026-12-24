@@ -221,7 +221,7 @@ class LatsAgentTest {
   }
 
   @Test
-  void aLabelPastTheReplyCutIsNotRead() {
+  void labelPastTheReplyCutIsNotRead() {
     var model =
         new Recorder(
             p -> "1 + 2 = 3", p -> "Hmm, tough.\n" + "x".repeat(5000) + "\nVALUE: 8", p -> "");
@@ -233,7 +233,7 @@ class LatsAgentTest {
   }
 
   @Test
-  void aSecondLabelPastTheReplyCutStillMakesTheReplyUnreadable() {
+  void secondLabelPastTheReplyCutMakesTheReplyUnreadable() {
     assertEquals(
         Optional.empty(), LatsAgent.parseValue("VALUE: 9\n" + "x".repeat(5000) + "\nVALUE: 0"));
     assertEquals(
