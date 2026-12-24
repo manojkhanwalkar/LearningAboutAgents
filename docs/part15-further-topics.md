@@ -1346,7 +1346,9 @@ forward to the next event.
   then: invalid (id not 1 to 40 of letters, digits, `-`, `_`; type not `inbox` or `timer`; no text; negative time) is
   **rejected**; an id already queued or among the last `MAX_SEEN = 32` processed ids is **deduped**; a time before the
   last handled event is **late**; a full queue **drops** it; otherwise its text is cut to 200 characters (counted as
-  truncated) and queued.
+  truncated) and queued. A timer the agent sets is offered as `timer-<id>`; for an event id longer than 34 characters
+  that is over 40, so the timer's effect is written but the timer itself is **rejected** and counted, a limit of the
+  sample.
 - **Untrusted text.** An event's text is cut first, its zero-width and bidi format characters are removed, and every run
   of whitespace or control characters (line breaks, Unicode line and paragraph separators and NEL too) becomes one space
   so it cannot start a line, and it is escaped with `PromptText.escape` inside `<event>` tags, with a line saying the content is data.
@@ -1369,9 +1371,15 @@ forward to the next event.
   throttled is not remembered, so a later redelivery of it gets another chance.
 - **Hard caps on every path.** `MAX_EVENTS = 50` processed events, `MAX_LLM_CALLS = 50` model calls (one per processed
   event), `MAX_STEPS = 400` loop steps, and the end of the day. `wait` also stops when a stop switch is set (ending
-  `stopped`) or the thread's interrupt flag is set (ending `interrupted`; the flag is read, not cleared, and set again
-  before `start` returns, because LangGraph4j's own waiting can clear it). A thread that is already interrupted when
-  `start` is called gets no run at all: LangGraph4j returns no state and `start` throws `IllegalStateException`. The idle path, a queue and a source that are empty, makes no
+  `stopped`) or when the **caller's** interrupt flag is set (ending `interrupted`). LangGraph4j runs the nodes on
+  `ForkJoinPool.commonPool` threads, not on the thread that called `start`, so the environment holds the caller
+  thread and the nodes read its flag; they never set or clear a flag of their own. When the caller is interrupted
+  while it waits, LangGraph4j stops waiting and returns the last node's state; `start` ends that run as `interrupted`,
+  counts what it held as abandoned and leaves the flag set. LangGraph4j would go on running steps on the pool after
+  that, so the run is marked closed when `start` returns, and `wait`, `classify` and `act` check it before any step,
+  model call or effect. A thread that is already interrupted when `start` is called gets no run at all: LangGraph4j
+  returns no state and `start` throws `IllegalStateException`. The step that would pass `MAX_STEPS` is not counted,
+  so a capped run reports `steps 400 (cap 400)`. The idle path, a queue and a source that are empty, makes no
   model call. Whatever is queued when the run stops is **abandoned**: dropped and counted, not drained.
 - **The counters add up.** Every received event ends in exactly one of processed, deduped, dropped-full, late, rejected,
   throttled or abandoned, so the seven add up to received. A test checks this on the full scenario and on edge cases, and
@@ -1459,7 +1467,8 @@ Reading the output:
 - **The effects are fake.** `reply`, `set_timer` and `escalate` write a line to a map. A real tool can fail halfway, and
   then "written once" depends on the receiver honoring the key.
 - **A crash inside a model call is not counted.** The model calls of the dead process are in no checkpoint, so the
-  resumed run's count of calls includes only checkpointed ones.
+  resumed run's count of calls includes only checkpointed ones. The same holds for the call in flight when the caller is interrupted: its node may not have returned, so the
+  returned run may count one call fewer than the model received.
 - **The placeholder is scripted.** Which event gets which action is written into it.
 
 **Try this.**

@@ -20,6 +20,7 @@ import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import java.util.regex.Pattern;
@@ -124,7 +125,7 @@ public class EventDrivenAgent {
   static final String INVALID = "invalid";
   static final String EFFECTS = "effects";
 
-  /** The end reason when the thread's interrupt flag stopped the run. */
+  /** The end reason when the caller's interrupt flag stopped the run. */
   static final String INTERRUPTED = "interrupted";
 
   /** The counters that partition {@link #RECEIVED}. */
@@ -286,7 +287,13 @@ public class EventDrivenAgent {
     }
   }
 
-  /** Everything a graph needs from outside: the model, the source, limits, clock and switches. */
+  /**
+   * Everything a graph needs from outside: the model, the source, limits, clock and switches.
+   * {@code caller} is the thread that runs the graph and waits for it; its interrupt flag stops the
+   * run, because the nodes themselves run on pool threads. {@code closed} is set once the caller
+   * stops waiting, so nodes still running on the pool stop too. {@code start} and {@code resume}
+   * set both for each run.
+   */
   record Env(
       Function<String, String> llm,
       List<Delivery> source,
@@ -294,7 +301,55 @@ public class EventDrivenAgent {
       EffectSink sink,
       VirtualClock clock,
       BooleanSupplier stop,
-      Crash crash) {}
+      Crash crash,
+      Thread caller,
+      AtomicBoolean closed) {
+
+    Env {
+      Objects.requireNonNull(caller, "caller");
+      Objects.requireNonNull(closed, "closed");
+    }
+
+    /** An environment whose caller is the thread that builds it. */
+    Env(
+        Function<String, String> llm,
+        List<Delivery> source,
+        Limits limits,
+        EffectSink sink,
+        VirtualClock clock,
+        BooleanSupplier stop,
+        Crash crash) {
+      this(
+          llm,
+          source,
+          limits,
+          sink,
+          clock,
+          stop,
+          crash,
+          Thread.currentThread(),
+          new AtomicBoolean());
+    }
+
+    /** This environment for one new run: the current thread as caller, not yet closed. */
+    Env onCurrentThread() {
+      return new Env(
+          llm,
+          source,
+          limits,
+          sink,
+          clock,
+          stop,
+          crash,
+          Thread.currentThread(),
+          new AtomicBoolean());
+    }
+
+    /** True once the caller is interrupted or has stopped waiting for this run. */
+    boolean cancelled() {
+      return caller.isInterrupted() || closed.get();
+    }
+  }
 
   /**
    * The agent's whole state. It is serializable and is copied by every node before it changes
@@ -453,15 +508,15 @@ public class EventDrivenAgent {
     if (w.done) {
       return w;
     }
+    if (w.steps >= env.limits().maxSteps()) {
+      return finish(w, "step cap");
+    }
     w.steps++;
     if (env.stop().getAsBoolean()) {
       return finish(w, "stopped");
     }
-    if (Thread.currentThread().isInterrupted()) {
+    if (env.cancelled()) {
       return finish(w, INTERRUPTED);
-    }
-    if (w.steps > env.limits().maxSteps()) {
-      return finish(w, "step cap");
     }
     if (w.count(PROCESSED) >= env.limits().maxEvents()) {
       return finish(w, "event cap");
@@ -522,13 +577,21 @@ public class EventDrivenAgent {
     if (w.llmCalls >= env.limits().maxLlmCalls()) {
       return finish(w, "call cap");
     }
+    if (env.cancelled()) {
+      return finish(w, INTERRUPTED);
+    }
     w.wakes++;
     w.llmCalls++;
     w.decision = read(env.llm().apply(prompt(w.current, w.nowMs)));
     return w;
   }
 
-  /** Applies the decided action through the allowlist; an effect is written once per event id. */
+  /**
+   * Applies the decided action through the allowlist; an effect is written once per event id and
+   * action. A timer is offered to the queue as event {@code timer-<id>}: for an id longer than 34
+   * characters that is over {@link #MAX_ID_CHARS}, so the timer's effect is written but the timer
+   * itself is rejected and counted as rejected.
+   */
   static World act(Env env, World in) {
     var w = in.copy();
     if (w.current == null || w.decision == null) {
@@ -539,6 +602,9 @@ public class EventDrivenAgent {
       case "refused" -> w.bump(REFUSED);
       case "invalid" -> w.bump(INVALID);
       case "ok" -> {
+        if (env.cancelled()) {
+          return finish(w, INTERRUPTED);
+        }
         env.sink().apply(w.current.id() + ":" + d.name(), d.name() + " for " + w.current.id());
         w.bump(EFFECTS);
         var crash = env.crash();
@@ -703,7 +769,8 @@ public class EventDrivenAgent {
    *     calling thread is already interrupted; the interrupt flag is left set
    */
   static World start(Env env, FileSystemSaver saver) throws Exception {
-    return run(build(env, saver), GraphInput.args(Map.of(EventState.WORLD, new World())));
+    var bound = env.onCurrentThread();
+    return run(bound, build(bound, saver), GraphInput.args(Map.of(EventState.WORLD, new World())));
   }
 
   /**
@@ -711,23 +778,35 @@ public class EventDrivenAgent {
    * source must be the same list as before: the checkpoint holds only a cursor into it.
    */
   static World resume(Env env, FileSystemSaver saver) throws Exception {
-    return run(build(env, saver), GraphInput.resume());
+    var bound = env.onCurrentThread();
+    return run(bound, build(bound, saver), GraphInput.resume());
   }
 
   /**
-   * Invokes the graph on this thread. A run that ended because the thread was interrupted sets the
-   * interrupt flag again before returning, because LangGraph4j's own waiting can clear it.
+   * Invokes the graph and waits for it. LangGraph4j runs the nodes on {@code
+   * ForkJoinPool.commonPool} threads, so the nodes read the caller's interrupt flag through {@link
+   * Env#caller()} and never touch their own thread's flag. When the caller is interrupted while it
+   * waits, LangGraph4j stops pulling steps and returns the last node's state, unfinished; that run
+   * is ended here as interrupted, and what it held is counted as abandoned. The caller's flag is
+   * left set. LangGraph4j would go on running the steps on the pool, so the run is closed when the
+   * caller stops waiting, and every node that calls the model or writes an effect checks that
+   * first: after the interrupt, no model call and no effect starts.
    */
-  private static World run(CompiledGraph<EventState> graph, GraphInput input) {
-    var w =
-        graph
-            .invoke(input, config())
-            .orElseThrow(() ->
-                new IllegalStateException(
-                    "the graph returned no state (was the thread already interrupted?)"))
-            .world();
-    if (INTERRUPTED.equals(w.endReason())) {
-      Thread.currentThread().interrupt();
+  private static World run(Env env, CompiledGraph<EventState> graph, GraphInput input) {
+    World w;
+    try {
+      w =
+          graph
+              .invoke(input, config())
+              .orElseThrow(() ->
+                  new IllegalStateException(
+                      "the graph returned no state (was the thread already interrupted?)"))
+              .world();
+    } finally {
+      env.closed().set(true);
+    }
+    if (!w.done() && env.caller().isInterrupted()) {
+      return finish(w.copy(), INTERRUPTED);
     }
     return w;
   }

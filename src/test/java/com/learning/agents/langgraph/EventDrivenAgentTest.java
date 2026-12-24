@@ -38,6 +38,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -438,6 +439,7 @@ class EventDrivenAgentTest {
     var w = run(source, limits, EventDrivenAgentTest::reply);
 
     assertEquals("step cap", w.endReason());
+    assertEquals(3, w.steps, "the step that hits the cap is not counted");
     assertTrue(w.llmCalls() <= 3);
     assertBalanced(w);
   }
@@ -565,28 +567,104 @@ class EventDrivenAgentTest {
   }
 
   @Test
-  void interruptDuringTheRunEndsItAndLeavesTheFlagSet() throws Exception {
+  void interruptOfTheCallerMidRunEndsItAndLeavesNoPoolThreadFlagged() throws Exception {
+    Thread caller = Thread.currentThread();
+    var nodeThreads = new ArrayList<Thread>();
     var source =
         List.of(delivery(1, "a", 10, "x"), delivery(1, "b", 20, "x"), delivery(1, "c", 30, "x"));
     Function<String, String> llm =
         prompt -> {
-          Thread.currentThread().interrupt();
+          nodeThreads.add(Thread.currentThread());
+          caller.interrupt();
           return "ACTION: reply";
         };
+    var sink = new EffectSink();
     try {
-      var w =
-          EventDrivenAgent.start(
-              env(llm, source, Limits.DEFAULT, new EffectSink(), () -> false), null);
+      var w = EventDrivenAgent.start(env(llm, source, Limits.DEFAULT, sink, () -> false), null);
 
-      assertTrue(Thread.currentThread().isInterrupted(), "the flag is left set for the caller");
+      assertTrue(caller.isInterrupted(), "the caller's flag is left set");
+      assertTrue(sink.keys().isEmpty(), "no effect starts after the interrupt");
       assertEquals(EventDrivenAgent.INTERRUPTED, w.endReason());
-      assertEquals(1, w.llmCalls());
-      assertEquals(1, w.count(PROCESSED));
-      assertEquals(2, w.count(ABANDONED));
+      assertTrue(w.done());
+      assertEquals(1, nodeThreads.size(), "the model was called once, then the run stopped");
+      assertTrue(w.llmCalls() <= 1, "the returned state may predate the call's own node");
+      assertEquals(0, w.count(PROCESSED));
+      assertTrue(w.count(ABANDONED) >= 1, "the event in hand is abandoned");
       assertBalanced(w);
+      for (Thread t : nodeThreads) {
+        assertTrue(t == caller || !t.isInterrupted(), "no pool thread is left interrupted");
+      }
     } finally {
       Thread.interrupted();
     }
+  }
+
+  @Test
+  void theNodesReadTheCallerFlagNotTheirOwn() {
+    Thread caller = new Thread(() -> {});
+    caller.interrupt();
+    var env =
+        new Env(
+            EventDrivenAgentTest::reply,
+            List.of(now("a", 10)),
+            Limits.DEFAULT,
+            new EffectSink(),
+            new VirtualClock(),
+            () -> false,
+            null,
+            caller,
+            new AtomicBoolean());
+
+    var w = EventDrivenAgent.waitNode(env, new World());
+
+    assertEquals(EventDrivenAgent.INTERRUPTED, w.endReason());
+    assertFalse(Thread.currentThread().isInterrupted());
+  }
+
+  @Test
+  void closedRunMakesNoModelCallAndWritesNoEffect() {
+    var calls = new ArrayList<String>();
+    var sink = new EffectSink();
+    var env =
+        new Env(
+            prompt -> {
+              calls.add(prompt);
+              return "ACTION: reply";
+            },
+            List.of(),
+            Limits.DEFAULT,
+            sink,
+            new VirtualClock(),
+            () -> false,
+            null,
+            Thread.currentThread(),
+            new AtomicBoolean(true));
+    var w = new World();
+    w.current = new Event("a", "inbox", 0, 0, "x");
+
+    var classified = EventDrivenAgent.classify(env, w);
+    w.decision = new Decision("ok", "reply", 0);
+    var acted = EventDrivenAgent.act(env, w);
+
+    assertEquals(EventDrivenAgent.INTERRUPTED, classified.endReason());
+    assertEquals(EventDrivenAgent.INTERRUPTED, acted.endReason());
+    assertEquals(0, calls.size());
+    assertTrue(sink.keys().isEmpty());
+    assertFalse(Thread.currentThread().isInterrupted());
+  }
+
+  @Test
+  void timerForAnIdLongerThan34CharactersIsRejected() throws Exception {
+    var source = List.of(now("x".repeat(35), 10), now("y".repeat(34), 20));
+
+    Function<String, String> llm =
+        prompt -> prompt.contains("type=\"inbox\"") ? "ACTION: set_timer 5" : "ACTION: reply";
+
+    var w = run(source, Limits.DEFAULT, llm);
+
+    assertEquals(1, w.count(REJECTED), "timer-xxx... is 41 characters");
+    assertEquals(3, w.count(PROCESSED), "both events and the 40-character timer");
+    assertBalanced(w);
   }
 
   @Test
