@@ -85,4 +85,7 @@
 | **Dead-letter queue** | Where a ticket goes after its last allowed attempt (3), with the reason (an error class or `lease expired`), so a poison ticket is set aside and reported instead of retried forever |
 | **Idempotent result** | A result stored by ticket id where the first writer wins and a later one is ignored, so running the same work twice changes nothing |
 | **At-least-once** | Delivery or execution that may repeat but never silently drops; paired with idempotent results it is effectively once for the outcome, though the work itself can run twice |
+| **Delphi method** | Estimating in rounds: each participant answers alone, then sees an anonymous summary (median and spread) of everyone's answers and may revise; it keeps a crowd's independence for round 1 and measures what the later rounds add |
+| **Herding** | A group's answers converging on one number, often a wrong one, because everyone saw the same figure or one confident argument; the spread shrinks while the error grows |
+| **Spread** | How far apart a group's answers are; in the Delphi sample the largest minus the smallest, so one wild estimate shows. A small spread means agreement, not correctness |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |

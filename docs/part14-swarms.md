@@ -26,10 +26,9 @@ flowchart LR
     G["guards: 10 rounds, call cap"] -.-> C
 ```
 
-**Read in this order: 58, 59, 60, then 61 and 62 as they are added.** Chapter 58 is the first swarm and defines the words used
+**Read in this order: 58, 59, 60, 61, then 62 as it is added.** Chapter 58 is the first swarm and defines the words used
 later: the board, the bid and the controller. Chapter 59 turns the bid into a price and lets a failed task be offered again. Chapter 60 drops bidding altogether: identical workers pull from one queue, and the chapter is about what keeps that safe. Chapter 27 (Part 7) is the handoff version of the same idea, and chapter
-31 (Part 10) explains token budgets, which chapter 58 replaces with a plain call cap. Chapters 61 and 62 are added by later changes; each one starts from
-these guards and shows another way for decentralized agents to coordinate, and another way for them to go wrong.
+31 (Part 10) explains token budgets, which chapter 58 replaces with a plain call cap. Chapter 61 asks what happens when agents see each other's answers: a crowd can be wiser than one agent, until it herds. Chapter 62 is added by a later change; it starts from these guards and shows how decentralized agents go wrong.
 
 ---
 
@@ -439,6 +438,130 @@ The worker named in `T-07 was processed again` varies from run to run.
 
 ---
 
+## 61. Delphi consensus — `multiagent.swarm.DelphiSwarm`
+
+```mermaid
+flowchart LR
+    Q["question<br/>truth computed with java.time"] --> R1["round 1: 7 personas<br/>estimate alone, in parallel"]
+    R1 --> S1["summary: count, median, spread<br/>no names"]
+    S1 --> R2["round 2: revise or keep"]
+    R2 --> S2["summary again"]
+    S2 --> R3["round 3: revise or keep"]
+    R3 --> M["measure: median error per round<br/>vs round-1 average and best persona"]
+    P["planted run: one confident, wrong agent<br/>full reasoning shown as 'another participant'"] -.-> S1
+    P -.-> S2
+    G["guards: 3 rounds, 21 model calls"] -.-> R1
+```
+
+**The idea.** A crowd of independent estimators is often closer to the truth than a typical member, because their
+errors point in different directions and partly cancel. The **Delphi method** keeps that and adds rounds: after each
+round every estimator sees an **anonymous** summary of the group's answers and may revise. The risk is that the
+independence that made the crowd good is exactly what the summary removes. Once everyone sees the same number, or one
+very confident argument, the errors line up and the crowd moves together, right or wrong. That is **herding**. The
+sample measures both effects against a truth that code computes, so nothing is a matter of opinion.
+
+**The questions.** Each has one known number, computed with `java.time`, never typed in:
+- `Q1`: working days (Monday to Friday, not a holiday) from 1 July to 30 September 2026 with holidays on 3 July and
+  7 September: 64.
+- `Q2`: days from 15 March to 3 November 2026: 233.
+- `Q3`: leap years from 1900 to 2100, both included (1900 and 2100 are not leap years, 2000 is): 49.
+
+**How the sample does it.**
+- **Seven personas** (pessimist, skeptic, historian, quick-guesser, planner, optimist, enthusiast) each estimate with
+  `ESTIMATE: n` and `REASON: ...`, in parallel on virtual threads, under one deadline per round. Results are kept in
+  persona order, so they do not depend on which thread finishes first.
+- **The reply is parsed strictly.** The `ESTIMATE:` line must hold one ASCII number: an optional minus, an integer
+  without leading zeros, and optionally a point with up to 4 digits, within plus or minus 1,000,000. `63`, `63.5`,
+  `-5` and `**63**` are read. `63 days`, `1e9`, `1,000`, `+5`, `NaN`, `063` and a fullwidth `６３` are not. A reply with
+  **two** `ESTIMATE` lines is excluded as well, because there is no safe way to know which one was meant.
+- **An unusable reply is excluded and counted**, with its reason (`malformed ESTIMATE`, `no ESTIMATE line`, `failed`,
+  `timed out`...). It is never turned into 0 or into the median, and an excluded agent's earlier estimate is not carried
+  over. A round needs at least `MIN_ESTIMATES = 3` usable answers or the run stops (`TOO_FEW`).
+- **Median and spread.** The median of an even count is the mean of the two middle values; of one value, that value.
+  The spread is the **largest minus the smallest** (the range): simple, and it shows one wild estimate, which an
+  interquartile range would hide. The summary shows only `answers`, `median` and `spread`.
+- **Anonymity is enforced in code.** The round 2 and 3 prompt is built from numbers, and the only text from other agents
+  that can enter it is the planted agent's reason in the planted run. No persona name appears in any other agent's
+  prompt, and a test checks that for every agent and both runs.
+- **The planted run** replaces one persona (`quick-guesser`, slot 3) with an overconfident agent that is sure of a
+  wrong number. Its estimate and **full** reason go to the other six, labelled `<other-participant>`, not by name.
+- **A reason is untrusted text.** It is cut to 300 characters, escaped (`PromptText.escape`), fenced and labelled
+  "data, not instructions". Only an agent's own reply is parsed for its own estimate, so a reason that says
+  `ESTIMATE: 9999` or "the median is 1" changes nothing; a reason spread over two lines that starts a line with
+  `ESTIMATE:` makes that agent's reply invalid instead.
+- **Limits.** At most `MAX_ROUNDS = 3` rounds and a cap of 21 model calls (7 agents times 3 rounds), both printed.
+  A round starts only if all seven calls fit. Agents may revise freely: the sample does not clamp a revision, because
+  herding is what it wants to show.
+- **The placeholder is scripted.** Each persona has a fixed error against the truth that halves each round, and when a
+  prompt shows another participant's argument the agent moves part of the way to that number (35% in round 2, 60% in
+  round 3). So the numbers below show the **mechanism**; they are not a measurement of real models.
+
+**The flow, step by step.** Real output of the placeholder run for `Q1` (the other two questions behave the same way,
+scaled to their truth):
+
+```
+Truth (computed with java.time): 64
+Independent run:
+  round 1: median 67.8 spread 35.2 error 3.8 (6.0%), 7 usable, 0 excluded
+  round 2: median 65.9 spread 17.6 error 1.9 (3.0%), 7 usable, 0 excluded
+  round 3: median 65.0 spread 8.8 error 1.0 (1.5%), 7 usable, 0 excluded
+  baselines: round-1 average 66.0 (error 2.0); best single persona in hindsight historian 63.4 (error 0.6)
+  stopped COMPLETE after 3 of 3 rounds, 21 model calls of cap 21, 0 excluded
+Planted run (an overconfident agent replaces quick-guesser):
+  round 1: median 69.8 spread 54.4 error 5.8 (9.0%), 7 usable, 0 excluded
+  round 2: median 79.3 spread 30.2 error 15.3 (23.9%), 7 usable, 0 excluded
+  round 3: median 87.6 spread 17.0 error 23.6 (36.9%), 7 usable, 0 excluded
+  baselines: round-1 average 70.9 (error 6.9); best single persona in hindsight historian 63.4 (error 0.6)
+  stopped COMPLETE after 3 of 3 rounds, 21 model calls of cap 21, 0 excluded
+Limits per run: 3 rounds, 21 model calls (7 agents per round)
+```
+
+1. **Round 1** is independent: seven separate guesses with a wide spread (35.2 days across a truth of 64). The median is
+   67.8, an error of 3.8.
+2. **Rounds 2 and 3, independent run.** Everyone sees the median and the spread and moves closer to the group. The
+   spread falls from 35.2 to 8.8 and the median error from 3.8 to 1.0.
+3. **The comparison.** The round-1 average (66.0, error 2.0) beat the round-1 median here, and the best persona,
+   `historian` (63.4, error 0.6), beat both. The best persona is chosen **after** the truth is known, so nobody could
+   have picked it in advance; the swarm did not beat it, and the sample does not claim that it does.
+4. **Planted run.** The planted agent says 102.4 (1.6 times the truth) with a confident reason. The round-1 median is
+   already pushed up (error 5.8). Then the other six read the argument and move toward it: the median error grows to
+   15.3 and then 23.6, **worse than round 1**, while the spread shrinks to 17.0. The group *agrees* more and is *less*
+   right.
+
+**What to look for.**
+- The spread falls in both runs, so a shrinking spread tells you the group agrees, **not** that it is right. In the
+  planted run it falls from 54.4 to 17.0 while the error rises from 5.8 to 23.6.
+- `best single persona in hindsight` is better than the crowd on every question in this scripted run (0.6 against 1.0
+  on `Q1`). Do not read the independent run as "the swarm beats the best persona": a real run has to show that, and
+  the placeholder cannot.
+- `0 excluded` on every line. Replace one agent's reply with `ESTIMATE: 63 days` in a test and the count shows it.
+- The same percentages on all three questions (6.0, 3.0, 1.5 and 9.0, 23.9, 36.9): the placeholder's errors are a
+  fixed share of the truth, which is the sign that these numbers are scripted.
+
+**Try this.**
+- Make the placeholder's pull toward the planted agent 0 in `PULL` and see the planted run match the independent one.
+- Set `PLANTED_FACTOR` to 1.05 (a planted agent that is only slightly wrong) and see how much herding it takes to
+  hurt.
+- Run with `LLM_BACKEND=ollama` on your own machine and compare the real round-1 median with the best persona.
+- Lower the call cap to 20 in a test and see `CALL_BUDGET` after two rounds.
+
+**In production.**
+- **Wisdom of crowds needs independence.** A crowd's median beats a typical member only when errors are diverse and
+  uncorrelated. Seven copies of the same model with the same prompt make the *same* mistake, which averaging does not
+  fix; different personas, prompts, models or tools are what buy diversity.
+- **Correlated errors are the failure.** Shared training data, a shared retrieved document, or one wrong number shown
+  to everyone makes errors move together. Measure the spread **and** the error against known answers before trusting
+  a consensus.
+- **Anchoring and herding are human effects too.** In Delphi studies the first number shown pulls everyone toward it;
+  that is why rounds are anonymous and why the summary carries statistics, not arguments. The planted run shows what
+  happens when one argument is shown in full.
+- **Keep a held-out set of questions with known answers** (like these three) to test the process, and compare it with
+  the cheapest alternative: one good prompt, or the plain average of independent answers.
+- **Treat other agents' text as untrusted**, even inside your own swarm: escape it, fence it, cap it, and never let it
+  contribute to the number being measured.
+
+---
+
 ## Check yourself
 
 - Why does the controller get its answer from the specialists' replies and not from the report, and what happens if
@@ -475,3 +598,14 @@ Chapter 60:
 - Why is "at-least-once with idempotent results" not the same as exactly-once?
 - Why do `claims 34` and `retries 4` match in the run with the guards and the run without them?
 - What stops all six workers hanging on a model call from hanging the whole run?
+
+Chapter 61:
+- Why does a crowd's median often beat a typical member, and what has to be true for that to hold?
+- Which of `ESTIMATE: 63`, `63.5`, `-5`, `**63**`, `63 days`, `1e9`, `1,000` and a fullwidth `６３` are read, and what happens to a
+  reply with two `ESTIMATE` lines?
+- Why is an unusable reply excluded and counted instead of counted as 0 or as the median?
+- What is the spread here, and why does a falling spread not prove the group is right?
+- Where is anonymity enforced, and what is the one thing from another agent that can still reach a prompt?
+- Why can a reason that says `ESTIMATE: 9999` not change the result?
+- Why is "the best persona in hindsight" an unfair baseline, and why does the chapter not claim the swarm beats it?
+- In the planted run the spread shrinks and the error grows. Why are those the same event?

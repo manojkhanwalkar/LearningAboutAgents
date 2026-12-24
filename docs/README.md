@@ -121,3 +121,4 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 58 | [Blackboard swarm](part14-swarms.md#58-blackboard-swarm--multiagentswarmblackboardswarm) | `multiagent.swarm.BlackboardSwarm` | Part 14 |
 | 59 | [Contract net](part14-swarms.md#59-contract-net--multiagentswarmcontractnetswarm) | `multiagent.swarm.ContractNetSwarm` | Part 14 |
 | 60 | [Work-queue swarm](part14-swarms.md#60-work-queue-swarm--multiagentswarmworkqueueswarm) | `multiagent.swarm.WorkQueueSwarm` | Part 14 |
+| 61 | [Delphi consensus](part14-swarms.md#61-delphi-consensus--multiagentswarmdelphiswarm) | `multiagent.swarm.DelphiSwarm` | Part 14 |
