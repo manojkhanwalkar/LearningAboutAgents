@@ -200,10 +200,10 @@ Reading the table:
 flowchart LR
     Q["question<br/>(untrusted, fenced)"] --> P["planner: 1 call<br/>one task per line"]
     P --> V["validator: code decides<br/>grammar, tools, deps, cycle, 8 tasks"]
-    V -->|"invalid: 1 repair"| P
+    V -->|"invalid: repair (uses the 1 replan)"| P
     V --> S["scheduler: virtual threads<br/>ready tasks run, dependents wait"]
     S --> J["joiner: 1 call<br/>ANSWER or REPLAN"]
-    J -->|"REPLAN (once)"| P
+    J -->|"REPLAN (uses the 1 replan)"| P
     J --> A["answer"]
 ```
 
@@ -244,7 +244,8 @@ class keeps the name the spec gave it.)
   `MAX_PARALLEL = 4` at a time, and starts when *its own* inputs are done, not when a whole level is. A task with any
   dependency that is not `ok` is `skipped`, so a failure skips every transitive dependent, not just the direct ones. The
   schedule has a 5 s deadline, `shutdownNow` runs in `finally`, results come back in plan order, an interrupt restores
-  the interrupt flag, and an interrupted or timed-out task is `cancelled`, never `failed`.
+  the interrupt flag, and an interrupted or timed-out task is `cancelled`, never `failed`. The pool is not awaited,
+  so a tool that ignores its interrupt keeps running in the background and its result is dropped.
 - **Substituting results.** A result goes in only where the whole argument is `$Tn`. It is cut to 200 characters,
   escaped with `PromptText.escape` and inserted **once**: it is never scanned again, so a result that looks like `$T2`
   or contains `<tag>` stays plain text.
@@ -328,7 +329,9 @@ Reading the output:
 **Try this.**
 - Change `HEADCOUNT_LATENCY` to 10 ms and see the difference between the two runs shrink.
 - Set `MAX_PARALLEL` to 1 and see the compiler's wall time match the baseline's, with the same 2 calls.
-- Make the first plan call `headcount(Nowhere)` and see the failed task, its skipped dependents, and the one replan.
+- Make the first plan call `headcount(Nowhere)` and see the failed task and its skipped `sum`. The scripted joiner
+  still answers with the numbers written in its script (the unchecked answer above); a joiner that replies `REPLAN:`
+  gets one more plan, as `failedTaskTriggersExactlyOneReplanThatSeesResults` shows.
 - Lower `MAX_LLM_CALLS` to 5 and see the baseline stop before its final call, while the compiler is unaffected.
 
 **In production.**
