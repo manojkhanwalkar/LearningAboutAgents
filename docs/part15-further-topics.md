@@ -1147,6 +1147,163 @@ Reading the output:
 
 ---
 
+## 71. Distillation — `ops.DistillationDataset`
+
+```mermaid
+flowchart LR
+    T["40 tasks"] --> H{"hash of the id"}
+    H -->|"30"| D["dataset tasks"]
+    H -->|"10"| E["evaluation tasks"]
+    D --> TE["teacher: one call each"]
+    TE --> F{"code filters:<br/>readable, right, no secret,<br/>no leak, no repeat, fits"}
+    F -->|"kept"| J["dataset.jsonl<br/>(atomic write)"]
+    F -->|"rejected"| C["count per reason"]
+    J --> R["3 nearest traces"]
+    E --> S0["student, zero-shot"]
+    E --> S1["student + traces"]
+    E --> TT["teacher"]
+    R --> S1
+    S0 --> TB["accuracy, tokens, cost"]
+    S1 --> TB
+    TT --> TB
+```
+
+**The idea.** Distillation moves what a large model can do into a small one. In full, you fine-tune the small model on
+the large model's work. This sample does the half that needs no training: a large **teacher** solves tasks, code checks
+every answer, and only the traces that pass become a **dataset**; then a small **student** is scored on tasks the dataset
+never saw, once alone and once with the three nearest dataset traces in its prompt as **few-shot** examples, next to the
+teacher. The point is the pipeline around the models: a dataset is only as good as its filters, and the evaluation is only
+honest if no evaluation task leaks into it. **Nothing is trained and nothing is learned here.**
+
+**How the sample does it.**
+- **The split.** `split` ranks the 40 tasks (20 arithmetic, 20 tickets) by the first 8 bytes of the SHA-256 of the task
+  id, ties by id, and takes the first 30 as the dataset and the other 10 as the evaluation set. It depends only on the
+  ids, so it is the same on every run and every JVM, whatever the order of the list, and no id is on both sides. It
+  does not balance the kinds: here the dataset has 13 arithmetic tasks and 17 tickets, the evaluation set 7 and 3.
+- **Ids are not content.** The same text under two ids can land on both sides, which would put an evaluation task into
+  the dataset. So code also compares **normalized** prompts: lower case, every run of Unicode whitespace (a no-break space
+  and U+0085 included) turned into one space, the ends trimmed. That is all it does. Punctuation, accents, digits and Unicode forms
+  are left alone, so `Seven times twelve?` and `Seven times twelve ?`, a paraphrase, or a task with a changed number
+  are different texts to the check and pass it. A dataset task whose normalized text equals an evaluation task's is
+  rejected as a **leak**; one equal to an already kept task's is rejected as a **duplicate**.
+- **The teacher pass.** One teacher call per dataset task, the task text escaped inside `<task>` tags with a line saying
+  it is data. Each reply passes these checks in order, and the first that fails gives the one rejection reason:
+  1. `NOT_ASKED`: the call cap was reached before the call.
+  2. `TOO_LONG` (reply): over 8,000 characters. This is checked before parsing, so a huge reply is not scanned.
+  3. `UNREADABLE`: not exactly one `ANSWER:` line over the whole reply. An empty `ANSWER:` line counts as a line, so
+     `ANSWER:` followed by `ANSWER: 84` is two lines; a model that threw, or returned nothing, is also unreadable.
+  4. `WRONG`: the value is not the expected answer. Arithmetic needs 1 to 9 ASCII digits equal to the answer, a ticket needs
+     one ASCII word equal to the category ignoring case; `84.0`, `84 pens`, fullwidth digits and `billing.` are wrong.
+  5. `SECRET`: `LongTermMemoryAgent.containsSecret` finds a credential keyword, a key-shaped value or a digit run that
+     passes the Luhn check in the task or the reply. The whole trace is rejected, nothing is redacted, and a redaction
+     pass would have its own misses.
+  6. `LEAK`, then `DUPLICATE`, as above.
+  7. `TOO_LONG` (line): the JSONL line is over 2,000 characters. It is rejected, never cut, because a cut trace is no
+     longer the one that was checked.
+  8. `FILE_FULL`: 200 lines are already kept.
+  Every dataset task ends in exactly one outcome, so `kept + rejected = tasks`; `Build` throws if the counts do not add
+  up, and the run prints the sum.
+- **The calls.** `call` checks the interrupt flag, then the cap of `MAX_LLM_CALLS = 60`, before every call, in both the
+  teacher pass and the evaluation. 60 is exactly 30 teacher calls plus 10 evaluation tasks times three methods, so the
+  cap never binds with these constants; it matters when a constant is changed, and then tasks are `NOT_ASKED` and are
+  counted. The evaluation goes task by task (zero-shot, few-shot, teacher), so a cap that runs out leaves the three
+  methods at most one task apart. A model that throws is counted, logged by exception class only, and not retried;
+  the Ollama models are built with `maxRetries = 0` so there is no second retry layer, and no prompt or reply text is
+  logged.
+- **The file.** `write` puts one JSON object per line (`id`, `prompt`, `completion`, `teacher`, `verified`, `tokens`) in
+  `dataset.jsonl` under `target/distill/`, or under the directory `DISTILL_DIR` names. That is a path you choose, and a
+  file of that name in it is replaced. The lines go to a temporary file in the same directory and are moved into
+  place in one atomic step. A run that keeps nothing writes nothing, so an earlier dataset is not replaced by an empty
+  one. The size is bounded by the filters: 200 lines of at most 2,000 characters. The sample never reads the file back.
+- **Escaping.** `jsonString` escapes the quote, the backslash and every control character, and writes as `\uXXXX`
+  every format character (bidirectional marks, zero-width characters, the byte-order mark, tag characters), line and
+  paragraph separator, private-use, unassigned and lone surrogate character. So a completion cannot add a line to the
+  file, and text cannot hide in it. Ordinary non-ASCII text such as `café` or an emoji stays as it is. The length cap
+  counts the escaped line, so 400 right-to-left marks are 2,400 characters, not 400.
+- **Tokens and cost.** `tokens` in a line, and every token count in the table, is an estimate: one token per four
+  characters, rounded up, over the prompt and the reply. It is not a tokenizer's count. Cost per task is the mean tokens
+  per call times a **stated** price per million tokens: `$10.00` for the teacher and `$0.50` for the student. They are
+  constants in the code, not any vendor's price.
+- **Few-shot.** `nearest` embeds each kept task text and the evaluation task and takes the three kept traces with the highest
+  cosine similarity, ties by trace id. Each example, the task and the teacher's completion, is escaped and placed
+  inside `<example>` tags, and the evaluation task inside `<task>` after them. If nothing was kept there is no few-shot
+  row, because it would be the zero-shot run again.
+- **The chat-messages format.** A fine-tuning service wants one record per example. `chatMessages` shows the same trace as
+  `{"messages":[{"role":"user",...},{"role":"assistant",...}]}`: the task as the user turn, the completion as the
+  assistant turn. A real service also has its own schema, a system message and size rules.
+
+**The flow, step by step.** Real output of the placeholder run (`./mvnw exec:java
+-Dexec.mainClass=com.learning.agents.ops.DistillationDataset`):
+
+```
+Distillation dataset: 40 tasks (20 arithmetic, 20 tickets), split by a hash of the id into 30 dataset / 10 evaluation; model calls capped at 60
+Placeholder: every reply, and so every accuracy below, is scripted. Nothing is trained and nothing is learned.
+Teacher pass: 30 tasks, 30 calls, kept 23/30 (77%)
+Rejected: not asked 0, unreadable 1, wrong 1, secret 2, leak 1, duplicate 1, too long 1, file full 0
+Check: kept 23 + rejected 7 = 30 tasks
+Wrote 23 lines to target/distill/dataset.jsonl
+One line, as stored: {"id":"A03","prompt":"Maya has 45 stickers and gives away 18. How many are left?","completion":"Working: two short steps.\\nANSWER: 27","teacher":"placeholder-teacher","verified":true,"tokens":24}
+The same trace as chat messages: {"messages":[{"role":"user","content":"Maya has 45 stickers and gives away 18. How many are left?"},{"role":"assistant","content":"Working: two short steps.\\nANSWER: 27"}]}
+Evaluation on 10 held-out tasks (no kept task text equals one of theirs after case and space folding):
+Method                                   Asked  Accuracy     Unreadable Tokens/call Cost/task
+Student zero-shot                        10     4/10 (40%)   1          69          $0.000035
+Student few-shot (3 nearest traces)      10     7/10 (70%)   0          207         $0.000103
+Teacher                                  10     9/10 (90%)   0          79          $0.000787
+Model calls used: 60 of 60. Prices are stated constants, not measured: teacher $10.00 and student $0.50 per million estimated tokens (one token per 4 characters).
+Real distillation also needs: fine-tuning the student's weights on the dataset (this only shows traces as in-prompt examples), far more tasks and a larger held-out set,
+checks for near-duplicates and paraphrases of evaluation tasks, a teacher whose terms allow training on its output, and a secret and personal-data scan stronger than keywords.
+```
+
+Reading the output:
+1. **23 of 30 kept, 7 rejected, each for a reason.** `unreadable 1` is T04, whose reply has two `ANSWER:` lines.
+   `wrong 1` is A09 (the teacher says 48, the answer is 47). `secret 2` are A12, whose working mentions a card number that
+   passes the Luhn check, and T09, whose task text contains the word "password": the filter is a keyword filter, so it
+   rejects an innocent ticket too. `leak 1` is A20, the text of A01 in other case and spacing, with A01 in the evaluation
+   set. `duplicate 1` is T13, the text of T05. `too long 1` is A16, whose line is over 2,000 characters. `not asked 0` and
+   `file full 0` did not happen in this run; the tests make them happen. 23 + 7 = 30.
+2. **T15 is in the file.** It is T03 with a `!` added, and the normalization does not see that. The check is exact on
+   what it claims (case and whitespace) and blind to everything else; a real pipeline adds fuzzy matching.
+3. **One line, as stored, and as chat messages.** The sample prints the first line through a display escape, so the
+   `\n` that the file holds is shown as `\\n`. The chat-messages record is the same trace with the field names a fine-tuning
+   service expects.
+4. **The table.** Zero-shot is right on 4 of 10 and could not read one reply (`Hard to say.`). With three traces in the
+   prompt it is right on 7 of 10, uses 207 tokens per call against 69 (about three times as many), and costs `$0.000103`
+   a task against `$0.000035`. The teacher is right on 9 of 10 at `$0.000787` a task. The student with traces is about
+   7.6 times cheaper than the teacher for 2 fewer right answers out of 10.
+
+**What this shows and does not show.**
+- **The accuracies are scripted.** The placeholder is written so zero-shot is 4 of 10, few-shot 7 of 10 and the teacher
+  9 of 10. They show the layout of the table, not that traces help a model; with a real student the traces can help,
+  change nothing or hurt, and 10 tasks cannot tell a 7 from a 6.
+- **No training happened.** The student's weights never change. Few-shot examples live in one prompt and cost tokens on
+  every call; fine-tuning would move that cost to a one-time training run and give a shorter prompt. This sample does not
+  show that, or whether the fine-tuned student would be as good.
+- **The teacher pass is not in the table.** The 30 teacher calls that built the dataset cost something too; cost per
+  task covers only the evaluation calls.
+- **The leak check is exact-text only.** A paraphrase of an evaluation task in the dataset, a task with a changed number
+  or an added `!` passes, and with it a student that has effectively seen the answer. The held-out tasks are a small,
+  fixed list, so a real benchmark needs a stronger check and a bigger set.
+- **The secret check is a first layer.** It rejects, it does not redact. Unusual phrasings, a key in an unknown format
+  or personal data that has no keyword (a name, an address) pass, and a harmless word such as "password" is rejected.
+  Teacher output can hold personal data, so a real pipeline scans for it by other means.
+- **Verified means the answer matched.** The code checks the final answer, not the working. A trace with a wrong
+  explanation and a right answer is kept.
+- **Terms of use.** Training on a model's output may be limited by its provider's terms; that is not a code check.
+
+**Try this.**
+- Add a task that is a paraphrase of an evaluation task and see it pass the leak check.
+- Set the teacher's reply for one task to a 7,000-character answer and see which reason it gets.
+- Put `DISTILL_DIR` somewhere else, run twice, and note that the second run replaces the first file.
+- Lower `MAX_LLM_CALLS` to 40 and see how many tasks are `NOT_ASKED` and which evaluation rows are short.
+
+**In production.**
+- Hold the evaluation set out by content, not only by id, and say how near a paraphrase must be to count as a leak.
+- Scan teacher output for secrets and personal data before it is stored or shared, and keep the filter's misses in mind.
+- Record where each trace came from (teacher, date, filter version) so a bad batch can be removed.
+- Check the teacher's terms before training on its output.
+
+---
+
 ## Check yourself
 
 Chapter 63:
@@ -1227,3 +1384,14 @@ Chapter 70:
   limit of 1000, and what should you conclude about its completeness?
 - Why does the leak check skip the `OFFER:` line, and what does that mean for a seller that offers exactly its minimum?
 - What ends run 2, and why is its result an answer and not a failure?
+
+Chapter 71:
+- Why does a hash of the id keep an evaluation id out of the dataset, and why does it not keep an evaluation text out?
+- Which of `Seven TIMES  twelve?`, `Seven times twelve ?`, a paraphrase and a no-break space in place of a space does the
+  duplicate check treat as the same text, and what does that say about near-duplicates?
+- T09 is rejected as a secret and has no secret in it. Why, and what does that mean for the filter?
+- Why is a trace over 2,000 characters rejected and not cut?
+- What do `kept 23 + rejected 7 = 30` and the `Build` constructor have to do with each other?
+- Why is `\n` shown as `\\n` in the printed line, and what would a raw right-to-left mark in a completion do to the file
+  and to the terminal?
+- Why can the table not tell you that few-shot traces make a student better, and what is left out of the cost per task?

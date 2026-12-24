@@ -113,5 +113,11 @@
 | **Negotiation** | Two or more agents trading offers to reach an agreement; here a buyer and a seller bargain over a price in alternating turns with a round cap, and code, not the model, decides which moves are valid |
 | **Private information** | A fact one agent knows and the other must not, such as a limit price. It is held by code and left out of the other agent's prompt; a check on the messages looks for it but cannot prove it did not slip through |
 | **Deadlock** | A negotiation that ends with no deal because the limits do not overlap or the round cap is reached; a normal, reported result, not an error |
+| **Distillation** | Moving what a large model does into a small one, in full by fine-tuning the small model on the large one's outputs; the sample does only the dataset and the few-shot half, with nothing trained |
+| **Teacher / student** | The large model whose verified answers become the dataset, and the small model that is evaluated with and without them |
+| **Few-shot trace** | A kept teacher answer shown in the student's prompt as an example, escaped and fenced as data; the three nearest by embedding similarity are used |
+| **Leak (evaluation)** | A dataset task whose text equals a held-out task's. The sample catches equal text after lower-casing and whitespace folding, and not a paraphrase |
+| **Near-duplicate** | Two texts that differ only slightly (an added `!`, a changed number); exact-text deduplication keeps both |
+| **JSONL** | One JSON object per line; every string in it is escaped so a line cannot contain a raw newline, and control, bidirectional and invisible characters are written as `\uXXXX` |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |
