@@ -7,9 +7,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.learning.agents.harness.ShapedTools.Mode;
 import com.learning.agents.harness.core.AgentLoop;
 import com.learning.agents.harness.core.StopReason;
+import com.learning.agents.ops.ObservedLlm;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
+import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -61,6 +63,26 @@ class ToolResultShapingTest {
   }
 
   @Test
+  void contextTokensOfEachTurnAreTheEstimateOfThatTurnsPrompt() {
+    for (Mode mode : Mode.values()) {
+      var prompts = new ArrayList<String>();
+      var script = ToolResultShaping.placeholder();
+      var r =
+          run(
+              mode,
+              p -> {
+                prompts.add(p);
+                return script.apply(p);
+              });
+
+      assertEquals(
+          prompts.stream().map(ObservedLlm::estimateTokens).toList(),
+          r.contextTokens(),
+          mode.name());
+    }
+  }
+
+  @Test
   void successIsJudgedFromTheAnswerNotFromTheClaim() {
     assertTrue(ToolResultShaping.judge(StopReason.FINAL_ANSWER, "B-742"));
     assertTrue(ToolResultShaping.judge(StopReason.FINAL_ANSWER, "The order is B-742."));
@@ -69,6 +91,9 @@ class ToolResultShapingTest {
     assertFalse(ToolResultShaping.judge(StopReason.FINAL_ANSWER, "A-100 or B-742"));
     assertFalse(ToolResultShaping.judge(StopReason.FINAL_ANSWER, "B-7421"));
     assertFalse(ToolResultShaping.judge(StopReason.MAX_TURNS, "B-742"));
+    assertFalse(
+        ToolResultShaping.judge(StopReason.FINAL_ANSWER, "B-742" + " ".repeat(1_200) + "A-100"));
+    assertFalse(ToolResultShaping.judge(StopReason.FINAL_ANSWER, null));
   }
 
   @Test

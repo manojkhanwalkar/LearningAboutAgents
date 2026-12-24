@@ -147,6 +147,11 @@ final class ShapedTools {
     int from = total == 0 ? 0 : (int) offset - 1;
     int to = (int) Math.min(total, from + Math.min(limit, total));
     String window = String.join("\n", lines.subList(from, to));
+    if (to > from && lines.get(to - 1).isEmpty()) {
+      // A last empty line needs its own line end, or the shaper would count one line fewer than
+      // the header says.
+      window += "\n";
+    }
     if (mode == Mode.RAW) {
       return window;
     }

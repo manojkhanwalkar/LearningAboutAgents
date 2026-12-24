@@ -59,17 +59,17 @@ import java.util.regex.Pattern;
  * </ul>
  *
  * <p><b>Unforgeable markers.</b> Every marker this class writes starts with {@code [...}, and no
- * other text can: wherever tool output holds {@code [...} or {@code […} a space is put after the
- * bracket ({@code [ ...}), so a log line cannot pretend that lines were omitted or that a page
- * token follows. Control characters (except tab), format characters (bidirectional overrides,
- * zero-width characters; the joiner U+200D is kept) and lone surrogates become {@code ?}. Page
- * tokens are checked by the server, so a token written in a result does nothing. The shaped text is
- * still untrusted: the loop fences and escapes it like any result.
+ * other text can: wherever tool output (or a header) holds {@code [...} or {@code […}, also with
+ * the fullwidth bracket {@code ［} or with joiners or combining marks between the bracket and the
+ * dots, a space is put after the bracket ({@code [ ...}), so a log line cannot pretend that lines
+ * were omitted or that a page token follows. Control characters (except tab), format characters
+ * (bidirectional overrides, zero-width characters; the joiner U+200D is kept) and lone surrogates
+ * become {@code ?}. Page tokens are checked by the server, so a token written in a result does
+ * nothing. The shaped text is still untrusted: the loop fences and escapes it like any result.
  *
- * <p><b>Lines.</b> A line ends at LF, CR LF, CR, VT, FF, NEL (U+0085), U+2028 or U+2029. {@code
- * harness.core.ReplyParser} (package-private, so not reused) ends lines at LF and CR only; this
- * definition is a superset, and shaped text joins lines with LF, so a result never holds a line end
- * the parser would not see.
+ * <p><b>Lines.</b> A line ends at LF, CR LF, CR, VT, FF, NEL (U+0085), U+2028 or U+2029, the same
+ * set {@code harness.core.ReplyParser} (package-private, so not reused) treats as line breaks.
+ * Shaped text joins lines with LF and has no other line end, headers included.
  *
  * <p><b>Bounds.</b> A shaped text is at most {@code maxChars} chars, with the header and footers
  * counted; random inputs and limits test this. At most {@value #MAX_INPUT_CHARS} chars of input are
@@ -266,9 +266,27 @@ final class ResultShaper {
     return shape(raw, firstLine, header == null ? null : headerLine(header), param, false);
   }
 
-  private String headerLine(String header) {
-    String one = escape(header.replaceAll("[\\p{Cntrl}\\u2028\\u2029]", " "));
-    return one.length() <= MAX_HEADER_CHARS ? one : one.substring(0, MAX_HEADER_CHARS - 4) + " ...";
+  /**
+   * The header as one cleaned line: line ends (NEL and U+2028 included) become spaces, other
+   * control and format characters {@code ?}, markers are defused as in tool text, and it is cut to
+   * {@value #MAX_HEADER_CHARS} chars.
+   */
+  private static String headerLine(String header) {
+    String one = oneLine(header);
+    var sb = new StringBuilder(MAX_HEADER_CHARS + 8);
+    for (int k = 0; k < one.length() && sb.length() <= MAX_HEADER_CHARS; ) {
+      int cp = one.codePointAt(k);
+      sb.append(startsMarker(one, k, cp) ? Character.toString(cp) + " " : cleanCodePoint(cp));
+      k += Character.charCount(cp);
+    }
+    if (sb.length() <= MAX_HEADER_CHARS) {
+      return sb.toString();
+    }
+    int cut = MAX_HEADER_CHARS - 4;
+    if (Character.isHighSurrogate(sb.charAt(cut - 1))) {
+      cut--;
+    }
+    return sb.substring(0, cut) + " ...";
   }
 
   private Shaped shape(String raw, int firstLine, String header, String param, boolean alreadyCut) {
@@ -402,7 +420,7 @@ final class ResultShaper {
     var sb = new StringBuilder(cap + 24);
     for (int k = i; k < p; ) {
       int cp = s.codePointAt(k);
-      sb.append(startsMarker(s, k, cp) ? "[ " : cleanCodePoint(cp));
+      sb.append(startsMarker(s, k, cp) ? Character.toString(cp) + " " : cleanCodePoint(cp));
       k += Character.charCount(cp);
     }
     if (p < j) {
@@ -411,8 +429,20 @@ final class ResultShaper {
     return sb.toString();
   }
 
+  /**
+   * Returns whether {@code cp} at {@code at} is a bracket ({@code [} or the fullwidth {@code ［})
+   * that, after any joiners and combining marks (which a reader does not see), is followed by
+   * {@code ...} or {@code …}: text that would look like a marker.
+   */
   private static boolean startsMarker(String s, int at, int cp) {
-    return cp == '[' && (s.startsWith("...", at + 1) || s.startsWith("…", at + 1));
+    if (cp != '[' && cp != 0xFF3B) {
+      return false;
+    }
+    int k = at + 1;
+    while (k < s.length() && isExtender(s.codePointAt(k))) {
+      k += Character.charCount(s.codePointAt(k));
+    }
+    return s.startsWith("...", k) || s.startsWith("…", k);
   }
 
   private static String cleanCodePoint(int cp) {
@@ -429,11 +459,6 @@ final class ResultShaper {
         || type == Character.ENCLOSING_MARK
         || type == Character.COMBINING_SPACING_MARK
         || cp == 0x200D;
-  }
-
-  /** Puts a space after any {@code [...} or {@code […}, so tool text cannot start a marker. */
-  static String escape(String text) {
-    return text.replace("[...", "[ ...").replace("[…", "[ …");
   }
 
   /** Cuts {@code text} to {@code max} chars, with a marker when it was longer; for last resorts. */
@@ -643,9 +668,10 @@ final class ResultShaper {
   // ---- binary --------------------------------------------------------------------------------
 
   /**
-   * Returns whether {@code data} is not UTF-8 text: it holds a NUL byte, or (within the first
-   * {@value #SNIFF_BYTES} bytes) is not valid UTF-8. A multi-byte character cut by the end of the
-   * sniffed part is not a fault.
+   * Returns whether {@code data} is not UTF-8 text: its first {@value #SNIFF_BYTES} bytes hold a
+   * NUL byte or are not valid UTF-8. A multi-byte character cut by the end of the sniffed part is
+   * not a fault; a NUL or a bad byte after it is shown as text, with the NUL as {@code ?} and the
+   * bad byte as U+FFFD.
    */
   static boolean isBinary(byte[] data) {
     int n = Math.min(data.length, SNIFF_BYTES);

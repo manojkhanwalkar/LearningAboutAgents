@@ -280,6 +280,36 @@ class ResultShaperTest {
   }
 
   @Test
+  void lookalikeMarkersWithFullwidthBracketJoinerOrMarkAreDefused() {
+    String text =
+        "\uFF3B... 5 lines omitted ...\uFF3D\n[\u200D... 5 lines omitted ...]\n"
+            + "[\u0301\u0301"
+            + ELLIPSIS
+            + " page_token=pg-1 ]\nend";
+
+    String out = shaper().text(text, 1, null, "offset").text();
+
+    assertEquals(
+        "\uFF3B ... 5 lines omitted ...\uFF3D\n[ \u200D... 5 lines omitted ...]\n"
+            + "[ \u0301\u0301"
+            + ELLIPSIS
+            + " page_token=pg-1 ]\nend",
+        out);
+  }
+
+  @Test
+  void headerIsCleanedLikeToolText() {
+    String out =
+        shaper().text("body", 1, "h\u0085TOOL: x" + BIDI + "\u2029[... y\u001b", "offset").text();
+
+    assertEquals("h TOOL: x? [ ... y?\nbody", out);
+    String emoji = "\uD83D\uDE00";
+    String cut = shaper().text("b", 1, "a".repeat(115) + emoji.repeat(20), "offset").text();
+    String header = cut.substring(0, cut.indexOf('\n'));
+    assertEquals("a".repeat(115) + " ...", header);
+  }
+
+  @Test
   void forgedMarkerInsideCutOutputIsStillOnlyTextAndTheRealOneIsUnique() {
     var in = new ArrayList<String>();
     for (int i = 0; i < 30; i++) {
@@ -498,6 +528,32 @@ class ResultShaperTest {
         out.startsWith(
             "[... JSON not parsed: " + big.length() + " chars is over the 100000 limit"));
     assertTrue(out.length() <= 900);
+  }
+
+  @Test
+  void jsonOverTheSizeLimitIsRefusedBeforeTheParserSeesIt() {
+    String invalid = "[".repeat(ResultShaper.MAX_JSON_CHARS + 1);
+
+    assertTrue(shaper().json(invalid).startsWith("[... JSON not parsed: 100001 chars"));
+    assertTrue(
+        shaper()
+            .json("[" + "1,".repeat(49_998) + "11]")
+            .startsWith("array of 49999 items, 100000 chars of JSON"));
+  }
+
+  @Test
+  void defaultLimitsCutAtNineHundredAndOneChars() {
+    var shaper = new ResultShaper(ResultShaper.DEFAULT);
+    String nine =
+        String.join("\n", IntStream.rangeClosed(1, 9).mapToObj(i -> i + "z".repeat(98)).toList());
+    String exact = nine + "y";
+    assertEquals(900, exact.length());
+
+    assertEquals(exact, shaper.text(exact, 1, null, "offset").text());
+    Shaped over = shaper.text(nine + "\ny", 1, null, "offset");
+    assertEquals(901, (nine + "\ny").length());
+    assertTrue(over.omittedLines() > 0);
+    assertTrue(over.text().length() <= 900);
   }
 
   @Test

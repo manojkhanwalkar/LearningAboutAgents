@@ -644,15 +644,16 @@ payment was declined, and answer with the order id only.
   characters dropped. The cut is at a code point boundary and keeps a combining mark, a variation selector or a joiner
   with its base, so it never leaves half a surrogate pair or an accent on nothing. A cut line **cannot be read again**;
   the offset hint is for lines, not for characters inside one.
-- **Lines and Unicode.** A line ends at LF, CR LF, CR, VT, FF, NEL (U+0085), U+2028 or U+2029. `harness.core.ReplyParser`
-  is package-private and ends lines only at LF and CR, so the shaper has its own splitter, a superset, and joins lines
-  with LF in its output: a result never holds a line end the reply parser would not see. Control characters (tab is
+- **Lines and Unicode.** A line ends at LF, CR LF, CR, VT, FF, NEL (U+0085), U+2028 or U+2029, the same set
+  `harness.core.ReplyParser` treats as line breaks (it is package-private, so the shaper has its own splitter). The
+  shaper joins lines with LF and its output, headers included, holds no other line end. Control characters (tab is
   kept), format characters such as the bidirectional override and the zero-width space, and lone surrogates become `?`;
   the joiner U+200D is kept.
 - **Input size.** At most 200,000 characters of input are read, so a one-megabyte line is cut before anything else
   runs, and the output says `[... input over 200000 chars; the rest was not read ...]`.
 - **Markers cannot be forged.** Every marker the shaper writes starts with `[...`. Wherever tool output holds `[...` or
-  `[…` the shaper puts a space after the bracket (`[ ...`), so a log line cannot pretend that lines were omitted or that
+  `[…`, also with the fullwidth bracket `［` or with a joiner or combining mark after the bracket, the shaper puts a
+  space after the bracket (`[ ...`), so a log line cannot pretend that lines were omitted or that
   a page token follows. A page token is server-side state, so a token written into a result would do nothing anyway.
   The shaped text is still untrusted: the loop cuts, escapes and fences it like any result, and it does not make a model
   ignore instructions inside it.
@@ -668,9 +669,9 @@ payment was declined, and answer with the order id only.
   `(+57 more items)`, strings cut at 40 characters, and anything deeper than 3 levels as `object(2 keys)`. Invalid JSON,
   a duplicate key, a nesting bomb or an over-long number is **reported as text** (`[... not JSON (a duplicate key); shown
   as text ...]`) and shown as text; nothing is thrown.
-- **Binary** (`read_log` on `crash.dump`). Data with a NUL byte, or in its first 64 KiB not valid UTF-8, is shown as
+- **Binary** (`read_log` on `crash.dump`). Data whose first 64 KiB hold a NUL byte or are not valid UTF-8 is shown as
   `[... binary content: ELF program, 13 bytes; not shown ...]`. No byte of it is printed. A character cut by the end of
-  the 64 KiB window is not a fault.
+  the 64 KiB window is not a fault; a NUL after the window is shown as text, as `?`.
 - **Empty is not an error.** An empty log says `[... empty result: 0 lines; this is not an error ...]`. A tool that
   fails throws, and the loop reports that differently (`the tool failed with ...`), so the model can tell nothing found
   from something broken.
@@ -732,7 +733,7 @@ The rules on the sample data (shaped output, as the model would see it):
     | 09:06:38 INFO  draining connections remaining=0
     | 09:06:39 INFO  closing listeners
     | 09:06:40 INFO  shutdown complete
-  read_log [offset, limit, name] -> 323 chars
+  read_log [limit, name, offset] -> 323 chars
     | app.log lines 116-123 of 400
     | 09:01:56 INFO  served GET /items/116 status=200 in 13ms
     | 09:01:57 INFO  served GET /items/117 status=200 in 5ms
@@ -780,7 +781,7 @@ The rules on the sample data (shaped output, as the model would see it):
     | src/Inventory.java (757 bytes)
     | src/MathUtil.java (483 bytes)
     | [... 3 of 5 files not shown; call again with page_token=pg-1001 ...]
-  list_files [dir, page_token, page_size] -> 134 chars
+  list_files [dir, page_size, page_token] -> 134 chars
     | files 3-4 of 5
     | src/TextUtil.java (337 bytes)
     | tasks.md (295 bytes)

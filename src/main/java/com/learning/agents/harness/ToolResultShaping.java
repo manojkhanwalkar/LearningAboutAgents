@@ -20,6 +20,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.TreeSet;
 import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.Consumer;
 import java.util.function.Function;
@@ -265,7 +266,9 @@ public final class ToolResultShaping {
       return false;
     }
     var ids = new HashSet<String>();
-    Matcher m = ORDER_ID.matcher(PromptText.truncate(answer, 1_000));
+    // The whole answer is read (the loop caps a reply at 4,000 chars and the scan is linear), so a
+    // second id cannot hide past a cut.
+    Matcher m = ORDER_ID.matcher(answer == null ? "" : answer);
     while (m.find()) {
       ids.add(m.group());
     }
@@ -373,7 +376,9 @@ public final class ToolResultShaping {
   private static String show(ToolRegistry registry, String tool, Map<String, Object> args) {
     try {
       String out = registry.find(tool).orElseThrow().handler().run(args);
-      System.out.println("  " + tool + " " + args.keySet() + " -> " + out.length() + " chars");
+      // Sorted: Map.of iterates in an order that changes from run to run.
+      System.out.println(
+          "  " + tool + " " + new TreeSet<>(args.keySet()) + " -> " + out.length() + " chars");
       out.lines().forEach(l -> System.out.println("    | " + l));
       return out;
     } catch (Exception e) {

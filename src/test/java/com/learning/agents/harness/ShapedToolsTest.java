@@ -96,6 +96,18 @@ class ShapedToolsTest {
   }
 
   @Test
+  void lastEmptyLineOfWindowIsCountedLikeTheHeaderSays() throws Exception {
+    var logs = new LinkedHashMap<String, byte[]>();
+    logs.put("gap.log", "a\nb\n\n".getBytes(StandardCharsets.UTF_8));
+    var tools = registry(Mode.SHAPED, new Data(logs, Map.of()));
+
+    assertEquals("gap.log lines 1-3 of 3\na\nb\n", call(tools, "read_log", "name", "gap.log"));
+    assertEquals(
+        "gap.log lines 2-3 of 3\nb\n",
+        call(tools, "read_log", "name", "gap.log", "offset", 2L, "limit", 5L));
+  }
+
+  @Test
   void shapedModeBoundsTheResultAndNamesTheWindow() throws Exception {
     String out = call(shaped, "read_log", "name", "app.log");
 
