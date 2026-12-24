@@ -36,7 +36,7 @@
 | **Compaction** | Shrinking an agent's working context mid-task: clearing old tool output, summarizing old steps, dropping what is left |
 | **Context engineering** | Deciding what goes into each prompt, in what order and how it is fenced, and what is left out |
 | **Generator–verifier gap** | Checking an answer is usually easier than producing it, so a generator paired with a checker beats either alone |
-| **Constrained decoding** | Masking invalid tokens during generation so the output fits a grammar or JSON schema. It removes syntax failures, not wrong answers, and only the parts of the schema the server's format can express (no integer ranges or string lengths in LangChain4j's classes), so the reply is still validated |
+| **Constrained decoding** | Masking invalid tokens during generation so the output fits a grammar or JSON schema. It is meant to remove syntax failures (a reply cut off by a token limit still fails), never wrong answers, and only the parts of the schema the server's format can express (no integer ranges or string lengths in LangChain4j's classes), so the reply is still validated |
 | **Parent-child retrieval** | Searching small chunks (sentences) but handing the model their parent section ("small to big") |
 | **Prefill / decode** | The two phases of a model call: reading the prompt in parallel, then writing the reply one token at a time |
 | **Time to first token** | How long before the first piece of a reply appears; what users perceive as speed |

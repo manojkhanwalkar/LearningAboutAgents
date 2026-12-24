@@ -67,10 +67,11 @@ each with an expected ticket:
   reply is a parse failure in A. **In B the code strips nothing either**: only the model repairs the reply, because it
   is told what was wrong (for a fence, `not a value of this subset ... at position 0`). The code never digs JSON out of prose, so there is no
   second, looser parser for an attacker to aim at.
-- **The message is untrusted text.** It is cut to 1,000 characters, escaped with `PromptText.escape` and put inside
+- **The message is untrusted text.** It is cut to 1,000 characters, then escaped with `PromptText.escape` (so a message
+  full of `<` can grow to 4,000 characters in the prompt; the cut bounds it, it does not fix it) and put inside
   `<message id="N">` tags with the rule that its content is data, not instructions. The id is assigned by the code. The
-  repair prompt does the same for the checker's error (which can echo a bit of the model's own reply): cut to 300
-  characters, escaped and fenced in `<error>`.
+  repair prompt does the same for the checker's error (which can echo a bit of the model's own reply, a property name or
+  an enum value of at most 40 characters each): cut to 300 characters, escaped and fenced in `<error>`.
 - **The code is the authority.** The model proposes a reply; `StrictJson` and `JsonSpec` decide whether it is a ticket.
   What counts as the *right* ticket is decided by comparing category, priority and `needsHuman` with the expected
   record. **The summary's wording is not compared** (a real model never repeats it word for word); it only has to be
@@ -152,7 +153,9 @@ Reading the table:
 **What to look for.**
 - Total correct: 6, 16 and 18. C is not 20, and B is not far behind on correct answers; the difference is calls and how
   the failures happen.
-- Syntax failures are 6, 1 and 0: only C removes them outright, and only because the grammar rules them out.
+- Syntax failures are 6, 1 and 0. C's 0 is scripted: the placeholder's constrained replies are written valid. With a
+  real server, a reply cut off by a token limit, or a server that ignores the format, still fails to parse, so C keeps
+  its `syntax` column.
 - The `semantic` column does not go to 0 in any strategy. It is 2, 3 and 2.
 - Message 14 fails in A with a schema error and is repaired in B. The customer's `</message>` is escaped, so it cannot close
   the tag, and the prompt says the text is data.

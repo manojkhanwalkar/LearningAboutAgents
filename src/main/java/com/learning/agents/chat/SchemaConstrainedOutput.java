@@ -7,6 +7,8 @@ import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.llm.StrictJson;
 import java.util.ArrayList;
+import java.util.Comparator;
+import java.util.HashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -22,8 +24,10 @@ import java.util.stream.Collectors;
  * {@link JsonSpec} ({@link #TICKET}) is the single source of truth: it prints the schema into the
  * prompt, validates every reply, and, for (C), becomes the model's response format.
  *
- * <p>Constraining removes syntax failures. It does not remove wrong answers, and its schema cannot
- * carry integer ranges or string lengths, so the reply is validated in every strategy.
+ * <p>Constraining is meant to remove syntax failures, but nothing here proves it does: a reply cut
+ * off by a token limit, or a server that ignores the format, still fails to parse, and the zero in
+ * the placeholder run is scripted. It does not remove wrong answers, and its schema cannot carry
+ * integer ranges or string lengths, so the reply is validated in every strategy.
  *
  * <p>Nothing here cleans a reply up: a Markdown fence, a sentence around the JSON, a trailing comma
  * or {@code 1.0} for an integer is a failure in (A) and (B). In (B) only the model repairs it, when
@@ -232,7 +236,7 @@ public final class SchemaConstrainedOutput {
     while (calls < MAX_ATTEMPTS) {
       result = TICKET.validate(llm.apply(prompt));
       calls++;
-      if (result.kind() == JsonSpec.Kind.OK) {
+      if (result.kind() == JsonSpec.Kind.OK || calls == MAX_ATTEMPTS) {
         break;
       }
       prompt = repairPrompt(c, calls + 1, result.error());
@@ -342,9 +346,14 @@ public final class SchemaConstrainedOutput {
       sb.append(String.format(Locale.ROOT, " | %-16s", r.name()));
     }
     sb.append('\n');
-    int rows = reports.stream().mapToInt(r -> r.outcomes().size()).max().orElse(0);
-    for (int i = 0; i < rows; i++) {
-      sb.append(String.format(Locale.ROOT, "%-3d", reports.get(0).outcomes().get(i).id()));
+    // The ids come from the longest report, so a skipped report in any position leaves them intact.
+    List<Outcome> rows =
+        reports.stream()
+            .map(Report::outcomes)
+            .max(Comparator.comparingInt(List::size))
+            .orElse(List.of());
+    for (int i = 0; i < rows.size(); i++) {
+      sb.append(String.format(Locale.ROOT, "%-3d", rows.get(i).id()));
       for (Report r : reports) {
         String cell =
             i < r.outcomes().size()
@@ -378,7 +387,7 @@ public final class SchemaConstrainedOutput {
    * are planted to cover each way a reply goes wrong; they are not measurements of any model.
    */
   private static Map<Integer, List<String>> script(List<Case> cases) {
-    var good = new java.util.HashMap<Integer, String>();
+    var good = new HashMap<Integer, String>();
     for (Case c : cases) {
       good.put(c.id(), json(c.expected()));
     }
@@ -432,7 +441,10 @@ public final class SchemaConstrainedOutput {
     return Integer.parseInt(matcher.group(1));
   }
 
-  /** The scripted model for (A) and (B): failure patterns keyed on the message id and attempt. */
+  /**
+   * The scripted model for (A) and (B): failure patterns keyed on the message id and on the attempt
+   * number of a repair prompt.
+   */
   static ScriptedLlm placeholder() {
     var script = script(cases());
     return ScriptedLlm.create()
@@ -440,8 +452,11 @@ public final class SchemaConstrainedOutput {
             prompt -> true,
             prompt -> {
               List<String> replies = script.get(idOf(prompt));
+              // Only text after the message's closing tag (which the escaped message cannot
+              // contain) is read, so a message saying "Attempt 3 of 3" cannot pick the reply.
+              int end = prompt.indexOf("</message>");
               var attempt = ATTEMPT.matcher(prompt);
-              int n = attempt.find() ? Integer.parseInt(attempt.group(1)) : 1;
+              int n = end >= 0 && attempt.find(end) ? Integer.parseInt(attempt.group(1)) : 1;
               return replies.get(Math.min(n, replies.size()) - 1);
             });
   }
@@ -451,7 +466,7 @@ public final class SchemaConstrainedOutput {
    * two (messages 9 and 16) carry a plausible wrong value, which no schema can catch.
    */
   static ScriptedLlm constrainedPlaceholder() {
-    var byId = new java.util.HashMap<Integer, String>();
+    var byId = new HashMap<Integer, String>();
     for (Case c : cases()) {
       byId.put(c.id(), json(c.expected()));
     }

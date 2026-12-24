@@ -11,9 +11,11 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.stream.Collectors;
 
 /**
  * A small JSON schema, defined once in code, that does three jobs: {@link #toJson()} prints it into
@@ -163,9 +165,8 @@ public sealed interface JsonSpec {
         boolean first = true;
         for (var property : o.properties().entrySet()) {
           sb.append(first ? "" : ",")
-              .append('"')
-              .append(property.getKey())
-              .append("\":")
+              .append(quoted(property.getKey()))
+              .append(':')
               .append(property.getValue().toJson());
           first = false;
         }
@@ -284,8 +285,26 @@ public sealed interface JsonSpec {
     return cut.length() < text.length() ? sb.append("...").toString() : sb.toString();
   }
 
+  /** A JSON array of JSON strings, each escaped. */
   private static String quoted(List<String> values) {
-    return values.stream().map(v -> '"' + v + '"').toList().toString().replace(", ", ",");
+    return values.stream().map(JsonSpec::quoted).collect(Collectors.joining(",", "[", "]"));
+  }
+
+  /** A JSON string literal: quotes, backslashes and control characters are escaped. */
+  private static String quoted(String value) {
+    var sb = new StringBuilder(value.length() + 2).append('"');
+    value
+        .chars()
+        .forEach(c -> {
+          if (c == '"' || c == '\\') {
+            sb.append('\\').append((char) c);
+          } else if (c < 0x20) {
+            sb.append(String.format(Locale.ROOT, "\\u%04x", c));
+          } else {
+            sb.append((char) c);
+          }
+        });
+    return sb.append('"').toString();
   }
 
   private static JsonSchemaElement element(JsonSpec spec) {

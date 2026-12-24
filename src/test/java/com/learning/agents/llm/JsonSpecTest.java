@@ -200,6 +200,22 @@ class JsonSpecTest {
   }
 
   @Test
+  void printedSchemaEscapesNamesAndEnumValues() {
+    var spec =
+        JsonSpec.object()
+            .required("say \"hi\"", new JsonSpec.OneOf(List.of("a, b", "c\\d", "e\tf")))
+            .build();
+
+    assertEquals(
+        // The tab prints as backslash-u0009; the literal is split so Checkstyle sees no escape.
+        "{\"type\":\"object\",\"properties\":{\"say \\\"hi\\\"\":"
+            + "{\"type\":\"string\",\"enum\":[\"a, b\",\"c\\\\d\",\"e\\"
+            + "u0009f\"]}},"
+            + "\"required\":[\"say \\\"hi\\\"\"],\"additionalProperties\":false}",
+        spec.toJson());
+  }
+
+  @Test
   void theResponseFormatKeepsTypesEnumsRequiredAndClosedObjectsOnly() {
     var schema = TICKET.toLangChain4j("ticket");
 
