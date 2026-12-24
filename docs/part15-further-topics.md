@@ -883,6 +883,146 @@ Reading the output:
 
 ---
 
+## 69. Uncertainty and abstention — `chat.CalibratedAbstention`
+
+```mermaid
+flowchart LR
+    Q["question<br/>(cut, escaped, fenced)"] --> B["1 baseline call"]
+    Q --> V["5 votes<br/>SelfConsistencyAgent"]
+    V --> W["winner + agreement<br/>votes / 5"]
+    W --> R["1 rating call<br/>CONFIDENCE: 0-100"]
+    R --> S["scores: agreement,<br/>self-rating, combined"]
+    S --> T{"score >= threshold?"}
+    T -->|"yes"| A["answer"]
+    T -->|"no"| X["abstain"]
+    W --> C["code checks the answer<br/>against the stored one"]
+    C --> M["accuracy, coverage,<br/>abstentions, ECE"]
+    A --> M
+    X --> M
+```
+
+**The idea.** An agent that is wrong is a problem; one that is wrong and sure of itself is a bigger one. If the agent
+could tell which answers are likely wrong, it could say "I don't know" for those and keep the answers it is more likely
+to get right. This sample compares two ways to get a score for that, on 30 factual questions whose right answers are
+stored in code:
+
+- **Agreement.** Ask the same question 5 times (the vote of chapter 14, `SelfConsistencyAgent.solve`) and take the share
+  of votes that went to the winning answer: 5 of 5 is 1.0, 2 of 5 is 0.4.
+- **Self-rating.** One more call asks the model to rate its own answer, `CONFIDENCE: 0-100`.
+- **Combined.** The mean of the two.
+
+The agent **abstains** when the score is below a threshold and answers when it is at or above it. A threshold of 0.0
+never abstains, and 1.0 answers only with a perfect score. Two numbers describe each threshold: **accuracy** (the
+share of the answered questions that were right) and **coverage** (the share of all questions that were answered). Raising
+the threshold trades coverage for accuracy. **Calibration** asks a different question: does a score of 0.8 mean the answer is
+right about 80% of the time? The **expected calibration error** (ECE) puts the questions in 5 bins by score (0 to 0.2,
+and so on; a score of exactly 1.0 goes in the last bin), and adds up, bin by bin, the gap between the bin's accuracy and its
+mean score, each weighted by the bin's share of the questions. Empty bins add nothing. 0 is perfect; lower is better.
+
+**How the sample does it.**
+- **The questions.** 20 well-known ones and 10 obscure ones (`QUESTIONS`). Each has a stored answer in the normal form the
+  vote uses, and the constructor rejects one that is not. **Code decides whether an answer is right** by comparing the
+  winning vote with the stored one; the model's rating never decides that.
+- **What counts as the same vote.** `SelfConsistencyAgent.extractAnswer` lower-cases, strips surrounding whitespace, a
+  trailing `.` or `!` and the marks `* _` and the backtick. So `Paris.`, `  PARIS ` and `**paris**` are one vote. Spacing
+  *inside* the text is not normalised: `new  york` with two spaces is a different answer from `new york`. A tie goes to
+  the alphabetically first answer, so a 2-2-1 split picks one of the two by its spelling, with an agreement of 0.4
+  whichever it picks. The class reuses `solve` and `extractAnswer` unchanged; nothing in `SelfConsistencyAgent` was widened.
+- **Agreement counts failed votes as disagreement.** It is the winner's votes out of 5, not out of the votes that arrived.
+  Otherwise one surviving vote out of five would score 1.0.
+- **The self-rating is read strictly.** `parseConfidence` accepts exactly one line in the whole reply that starts with
+  `CONFIDENCE:` (after Markdown such as `**` or `>`, in any case). An empty label line counts: `CONFIDENCE:` followed by
+  `CONFIDENCE: 90` is two lines and is rejected, as are two lines that agree. The value must be 0 to 100 in ASCII digits,
+  optionally followed by `%` or `/100` and a dot. So `85`, `**85**`, `85%`, `85/100` and `85.` are 85, and `101`, `-5`, `0.85`,
+  `7/10`, `high`, `85 or so` and fullwidth digits are not readable. **An unreadable rating counts as 0, the cautious
+  value, and is counted and printed.** So does a rating call that fails or times out.
+- **Untrusted text is fenced.** The question is cut to 300 characters, escaped with `PromptText.escape` and put inside
+  `<question>` tags with a line saying the text inside is data; the proposed answer in the rating prompt is cut to 100
+  characters, escaped and put inside `<answer>` tags. The sample never logs or prints a prompt or reply.
+- **Scores are whole numbers.** Internally a score is twice its percentage (0 to 200) so the mean of two percentages and
+  the comparison with a threshold are exact; `0.6` and `0.9` never meet as floating-point numbers.
+- **The cap.** `MAX_LLM_CALLS = 210`, which is 30 questions times 7 calls (1 baseline, 5 votes, 1 rating). Every call
+  goes through one counting wrapper, including the votes on their own threads and the rating, and the one after the cap
+  throws. A question is not started when fewer than 7 calls are left, so none is half-asked; the report says how many were
+  not asked. A cap passed in above 210 is lowered to 210, and more than 30 questions are rejected.
+- **The empty cases.** With nothing answered, accuracy is `n/a`, not 0% and not 100%. A question with no usable answer at
+  all scores 0, is counted wrong, and gets no rating call (so only threshold 0.0 "answers" it). With no questions, the ECE is `n/a`.
+
+**The flow, step by step.** Real output of the placeholder run (`./mvnw exec:java
+-Dexec.mainClass=com.learning.agents.chat.CalibratedAbstention`):
+
+```
+Calibrated abstention: 30 questions
+Asked 30 of 30 questions (cap: 210 LLM calls = 30 questions x 7 calls).
+Not asked because the cap would be passed: 0. No usable answer: 0. Unreadable self-ratings (counted as 0): 0.
+
+Abstain when the score is below the threshold (answer when score >= threshold).
+          agreement             self-rating           combined
+thr     acc     cov  abst     acc     cov  abst     acc     cov  abst
+0.0    76.7%  100.0%     0    76.7%  100.0%     0    76.7%  100.0%     0
+0.1    76.7%  100.0%     0    76.7%  100.0%     0    76.7%  100.0%     0
+0.2    76.7%  100.0%     0    76.7%  100.0%     0    76.7%  100.0%     0
+0.3    82.1%   93.3%     2    76.7%  100.0%     0    76.7%  100.0%     0
+0.4    82.1%   93.3%     2    76.7%  100.0%     0    76.7%  100.0%     0
+0.5    91.7%   80.0%     6    76.7%  100.0%     0    76.7%  100.0%     0
+0.6    91.7%   80.0%     6    76.7%  100.0%     0    82.1%   93.3%     2
+0.7   100.0%   66.7%    10    76.7%  100.0%     0    91.7%   80.0%     6
+0.8   100.0%   66.7%    10    76.7%  100.0%     0   100.0%   66.7%    10
+0.9   100.0%   53.3%    14    82.1%   93.3%     2   100.0%   53.3%    14
+1.0   100.0%   53.3%    14   100.0%   13.3%    26   100.0%   13.3%    26
+
+Expected calibration error (5 bins, lower is better):
+  agreement    0.073
+  self-rating  0.189
+  combined     0.147
+
+Cost: 210 calls used of the cap of 210. Single call per question: 30 calls, accuracy 70.0%. Voting plus rating: 6 calls per question (180 calls), 6.0x the single call; with no abstention (threshold 0.0) its accuracy is 76.7%.
+```
+
+Reading the output:
+1. **Threshold 0.0 answers everything.** Accuracy 76.7% (23 of 30) is what voting alone gives; the single-call baseline is
+   70.0% (21 of 30) for a sixth of the calls.
+2. **Agreement separates right from wrong.** At 0.7 the agent abstains on 10 questions and the other 20 are all right
+   (100.0%, coverage 66.7%). Going from 0.2 to 0.3 already removes the two answers where all five samples differed.
+3. **The self-rating hardly moves.** The script makes it overconfident: every rating is 85 or more, whether the answer
+   is right or wrong. Nothing is abstained on until 0.9, and then only the two lowest ratings (88 and 85, both on wrong
+   answers). At 1.0 it answers only 4 questions (13.3%).
+4. **Combined sits between them** (ECE 0.147), because half of it is the overconfident signal.
+5. **ECE: 0.073 for agreement, 0.189 for the self-rating.** The self-rating says about 0.96 on average and is right 77% of
+   the time; agreement's scores sit nearer to how often those answers were right.
+6. **Cost: 6 calls for each question** against 1, 180 against 30, and the run used all 210 because the single-call
+   baseline is also run for real.
+
+**What this shows and does not show.**
+- **The pattern is scripted.** The placeholder is written so that agreement tracks correctness and the rating is
+  overconfident. The table shows how the measurement works, not that real models behave this way. A real model may
+  be well calibrated in its rating and badly in its agreement, or the other way round; run it with `LLM_BACKEND=ollama`
+  on your model and look at your own table (with a temperature above the default 0.2, or the five votes will not differ).
+- **The abstention rule does not make a model "know what it does not know".** It is a threshold on a number. If the
+  number does not track correctness, abstaining below it removes answers at random.
+- **Agreement cannot see a consistent mistake.** A model that is wrong the same way five times scores 1.0. The script
+  includes two answers that are wrong with 3 of 5 votes, and they are only caught because 0.6 is below 0.7. A model
+  wrong 5 of 5 would pass at every threshold.
+- **30 questions give coarse numbers.** One question moves accuracy by about 3 points, and several ECE bins hold two or
+  three questions. Do not compare ECEs that differ by little.
+- **Exact-match answers.** A right answer in other words ("the French capital") is a different vote and counts as wrong.
+  The normal form removes only case, ends and a few marks.
+- **ECE does not look at the answer, only at the score.** A low ECE says scores match accuracy on average per bin; it
+  does not say the abstained questions were the ones that would have been wrong.
+
+**Try this.**
+- Lower the rating of one wrong answer in `SCRIPTS` to 40 and see the self-rating's first abstention move from 0.9 to 0.5.
+- Change a script so a wrong answer gets 5 of 5 votes and see the 100% accuracy at 0.7 disappear.
+- Make the placeholder's rating return `CONFIDENCE: **90**` and then `CONFIDENCE: 9/10`, and read the unreadable count.
+
+**In production.**
+- Choose the threshold from the cost of a wrong answer against the cost of a refusal, on questions you labelled, never
+  on a fixed 0.5.
+- Re-measure when the model, the prompt or the traffic changes: a score's meaning is not stable across them.
+- Treat "abstain" as an output with its own path (escalate to a person, ask a clarifying question), and log its rate.
+
+---
+
 ## Check yourself
 
 Chapter 63:
@@ -942,3 +1082,13 @@ Chapter 68:
 - The policy gate scores 0/24. What may you conclude, and what may you not?
 - Why does the guardrail's output check miss `S Y S - 7 7 3 1` and the harness's check not, and what does neither see?
 - Why is the report text cut first and then escaped, and what would a raw ESC in an attack do to your terminal?
+
+Chapter 69:
+- Why is the accuracy of an empty answer set `n/a`, and what does a question with no usable answer do to the table?
+- A score equals the threshold. Does the agent answer, and why are scores kept as whole numbers?
+- Which of `**85**`, `85/100`, `101`, `-5`, fullwidth digits and `CONFIDENCE:` followed by `CONFIDENCE: 90` does the
+  parser read, and what does an unreadable rating count as?
+- Why is agreement the winner's votes out of 5 and not out of the votes that arrived?
+- Why can coverage never rise as the threshold rises, and what does the 0.0 row give?
+- The model is wrong the same way in all five votes. What are its agreement, its accuracy contribution and its ECE bin?
+- Why does the table not show that agreement is better than self-rating for your model?
