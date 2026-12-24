@@ -79,3 +79,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 71 | [Distillation](part15-further-topics.md#71-distillation--opsdistillationdataset) | `ops.DistillationDataset` | Part 15 |
 | 72 | [Long-running, event-driven agents](part15-further-topics.md#72-long-running-event-driven-agents--langgrapheventdrivenagent) | `langgraph.EventDrivenAgent` | Part 15 |
 | 73 | [The agent loop from scratch](part16-harness-engineering.md#73-the-agent-loop-from-scratch--harnessminimalharness) | `harness.MinimalHarness` | Part 16 |
+| 74 | [Prompt assembly and caching](part16-harness-engineering.md#74-prompt-assembly-and-caching--harnesspromptassembly) | `harness.PromptAssembly` | Part 16 |

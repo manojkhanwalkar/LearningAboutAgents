@@ -127,5 +127,9 @@
 | **Harness** | The code around a model that makes it an agent: the loop, the prompt it builds, the tools it offers, and the rules that hold when the model misbehaves |
 | **Agent loop** | Build the prompt, call the model, parse its reply, run one tool, append the result, and repeat until a stop condition |
 | **Stop reason** | The named reason a run ended (final answer, turn cap, token budget, no progress, interrupted), recorded in the last event |
+| **Prompt layer** | One named piece of a prompt (safety rules, project file, memory, conversation) with a priority, a stability, a token budget and a trust flag; layers are ordered, cleaned, escaped and fenced before they are joined |
+| **Precedence** | Which layer wins when two disagree; here it is set by the order of layers and by demoting an override line to an advisory note, which advises a model and does not force it |
+| **Prefix cache** | A provider feature that reuses the start of a prompt it has just seen; only text identical from the first character is reused, so a changing line early in the prompt defeats it |
+| **Shared prefix** | The longest start two consecutive prompts have in common; its length (here in characters, then whole tokens) is what a prefix cache can reuse |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |
