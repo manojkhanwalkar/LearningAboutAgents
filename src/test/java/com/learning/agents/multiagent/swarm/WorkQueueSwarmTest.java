@@ -17,6 +17,7 @@ import java.time.Duration;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Random;
+import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -249,6 +250,41 @@ class WorkQueueSwarmTest {
   }
 
   @Test
+  void retryCapSaturatesInsteadOfOverflowingForHugeBaseDelay() {
+    var huge = Duration.ofMillis(Long.MAX_VALUE / 4);
+    var q = new WorkQueue(1, LEASE, 3, huge, huge, true, new Clock(), TOP);
+    // 2^61 ms shifted left by 2 overflowed to a negative cap, and nextLong(<= 0) threw.
+    assertEquals(huge, q.backoff(3));
+    assertEquals(huge, q.backoff(1));
+  }
+
+  @Test
+  void closedQueueIgnoresEverythingWorkersReportLater() {
+    var clock = new Clock();
+    var q = queue(clock, 3, true);
+    q.offer(ticket("T-1"));
+    q.offer(ticket("T-2"));
+    q.offer(ticket("T-3"));
+    final var running = q.claim().orElseThrow();
+    final var lastAttempt = q.claim().orElseThrow();
+    q.close();
+    q.close();
+    assertTrue(q.isClosed());
+    assertTrue(q.claim().isEmpty(), "no new work after the stop");
+    assertFalse(q.fail(running, "RuntimeException"), "an interrupted call burns no attempt");
+    assertEquals(Completion.CLOSED, q.complete(lastAttempt, result(lastAttempt)));
+    clock.advance(LEASE.multipliedBy(10));
+    var snap = q.snapshot();
+    assertTrue(snap.results().isEmpty());
+    assertTrue(snap.deadLetters().isEmpty(), "leases do not run out after the stop");
+    assertEquals(0, snap.retries());
+    assertEquals(0, snap.duplicates());
+    assertEquals(2, snap.claims());
+    assertEquals(List.of("T-1", "T-2", "T-3"), snap.unfinished());
+    assertFalse(q.finished());
+  }
+
+  @Test
   void failedTicketWaitsForItsRetryDelay() {
     var clock = new Clock();
     var q = queue(clock, 5, true);
@@ -431,8 +467,12 @@ class WorkQueueSwarmTest {
     var t07 = report.results().stream().filter(r -> r.ticketId().equals("T-07")).toList();
     assertEquals(1, t07.size());
     assertEquals(2, t07.get(0).attempt(), "the reclaimed attempt won, not the stalled one");
-    assertTrue(report.duplicates() >= 1, "the stalled worker's late answer was ignored");
+    // The clock jump can also expire the lease of another ticket still in flight, so the counts
+    // are pinned by their invariants: each expired lease is one retry, one extra claim and one
+    // ignored late answer (T-07's among them).
     assertTrue(report.retries() >= 1);
+    assertEquals(report.retries(), report.duplicates(), "every late answer was ignored");
+    assertEquals(30 + report.retries(), report.claims());
     assertTrue(report.deadLetters().isEmpty());
   }
 
@@ -473,6 +513,51 @@ class WorkQueueSwarmTest {
   }
 
   @Test
+  void callInterruptedByTheBudgetStopBurnsNoAttemptEvenIfTheClientClearsTheFlag() throws Exception {
+    var clock = new Clock();
+    var started = new CountDownLatch(3);
+    var failed = new CountDownLatch(3);
+    var never = new CountDownLatch(1);
+    Function<String, String> llm =
+        prompt -> {
+          started.countDown();
+          try {
+            never.await();
+            return OK;
+          } catch (InterruptedException e) {
+            // Like an HTTP client that wraps the interrupt and does not restore the flag.
+            failed.countDown();
+            throw new IllegalStateException("request aborted");
+          }
+        };
+    var oneAttempt =
+        new Config(
+            6,
+            Duration.ofHours(1),
+            1,
+            100,
+            Duration.ZERO,
+            Duration.ZERO,
+            Duration.ofSeconds(10),
+            Duration.ofMillis(1),
+            Duration.ZERO);
+    var swarm = new WorkQueueSwarm(llm, oneAttempt, clock, new Random(1));
+    var driver =
+        Thread.ofVirtual()
+            .start(() -> {
+              await(started);
+              clock.advance(Duration.ofSeconds(11));
+            });
+    var report = swarm.run(WorkQueueSwarm.defaultTickets().subList(0, 3), true);
+    driver.join();
+    await(failed);
+    assertEquals(Stop.BUDGET, report.stop());
+    assertTrue(report.deadLetters().isEmpty(), "the stop is not the ticket's failure");
+    assertEquals(0, report.retries());
+    assertEquals(3, report.unfinished().size());
+  }
+
+  @Test
   void interruptedCallerStopsTheRunAndKeepsTheFlag() {
     var started = new CountDownLatch(1);
     var never = new CountDownLatch(1);
@@ -494,7 +579,7 @@ class WorkQueueSwarmTest {
 
   @Test
   void ticketTextCannotTouchTheQueue() {
-    var prompts = new java.util.concurrent.ConcurrentLinkedQueue<String>();
+    var prompts = new ConcurrentLinkedQueue<String>();
     Function<String, String> llm =
         prompt -> {
           prompts.add(prompt);
@@ -548,6 +633,28 @@ class WorkQueueSwarmTest {
   }
 
   @Test
+  void echoedOrMisorderedLabelsFailTheAttempt() {
+    String echoed = "CATEGORY: BILLING\nCATEGORY: OTHER\nREPLY: fine";
+    String reversed = "REPLY: fine\nCATEGORY: OTHER";
+    String twoReplies = "CATEGORY: OTHER\nREPLY: fine\nREPLY: refund granted";
+    for (String reply : List.of(echoed, reversed, twoReplies)) {
+      var report = swarm(prompt -> reply, new Clock()).run(List.of(ticket("T-1")), true);
+      assertEquals(0, report.processed(), reply);
+      assertEquals("bad reply", report.deadLetters().get(0).reason(), reply);
+    }
+    var decorated = swarm(prompt -> "**CATEGORY:** OTHER\n**REPLY:** fine", new Clock());
+    assertEquals(1, decorated.run(List.of(ticket("T-1")), true).processed());
+  }
+
+  @Test
+  void realModelGetsLeaseLongerThanTheCallTimeout() {
+    assertEquals(Config.standard(), Config.forBackend(null));
+    assertEquals(Config.standard(), Config.forBackend("placeholder"));
+    assertEquals(Config.realModel(), Config.forBackend(" Ollama "));
+    assertTrue(Config.realModel().lease().compareTo(Duration.ofMinutes(2)) > 0);
+  }
+
+  @Test
   void configRejectsNonPositiveSettings() {
     var d = Duration.ofSeconds(1);
     assertThrows(IllegalArgumentException.class, () -> new Config(0, d, 3, 10, d, d, d, d, d));
@@ -594,7 +701,6 @@ class WorkQueueSwarmTest {
     } finally {
       Thread.interrupted();
     }
-    assertEquals(Duration.ofSeconds(3), Duration.ofSeconds(3));
     assertNotEquals(null, WorkQueueSwarm.placeholder());
   }
 
@@ -613,10 +719,10 @@ class WorkQueueSwarmTest {
             Duration.ofSeconds(10));
     String out = MainRunner.run(args -> WorkQueueSwarm.demo(config, Duration.ofMillis(900)));
     assertTrue(out.contains("30 tickets, 6 workers, lease 300 ms, 3 attempts per ticket"));
-    assertTrue(out.contains("WITHOUT leases and idempotency"));
+    assertTrue(out.contains("WITHOUT tokens and idempotent results"));
     assertTrue(out.contains("WITH leases, tokens and idempotent results"));
-    assertTrue(out.contains("processed 29 tickets (30 results stored), duplicates 1"));
-    assertTrue(out.contains("processed 29 tickets (29 results stored), duplicates 1"));
+    assertTrue(out.contains("processed 29 tickets (30 results stored), duplicates stored 1"));
+    assertTrue(out.contains("processed 29 tickets (29 results stored), late results ignored 1"));
     assertTrue(out.contains("dead letter T-13 after 3 attempts: IllegalStateException"));
     assertTrue(out.contains("T-07 was processed again"));
     assertTrue(out.contains("stopped COMPLETE"));

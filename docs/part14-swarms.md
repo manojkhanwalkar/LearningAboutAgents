@@ -28,8 +28,8 @@ flowchart LR
 
 **Read in this order: 58, 59, 60, then 61 and 62 as they are added.** Chapter 58 is the first swarm and defines the words used
 later: the board, the bid and the controller. Chapter 59 turns the bid into a price and lets a failed task be offered again. Chapter 60 drops bidding altogether: identical workers pull from one queue, and the chapter is about what keeps that safe. Chapter 27 (Part 7) is the handoff version of the same idea, and chapter
-31 (Part 10) explains token budgets, which this sample replaces with a plain call cap. Chapter 60 asks what a swarm needs when the agents are interchangeable and the work arrives as a queue. Chapters 61 and 62 are added by later changes; each one starts from this
-chapter's guards and shows another way for decentralized agents to coordinate, and another way for them to go wrong.
+31 (Part 10) explains token budgets, which chapter 58 replaces with a plain call cap. Chapters 61 and 62 are added by later changes; each one starts from
+these guards and shows another way for decentralized agents to coordinate, and another way for them to go wrong.
 
 ---
 
@@ -334,8 +334,8 @@ handed on), and the sample says so in its numbers.
   wait for a lease.
 - **Tokens make a late worker harmless.** Each claim gets a new token. A result or a failure is accepted only with the
   ticket's *current* token, so a worker whose lease ran out can neither store a result nor requeue a ticket somebody
-  else holds. A completion for a ticket that already has a result is ignored as a duplicate. Both kinds count as
-  `duplicates`.
+  else holds. A completion for a ticket that already has a result is ignored as a duplicate. Both kinds are counted
+  in the same counter, printed as `late results ignored` (a stale one is counted even if the ticket never gets a result).
 - **An attempt is counted when the claim is made**, not when it fails. A lease that expires is therefore an unsuccessful
   attempt, and a poison ticket that *hangs* reaches the dead-letter list after 3 claims just like one that throws.
   (Counting only failures would let a ticket that hangs be handed from worker to worker for ever.)
@@ -348,18 +348,28 @@ handed on), and the sample says so in its numbers.
   counts as unfinished work and somebody claims it: "the queue looks empty" is never the rule, because a leased
   ticket is not in the queue and may come back.
 - **A budget, because nobody is in charge.** The caller polls the same rule and stops at a wall-clock budget (30 s) with
-  `Stop.BUDGET`, interrupts every worker and lists the open tickets as `unfinished`. The number of model calls is also
-  bounded: at most tickets times `MAX_ATTEMPTS`. The lease is a soft deadline (the ticket moves on); the budget is the
-  hard one for a model call that never returns. If all six workers hang at once, nobody is left to reclaim and the budget is
-  what ends the run.
+  `Stop.BUDGET`. Any stop first **closes** the queue, then interrupts every worker and lists the open tickets as
+  `unfinished`: after the close nothing a worker reports changes the queue, so a call that fails *because* it was
+  interrupted burns no attempt and dead-letters nothing, and no worker claims new work. The number of model calls is also
+  bounded: at most tickets times `MAX_ATTEMPTS`, because the queue is the only retry layer (with `LLM_BACKEND=ollama`
+  the model is built with no retries of its own). The lease is a soft deadline (the ticket moves on). The budget ends
+  the *run*, not the call: if all six workers hang at once the budget is what returns the report, but a call that ignores
+  the interrupt keeps its virtual thread until it returns (with Ollama, `OllamaConfig`'s 2-minute HTTP timeout ends it),
+  and its answer is ignored.
 - **Bounded memory.** The queue takes at most `CAPACITY` (100) tickets, ids are `A-Z`, digits and dash, ticket text is
   capped at 300 characters and replies at 200.
 - **Ticket text is untrusted.** It is escaped inside `<ticket>` and the prompt calls it data. A reply is read only for
-  its `CATEGORY:` (one of four words) and `REPLY:` lines; anything else is a failed attempt (`bad reply`). The stored
+  exactly one `CATEGORY:` line (one of four words) followed by exactly one `REPLY:` line; anything else, including a
+  second `CATEGORY:` line that a model copied from the ticket ahead of its own, is a failed attempt (`bad reply`). The stored
   id is always the id of the claim, so a ticket or reply that says `DONE` or `TICKET ID: T-02` changes nothing.
-- **The failure demo is the same queue with the guards off** (`guarded = false`): a timed-out ticket is handed to
-  another worker, and every completion is appended with no token and no check of the store. It is labelled as the
-  failure demo in the output and is never what you would deploy.
+- **The failure demo is the same queue with the guards off** (`guarded = false`): leases still run out and hand a
+  stalled ticket to another worker, but every completion is appended with no token and no check of the store. It is
+  labelled as the failure demo in the output and is never what you would deploy.
+- **A real model gets its own settings.** With `LLM_BACKEND=ollama`, `main` uses `Config.realModel()`: a 3-minute
+  lease (longer than the 2-minute call timeout, so a slow but working call is not handed on) and a 30-minute budget.
+  With the sample's 2-second lease, every call slower than 2 seconds would be reclaimed, and after 3 claims every
+  ticket would be dead-lettered with `lease expired`. The stall, the poison ticket and the duplicate are placeholder
+  behaviour, so with a real model both runs normally look the same.
 - **Logs and the report carry ids, counts, error class names and timings**, never ticket or reply text. A dead letter's
   reason is `IllegalStateException`, not the message.
 - `main` runs both modes. The placeholder is one thread-safe function: `T-07` stalls for 3 seconds on its first call
@@ -369,22 +379,25 @@ handed on), and the sample says so in its numbers.
 
 ```
 30 tickets, 6 workers, lease 2000 ms, 3 attempts per ticket, T-07 stalls 3000 ms, T-13 always fails, T-21 fails once
-WITHOUT leases and idempotency (the failure demo):
-  processed 29 tickets (30 results stored), duplicates 1, retries 4, dead letters 1, claims 34, wall 3023 ms, stopped COMPLETE
+WITHOUT tokens and idempotent results (the failure demo; leases still expire):
+  processed 29 tickets (30 results stored), duplicates stored 1, retries 4, dead letters 1, claims 34, wall 3061 ms, stopped COMPLETE
   dead letter T-13 after 3 attempts: IllegalStateException
-  T-07 was processed again (attempt 1 by W2)
+  T-07 was processed again (attempt 1 by W6)
 WITH leases, tokens and idempotent results:
-  processed 29 tickets (29 results stored), duplicates 1, retries 4, dead letters 1, claims 34, wall 3001 ms, stopped COMPLETE
+  processed 29 tickets (29 results stored), late results ignored 1, retries 4, dead letters 1, claims 34, wall 3003 ms, stopped COMPLETE
   dead letter T-13 after 3 attempts: IllegalStateException
 ```
+
+The worker named in `T-07 was processed again` varies from run to run.
 
 1. **Normal tickets.** Twenty-seven tickets are claimed once and completed at once. The workers are identical, so which
    worker takes which ticket does not matter.
 2. **`T-07` stalls.** Its worker is still in the model call when the 2-second lease runs out. The ticket goes back to the
    queue (a retry) and another worker finishes it as attempt 2.
-3. **`T-07` answers late, at about 3 seconds.** *With* the guards its token is stale, the result is ignored, and
-   `duplicates` is 1: `29 results stored` for 29 tickets. *Without* them the answer is appended: `30 results stored`
-   for 29 tickets, and the extra row, `T-07 was processed again (attempt 1 ...)`, is the stalled worker's old answer,
+3. **`T-07` answers late, at about 3 seconds.** *With* the guards the ticket already has the retry's result, so the late
+   one is ignored (had it arrived before the retry finished, its stale token would have rejected it):
+   `late results ignored 1` and `29 results stored` for 29 tickets. *Without* them the answer is appended:
+   `duplicates stored 1` and `30 results stored` for 29 tickets, and the extra row, `T-07 was processed again (attempt 1 ...)`, is the stalled worker's old answer,
    which arrived last. In a store where the last write wins it would be the one that stays.
 4. **`T-21` fails once** and succeeds on its second claim: one retry, with a random delay of at most 100 ms.
 5. **`T-13` fails every time.** After 3 attempts it is dead-lettered with `IllegalStateException`. It costs 2 retries and
@@ -394,8 +407,9 @@ WITH leases, tokens and idempotent results:
    can be seen and counted.
 
 **What to look for.**
-- `29 tickets (30 results stored)` without the guards against `(29 results stored)` with them, with `duplicates 1` in both:
-  the same event, stored once or ignored.
+- `29 tickets (30 results stored), duplicates stored 1` without the guards against
+  `(29 results stored), late results ignored 1` with them: the same late answer, stored a second time or ignored. The
+  counter is the same number in both runs; what differs is whether the extra result reached the store.
 - `T-07 was processed again` only in the first run.
 - `dead letter T-13 after 3 attempts: IllegalStateException`: the reason is a class name, not message text.
 - `retries 4` and `claims 34` identical in both runs: the guards do not change how much work is done, only what the

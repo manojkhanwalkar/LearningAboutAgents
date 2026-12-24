@@ -38,6 +38,10 @@ import java.util.random.RandomGenerator;
  *   <li><b>Finished</b> means every ticket is done or dead. A ticket whose lease has expired is
  *       first returned to the queue, so a lease that runs out after the last worker looked still
  *       counts as unfinished work, never as a drained queue.
+ *   <li><b>Closed.</b> After {@link #close()} the state is frozen: no claim is handed out, and a
+ *       completion or failure that arrives later (a worker that was interrupted, or whose model
+ *       call ignored the interrupt) changes nothing, so it can neither burn an attempt nor
+ *       dead-letter a ticket after the run has stopped.
  * </ul>
  *
  * <p>With {@code idempotent} false the queue is the failure demo: a completion is never checked
@@ -69,7 +73,9 @@ public final class WorkQueue {
     /** The ticket already has a result; this one was ignored. */
     DUPLICATE,
     /** The worker's lease is no longer current; this result was ignored. */
-    STALE
+    STALE,
+    /** The queue was closed; this result was ignored and nothing was counted. */
+    CLOSED
   }
 
   /** A consistent copy of the queue's state. */
@@ -114,6 +120,7 @@ public final class WorkQueue {
   private final List<Result> results = new ArrayList<>();
   private final List<DeadLetter> deadLetters = new ArrayList<>();
   private long nextToken = 1;
+  private boolean closed;
   private int duplicates;
   private int retries;
   private int claims;
@@ -169,8 +176,13 @@ public final class WorkQueue {
     return true;
   }
 
-  /** Leases the first ticket that is ready, or returns empty if none is ready now. */
+  /**
+   * Leases the first ticket that is ready, or returns empty if none is ready now or it is closed.
+   */
   public synchronized Optional<Claim> claim() {
+    if (closed) {
+      return Optional.empty();
+    }
     long now = ticker.nanos();
     expire(now);
     for (Entry entry : entries.values()) {
@@ -188,6 +200,9 @@ public final class WorkQueue {
 
   /** Stores a result if the claim is still current and the ticket has none. */
   public synchronized Completion complete(Claim claim, Result result) {
+    if (closed) {
+      return Completion.CLOSED;
+    }
     expire(ticker.nanos());
     Entry entry = entries.get(claim.ticket().id());
     if (entry == null) {
@@ -215,10 +230,14 @@ public final class WorkQueue {
   }
 
   /**
-   * Reports a failed attempt. Returns false, and changes nothing, if the claim is no longer
-   * current: a stalled worker's late error must not requeue a ticket somebody else holds.
+   * Reports a failed attempt. Returns false, and changes nothing, if the claim is no longer current
+   * or the queue is closed: a stalled worker's late error must not requeue a ticket somebody else
+   * holds, and an error caused by stopping the run is not the ticket's fault.
    */
   public synchronized boolean fail(Claim claim, String reason) {
+    if (closed) {
+      return false;
+    }
     long now = ticker.nanos();
     expire(now);
     Entry entry = entries.get(claim.ticket().id());
@@ -227,6 +246,22 @@ public final class WorkQueue {
     }
     release(entry, reason, now, true);
     return true;
+  }
+
+  /**
+   * Freezes the queue: expired leases are returned one last time, then no claim, completion or
+   * failure changes anything. Idempotent.
+   */
+  public synchronized void close() {
+    if (!closed) {
+      expire(ticker.nanos());
+      closed = true;
+    }
+  }
+
+  /** Whether {@link #close()} was called. */
+  public synchronized boolean isClosed() {
+    return closed;
   }
 
   /** Whether every ticket is done or dead, after returning expired leases to the queue. */
@@ -253,9 +288,14 @@ public final class WorkQueue {
         claims);
   }
 
-  /** Full-jitter delay: random between 0 and min(maxDelay, baseDelay * 2^(attempt-1)). */
+  /**
+   * Full-jitter delay: random between 0 and min(maxDelay, baseDelay * 2^(attempt-1)), both ends
+   * included. The cap saturates at maxDelay instead of overflowing for a large baseDelay.
+   */
   Duration backoff(int attempt) {
-    long cap = Math.min(maxDelayMillis, baseDelayMillis << Math.min(attempt - 1, MAX_SHIFT));
+    int shift = Math.min(attempt - 1, MAX_SHIFT);
+    long cap =
+        baseDelayMillis <= maxDelayMillis >> shift ? baseDelayMillis << shift : maxDelayMillis;
     return Duration.ofMillis(random.nextLong(cap + 1));
   }
 
@@ -264,6 +304,9 @@ public final class WorkQueue {
   }
 
   private void expire(long now) {
+    if (closed) {
+      return;
+    }
     for (Entry entry : entries.values()) {
       if (entry.state == State.LEASED && now - entry.expiresAt >= 0) {
         release(entry, "lease expired", now, false);

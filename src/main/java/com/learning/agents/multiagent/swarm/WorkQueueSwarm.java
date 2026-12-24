@@ -1,5 +1,6 @@
 package com.learning.agents.multiagent.swarm;
 
+import com.learning.agents.OllamaConfig;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
@@ -10,6 +11,7 @@ import com.learning.agents.multiagent.swarm.WorkQueue.Snapshot;
 import com.learning.agents.multiagent.swarm.WorkQueue.Ticket;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Set;
@@ -24,10 +26,11 @@ import java.util.regex.Pattern;
  * classify each and draft a reply.
  *
  * <p>Many identical workers scale well, but only with the plumbing of real distributed workers. The
- * sample runs the same 30 tickets twice, with 6 workers on virtual threads: first with the plumbing
- * off (a timeout hands a stalled worker's ticket to another worker, and every result is appended),
- * then with it on (leases with tokens, retries, a dead-letter list and results stored by ticket
- * id). It prints processed, duplicates, retries, dead letters and wall time for both.
+ * sample runs the same 30 tickets twice, with 6 workers on virtual threads: first with tokens and
+ * the idempotent store off (the lease still runs out and hands a stalled worker's ticket to another
+ * worker, but every result is appended), then with them on (leases with tokens, retries, a
+ * dead-letter list and results stored by ticket id). It prints processed, duplicates stored or late
+ * results ignored, retries, dead letters and wall time for both.
  *
  * <p>Rules:
  *
@@ -36,15 +39,19 @@ import java.util.regex.Pattern;
  *       that says {@code DONE} or names another ticket id changes nothing: the id of a result is
  *       always the id of the claim.
  *   <li>Ticket text and replies are untrusted. Text is cleaned, capped and escaped inside a tag
- *       that the prompt calls data; a reply is read only for its {@code CATEGORY:} (from a fixed
- *       list) and {@code REPLY:} lines, and the reply is capped. A reply that does not parse is a
- *       failed attempt.
+ *       that the prompt calls data; a reply is read only for exactly one {@code CATEGORY:} line
+ *       (from a fixed list) followed by exactly one {@code REPLY:} line, and the reply is capped. A
+ *       reply that does not parse, or that repeats a label (a line echoed from the ticket would
+ *       otherwise win as the first match), is a failed attempt.
  *   <li><b>Termination.</b> A worker stops when the queue is finished (every ticket done or dead,
  *       after expired leases went back to the queue) or when the budget is spent. The caller polls
  *       the same rule and also stops at the wall-clock budget, because with no manager a worker
- *       that never returns would otherwise hang the run. A hard stop interrupts every worker and
- *       lists the tickets still open. A model call has no deadline of its own except that budget;
- *       the lease is the soft deadline, after which the ticket moves on.
+ *       that never returns would otherwise hang the run. A stop closes the queue (so nothing a
+ *       worker reports afterwards counts, and an interrupted call burns no attempt), interrupts
+ *       every worker and lists the tickets still open. The budget ends the run, not a call: a model
+ *       call that ignores the interrupt keeps its virtual thread until it returns (with Ollama the
+ *       HTTP timeout in {@code OllamaConfig} ends it), and its answer is ignored. The lease is the
+ *       soft deadline, after which the ticket moves on.
  *   <li>Each ticket is attempted at most {@code maxAttempts} times, so the number of model calls is
  *       at most tickets times {@code maxAttempts}.
  *   <li>Logs and the report carry ids, counts, error class names and timings, never ticket or reply
@@ -99,7 +106,10 @@ public final class WorkQueueSwarm {
       }
     }
 
-    /** The sample's settings: 6 workers, 2 s lease, 3 attempts, 30 s budget. */
+    /**
+     * The placeholder's settings: 6 workers, 2 s lease, 3 attempts, 30 s budget. The lease is
+     * shorter than the placeholder's 3 s stall on purpose; a real model needs {@link #realModel}.
+     */
     public static Config standard() {
       return new Config(
           WORKERS,
@@ -111,6 +121,33 @@ public final class WorkQueueSwarm {
           Duration.ofSeconds(30),
           Duration.ofMillis(10),
           Duration.ofSeconds(5));
+    }
+
+    /**
+     * Settings for a real model: the lease (3 min) is longer than {@code OllamaConfig}'s 2-minute
+     * call timeout, so a slow but working call is not handed on and a hung one fails by its own
+     * timeout first; the budget (30 min) covers every attempt of 30 tickets on 6 workers. With the
+     * 2 s lease, every call slower than 2 s would be reclaimed and, after 3 claims, every ticket
+     * dead-lettered with {@code lease expired}.
+     */
+    public static Config realModel() {
+      return new Config(
+          WORKERS,
+          Duration.ofMinutes(3),
+          MAX_ATTEMPTS,
+          CAPACITY,
+          Duration.ofMillis(100),
+          Duration.ofSeconds(1),
+          Duration.ofMinutes(30),
+          Duration.ofMillis(10),
+          Duration.ofSeconds(5));
+    }
+
+    /** {@link #realModel()} for the {@code ollama} backend name, else {@link #standard()}. */
+    static Config forBackend(String backend) {
+      return backend != null && backend.strip().equalsIgnoreCase("ollama")
+          ? realModel()
+          : standard();
     }
   }
 
@@ -126,8 +163,10 @@ public final class WorkQueueSwarm {
 
   /**
    * The outcome of one run. {@code results} are the stored answers in arrival order (with
-   * duplicates, if the run had no idempotent store); {@code duplicates} counts completions that
-   * were not the first for their ticket (ignored when guarded, stored when not).
+   * duplicates, if the run had no idempotent store). When guarded, {@code duplicates} counts the
+   * completions that were ignored: late ones for a ticket that already had a result and stale ones
+   * whose lease had run out (even if the ticket never got a result); when not guarded, it counts
+   * the results stored again for a ticket that already had one.
    */
   public record Report(
       boolean guarded,
@@ -157,7 +196,8 @@ public final class WorkQueueSwarm {
    * @param llm the model every worker uses; it must be safe to call from several threads
    * @param config the limits
    * @param ticker the clock for leases, delays and the budget
-   * @param random the source of retry jitter
+   * @param random the source of retry jitter; a run uses it under its queue's lock, so run one
+   *     {@link #run} at a time per swarm unless {@code random} is thread-safe
    */
   public WorkQueueSwarm(
       Function<String, String> llm, Config config, Ticker ticker, RandomGenerator random) {
@@ -244,6 +284,8 @@ public final class WorkQueueSwarm {
       Thread.currentThread().interrupt();
       stop = Stop.INTERRUPTED;
     } finally {
+      // Close first: whatever an interrupted worker reports from here on changes nothing.
+      queue.close();
       threads.forEach(Thread::interrupt);
     }
     Snapshot snap = queue.snapshot();
@@ -271,7 +313,7 @@ public final class WorkQueueSwarm {
         var claim = queue.claim();
         if (claim.isPresent()) {
           process(name, queue, claim.get());
-        } else if (queue.finished()) {
+        } else if (queue.finished() || queue.isClosed()) {
           return;
         } else {
           pause();
@@ -294,7 +336,7 @@ public final class WorkQueueSwarm {
     }
     String category = Replies.lineAfter(reply, "CATEGORY:").map(String::strip).orElse("");
     String text = Replies.after(reply, "REPLY:").map(String::strip).orElse("");
-    if (!CATEGORIES.contains(category) || text.isEmpty()) {
+    if (!CATEGORIES.contains(category) || text.isEmpty() || !oneLabelEach(reply, text)) {
       queue.fail(claim, "bad reply");
       return;
     }
@@ -306,6 +348,17 @@ public final class WorkQueueSwarm {
             BlackboardSwarm.clean(text, MAX_REPLY_CHARS),
             claim.attempt(),
             worker));
+  }
+
+  /**
+   * Whether the reply has exactly one {@code CATEGORY:} and one {@code REPLY:} line, with the
+   * category first. The reply text runs to the end of the reply, so a category line after it would
+   * be part of the stored text.
+   */
+  static boolean oneLabelEach(String reply, String replyText) {
+    return BlackboardSwarm.labelLines(reply, "CATEGORY:") == 1
+        && BlackboardSwarm.labelLines(reply, "REPLY:") == 1
+        && BlackboardSwarm.labelLines(replyText, "CATEGORY:") == 0;
   }
 
   static String prompt(Ticket ticket) {
@@ -369,7 +422,7 @@ public final class WorkQueueSwarm {
 
   /** Runs the default tickets twice, unguarded then guarded, and prints both reports. */
   public static void main(String[] args) {
-    demo(Config.standard(), Duration.ofSeconds(3));
+    demo(Config.forBackend(System.getenv(LlmProvider.ENV)), Duration.ofSeconds(3));
   }
 
   /** The demo behind {@link #main}, with settings a test can shorten. */
@@ -387,7 +440,10 @@ public final class WorkQueueSwarm {
     for (boolean guarded : new boolean[] {false, true}) {
       var swarm =
           new WorkQueueSwarm(
-              LlmProvider.resolve(placeholder(stall)),
+              // No retries inside the model: the queue is the one retry layer.
+              LlmProvider.resolve(
+                  placeholder(stall),
+                  () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
               config,
               Ticker.system(),
               RandomGenerator.getDefault());
@@ -399,13 +455,14 @@ public final class WorkQueueSwarm {
     System.out.println(
         report.guarded()
             ? "WITH leases, tokens and idempotent results:"
-            : "WITHOUT leases and idempotency (the failure demo):");
+            : "WITHOUT tokens and idempotent results (the failure demo; leases still expire):");
     System.out.printf(
         Locale.ROOT,
-        "  processed %d tickets (%d results stored), duplicates %d, retries %d, dead letters %d,"
+        "  processed %d tickets (%d results stored), %s %d, retries %d, dead letters %d,"
             + " claims %d, wall %d ms, stopped %s%n",
         report.processed(),
         report.results().size(),
+        report.guarded() ? "late results ignored" : "duplicates stored",
         report.duplicates(),
         report.retries(),
         report.deadLetters().size(),
@@ -423,7 +480,7 @@ public final class WorkQueueSwarm {
     for (String id : report.unfinished()) {
       System.out.printf(Locale.ROOT, "  unfinished %s%n", id);
     }
-    var seen = new java.util.HashSet<String>();
+    var seen = new HashSet<String>();
     for (Result result : report.results()) {
       if (!seen.add(result.ticketId())) {
         System.out.printf(
