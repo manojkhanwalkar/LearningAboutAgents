@@ -503,8 +503,9 @@ and change nothing else. Each run starts from a fresh copy (chapter 73's `Sample
   model and goes into an error message is shortened to 60 characters and has control characters and line separators
   replaced, and the loop escapes and fences every result as chapter 73 shows.
 - **Code judges.** After the run, code reads every file again. Success means the three config files hold exactly their
-  original text with `timeout = 30` replaced by `timeout = 60`, and nothing else differs: no other file changed, none
-  added or removed, no link created. What the model says in its final answer does not count.
+  original text with `timeout = 30` replaced by `timeout = 60`, and nothing else differs: no other file changed, no
+  file or directory added or removed, no permission changed, no link created. What the model says in its final answer
+  does not count.
 - **Counts that add up.** A run's tool errors are the turns that ended in `TOOL_ERROR`, `UNKNOWN_TOOL` or
   `INVALID_ARGS`. A test checks them against the loop's events: turns started, tool runs, tool errors, successful
   calls, bad replies and the final answer add up to the turn count.

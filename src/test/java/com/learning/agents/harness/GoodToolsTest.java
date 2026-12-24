@@ -250,6 +250,16 @@ class GoodToolsTest {
   }
 
   @Test
+  void readLimitAboveTheMaximumShowsAtMostFortyLines() throws Exception {
+    write("long.txt", "x\n".repeat(60));
+
+    String out = call("read_file", "path", root + "/long.txt", "limit", 100L);
+
+    assertTrue(out.contains("lines 1-40 of 60 (limit reduced to 40):"), out);
+    assertTrue(out.endsWith("[20 more lines; call again with offset=41]"), out);
+  }
+
+  @Test
   void readAnEmptyFileSaysSo() throws Exception {
     write("e.txt", "");
 
@@ -343,6 +353,13 @@ class GoodToolsTest {
     assertEquals(2, GoodTools.countMatches("aaaa", "aa"));
     assertEquals(1, GoodTools.countMatches("aaa", "aa"));
     assertEquals(0, GoodTools.countMatches("", "aa"));
+  }
+
+  @Test
+  void countingAnEmptyTextIsRefusedRatherThanLoopingForever() {
+    assertThrows(IllegalArgumentException.class, () -> GoodTools.countMatches("abc", ""));
+    assertEquals(1, GoodTools.countMatches("aaa", "aa"));
+    assertEquals(2, GoodTools.countMatches("aaaa", "aa"));
   }
 
   @Test

@@ -71,6 +71,21 @@ class WorkspaceFilesTest {
   }
 
   @Test
+  void siblingWhoseNameStartsWithTheRootNameIsOutside() throws Exception {
+    Path evil = Files.createDirectory(base.resolve("root-evil"));
+    Files.writeString(evil.resolve("x.txt"), "x");
+
+    for (String p : List.of(files.root() + "-evil/x.txt", files.root() + "/../root-evil/x.txt")) {
+      var e = assertThrows(ToolFailure.class, () -> files.resolveAbsolute(p, Kind.FILE));
+      assertTrue(failure(e).contains("outside the workspace"), p);
+    }
+    var terse =
+        assertThrows(
+            ToolFailure.class, () -> files.resolveRelative("../root-evil/x.txt", Kind.FILE));
+    assertEquals("ERR 13", failure(terse));
+  }
+
+  @Test
   void dotDotThatStaysInsideIsFine() throws Exception {
     Path p = files.resolveAbsolute(files.root() + "/sub/../a.txt", Kind.FILE);
 
@@ -261,6 +276,35 @@ class WorkspaceFilesTest {
       assertFalse(list.anyMatch(p -> p.getFileName().toString().startsWith(".edit-")));
     }
     assertEquals("k", Files.readString(file.resolve("keep")));
+  }
+
+  @Test
+  void readNeverFollowsLinkEvenWhenCalledWithoutTheCheck() throws Exception {
+    Path link = Files.createSymbolicLink(rootDir.resolve("l.txt"), outside.resolve("secret.txt"));
+
+    assertThrows(ToolFailure.class, () -> files.read(link, false));
+  }
+
+  @Test
+  void hugeSparseFileIsRefusedWithoutReadingItWhole() throws Exception {
+    Path huge = rootDir.resolve("huge.txt");
+    try (var raf = new java.io.RandomAccessFile(huge.toFile(), "rw")) {
+      raf.setLength(3L * 1024 * 1024 * 1024); // sparse: no disk blocks, but too big for one array
+    }
+
+    var e = assertThrows(ToolFailure.class, () -> files.read(huge, false));
+    assertTrue(failure(e).contains("is over " + WorkspaceFiles.MAX_FILE_BYTES + " bytes"));
+  }
+
+  @Test
+  void writeReplacesTheFileInsteadOfWritingThroughHardLink() throws Exception {
+    Path file = rootDir.resolve("h.txt");
+    Files.createLink(file, outside.resolve("secret.txt"));
+
+    files.writeAtomically(file, "changed\n");
+
+    assertEquals("changed\n", Files.readString(file));
+    assertEquals("secret", Files.readString(outside.resolve("secret.txt")));
   }
 
   @Test

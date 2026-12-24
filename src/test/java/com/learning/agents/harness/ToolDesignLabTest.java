@@ -181,6 +181,30 @@ class ToolDesignLabTest {
   }
 
   @Test
+  void theJudgeSeesAddedDirectoriesAndChangedPermissions(@TempDir Path dir) throws IOException {
+    Files.writeString(dir.resolve("a.txt"), "x");
+    Files.createDirectory(dir.resolve("old"));
+    Map<String, String> before = ToolDesignLab.snapshot(dir);
+    assertEquals("<directory>", before.get("old/"));
+
+    Files.createDirectory(dir.resolve("made"));
+    Files.delete(dir.resolve("old"));
+    var verdict = ToolDesignLab.judge(before, ToolDesignLab.snapshot(dir));
+    assertFalse(verdict.success());
+    assertTrue(verdict.problems().contains("missing: old/"), verdict.problems().toString());
+    assertTrue(verdict.problems().contains("extra: made/"), verdict.problems().toString());
+
+    Files.delete(dir.resolve("made"));
+    Files.createDirectory(dir.resolve("old"));
+    Map<String, String> again = ToolDesignLab.snapshot(dir);
+    assertTrue(ToolDesignLab.judge(before, again).success(), "same tree, same verdict");
+    Files.setPosixFilePermissions(
+        dir.resolve("a.txt"), java.nio.file.attribute.PosixFilePermissions.fromString("rwxrwxrwx"));
+    var mode = ToolDesignLab.judge(before, ToolDesignLab.snapshot(dir));
+    assertFalse(mode.success(), "a changed permission is a difference");
+  }
+
+  @Test
   void theSeededFilesHoldTheValueExactlyOnceAndAreNotPartOfTheSampleWorkspace() {
     assertEquals(3, ToolDesignLab.CONFIG_FILES.size());
     ToolDesignLab.CONFIG_FILES.forEach((name, text) -> {

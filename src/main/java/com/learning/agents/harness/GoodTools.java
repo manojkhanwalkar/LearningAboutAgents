@@ -313,8 +313,16 @@ final class GoodTools {
     return "Replaced 1 match in " + file + ".";
   }
 
-  /** Counts matches of {@code old} in {@code text}, left to right, without overlap. */
+  /**
+   * Counts matches of {@code old} in {@code text}, left to right, without overlap.
+   *
+   * @throws IllegalArgumentException if {@code old} is empty, which would match at every index and
+   *     never end the scan
+   */
   static int countMatches(String text, String old) {
+    if (old.isEmpty()) {
+      throw new IllegalArgumentException("old must not be empty");
+    }
     int count = 0;
     int from = 0;
     while (true) {

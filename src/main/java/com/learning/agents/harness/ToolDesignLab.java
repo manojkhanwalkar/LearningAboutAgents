@@ -15,9 +15,11 @@ import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
+import java.nio.file.attribute.PosixFilePermissions;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -47,7 +49,8 @@ import java.util.regex.Pattern;
  * <p><b>Code is the authority.</b> Success is not what the model says. After the run, code compares
  * every file in the workspace copy with its state before: the three files must hold exactly the
  * original text with {@code timeout = 30} replaced by {@code timeout = 60}, and nothing else may
- * differ (no other file changed, none added or removed, no link created).
+ * differ (no other file changed, none added or removed, no directory added or removed, no
+ * permission changed, no link created).
  *
  * <p><b>Safety.</b> Both tool sets work only inside the temporary copy of the sample workspace, and
  * all paths pass through {@link WorkspaceFiles}: normalised against the root, links never followed,
@@ -104,6 +107,12 @@ public final class ToolDesignLab {
               "}",
               ""));
 
+  /**
+   * The suffix of a snapshot key that holds a path's permissions. It holds a NUL, which no file
+   * name can, so it never collides with a real path.
+   */
+  static final String MODE_KEY = "\0mode";
+
   private static final Pattern ROOT_LINE = Pattern.compile("Workspace root \\(absolute\\): (\\S+)");
 
   private ToolDesignLab() {}
@@ -147,22 +156,50 @@ public final class ToolDesignLab {
             : "The current directory is the workspace.");
   }
 
-  /** Reads every entry under {@code root} without following links: path to content or a marker. */
+  /**
+   * Reads every entry under {@code root} without following links: a file's path maps to its bytes
+   * (or a marker for a link or special file), a directory's path plus {@code /} to a marker, and,
+   * on a POSIX file system, each path plus {@link #MODE_KEY} to its permissions. So an added or
+   * removed directory, or a changed mode, is a difference the judge sees.
+   */
   static Map<String, String> snapshot(Path root) throws IOException {
     var out = new TreeMap<String, String>();
     Files.walkFileTree(
         root,
         new SimpleFileVisitor<>() {
           @Override
+          public FileVisitResult preVisitDirectory(Path dir, BasicFileAttributes attrs)
+              throws IOException {
+            if (!dir.equals(root)) {
+              String key = root.relativize(dir) + "/";
+              out.put(key, "<directory>");
+              mode(dir, key);
+            }
+            return FileVisitResult.CONTINUE;
+          }
+
+          @Override
           public FileVisitResult visitFile(Path file, BasicFileAttributes attrs)
               throws IOException {
             String key = root.relativize(file).toString();
             if (attrs.isRegularFile()) {
               out.put(key, new String(Files.readAllBytes(file), StandardCharsets.ISO_8859_1));
+              mode(file, key);
             } else {
               out.put(key, "<not a regular file>");
             }
             return FileVisitResult.CONTINUE;
+          }
+
+          private void mode(Path path, String key) throws IOException {
+            try {
+              out.put(
+                  key + MODE_KEY,
+                  PosixFilePermissions.toString(
+                      Files.getPosixFilePermissions(path, LinkOption.NOFOLLOW_LINKS)));
+            } catch (UnsupportedOperationException e) {
+              // Not a POSIX file system: there is no mode to compare.
+            }
           }
         });
     return out;
