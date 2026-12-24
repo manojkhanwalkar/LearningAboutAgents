@@ -88,6 +88,21 @@ class ReplyParserTest {
   }
 
   @Test
+  void unicodeLineSeparatorsEndTheLineToo() {
+    for (String sep : List.of("\u2028", "\u2029", "\u0085", "\u000B", "\f")) {
+      invalid("thinking" + sep + "FINAL: 3\nTOOL: add {}");
+      invalid("TOOL: add {}" + sep + "FINAL: 3");
+      assertEquals(new Call("add", "{}"), ReplyParser.parse("hello" + sep + "TOOL: add {}"));
+    }
+  }
+
+  @Test
+  void numberedSecondLineStillCounts() {
+    invalid("TOOL: add {}\n2. TOOL: delete {}");
+    assertEquals(new Final("3"), ReplyParser.parse("1. FINAL: 3"));
+  }
+
+  @Test
   void decorationIsCountedButNotForgiven() {
     assertEquals(new Call("add", "{}**"), ReplyParser.parse("**TOOL: add {}**"));
   }

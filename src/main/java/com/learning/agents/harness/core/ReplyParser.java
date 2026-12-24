@@ -6,8 +6,10 @@ package com.learning.agents.harness.core;
  * more (an empty label counts), or with a {@code TOOL:} and a {@code FINAL:} together is invalid
  * and nothing runs.
  *
- * <p>A protocol line is a line that starts, after leading spaces and punctuation, with {@code
- * TOOL:} or {@code FINAL:} in any case; a line break is {@code \n} or {@code \r}. Decoration is
+ * <p>A protocol line is a line that starts, after leading spaces, punctuation and digits, with
+ * {@code TOOL:} or {@code FINAL:} in any case. A line break is {@code \n}, {@code \r}, a vertical
+ * tab, a form feed, {@code U+0085}, {@code U+2028} or {@code U+2029}: anything a viewer may show as
+ * a new line ends one here too, so no line separator can hide a second label. Decoration is
  * <em>counted</em> (so it cannot hide a second line) but not <em>forgiven</em>: {@code **TOOL: add
  * {}**} is read as a call whose arguments are {@code {}**}, which fails validation. A label in the
  * middle of a line is plain text. A label that lies after the reply was cut to its size limit is
@@ -98,19 +100,30 @@ final class ReplyParser {
     return new Call(name, rest.substring(n).strip());
   }
 
-  /** The index of the next {@code \n} or {@code \r} at or after {@code from}, or the length. */
+  /** The index of the next line break at or after {@code from}, or the length. */
   private static int endOfLine(String s, int from) {
     int i = from;
-    while (i < s.length() && s.charAt(i) != '\n' && s.charAt(i) != '\r') {
+    while (i < s.length() && !isLineBreak(s.charAt(i))) {
       i++;
     }
     return i;
   }
 
-  /** Skips anything but a letter or digit within one line. */
+  /** Whether {@code c} ends a line: the ASCII breaks and Unicode's line separators. */
+  static boolean isLineBreak(char c) {
+    return switch (c) {
+      case '\n', '\r', '\u000B', '\f', '\u0085', '\u2028', '\u2029' -> true;
+      default -> false;
+    };
+  }
+
+  /**
+   * Skips anything but a letter within one line, so list numbering ({@code 2. TOOL: ...}) cannot
+   * hide a label.
+   */
   private static int skipDecoration(String s, int from, int lineEnd) {
     int i = from;
-    while (i < lineEnd && !Character.isLetterOrDigit(s.charAt(i))) {
+    while (i < lineEnd && !Character.isLetter(s.charAt(i))) {
       i++;
     }
     return i;

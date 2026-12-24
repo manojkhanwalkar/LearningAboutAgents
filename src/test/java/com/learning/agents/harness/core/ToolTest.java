@@ -10,6 +10,7 @@ import com.learning.agents.harness.core.Tool.Param;
 import com.learning.agents.harness.core.Tool.Tier;
 import com.learning.agents.harness.core.Tool.Validated;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import org.junit.jupiter.api.Test;
@@ -171,6 +172,19 @@ class ToolTest {
 
     assertEquals(Tool.canonical("t", a), Tool.canonical("t", b));
     assertEquals(Tool.canonical("t", a), Tool.canonical("t", c));
+  }
+
+  @Test
+  void canonicalSortsKeysWhateverOrderTheMapHas() {
+    var ab = new LinkedHashMap<String, Object>();
+    ab.put("a", 1L);
+    ab.put("b", "x");
+    var ba = new LinkedHashMap<String, Object>();
+    ba.put("b", "x");
+    ba.put("a", 1L);
+
+    assertEquals("t(a=1,b=\"x\")", Tool.canonical("t", ba));
+    assertEquals(Tool.canonical("t", ab), Tool.canonical("t", ba));
   }
 
   @Test

@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.harness.core.WorkspaceTests.Report;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
@@ -105,6 +106,39 @@ class WorkspaceTestsTest {
       assertTrue(report.timedOut());
       assertFalse(report.passed());
     }
+  }
+
+  @Test
+  void theTimeLimitStopsTheRunningLoop() throws Exception {
+    try (var workspace = SampleWorkspace.copy()) {
+      Files.writeString(
+          workspace.root().resolve("tests/Tests.java"),
+          Files.readString(workspace.root().resolve("tests/Tests.java"))
+              + "\nSystem.out.println(\"PASS the loop was reached\");\nwhile (true) {}\n");
+      Report report = WorkspaceTests.run(workspace.root(), Duration.ofSeconds(15));
+
+      assertTrue(report.timedOut());
+      assertEquals(10, report.passes(), "every check ran, so the loop itself was stopped");
+      assertFalse(report.passed());
+    }
+  }
+
+  @Test
+  void floodOfOutputIsKeptOnlyUpToTheByteCap() {
+    var out = new WorkspaceTests.CappedOutput(10);
+    out.write(new byte[1_000], 0, 1_000);
+    out.write('x');
+    assertEquals(10, out.size());
+
+    var whole = new WorkspaceTests.CappedOutput(WorkspaceTests.MAX_OUTPUT_BYTES);
+    byte[] line = "PASS t\n".getBytes(StandardCharsets.UTF_8);
+    for (int i = 0; i < 100_000; i++) {
+      whole.write(line, 0, line.length);
+    }
+    assertEquals(WorkspaceTests.MAX_OUTPUT_BYTES, whole.size());
+    Report report = WorkspaceTests.report(whole.text(), List.of(), 0, false);
+    assertTrue(report.errors().getFirst().contains("output cut"), report.errors().toString());
+    assertFalse(report.passed());
   }
 
   @Test

@@ -3,6 +3,7 @@ package com.learning.agents.harness.core;
 import com.learning.agents.llm.PromptText;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -11,6 +12,7 @@ import java.nio.file.Path;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.ExecutionException;
@@ -38,7 +40,9 @@ import jdk.jshell.SnippetEvent;
  * order, each at most {@value #MAX_FILE_BYTES} bytes; links and other entries are skipped and
  * counted. A source or test file that does not compile, or a test that throws, is reported as an
  * error and the run is not {@link Report#passed()}. Output over {@value #MAX_OUTPUT_CHARS} chars is
- * cut and reported as an error, never counted as a pass. The runner trusts what the files print: an
+ * cut and reported as an error, never counted as a pass; while the snippets run, at most {@value
+ * #MAX_OUTPUT_BYTES} bytes of it are kept and the rest is dropped, so a flood of output cannot fill
+ * this JVM's memory before the time limit stops it. The runner trusts what the files print: an
  * edited test file, or a source file that prints {@code PASS ...}, can fake a pass.
  */
 public final class WorkspaceTests {
@@ -48,6 +52,12 @@ public final class WorkspaceTests {
 
   /** The most characters of output read from the run. */
   public static final int MAX_OUTPUT_CHARS = 4_000;
+
+  /**
+   * The most bytes of output kept while the snippets run: enough for {@link #MAX_OUTPUT_CHARS} + 1
+   * chars of UTF-8 (4 bytes at most each), so kept output that was cut is always seen as cut.
+   */
+  public static final int MAX_OUTPUT_BYTES = (MAX_OUTPUT_CHARS + 1) * 4;
 
   /** The most failing test names or errors kept in a report. */
   public static final int MAX_LISTED = 20;
@@ -100,8 +110,9 @@ public final class WorkspaceTests {
       errors.add("could not load the workspace: " + e.getMessage());
       return new Report(0, List.of(), 0, errors, skipped[0], false);
     }
-    var printed = new ByteArrayOutputStream();
-    var evalErrors = new ArrayList<String>();
+    var printed = new CappedOutput(MAX_OUTPUT_BYTES);
+    // Written by the runner thread, which may still be running when a timed-out run reports.
+    List<String> evalErrors = Collections.synchronizedList(new ArrayList<>());
     try (var out = new PrintStream(printed, true, StandardCharsets.UTF_8);
         var executor = Executors.newVirtualThreadPerTaskExecutor();
         JShell shell = JShell.builder().out(out).err(out).build()) {
@@ -125,7 +136,11 @@ public final class WorkspaceTests {
       } catch (ExecutionException e) {
         evalErrors.add("the runner failed: " + e.getCause().getClass().getSimpleName());
       }
-      return report(printed.toString(StandardCharsets.UTF_8), evalErrors, skipped[0], timedOut);
+      List<String> errorsSoFar;
+      synchronized (evalErrors) {
+        errorsSoFar = List.copyOf(evalErrors);
+      }
+      return report(printed.text(), errorsSoFar, skipped[0], timedOut);
     }
   }
 
@@ -205,6 +220,41 @@ public final class WorkspaceTests {
               + (ex instanceof EvalException eval
                   ? eval.getExceptionClassName()
                   : ex.getClass().getName()));
+    }
+  }
+
+  /** An output stream that keeps its first {@code cap} bytes and drops the rest. Thread-safe. */
+  static final class CappedOutput extends OutputStream {
+    private final ByteArrayOutputStream kept = new ByteArrayOutputStream();
+    private final int cap;
+
+    CappedOutput(int cap) {
+      this.cap = cap;
+    }
+
+    @Override
+    public synchronized void write(int b) {
+      if (kept.size() < cap) {
+        kept.write(b);
+      }
+    }
+
+    @Override
+    public synchronized void write(byte[] b, int off, int len) {
+      int room = cap - kept.size();
+      if (room > 0) {
+        kept.write(b, off, Math.min(len, room));
+      }
+    }
+
+    /** Returns how many bytes were kept. */
+    synchronized int size() {
+      return kept.size();
+    }
+
+    /** Returns the kept bytes as UTF-8 text. */
+    synchronized String text() {
+      return kept.toString(StandardCharsets.UTF_8);
     }
   }
 

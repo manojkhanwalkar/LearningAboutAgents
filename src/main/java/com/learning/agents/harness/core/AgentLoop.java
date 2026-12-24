@@ -43,8 +43,9 @@ import java.util.function.LongSupplier;
  * <p><b>Untrusted text.</b> Replies and tool results are data. They are cut to {@value
  * #MAX_REPLY_CHARS} and {@value #MAX_RESULT_CHARS} chars, escaped with {@link PromptText#escape}
  * and shown to the model inside {@code <reply>} and {@code <result>} tags. That keeps such text
- * from closing a tag or starting a protocol line in the prompt. It does not make a model ignore
- * instructions inside a result.
+ * from closing its tag. A {@code TOOL:} or {@code FINAL:} line inside a result is still a line of
+ * the prompt; it never acts because only the model's reply is parsed. None of this makes a model
+ * ignore instructions inside a result.
  *
  * <p><b>Privacy.</b> Events and the counters hold names and sizes only. The loop never logs
  * prompts, replies, arguments or results.

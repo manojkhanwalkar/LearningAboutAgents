@@ -51,11 +51,12 @@ loop stops. It is the core that the rest of Part 16 extends (`harness.core`).
   `AgentLoop` runs one task. `AgentEvent` is one step of the run, and `StopReason` names why it ended. The model is a
   `Function<String, String>`, as everywhere in the repo, so the placeholder works.
 - **The reply protocol.** The model sends `TOOL: name {json args}` or `FINAL: answer`. The parser looks at the **whole
-  reply** and requires **exactly one** protocol line: a line that starts, after spaces and punctuation, with `TOOL:` or
+  reply** and requires **exactly one** protocol line: a line that starts, after spaces, punctuation and digits, with `TOOL:` or
   `FINAL:` in any case. No such line, two of them (an empty `FINAL:` counts), or a `TOOL:` and a `FINAL:` together, is
   invalid and nothing runs. Decoration is counted but not forgiven: `**TOOL: add {}**` is read as a call whose
-  arguments are `{}**`, which then fails validation. A label in the middle of a line is plain text. Lines end at `\n` or
-  `\r`.
+  arguments are `{}**`, which then fails validation. A label in the middle of a line is plain text. Lines end at `\n`,
+  `\r`, and also at a vertical tab, a form feed, `U+0085`, `U+2028` and `U+2029`, so a separator a viewer shows as a
+  line break cannot hide a second label; list numbering (`2. TOOL: ...`) is skipped like punctuation.
 - **Arguments are checked before anything runs.** The text after the tool name must be one JSON object. The harness
   refuses any argument text over `MAX_ARGS_CHARS = 1000` **before parsing it**, then parses with Jackson set to reject a
   duplicate key and text after the object, with nesting limited to 4 levels, strings to 500 and numbers to 40
@@ -85,8 +86,9 @@ loop stops. It is the core that the rest of Part 16 extends (`harness.core`).
   escaped with `PromptText.escape`, and shown inside `<result>` tags. So a result with `</result>` or a line starting
   `FINAL:` stays inert text in the prompt. The model's own replies come back the same way inside `<reply>` tags, and the
   task inside `<task>` is cut to 1000 characters and escaped. A reply is cut to `MAX_REPLY_CHARS = 4000` before it is
-  parsed, so a label that comes after the cut is never seen. This keeps text from closing a tag or becoming a protocol
-  line. It does not stop a model from being persuaded by instructions inside a result.
+  parsed, so a label that comes after the cut is never seen. Escaping keeps text from closing its tag; a `FINAL:` line
+  inside a result is still a line of the prompt, and it never acts because the parser reads only the model's reply.
+  Neither stops a model from being persuaded by instructions inside a result (it may copy that line into its reply).
 - **Events.** One `AgentEvent` per step, in order, to a listener and in the result: `TURN_STARTED`, `TOOL_CALLED`,
   `TOOL_RETURNED`, `REPLY_REJECTED` and `STOPPED`. An event holds the sequence number, the turn, the tool name, the
   argument size, the result size (before the cap), the elapsed milliseconds and the outcome or stop reason. It holds
@@ -203,7 +205,7 @@ Run 2: the same call, spelled three ways
 
 ---
 
-## Check your understanding
+## Check yourself
 
 Chapter 73:
 - Which of `FINAL: 14`, `**FINAL: 14**`, `FINAL:` followed by `FINAL: 14`, `TOOL: add {}` followed by `FINAL: 3` and
