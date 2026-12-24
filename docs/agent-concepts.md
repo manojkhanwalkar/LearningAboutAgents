@@ -71,3 +71,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 63 | [Constrained decoding](part15-further-topics.md#63-constrained-decoding--chatschemaconstrainedoutput) | `chat.SchemaConstrainedOutput` | Part 15 |
 | 64 | [Parallel tool planning](part15-further-topics.md#64-parallel-tool-planning--reasoningllmcompilergraph) | `reasoning.LlmCompilerGraph` | Part 15 |
 | 65 | [Tree search over actions](part15-further-topics.md#65-tree-search-over-actions--reasoninglatsagent) | `reasoning.LatsAgent` | Part 15 |
+| 66 | [Episodic and procedural memory](part15-further-topics.md#66-episodic-and-procedural-memory--memoryepisodicmemoryagent) | `memory.EpisodicMemoryAgent` | Part 15 |

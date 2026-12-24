@@ -475,6 +475,144 @@ Reading the output:
 - Keep a code verifier at the leaves, as here, and treat every model score as a hint.
 - Keep reflections bounded and fenced: they are model text that goes back into a prompt.
 
+## 66. Episodic and procedural memory — `memory.EpisodicMemoryAgent`
+
+```mermaid
+flowchart LR
+    T["ticket"] --> R["retrieve top 3 episodes<br/>+ show active rules"]
+    R --> M["model: ROUTE: team"]
+    M --> C{"code checks<br/>the hidden rules"}
+    C -->|"correct"| E["store episode<br/>(ticket, team)"]
+    C -->|"wrong"| L["model: RULE: when ... route to ..."]
+    L --> S["store rule<br/>uses, failures"]
+    C -->|"wrong, team named by a shown rule"| F["rule failure +1<br/>2 failures: retired"]
+```
+
+**The idea.** Chapter 17 remembers facts about a user. An agent can also remember what it *did*. **Episodic memory**
+keeps past successful runs and shows the most similar ones as worked examples. **Procedural memory** keeps lessons,
+here one-line rules written after a mistake. Because a model-written lesson can be wrong, each rule carries a use count
+and a failure count, and a rule that keeps failing is retired. You can also remove one by hand with `forget(ruleId)`.
+
+**The task.** Route 12 support tickets to one of five teams, in 3 sessions of 4. The correct team comes from rules
+hidden in code (`correctTeam`): an invoice over 10,000 goes to `finance-lead`, any other invoice to `billing-team`,
+an access problem to `security-team`, a bug to `engineering`. The model is never told them, so it can improve only
+from its memory. Each session builds a new agent that reloads the memory file, as a restart would.
+
+**How the sample does it.**
+- **Episodes.** After a routing that **code** checks as correct, the ticket text and team are stored. Before each
+  ticket the 3 most similar episodes (cosine similarity of `HashingEmbeddingModel` vectors, at least 0.1, so shared
+  words only) go in the prompt inside `<examples>`.
+- **Rules.** After a wrong routing with a readable team, one call asks for `RULE: when <condition> route to <team>`.
+  The reply is read with `llm.Replies`: the label must start a line, two different `RULE:` lines make it invalid, and a
+  rule with no `route to`, an empty condition or a team that is not one of the five is dropped. The same goes for
+  `ROUTE:`: an unknown team, a team named only in prose or two different `ROUTE:` lines is **unreadable**, counts as
+  wrong, asks for no lesson and is counted. The rule is stored with its source ticket, `uses` and `failures`, and shown
+  inside `<rules>` (up to 5 active rules, oldest first). A text already stored, even a retired one, is not added again.
+- **Used and failed, precisely.** A rule is *used* once per ticket whose prompt showed it. It *fails* when the ticket is
+  routed wrongly **to the team that the rule names**: the answer agrees with the rule, so the rule is blamed. A wrong
+  answer to another team blames no rule, and a correct answer blames none. Failures are never reset. The second failure
+  retires the rule: it stays in the file for the record, is no longer shown and cannot be learned again.
+- **Limits.** `MAX_EPISODES = 200` and `MAX_RULES = 50`. Going over a limit evicts one entry: the least used, ties
+  broken by the oldest (for rules, a retired rule goes first). The entry just added is never the victim. An episode's
+  uses are the times it was shown as an example.
+- **The file.** `target/episodes.json` by default, deleted at the start of each demo run so the numbers repeat; set
+  `AGENT_EPISODES_FILE` to keep it (you choose the path, nothing restricts it). It is written to a temporary file in the
+  same directory and moved into place. On load it is read in one bounded read of at most 1 MiB and checked field by
+  field; a file that is too big, is not JSON, has a wrong type, a negative count, a duplicate id, an unknown team,
+  a text over 200 characters or more entries than the limits is **ignored whole**: the store starts empty and says so
+  (the next save replaces the file). Embeddings are not stored but recomputed on load, so a changed embedding model
+  cannot leave vectors of the wrong size.
+- **Secrets.** Episodes and rules go through `LongTermMemoryAgent.containsSecret` before they are stored and again on
+  load (such entries are dropped and counted). It is the same keyword, key-shape and Luhn check as chapter 17, so
+  a ticket that mentions a password is never remembered.
+- **Untrusted text.** Tickets, examples and rules go through `PromptText.escape` inside tags, after the instruction
+  that tag content is data, and each is capped (ticket 500 characters, stored text 200).
+- **Budget.** An agent makes at most `MAX_LLM_CALLS = 8` calls, one to route and at most one for a lesson per ticket;
+  past it a ticket is not routed and counts as wrong. The run prints the calls used. The agent is single-threaded.
+
+**The flow, step by step.** Real output of the placeholder run (`./mvnw exec:java
+-Dexec.mainClass=com.learning.agents.memory.EpisodicMemoryAgent`):
+
+```
+
+── Session 1 (new memory (no file yet); model calls capped at 8) ──
+T1 -> billing-team (expected billing-team) OK
+T2 -> billing-team (expected finance-lead) WRONG [learned R1: when an invoice is over 10000 route to finance-lead]
+T3 -> support-general (expected security-team) WRONG [rules shown: R1] [learned R2: when a customer is locked out route to security-team]
+T4 -> support-general (expected engineering) WRONG [rules shown: R1,R2] [learned R3: when export route to billing-team]
+Success: 1/4 (25%), model calls used: 7
+
+── Session 2 (loaded 1 episodes and 3 rules (0 dropped as secret-like); model calls capped at 8) ──
+T5 -> finance-lead (expected finance-lead) OK [rules shown: R1,R2,R3]
+T6 -> security-team (expected security-team) OK [rules shown: R1,R2,R3]
+T7 -> billing-team (expected engineering) WRONG [rules shown: R1,R2,R3] [learned R4: when the app crashes route to engineering]
+T8 -> billing-team (expected engineering) WRONG [rules shown: R1,R2,R3,R4] [retired R3]
+Success: 2/4 (50%), model calls used: 6
+
+── Session 3 (loaded 3 episodes and 4 rules (0 dropped as secret-like); model calls capped at 8) ──
+T9 -> finance-lead (expected finance-lead) OK [rules shown: R1,R2,R4]
+T10 -> security-team (expected security-team) OK [rules shown: R1,R2,R4]
+T11 -> engineering (expected engineering) OK [rules shown: R1,R2,R4]
+T12 -> billing-team (expected billing-team) OK [rules shown: R1,R2,R4]
+Success: 4/4 (100%), model calls used: 4
+
+── Memory at the end ──
+Episodes:
+  Invoice INV-1041 for $150 shows the wrong tax line. => billing-team (shown 4 times)
+  Invoice INV-2050 for $24,000 needs approval. => finance-lead (shown 2 times)
+  My account is locked after too many failed sign-in attempts. => security-team (shown 1 times)
+  Invoice INV-3060 for $30,000 has a duplicate charge. => finance-lead (shown 1 times)
+  Locked out of my account since this morning. => security-team (shown 0 times)
+  Export to PDF crashes the app. => engineering (shown 0 times)
+  Invoice INV-3061 for $40 has the wrong address. => billing-team (shown 0 times)
+Rules:
+  R1: when an invoice is over 10000 route to finance-lead (used 10, failed 0)
+  R2: when a customer is locked out route to security-team (used 9, failed 0)
+  R3: when export route to billing-team (used 4, failed 2, RETIRED)
+  R4: when the app crashes route to engineering (used 5, failed 0)
+File: target/episodes.json
+```
+
+Reading the output:
+1. **Session 1: 1 of 4 (25%).** Only T1, a plain invoice, is right by default. T2 to T4 are wrong, and each wrong answer
+   adds a rule (R1 to R3). Four routing calls and three lesson calls make 7 calls.
+2. **Session 2: 2 of 4 (50%).** R1 sends the 24,000 invoice to `finance-lead` and R2 the locked account to
+   `security-team`. The scripted lesson R3, `when export route to billing-team`, is wrong on purpose (it was written
+   after the freezing export, T4). It fails T7, which is routed to `billing-team`, and fails T8 for the same reason: that
+   is its second failure, so it is retired on T8. T7 also produced R4, `when the app crashes route to engineering`; T8's
+   duplicate lesson was dropped, which is why R4's line shows no second "learned".
+3. **Session 3: 4 of 4 (100%).** R3 is not shown any more, R4 sends `Export to PDF crashes the app` to `engineering`,
+   and all four tickets are right.
+4. **The memory at the end.** Seven episodes, four rules; R3 is `failed 2, RETIRED`. Counts are copied from the run.
+
+**What this shows and does not show.**
+- **The rise is scripted.** The placeholder is a stand-in that follows the rules and examples it is shown (it knows
+  nothing else), so the percentages show that memory is stored, reloaded, shown and counted, not that a model
+  *learns*. Rerun with a real model and the numbers will differ.
+- **The bad rule hurt two tickets, not one.** Retirement needs two failures, so the bad rule fails T7 and T8. A
+  threshold of 1 would retire it sooner and also retire good rules for a single unlucky ticket.
+- **Examples did little here.** Only one example (a locked account) can change the placeholder's answer; the rules do
+  the work. A real model would use examples more.
+
+**What the checks do not catch.**
+- **A lesson that is well formed and wrong.** The code checks the format and that the team exists, not that the rule is
+  true. Only failures retire it, and only after they happened. Blame is also coarse: any shown rule that names the
+  chosen team is blamed, whether or not the model followed it.
+- **Secrets in other words.** The filter is a first layer (keywords, key shapes, card numbers); a secret written
+  otherwise is stored.
+- **A file you point it at.** `AGENT_EPISODES_FILE` can be any path you can write to, and a valid file written by someone
+  else is trusted as memory, which is memory poisoning (chapter 17); only the format, size and secrets are checked.
+
+**Try this.**
+- Change the scripted lesson for the freezing export to `route to engineering` and see session 2 improve.
+- Raise `RETIRE_AFTER_FAILURES` to 3 and see the bad rule hurt one more ticket.
+- Call `forget("R3")` after session 1 and compare.
+
+**In production.**
+- Treat stored lessons as untrusted prompt text: cap, escape and fence them, and keep a way to remove one.
+- Track outcomes per rule, not just rules, so a bad one can be found.
+- Bound the memory (here 200 and 50) and decide what is evicted before it grows.
+
 ---
 
 ## Check yourself
@@ -508,3 +646,11 @@ Chapter 65:
 - Why does a value of 10 on an unfinished position not count as success?
 - Which calls does `MAX_LLM_CALLS = 40` count, and why does the reflection call obey it too?
 - Why does the comparison table not show that LATS is better?
+
+Chapter 66:
+- Which of "the ticket was routed wrongly" and "the ticket was routed wrongly to the team the rule names" counts as a
+  failure of a rule, and why does the second not blame every rule shown?
+- Why does a retired rule not come back when the model proposes it again?
+- Why can a file with a negative count be ignored whole instead of repaired, and what does the next save do to it?
+- Why is the entry that was just added never the one evicted?
+- Why does the demo's bad rule hurt two tickets, and what does the 100% in session 3 not show?
