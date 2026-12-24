@@ -205,7 +205,7 @@ class SwarmGuardsTest {
   }
 
   @Test
-  void parseCountsAnEmptyLabelLineSoItCannotHideASecondDecision() {
+  void parseCountsAnEmptyLabelLineSoItCannotHideAnotherDecision() {
     assertInvalid("HANDOFF:\nHANDOFF: b x", "more than one decision line");
     assertInvalid("ANSWER:\nHANDOFF: b x", "more than one decision line");
     assertInvalid("**DECLINE:**\nANSWER: yes", "more than one decision line");
@@ -222,7 +222,7 @@ class SwarmGuardsTest {
   }
 
   @Test
-  void parseRejectsANameThatOnlyStartsLikeARosterAgent() {
+  void parseRejectsNamesThatOnlyStartLikeRosterAgents() {
     assertInvalid("HANDOFF: b.c please", "no agent named");
     assertInvalid("HANDOFF: b's problem", "no agent named");
     List<String> roster = List.of("front-desk", "hr");
