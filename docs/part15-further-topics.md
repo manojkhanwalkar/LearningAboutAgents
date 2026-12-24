@@ -194,6 +194,152 @@ Reading the table:
 
 ---
 
+## 64. Parallel tool planning — `reasoning.LlmCompilerGraph`
+
+```mermaid
+flowchart LR
+    Q["question<br/>(untrusted, fenced)"] --> P["planner: 1 call<br/>one task per line"]
+    P --> V["validator: code decides<br/>grammar, tools, deps, cycle, 8 tasks"]
+    V -->|"invalid: 1 repair"| P
+    V --> S["scheduler: virtual threads<br/>ready tasks run, dependents wait"]
+    S --> J["joiner: 1 call<br/>ANSWER or REPLAN"]
+    J -->|"REPLAN (once)"| P
+    J --> A["answer"]
+```
+
+**The idea.** A ReAct agent (chapter 4) asks the model for one tool call, runs it, and asks again, so
+a question that needs three lookups costs three model calls and three waits in a row. An **LLMCompiler**-style agent
+asks once for the **whole plan**: a *task graph* in which each task names its tool, its arguments and the tasks it needs
+results from. Tasks with no unmet needs run at the same time; a task that uses another's result waits for it.
+
+**The task.** "Which of Fernhill's three offices has the largest team, and what is the combined headcount of all
+three?" with three fake tools: `office_list()`, `headcount(city)` and `sum(a, b, c)`. Latency is simulated with sleeps
+(60 ms, 120 ms and 40 ms) in the demo only; the numbers below are the placeholder's, not a measurement of a model.
+
+**The plan grammar.** One task per line, and nothing else:
+
+```
+T1: office_list() deps=[]
+T2: headcount(Leeds) deps=[]
+T5: sum($T2,$T3,$T4) deps=[T2,T3,T4]
+```
+
+**How the sample does it.** The planner, scheduler and joiner are plain methods and records, **not a LangGraph4j
+graph**: the plan is data and the schedule is a loop over it, so a state graph would add nodes and no behaviour. (The
+class keeps the name the spec gave it.)
+- **Strict parsing, fail closed.** Every non-blank line of the reply must match the grammar exactly, so a Markdown
+  fence, a bullet, `**` decoration, a leading space, a sentence before or after the plan, or `T1:` in the middle of a
+  line makes the **whole plan** invalid. Ids are `T` and one or two ASCII digits without a leading zero (fullwidth digits
+  and `T0` are rejected). A reply over 2,000 characters, or with more than 8 non-blank lines, is rejected before
+  anything is parsed into tasks.
+- **Validation before anything runs.** Unique ids, a known tool, the right number of arguments, only known
+  dependencies, no task depending on itself, no cycle (a task may depend on a task written *later*; only a cycle is an
+  error), and at most `MAX_TASKS = 8` tasks. An argument is a plain word or number of at most 40 characters, or a
+  **whole** `$Tn` reference. `foo$T2` is invalid, and a `$Tn` reference is valid only if that exact id is listed in the
+  task's own `deps` (`$T10` does not match `deps=[T1]`). Listing a dependency without using it is allowed: it only
+  forces an order.
+- **One repair, then stop.** An invalid plan is sent back once with the checker's message (built by the code, never
+  quoting the reply), costing the single `MAX_REPLANS = 1`. A second invalid plan ends the run with the reason.
+- **The scheduler.** Each task whose dependencies all finished `ok` starts on a virtual thread at once, at most
+  `MAX_PARALLEL = 4` at a time, and starts when *its own* inputs are done, not when a whole level is. A task with any
+  dependency that is not `ok` is `skipped`, so a failure skips every transitive dependent, not just the direct ones. The
+  schedule has a 5 s deadline, `shutdownNow` runs in `finally`, results come back in plan order, an interrupt restores
+  the interrupt flag, and an interrupted or timed-out task is `cancelled`, never `failed`.
+- **Substituting results.** A result goes in only where the whole argument is `$Tn`. It is cut to 200 characters,
+  escaped with `PromptText.escape` and inserted **once**: it is never scanned again, so a result that looks like `$T2`
+  or contains `<tag>` stays plain text.
+- **The joiner.** One call sees the results, escaped and fenced in `<results>`, and replies `ANSWER: ...` or `REPLAN:
+  ...` (read with `llm.Replies`; both labels or neither is unreadable). `REPLAN` is honoured once, and counts in
+  `MAX_REPLANS`. The reason after `REPLAN:` is ignored.
+- **Budgets.** `MAX_LLM_CALLS = 12` counts planner, repair, joiner and baseline step calls together, is checked before
+  every call on **both** paths, and is printed. The question is cut to 500 characters, escaped and fenced.
+- **The baseline.** The same validated plan, one task at a time in dependency order, with one model call before each
+  task that runs (the reply must be `ACTION:` and exactly the id the code expects) and one for the final answer. It
+  never replans; skipped tasks cost no call.
+
+**The flow, step by step.** Real output of the placeholder run (`./mvnw exec:java
+-Dexec.mainClass=com.learning.agents.reasoning.LlmCompilerGraph`). The replies are scripted and the latencies are
+sleeps, so the wall times are simulated and vary a little between runs.
+
+```
+Limits: MAX_TASKS=8, MAX_REPLANS=1, MAX_LLM_CALLS=12 per run, at most 4 tasks at once, deadline 5000 ms
+Latency is simulated with sleeps: the placeholder's numbers are not measured.
+Question: Which of Fernhill's three offices has the largest team, and what is the combined headcount of all three?
+-- compiler (parallel) --
+  T1 office_list ok        Leeds, Bristol, Glasgow
+  T2 headcount   ok        42
+  T3 headcount   ok        31
+  T4 headcount   ok        27
+  T5 sum         ok        100
+  answer: Leeds has the largest team, 42 people, and the three offices have 100 people in total.
+  wall time 199 ms, LLM calls 2 of 12, tool calls 5, replans 0 of 1
+-- baseline (sequential) --
+  T1 office_list ok        Leeds, Bristol, Glasgow
+  T2 headcount   ok        42
+  T3 headcount   ok        31
+  T4 headcount   ok        27
+  T5 sum         ok        100
+  answer: Leeds has the largest team, 42 people, and the three offices have 100 people in total.
+  wall time 473 ms, LLM calls 6 of 12, tool calls 5, replans 0 of 1
+Question: What is the combined headcount of Fernhill's offices?
+-- compiler (parallel) --
+  T1 headcount   ok        42
+  T2 headcount   ok        31
+  T3 headcount   ok        27
+  T4 sum         ok        100
+  answer: The three offices have 100 people in total.
+  wall time 164 ms, LLM calls 3 of 12, tool calls 4, replans 1 of 1
+```
+
+Reading the output:
+1. **Same answer, fewer calls.** Both runs run the same 5 tasks and give the same answer. The compiler used 2 model
+   calls (plan and join); the baseline used 6 (5 steps and the final answer).
+2. **Less waiting.** The compiler took 199 ms and the baseline 473 ms. The sleeps add up to 60 + 3 x 120 + 40 = 460 ms
+   in a row, but only 120 + 40 = 160 ms when the four lookups overlap. The 199 ms includes the first run's start-up, so
+   treat the difference as roughly 2 to 3 times, not a precise ratio. Tests do not assert wall time: they prove the
+   overlap with a latch (three lookups must all be running at once before any can finish) and that the sum started only
+   after all three had finished.
+3. **The repair path.** The second question's first scripted plan has a cycle (`T1` needs `T2` and `T2` needs `T1`). The
+   checker rejects it, the repair prompt gets "the plan has a dependency cycle", the scripted repair is valid, and the
+   run ends with 3 calls (plan, repair, join) and `replans 1 of 1`.
+
+**Going deeper.**
+- **Where the speed-up comes from.** Only from independent tasks and only when tools take time. A chain (each task
+  needs the last) is as slow as ReAct, and the plan costs a call a ReAct step might not have needed.
+- **Why plan up front?** The model cannot see a result before it writes the dependent arguments, so it can only plan
+  what it can state without them. That is why `sum` takes `$T2` and not a number. A task whose arguments depend on
+  *reading* a result (pick the biggest office, then look it up) needs a second plan, which is what `REPLAN` is for.
+- **Why not a state graph?** The same shape fits LangGraph4j (planner, scheduler and joiner as nodes), and chapter 21's
+  parallel branches are the closest tool. The plan here has a different shape each run, so a fixed graph would only
+  wrap a loop.
+
+**What the checks do not catch.**
+- **A valid, wrong plan.** Nothing knows that `headcount(Leeds)` was the right call; a plan can be well-formed and
+  useless, or call a tool with the wrong literal.
+- **A wrong or invented answer.** The joiner's `ANSWER:` is model text. The code shows the real results next to it but
+  does **not** check that the answer agrees with them: the placeholder's numbers are written in its script.
+- **Prompt injection through a result.** A result is escaped, capped and fenced, which stops it closing a tag or being
+  substituted again, but a joiner can still be persuaded by the words in it.
+- **A tool that lies or has a side effect.** Running a task twice, or in parallel with another, is only safe for tools
+  that are read-only or idempotent. These three are; a plan with `send_email` would not be made safe by this code.
+- **The latency numbers.** They are sleeps. Real tools vary, and a real model's plan call can take longer than the
+  tasks.
+
+**Try this.**
+- Change `HEADCOUNT_LATENCY` to 10 ms and see the difference between the two runs shrink.
+- Set `MAX_PARALLEL` to 1 and see the compiler's wall time match the baseline's, with the same 2 calls.
+- Make the first plan call `headcount(Nowhere)` and see the failed task, its skipped dependents, and the one replan.
+- Lower `MAX_LLM_CALLS` to 5 and see the baseline stop before its final call, while the compiler is unaffected.
+
+**In production.**
+- Make tools idempotent, give each its own timeout, and keep one retry layer (a task retried here and again by the
+  HTTP client doubles the load).
+- Count tool calls and waiting time per task so the speed-up can be measured, not assumed.
+- Keep the plan grammar closed: the moment a lenient parser accepts "almost" a plan, an attacker has a second format to
+  aim at.
+
+---
+
 ## Check yourself
 
 Chapter 63:
@@ -206,3 +352,14 @@ Chapter 63:
 - What stopped message 17 in B, and what would a fourth attempt have changed?
 - Why is message 9 a semantic error in B and a schema violation in A?
 - What keeps the text of message 14 from closing the `<message>` tag, and what does it not stop?
+
+Chapter 64:
+- Why is `T1: office_list() deps=[]` inside a Markdown fence, or after a sentence, a rejected plan rather than a plan
+  the code can clean up?
+- Why does `$T10` not match a task whose `deps` list `T1`, and why is `foo$T2` invalid?
+- Why does a failed task skip the dependents of its dependents, and why is a cancelled task not a failure?
+- A result is the text `$T2 <b>`. What does the next task receive, and why is `$T2` not replaced?
+- How does the test prove the lookups overlap without measuring time?
+- Why does the baseline use 6 calls and the compiler 2, and which call does the cap of 12 stop first in each?
+- Which of a repair for a cycle and a replan after a failed task is allowed twice in one run?
+- What does the code not check about the joiner's answer?
