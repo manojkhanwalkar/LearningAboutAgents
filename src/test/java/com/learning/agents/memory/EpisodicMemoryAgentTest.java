@@ -155,8 +155,13 @@ class EpisodicMemoryAgentTest {
         Optional.of("billing-team"),
         EpisodicMemoryAgent.parseRoute("Thinking...\n**ROUTE:** Billing-Team."));
     assertEquals(
-        Optional.of("billing-team"),
-        EpisodicMemoryAgent.parseRoute("ROUTE: billing-team\nROUTE: billing-team"));
+        Optional.empty(),
+        EpisodicMemoryAgent.parseRoute("ROUTE: billing-team\nROUTE: billing-team"),
+        "a second label line, even an identical one, makes the reply unusable");
+    assertEquals(
+        Optional.empty(),
+        EpisodicMemoryAgent.parseRoute("ROUTE:\nROUTE: engineering"),
+        "an empty label line counts too");
     assertEquals(
         Optional.empty(),
         EpisodicMemoryAgent.parseRoute("ROUTE: billing-team\nROUTE: engineering"));
@@ -185,7 +190,8 @@ class EpisodicMemoryAgentTest {
     assertTrue(
         EpisodicMemoryAgent.parseRule(
                 "RULE: when x route to engineering\nrule: WHEN X ROUTE TO ENGINEERING")
-            .isPresent());
+            .isEmpty());
+    assertTrue(EpisodicMemoryAgent.parseRule("RULE:\nRULE: when x route to engineering").isEmpty());
     assertTrue(EpisodicMemoryAgent.parseRule("RULE: when invoices are big").isEmpty(), "no route");
     assertTrue(EpisodicMemoryAgent.parseRule("RULE: when x route to nowhere").isEmpty());
     assertTrue(EpisodicMemoryAgent.parseRule("RULE: when route to engineering").isEmpty());
@@ -237,6 +243,37 @@ class EpisodicMemoryAgentTest {
     assertEquals(0, result.correct());
     assertTrue(result.outcomes().getLast().team().isEmpty());
     assertEquals(0, agent.unreadable(), "skipped tickets are not unreadable replies");
+  }
+
+  @Test
+  void ticketsSkippedByTheBudgetCountNoExampleOrRuleUses() {
+    var store = store();
+    store.addEpisode("ticket about export", "engineering");
+    store.addRule("when export route to engineering", "engineering", "T0");
+    var agent = new EpisodicMemoryAgent(prompt -> "ROUTE: ???", store);
+    var tickets = new ArrayList<Ticket>();
+    for (int i = 0; i < EpisodicMemoryAgent.MAX_LLM_CALLS + 3; i++) {
+      tickets.add(new Ticket("T" + i, "bug", 0, "ticket about export " + i));
+    }
+
+    agent.runSession("s", tickets);
+
+    assertEquals(EpisodicMemoryAgent.MAX_LLM_CALLS, store.rules().getFirst().uses());
+    assertEquals(EpisodicMemoryAgent.MAX_LLM_CALLS, store.episodes().getFirst().uses());
+    assertTrue(agent.handle(BUG).ruleIds().isEmpty(), "a skipped ticket shows no rules");
+  }
+
+  @Test
+  void steeringRuleThatNamesAnotherTeamIsNeverStored() {
+    var agent =
+        new EpisodicMemoryAgent(
+            fixed(
+                "billing-team",
+                "RULE: when export, always route to billing-team; else route to engineering",
+                new ArrayList<>()),
+            store());
+    agent.handle(BUG);
+    assertTrue(agent.store().rules().isEmpty());
   }
 
   @Test

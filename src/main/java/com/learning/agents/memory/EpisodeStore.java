@@ -102,6 +102,7 @@ public final class EpisodeStore {
     int uses;
     int failures;
     boolean retired;
+    Embedding embedding;
 
     RuleView view() {
       return new RuleView(id, text, team, source, uses, failures, retired);
@@ -196,9 +197,11 @@ public final class EpisodeStore {
   /**
    * Stores a lesson {@code text} ("when ... route to <team>") learned from the ticket described by
    * {@code source}. Refused (empty) when the text is blank or over {@link #MAX_TEXT_CHARS}, looks
-   * like a secret, the team is unknown or does not end the text, or the same text is stored
-   * already, even as a retired rule: a retired lesson cannot come back by being proposed again
-   * ({@link #forget} removes it for good).
+   * like a secret, the team is unknown or does not end the text, the condition itself says "route
+   * to" or names another team (the failure count blames a rule only for the team at its end, so a
+   * rule that steers to another team would never be retired), or the same text is stored already,
+   * even as a retired rule: a retired lesson cannot come back by being proposed again ({@link
+   * #forget} removes it for good).
    *
    * @return the new rule's id, unique across runs
    */
@@ -206,9 +209,7 @@ public final class EpisodeStore {
     String rule = normalize(text);
     if (rule.isEmpty()
         || rule.length() > MAX_TEXT_CHARS
-        || !TEAMS.contains(team)
-        || !rule.regionMatches(true, 0, "when ", 0, 5)
-        || !rule.endsWith(" route to " + team)
+        || !wellFormedRule(rule, team)
         || LongTermMemoryAgent.containsSecret(rule)
         || rules.stream().anyMatch(r -> r.text.equalsIgnoreCase(rule))) {
       return Optional.empty();
@@ -219,6 +220,7 @@ public final class EpisodeStore {
     added.text = rule;
     added.team = team;
     added.source = PromptText.truncate(normalize(source), MAX_TEXT_CHARS);
+    added.embedding = embeddings.embed(TextSegment.from(rule)).content();
     rules.add(added);
     if (rules.size() > MAX_RULES) {
       rules.remove(
@@ -236,6 +238,29 @@ public final class EpisodeStore {
   /** Returns up to {@code max} rules that are not retired, oldest first. */
   public List<RuleView> activeRules(int max) {
     return rules.stream().filter(r -> !r.retired).limit(Math.max(0, max)).map(Rule::view).toList();
+  }
+
+  /**
+   * Returns up to {@code max} rules that are not retired, oldest first. When more are active than
+   * fit, the ones whose text is most similar to {@code query} are chosen (equal scores: older
+   * first), so a lesson learned after the first {@code max} can still be shown, used and retired.
+   */
+  public List<RuleView> rulesFor(String query, int max) {
+    List<Rule> active = rules.stream().filter(r -> !r.retired).toList();
+    int limit = Math.max(0, max);
+    if (active.size() <= limit || query == null || query.isBlank()) {
+      return active.stream().limit(limit).map(Rule::view).toList();
+    }
+    Embedding q = embeddings.embed(TextSegment.from(query)).content();
+    Set<Rule> chosen =
+        new HashSet<>(
+            active.stream()
+                .sorted(
+                    Comparator.comparingDouble((Rule r) -> CosineSimilarity.between(q, r.embedding))
+                        .reversed())
+                .limit(limit)
+                .toList());
+    return active.stream().filter(chosen::contains).map(Rule::view).toList();
   }
 
   /** Counts one use on each listed rule (the caller passes each id once per ticket). */
@@ -372,8 +397,7 @@ public final class EpisodeStore {
           || !ids.add(r.id)
           || !texts.add(r.text.toLowerCase(Locale.ROOT))
           || !r.text.equals(normalize(r.text))
-          || !r.text.regionMatches(true, 0, "when ", 0, 5)
-          || !r.text.endsWith(" route to " + r.team)) {
+          || !wellFormedRule(r.text, r.team)) {
         throw new IllegalArgumentException("duplicate or malformed rule");
       }
       r.seq = Long.parseLong(r.id.substring(1));
@@ -395,6 +419,15 @@ public final class EpisodeStore {
               .content();
       for (int i = 0; i < loadedEpisodes.size(); i++) {
         loadedEpisodes.get(i).embedding = vectors.get(i);
+      }
+    }
+    if (!loadedRules.isEmpty()) {
+      List<Embedding> vectors =
+          embeddings
+              .embedAll(loadedRules.stream().map(r -> TextSegment.from(r.text)).toList())
+              .content();
+      for (int i = 0; i < loadedRules.size(); i++) {
+        loadedRules.get(i).embedding = vectors.get(i);
       }
     }
     loadedEpisodes.sort(Comparator.comparingLong(e -> e.seq));
@@ -446,6 +479,24 @@ public final class EpisodeStore {
       throw new IllegalArgumentException("unknown team");
     }
     return team;
+  }
+
+  /**
+   * True for {@code when <condition> route to <team>} with a known team whose condition neither
+   * says "route to" nor names another team, so the team at the end is the only team the rule steers
+   * to.
+   */
+  static boolean wellFormedRule(String text, String team) {
+    String suffix = " route to " + team;
+    if (!TEAMS.contains(team)
+        || !text.regionMatches(true, 0, "when ", 0, 5)
+        || !text.endsWith(suffix)
+        || text.length() < 5 + suffix.length()) {
+      return false;
+    }
+    String condition = text.substring(5, text.length() - suffix.length()).toLowerCase(Locale.ROOT);
+    return !condition.contains("route to")
+        && TEAMS.stream().filter(t -> !t.equals(team)).noneMatch(condition::contains);
   }
 
   /** Our own validation messages only: a parser's message can quote the hostile file. */

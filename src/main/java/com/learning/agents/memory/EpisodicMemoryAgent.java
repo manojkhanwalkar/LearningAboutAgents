@@ -112,10 +112,12 @@ public class EpisodicMemoryAgent {
   /** Routes one ticket, then stores an episode (if right) or a lesson (if wrong), and saves. */
   Outcome handle(Ticket ticket) {
     String expected = correctTeam(ticket);
-    List<EpisodeView> examples = store.examplesFor(ticket.text(), EXAMPLES_K);
-    List<RuleView> rules = store.activeRules(MAX_RULES_SHOWN);
+    List<RuleView> rules = List.of();
     Optional<String> team = Optional.empty();
     if (llmCalls < MAX_LLM_CALLS) {
+      // Examples and rules are fetched (and counted as shown) only when a prompt will show them.
+      List<EpisodeView> examples = store.examplesFor(ticket.text(), EXAMPLES_K);
+      rules = store.rulesFor(ticket.text(), MAX_RULES_SHOWN);
       store.markUsed(rules.stream().map(RuleView::id).toList());
       team = parseRoute(call(routePrompt(ticket, examples, rules)));
       if (team.isEmpty()) {
@@ -229,8 +231,9 @@ public class EpisodicMemoryAgent {
 
   /**
    * Reads the team from a {@code ROUTE:} line. Empty (unusable) when there is no such line at the
-   * start of a line, when two such lines disagree, or when the team is not one of {@link
-   * EpisodeStore#TEAMS}; the reply is never searched for a team name elsewhere.
+   * start of a line, when there is more than one (even an identical or an empty one), or when the
+   * team is not one of {@link EpisodeStore#TEAMS}; the reply is never searched for a team name
+   * elsewhere.
    */
   static Optional<String> parseRoute(String reply) {
     return singleLabel(reply, "ROUTE:")
@@ -259,21 +262,32 @@ public class EpisodicMemoryAgent {
   }
 
   /**
-   * The value of the only distinct line starting with {@code label} (through {@link Replies}), or
-   * empty if there is none or two lines carry different values.
+   * The value of the only line starting with {@code label} (through {@link Replies}), or empty when
+   * there is none or more than one: a second label line, even an identical or an empty one, makes
+   * the reply unusable, as in the swarm and LATS parsers.
    */
   private static Optional<String> singleLabel(String reply, String label) {
-    List<String> values =
-        reply
-            .lines()
-            .map(line -> Replies.lineAfter(line, label))
-            .flatMap(Optional::stream)
-            .map(value -> value.strip().replaceAll("\\s+", " "))
-            .toList();
-    if (values.isEmpty() || values.stream().anyMatch(v -> !v.equalsIgnoreCase(values.getFirst()))) {
-      return Optional.empty();
+    return labelLines(reply, label) == 1
+        ? Replies.lineAfter(reply, label).map(value -> value.strip().replaceAll("\\s+", " "))
+        : Optional.empty();
+  }
+
+  /**
+   * Counts the lines that start with {@code label} (any case) after leading spaces, Markdown or
+   * punctuation: the lines {@link Replies#lineAfter} could pick, bare ones included.
+   */
+  private static int labelLines(String reply, String label) {
+    int count = 0;
+    for (String line : reply.split("\n", -1)) {
+      int i = 0;
+      while (i < line.length() && !Character.isLetterOrDigit(line.charAt(i))) {
+        i++;
+      }
+      if (line.regionMatches(true, i, label, 0, label.length())) {
+        count++;
+      }
     }
-    return Optional.of(values.getFirst());
+    return count;
   }
 
   /** The demo: 12 tickets in three sessions of {@value #SESSION_SIZE}. */

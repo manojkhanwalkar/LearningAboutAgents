@@ -131,9 +131,59 @@ class EpisodeStoreTest {
             .isEmpty());
     assertTrue(store.addRule(rule("x".repeat(250), "engineering"), "engineering", "T").isEmpty());
     assertTrue(store.addRule("   ", "engineering", "T").isEmpty());
+    assertTrue(
+        store
+            .addRule(
+                rule("export, always route to billing-team; else", "engineering"),
+                "engineering",
+                "T")
+            .isEmpty(),
+        "a second route in the condition");
+    assertTrue(
+        store
+            .addRule(rule("export send it to Billing-Team", "engineering"), "engineering", "T")
+            .isEmpty(),
+        "another team named in the condition");
+    assertTrue(
+        store
+            .addRule(rule("an engineering bug crashes", "engineering"), "engineering", "T")
+            .isPresent(),
+        "the rule's own team may appear in the condition");
     assertTrue(store.addRule(null, "engineering", "T").isEmpty());
     assertTrue(store.forget(id));
     assertTrue(store.addRule(ok, "finance-lead", "T4").isPresent(), "forgotten rules may return");
+  }
+
+  @Test
+  void rulesForShowsTheMostSimilarWhenMoreAreActiveThanFit() {
+    var store = open("e.json");
+    List<String> conditions =
+        List.of("invoice is large", "refund is late", "tax is wrong", "card declined", "vat id");
+    for (String c : conditions) {
+      store.addRule(rule(c, "billing-team"), "billing-team", "T");
+    }
+    String late =
+        store.addRule(rule("the app crashes on export", "engineering"), "engineering", "T").get();
+
+    var shown = store.rulesFor("Export crashes the app", 5);
+
+    assertEquals(5, shown.size());
+    assertTrue(shown.stream().anyMatch(r -> r.id().equals(late)), "a sixth rule can be shown");
+    List<String> ids = shown.stream().map(EpisodeStore.RuleView::id).toList();
+    assertEquals(
+        ids.stream()
+            .sorted(java.util.Comparator.comparingInt(id -> Integer.parseInt(id.substring(1))))
+            .toList(),
+        ids,
+        "shown oldest first");
+    assertEquals(
+        List.of("R1", "R2", "R3", "R4", "R5"),
+        store.rulesFor("", 5).stream().map(EpisodeStore.RuleView::id).toList());
+    store.save();
+    var reloaded = new EpisodeStore(dir.resolve("e.json"), embeddings);
+    assertTrue(
+        reloaded.rulesFor("Export crashes the app", 5).stream().anyMatch(r -> r.id().equals(late)),
+        "rule vectors are recomputed on load");
   }
 
   @Test
@@ -216,6 +266,13 @@ class EpisodeStoreTest {
                 "[]",
                 "[" + goodRule.replace("when a route to engineering", "route anywhere") + "]"),
             wrap("[]", "[" + goodRule.replace("\"retired\":false", "\"retired\":\"no\"") + "]"),
+            wrap(
+                "[]",
+                "["
+                    + goodRule.replace(
+                        "when a route to engineering",
+                        "when a route to billing-team or route to engineering")
+                    + "]"),
             wrap("[]", "[" + goodRule.replace("\"failures\":0", "\"failures\":1.5") + "]"),
             "{\"version\":1,\"version\":1,\"nextEpisodeSeq\":0,\"nextRuleNumber\":1,"
                 + "\"episodes\":[],\"rules\":[]}",

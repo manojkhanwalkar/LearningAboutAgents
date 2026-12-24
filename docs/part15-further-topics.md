@@ -503,11 +503,14 @@ from its memory. Each session builds a new agent that reloads the memory file, a
   ticket the 3 most similar episodes (cosine similarity of `HashingEmbeddingModel` vectors, at least 0.1, so shared
   words only) go in the prompt inside `<examples>`.
 - **Rules.** After a wrong routing with a readable team, one call asks for `RULE: when <condition> route to <team>`.
-  The reply is read with `llm.Replies`: the label must start a line, two different `RULE:` lines make it invalid, and a
-  rule with no `route to`, an empty condition or a team that is not one of the five is dropped. The same goes for
-  `ROUTE:`: an unknown team, a team named only in prose or two different `ROUTE:` lines is **unreadable**, counts as
-  wrong, asks for no lesson and is counted. The rule is stored with its source ticket, `uses` and `failures`, and shown
-  inside `<rules>` (up to 5 active rules, oldest first). A text already stored, even a retired one, is not added again.
+  The reply is read with `llm.Replies`: the label must start a line, and a second `RULE:` line, even an identical or
+  an empty one, makes it invalid. A rule with no `route to`, an empty condition, a team that is not one of the five, or
+  a condition that itself says `route to` or names another team is dropped: blame goes only to the team at the end, so
+  a rule that steers elsewhere could never be retired. The same goes for `ROUTE:`: an unknown team, a team named only in
+  prose or a second `ROUTE:` line is **unreadable**, counts as wrong, asks for no lesson and is counted. The rule is
+  stored with its source ticket, `uses` and `failures`, and shown inside `<rules>`: every active rule, oldest first, up
+  to 5; when more are active, the 5 whose text is most similar to the ticket, so a lesson learned later is still shown.
+  A text already stored, even a retired one, is not added again.
 - **Used and failed, precisely.** A rule is *used* once per ticket whose prompt showed it. It *fails* when the ticket is
   routed wrongly **to the team that the rule names**: the answer agrees with the rule, so the rule is blamed. A wrong
   answer to another team blames no rule, and a correct answer blames none. Failures are never reset. The second failure
@@ -528,7 +531,8 @@ from its memory. Each session builds a new agent that reloads the memory file, a
 - **Untrusted text.** Tickets, examples and rules go through `PromptText.escape` inside tags, after the instruction
   that tag content is data, and each is capped (ticket 500 characters, stored text 200).
 - **Budget.** An agent makes at most `MAX_LLM_CALLS = 8` calls, one to route and at most one for a lesson per ticket;
-  past it a ticket is not routed and counts as wrong. The run prints the calls used. The agent is single-threaded.
+  past it a ticket is not routed, counts as wrong and counts no use on any example or rule. The run prints the calls
+  used. The budget is per agent instance; the demo builds one per session. The agent is single-threaded.
 
 **The flow, step by step.** Real output of the placeholder run (`./mvnw exec:java
 -Dexec.mainClass=com.learning.agents.memory.EpisodicMemoryAgent`):
@@ -597,7 +601,8 @@ Reading the output:
 **What the checks do not catch.**
 - **A lesson that is well formed and wrong.** The code checks the format and that the team exists, not that the rule is
   true. Only failures retire it, and only after they happened. Blame is also coarse: any shown rule that names the
-  chosen team is blamed, whether or not the model followed it.
+  chosen team is blamed, whether or not the model followed it, and a condition that steers in prose without naming a
+  team (`send it to billing`) is not caught.
 - **Secrets in other words.** The filter is a first layer (keywords, key shapes, card numbers); a secret written
   otherwise is stored.
 - **A file you point it at.** `AGENT_EPISODES_FILE` can be any path you can write to, and a valid file written by someone
