@@ -7,7 +7,6 @@ import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.reasoning.TreeOfThoughtsAgent.Node;
 import java.util.ArrayList;
 import java.util.HashSet;
-import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -175,7 +174,7 @@ public class LatsAgent {
 
   /**
    * Reads {@code VALUE: n} where n is a whole number 0 to 10 in plain digits. One label line is
-   * needed; two label lines with different content, a label with nothing after it, or anything
+   * needed; two label lines (even identical ones), a label with nothing after it, or anything
    * around the number ({@code 7/10}, {@code 7.}, {@code 11}, {@code -1}, fullwidth digits) make the
    * reply unreadable.
    */
@@ -186,21 +185,33 @@ public class LatsAgent {
   }
 
   /**
-   * The text after {@code label} when exactly one distinct label line exists. Bold around the label
-   * or text is tolerated by {@link Replies}; the label must start its line.
+   * The text after {@code label} when the reply has exactly one label line: a second one, even an
+   * identical one or one past the {@link #MAX_REPLY_CHARS} cut, makes the reply unreadable, as in
+   * the swarm parsers. Bold around the label or text is tolerated by {@link Replies}; the label
+   * must start its line and be inside the cut.
    */
   static Optional<String> singleLabel(String reply, String label) {
-    Set<String> found = new LinkedHashSet<>();
-    for (String line : PromptText.truncate(reply, MAX_REPLY_CHARS).lines().toList()) {
-      // Replies reports nothing for a label with no text after it; padding tells a bare label
-      // line from a line without the label.
-      if (Replies.lineAfter(line + " x", label).isPresent()) {
-        found.add(Replies.lineAfter(line, label).orElse(""));
+    return labelLines(reply, label) == 1
+        ? Replies.lineAfter(PromptText.truncate(reply, MAX_REPLY_CHARS), label)
+        : Optional.empty();
+  }
+
+  /**
+   * Counts the lines that start with {@code label} (any case) after leading spaces, Markdown or
+   * punctuation: the lines {@link Replies#lineAfter} could pick, bare ones included.
+   */
+  private static int labelLines(String reply, String label) {
+    int count = 0;
+    for (String line : reply.split("\n", -1)) {
+      int i = 0;
+      while (i < line.length() && !Character.isLetterOrDigit(line.charAt(i))) {
+        i++;
+      }
+      if (line.regionMatches(true, i, label, 0, label.length())) {
+        count++;
       }
     }
-    return found.size() == 1
-        ? found.stream().findFirst().filter(v -> !v.isEmpty())
-        : Optional.empty();
+    return count;
   }
 
   /**
@@ -249,24 +260,24 @@ public class LatsAgent {
         return result();
       }
       boolean found = false;
-      while (!found && iterations < maxIterations) {
-        if (capHit) {
-          stopReason = "LLM call cap";
-          break;
-        }
-        if (root.exhausted()) {
-          stopReason = "search space exhausted";
-          break;
-        }
-        if (calls >= maxCalls) {
-          stopReason = "LLM call cap";
-          break;
-        }
+      while (!found
+          && iterations < maxIterations
+          && !capHit
+          && !root.exhausted()
+          && calls < maxCalls) {
         iterations++;
         found = expand(select(root));
       }
+      // Decided after the loop, so a cap or exhaustion reached on the last allowed iteration is
+      // reported as such and not as the iteration cap.
       if (found) {
         stopReason = "solved";
+      } else if (capHit) {
+        stopReason = "LLM call cap";
+      } else if (root.exhausted()) {
+        stopReason = "search space exhausted";
+      } else if (calls >= maxCalls) {
+        stopReason = "LLM call cap";
       }
       return result();
     }

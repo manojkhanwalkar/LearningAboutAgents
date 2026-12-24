@@ -381,7 +381,7 @@ failed branch, the second does not and the third has no answer.
 - **Evaluate.** A finished child (one number left) is judged by **code**: 24 is a 10, anything else a 0. An unfinished
   child costs one call, and the reply must be one `VALUE: n` line read with `llm.Replies`, `n` being `0` to `10` in
   plain digits. `**7**` around the label or number is accepted; `7/10`, `7.`, `11`, `-1`, `07`, fullwidth digits, a
-  label inside a sentence, a bare `VALUE:` and two different `VALUE:` lines are **unreadable**, count as 0 and are
+  label inside a sentence, a bare `VALUE:` and two `VALUE:` lines (even identical ones, or one past the 2,000-character cut) are **unreadable**, count as 0 and are
   counted in `unreadable replies`.
 - **Back up.** The reward is added to the child and every ancestor, up to the root, each exactly once.
 - **Reflect.** A finished child that is not 24 triggers one call for `REFLECTION: ...` (one label line). The text is

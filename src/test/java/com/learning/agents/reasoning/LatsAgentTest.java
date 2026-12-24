@@ -170,7 +170,6 @@ class LatsAgentTest {
         "VALUE: **7**",
         "> VALUE: 7",
         "Let me think.\nVALUE: 7",
-        "VALUE: 7\nVALUE: 7",
         "VALUE: 7\r\n"
       })
   void parseValueReadsOneCleanLabelLine(String reply) {
@@ -200,6 +199,8 @@ class LatsAgentTest {
         "VALUE: seven",
         "VALUE:",
         "VALUE: 3\nVALUE: 8",
+        "VALUE: 7\nVALUE: 7",
+        "VALUE: 7\nVALUE: **7**",
         "VALUE: 3\nsure\nVALUE: 8",
         "VALUE:\nVALUE: 7",
         "The VALUE: 7 is fine",
@@ -220,7 +221,7 @@ class LatsAgentTest {
   }
 
   @Test
-  void valueIsReadFromTheReplyEvenWhenTheModelRamblesFirst() {
+  void aLabelPastTheReplyCutIsNotRead() {
     var model =
         new Recorder(
             p -> "1 + 2 = 3", p -> "Hmm, tough.\n" + "x".repeat(5000) + "\nVALUE: 8", p -> "");
@@ -229,6 +230,14 @@ class LatsAgentTest {
 
     // The reply is cut at 2,000 characters before parsing, so the late label is not seen.
     assertEquals(1, result.unreadable());
+  }
+
+  @Test
+  void aSecondLabelPastTheReplyCutStillMakesTheReplyUnreadable() {
+    assertEquals(
+        Optional.empty(), LatsAgent.parseValue("VALUE: 9\n" + "x".repeat(5000) + "\nVALUE: 0"));
+    assertEquals(
+        Optional.empty(), LatsAgent.singleLabel("REFLECTION: a\nREFLECTION: a", "REFLECTION:"));
   }
 
   // ---- verification of steps and success --------------------------------------------------
@@ -493,6 +502,37 @@ class LatsAgentTest {
 
     assertEquals(1, model.prompts.size());
     assertEquals(0, result.reflections());
+    assertEquals(1, result.nodes());
+  }
+
+  @Test
+  void exhaustionOnTheLastAllowedIterationIsReportedAsExhaustion() {
+    var model = new Recorder(p -> "2 + 3 = 5", p -> "", p -> "REFLECTION: x");
+
+    var result = new LatsAgent(model, 1, 40, 5).solve(List.of(2, 3));
+
+    assertEquals(1, result.iterations());
+    assertEquals("search space exhausted", result.stopReason());
+  }
+
+  @Test
+  void theCallCapOnTheLastAllowedIterationIsReportedAsTheCallCap() {
+    var model = new Recorder(p -> "1 + 2 = 3\n1 + 4 = 5", p -> "VALUE: 5", p -> "");
+
+    var result = new LatsAgent(model, 1, 2, 5).solve(List.of(1, 2, 4));
+
+    assertEquals(1, result.iterations());
+    assertEquals(2, result.llmCalls());
+    assertEquals("LLM call cap", result.stopReason());
+  }
+
+  @Test
+  void blankProposalLinesAreSkippedNotRejected() {
+    var model = new Recorder(p -> "\n1 + 2 = 3\n   \n", p -> "VALUE: 5", p -> "");
+
+    var result = new LatsAgent(model, 1, 40, 5).solve(List.of(1, 2, 4));
+
+    assertEquals(0, result.rejectedSteps());
     assertEquals(1, result.nodes());
   }
 
