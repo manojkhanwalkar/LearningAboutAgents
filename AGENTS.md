@@ -77,7 +77,7 @@ src/main/java/com/learning/agents/
                              # semantic cache, record and replay
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
-                             # core-ideas.md, part1-…part14-*.md (chapters by theme), glossary.md
+                             # core-ideas.md, part1-…part15-*.md (chapters by theme), glossary.md
 src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software docs (frontmatter + ## sections),
                              # index.txt and queries.json (labelled questions), loaded by rag.Corpus
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
