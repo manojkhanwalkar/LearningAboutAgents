@@ -155,6 +155,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `chat.IndirectInjectionDemo` | **Indirect prompt injection**: an attack hidden in an email hijacks a naive agent; compares fencing, a code-level policy gate and the dual-LLM pattern | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.chat.IndirectInjectionDemo` |
 | `ops.TrajectoryEval` | **Trajectory evaluation**: scores an agent's tool-call path (exact, in-order and any-order match, redundant and forbidden calls) and shows two agents with the same answers but different paths | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.TrajectoryEval` |
 | `ops.RecordReplayLlm` | **Record and replay**: save real model replies to a cassette file and replay them in tests, so tests run offline against real output and prompt changes are caught | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.RecordReplayLlm` |
+| `ops.PromptOptimizer` | **Automatic prompt optimization**: a model proposes prompts from failed training cases, and code accepts one only if its train score beats the current prompt and its held-out score does not drop by more than 1 case (a memorizing variant is rejected); the placeholder's scores are scripted | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.PromptOptimizer` |
 
 **Further topics**
 

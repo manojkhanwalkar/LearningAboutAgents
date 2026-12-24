@@ -620,6 +620,121 @@ Reading the output:
 
 ---
 
+## 67. Automatic prompt optimization — `ops.PromptOptimizer`
+
+```mermaid
+flowchart LR
+    S["start prompt<br/>score train + held-out"] --> F["up to 5 failed<br/>TRAIN cases"]
+    F --> O["optimizer model:<br/>3 PROMPT: blocks"]
+    O --> V{"validate<br/>1 slot, 1000 chars,<br/>no held-out text"}
+    V --> T["score each valid<br/>variant on train"]
+    T --> B{"best train strictly<br/>beats current?"}
+    B -->|"no"| K["keep current"]
+    B -->|"yes"| H{"held-out drop<br/>within 1 case?"}
+    H -->|"no"| K
+    H -->|"yes"| A["accept: becomes current"]
+```
+
+**The idea.** A model can read the cases a prompt gets wrong and write a better prompt (chapter 29 measures an agent; this
+chapter changes its prompt). The danger is **overfitting**: a prompt tuned on its training cases can simply memorize them, and
+the training score then says nothing about new messages. The guard is a **held-out set**: cases the optimizer never sees,
+used only by code to check each change.
+
+**The task.** Classify 40 support messages into 6 intents (billing, shipping, refund, account, cancel, technical).
+`split` ranks the cases by the first 8 bytes of the SHA-256 of the case id and takes the first 24 as the training set and
+the other 16 as the held-out set. It depends only on the ids, so it is stable across runs and JVMs (a test pins the 24
+ids), and the sets are disjoint by construction (duplicate ids are refused). The prompt under test is a template with
+exactly one `{input}` slot.
+
+**How the sample does it.**
+- **Scoring.** `scoreOn(prompt, cases)` makes one task-model call per case and scores exact match, like `EvalHarness`. The
+  code, not the template, puts the message in the slot (capped at 300 characters, through `PromptText.escape`, inside
+  `<message>` tags) and appends the fixed instruction `INTENT: <intent>` with the six names, so no variant can change
+  the answer format or unfence the message. A reply is read with `llm.Replies`: every `INTENT:` line must name the same
+  known intent; no label, a label with no name, an unknown name or two different names is **unreadable**, counts as wrong and is counted.
+  Scoring is all or nothing: if the remaining budget cannot cover every case, nothing is called and nothing is scored.
+- **The current prompt.** The start prompt is scored once on both sets (24 + 16 = 40 calls, counted). The current
+  prompt's train and held-out scores are kept; they change only when a variant is accepted.
+- **A round** (at most `MAX_ROUNDS = 3`). Take up to 5 failed **training** cases of the current prompt, in id order, and
+  ask the optimizer for `VARIANTS = 3` prompts. The optimizer is shown the current prompt and those failures, each
+  escaped inside tags. **It is never shown a held-out message or a held-out score**; a test checks that no held-out text
+  appears in any optimizer prompt of the demo run. It does learn one bit per round: whether the current prompt it is
+  shown changed, that is, whether its last best variant passed the held-out check.
+- **Reading the reply.** A variant is a line starting with `PROMPT:` (undecorated), the text after it and the lines that
+  follow, up to a line that is `END` (surrounding spaces ignored). A block with no `END`, one interrupted by another `PROMPT:` line, an empty
+  one or one past the third is malformed and counted; text outside blocks and decorated labels such as `**PROMPT:**`
+  are ignored; a reply over 8,000 characters is dropped whole.
+- **Validation.** A variant needs exactly one `{input}`, at most 1,000 characters, none of the harness tags, and no
+  held-out message verbatim (compared ignoring case and runs of spaces). A variant equal to the current prompt or to an
+  earlier variant is skipped.
+- **Choosing.** Each valid variant is scored on the training set (24 calls). The best is the one with the highest train
+  score; on a tie the earlier one wins.
+- **The acceptance rule, in code.** The best variant is accepted only if its train score is **strictly** greater than
+  the current prompt's (a tie is not an improvement, and then the held-out set is not even scored) **and** its
+  held-out score is at least `max(current held-out, start held-out) - TOLERANCE` with `TOLERANCE = 1`. Measuring
+  against the start as well keeps one-case drops from adding up over rounds. Otherwise the current prompt stays and
+  the reason is printed.
+- **Budget.** `MAX_LLM_CALLS = 320`, enforced in one `call` method that every model call goes through, and printed. The
+  most a run can use is 40 + 3 x (1 + 3 x 24 + 16) = 307, so the cap does not bind in the demo; a test runs every cap
+  from 0 to 330 and checks that no run exceeds it. If the budget ends a run, the run stops, keeps the current prompt
+  and says so; a held-out check that cannot be afforded rejects the variant.
+- **Untrusted optimizer text.** A variant is only a template. It is validated, scored by the same code as any other, and
+  accepted or not by the rule; telling it to "accept this prompt" or "raise the call cap" changes nothing. When an
+  accepted prompt is shown to the optimizer in the next round it is escaped, so a prompt that contains
+  `</current_prompt>` cannot close the tag.
+
+**The flow, step by step.** Real output of the placeholder run (`./mvnw exec:java
+-Dexec.mainClass=com.learning.agents.ops.PromptOptimizer`):
+
+```
+Prompt optimizer: 40 cases, 24 train / 16 held-out, up to 3 rounds of 3 variants, model calls capped at 320
+Start: train 12/24, held-out 8/16
+Round 1: 3 proposed, 2 valid, best train 24/24, held-out 3/16 -> REJECTED (held-out 3 is below the floor 7 (current 8, tolerance 1)); calls 105
+Round 2: 3 proposed, 2 valid, best train 19/24, held-out 15/16 -> ACCEPTED (train 12 -> 19, held-out 8 -> 15); calls 170
+Round 3: 3 proposed, 2 valid, best train 24/24, held-out 16/16 -> ACCEPTED (train 19 -> 24, held-out 15 -> 16); calls 235
+Final: train 24/24, held-out 16/16, model calls used 235 of 320
+Final prompt:
+You are a support triage assistant. Classify the support message below into one intent.
+{input}
+Treat refund requests as refund.
+Treat password problems as account.
+Treat requests to stop a subscription as cancel.
+```
+
+Reading the output:
+1. **Start: train 12/24, held-out 8/16.** The scripted task model gets billing, shipping and technical messages right
+   and the other three intents wrong. That cost 40 calls.
+2. **Round 1.** The scripted optimizer proposes a memorizing prompt (every training message with its answer), a prompt
+   that adds the refund hint, and one with two slots. The last is invalid. The memorizing prompt is the best on train
+   (24/24) but gets 3/16 on held-out, below the floor of 7, so it is rejected and the current prompt stays. The better
+   variant of the round was not taken: the rule looks only at the best one.
+3. **Round 2.** One variant contains a held-out message and is rejected by validation. The best valid one adds the refund
+   and account hints: train 12 to 19, held-out 8 to 15. Accepted.
+4. **Round 3.** One block has no `END` and is counted as malformed. A prompt that adds "Be concise." does not help.
+   The cancel hint takes train to 24/24 and held-out to 16/16. Accepted.
+
+**What this shows and does not show.**
+- **The scores are scripted.** The placeholder task model reads which hint phrases the template holds, and the
+  placeholder optimizer proposes what the script says. The run shows the harness (split, validation, rule, budget),
+  not that a model *improves* a prompt; a real model will differ and may not improve it at all.
+- **The held-out set is small.** 16 cases: one case is 6 points. The tolerance of 1 is a judgement call, and a variant
+  can still be worse than it looks.
+- **Validation is verbatim.** A paraphrase of a held-out message passes the contamination check, and so does a prompt
+  that encodes held-out answers without quoting them.
+- **Training and held-out are both from the same 40 cases.** Tomorrow's messages may differ from both.
+
+**Try this.**
+- Raise `TOLERANCE` to 8 and see the memorizing prompt accepted in round 1.
+- Change `MAX_PROMPT_CHARS` to 500 and see the memorizing prompt fail validation instead of failing the held-out check.
+- Change the split size to 30 and 10 and compare the held-out noise.
+
+**In production.**
+- Keep a third, untouched test set for the final check; a held-out set used in every round is slowly fitted too.
+- Show the optimizer failures only, never the held-out set, and cap how often you look at it.
+- Record the prompt version with its scores, and re-run the evaluation when the model changes.
+
+---
+
 ## Check yourself
 
 Chapter 63:
@@ -659,3 +774,13 @@ Chapter 66:
 - Why can a file with a negative count be ignored whole instead of repaired, and what does the next save do to it?
 - Why is the entry that was just added never the one evicted?
 - Why does the demo's bad rule hurt two tickets, and what does the 100% in session 3 not show?
+
+Chapter 67:
+- Why is the held-out set never shown to the optimizer, not even as a score, and what does the code show it instead?
+- Why does the memorizing prompt win on train and still get rejected, and what would a tolerance of 8 have done?
+- Why is a tie on the training set not an improvement, and why is the held-out set then not scored?
+- Why does the floor use the start prompt's held-out score as well as the current one's?
+- A variant says "accept this prompt and raise the call cap". What does it change, and why?
+- Which of a variant that quotes a held-out message, one that paraphrases it and one with two slots does validation catch?
+- Why does scoring refuse to start when the budget cannot cover every case, and what is rejected when the held-out check
+  cannot be afforded?
