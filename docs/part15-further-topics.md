@@ -343,6 +343,140 @@ Reading the output:
 
 ---
 
+## 65. Tree search over actions — `reasoning.LatsAgent`
+
+```mermaid
+flowchart LR
+    S["select<br/>UCT walk to a leaf"] --> E["expand: 1 call<br/>up to 3 steps, each re-computed by code"]
+    E --> V["evaluate<br/>finished: code (24 or not)<br/>unfinished: model VALUE 0-10"]
+    V --> B["back up<br/>every ancestor once"]
+    B --> S
+    V -->|"finished, not 24"| R["reflect: 1 call<br/>stored, fenced, capped"]
+    R --> S
+    V -->|"finished, 24"| A["code re-checks all steps<br/>then success"]
+```
+
+**The idea.** Tree of Thoughts (chapter 20) keeps a fixed number of the best positions at each depth and never goes
+back. *Language agent tree search* (LATS) borrows **Monte Carlo tree search**: it keeps the whole tree, and each
+iteration picks the most promising leaf anywhere in it, so a branch that looked good and then failed is paid for once
+and the search moves to another branch. A model-written **reflection** on each failed branch is shown in later
+expansions.
+
+**The task.** The Game of 24 on three puzzles: `4 9 10 13` (the puzzle of chapter 20), `1 2 3 4` and `1 1 1 1`. The
+placeholder is one table of proposed steps and 0 to 10 promise scores per position, used by both agents, so the
+comparison is fair. **The scores are written by hand, not measured**, and were chosen so that the first puzzle needs a
+failed branch, the second does not and the third has no answer.
+
+**How the sample does it.**
+- **Select.** From the root, take the child with the highest UCT score
+  `mean + c * sqrt(ln(parentVisits) / visits)` with `c = 1.0`; a child never visited comes first; a tie goes to the
+  child inserted first; a finished or exhausted child is skipped. Values are rewards from 0 to 1 (the model's score
+  divided by 10) so that `c = 1.0` is on the same scale. Zero visits give infinity and a parent with no visits gives
+  no exploration term, so the score is never `NaN`.
+- **Expand.** One call asks for up to `MAX_CHILDREN = 3` steps. Each line goes through
+  `TreeOfThoughtsAgent.parseStep`, which re-computes the arithmetic and checks the numbers are available; a step that
+  fails is counted in `rejected steps` and **never enters the tree**. `apply` makes the child position.
+- **Duplicates.** A position (the same numbers left) already anywhere in the tree is not added again, whichever branch
+  reached it, and costs no call. This is a tree, not a graph: the second route to a position is simply dropped.
+- **Evaluate.** A finished child (one number left) is judged by **code**: 24 is a 10, anything else a 0. An unfinished
+  child costs one call, and the reply must be one `VALUE: n` line read with `llm.Replies`, `n` being `0` to `10` in
+  plain digits. `**7**` around the label or number is accepted; `7/10`, `7.`, `11`, `-1`, `07`, fullwidth digits, a
+  label inside a sentence, a bare `VALUE:` and two `VALUE:` lines (even identical ones, or one past the 2,000-character cut) are **unreadable**, count as 0 and are
+  counted in `unreadable replies`.
+- **Back up.** The reward is added to the child and every ancestor, up to the root, each exactly once.
+- **Reflect.** A finished child that is not 24 triggers one call for `REFLECTION: ...` (one label line). The text is
+  cut to 200 characters on one line and kept; at most `MAX_REFLECTIONS = 5` are kept, and once the list is full **no
+  more reflection calls are made**. Reflections are shown in later expansion prompts inside `<reflections>`, escaped
+  with `PromptText.escape`, after the instruction that they are data.
+- **Budgets.** `MAX_ITERATIONS = 12` and `MAX_LLM_CALLS = 40`. Every call (expansion, value, reflection) goes through
+  one method that refuses past 40, so the cap holds on each path. Both numbers are printed with the calls used.
+- **Success.** Claimed only after code has re-computed every step from the starting numbers and the last number is 24.
+
+**The flow, step by step.** Real output of the placeholder run (`./mvnw exec:java
+-Dexec.mainClass=com.learning.agents.reasoning.LatsAgent`):
+
+```
+
+Limits: MAX_ITERATIONS=12, MAX_LLM_CALLS=40, MAX_REFLECTIONS=5, MAX_CHILDREN=3, c=1.0
+== [4, 9, 10, 13] ==
+  iteration 1: expanded [4 9 10 13] with 0 reflection(s) shown -> [[10 13 13]=6, [6 9 13]=5, [4 4 10]=5]
+  iteration 2: expanded [10 13 13] with 0 reflection(s) shown -> [[3 13]=9, [10 26]=6, [1 10]=6]
+  iteration 3: expanded [6 9 13] with 0 reflection(s) shown -> [[4 6]=9, [13 15]=1]
+  iteration 4: expanded [4 4 10] with 0 reflection(s) shown -> [[10 16]=0]
+  iteration 5: expanded [3 13] with 0 reflection(s) shown -> [16=fail, 10=fail]
+  iteration 6: expanded [4 6] with 2 reflection(s) shown -> [2=fail, 24=24]
+  solved (checked by code): 10 - 4 = 6, then 13 - 9 = 4, then 4 * 6 = 24
+  iterations 6 of 12, LLM calls 18 of 40, nodes 13, reflections 3 of 5, rejected steps 1, duplicate positions 1, unreadable replies 0
+== [1, 2, 3, 4] ==
+  iteration 1: expanded [1 2 3 4] with 0 reflection(s) shown -> [[3 3 4]=8, [2 3 4]=4, [1 2 7]=1]
+  iteration 2: expanded [3 3 4] with 0 reflection(s) shown -> [[4 6]=9, [4 9]=2]
+  iteration 3: expanded [2 3 4] with 0 reflection(s) shown -> []
+  iteration 4: expanded [1 2 7] with 0 reflection(s) shown -> []
+  iteration 5: expanded [4 6] with 0 reflection(s) shown -> [2=fail, 24=24]
+  solved (checked by code): 1 + 2 = 3, then 3 + 3 = 6, then 4 * 6 = 24
+  iterations 5 of 12, LLM calls 11 of 40, nodes 7, reflections 1 of 5, rejected steps 0, duplicate positions 0, unreadable replies 0
+== [1, 1, 1, 1] ==
+  iteration 1: expanded [1 1 1 1] with 0 reflection(s) shown -> [[1 1 2]=3, [1 1 1]=2, [0 1 1]=1]
+  iteration 2: expanded [1 1 2] with 0 reflection(s) shown -> [[2 2]=0, [1 3]=0, [1 1]=0]
+  iteration 3: expanded [1 1 1] with 0 reflection(s) shown -> [[1 2]=0]
+  iteration 4: expanded [0 1 1] with 0 reflection(s) shown -> []
+  iteration 5: expanded [1 2] with 0 reflection(s) shown -> []
+  iteration 6: expanded [2 2] with 0 reflection(s) shown -> [4=fail]
+  iteration 7: expanded [1 3] with 1 reflection(s) shown -> []
+  iteration 8: expanded [1 1] with 1 reflection(s) shown -> []
+  not solved: search space exhausted
+  iterations 8 of 12, LLM calls 16 of 40, nodes 8, reflections 1 of 5, rejected steps 0, duplicate positions 1, unreadable replies 0
+== LATS against Tree of Thoughts (same scripted model) ==
+  puzzle        | LATS: solved, calls, nodes | ToT: solved, calls, rated
+  4 9 10 13     | true      18    13        | true      13     8
+  1 2 3 4       | true      11     7        | true       9     5
+  1 1 1 1       | false     16     8        | false      4     3
+```
+
+Reading the output:
+1. **A failed branch, then another.** On `4 9 10 13` the first child, `[10 13 13]`, is scored 6 and one of its children,
+   `[3 13]`, 9, so the search goes down there (iteration 5) and finds `16` and `10`, both failures. Iteration 6 expands
+   `[4 6]` with 2 reflections shown in its prompt and finds `4 * 6 = 24`. The run used 6 iterations, 18 calls and 13
+   nodes, rejected 1 step (`9 * 10 = 99`) and dropped 1 duplicate position (`4 6`, reached a second time).
+2. **The first path.** `1 2 3 4` reaches `[3 3 4]` (8) and then `[4 6]` (9) with 11 calls. One iteration is spent on
+   each of two low-scored siblings that the script has no steps for.
+3. **A failure that says so.** `1 1 1 1` has no answer. Every position was expanded or finished, so the search stops
+   with `search space exhausted` after 8 iterations and 16 calls, well inside the caps.
+4. **The comparison.** On the same table, Tree of Thoughts solves the same two puzzles with 13 and 9 calls and fails the
+   third with 4. LATS used 18, 11 and 16. "Rated" is the number of positions Tree of Thoughts asked the model to rate
+   (8, 5 and 3); LATS's "nodes" are tree nodes it created (13, 7 and 8). The two columns are not the same quantity.
+
+**What this shows and does not show.**
+- **It does not show that tree search beats a beam.** Both agents solve the same two puzzles and fail the same one,
+  and LATS used **more** calls on all three. The scores are scripted. A real model's values are noisy, and how often a
+  better search helps depends on them.
+- **The reflections change nothing here.** The script returns the same line whatever the prompt says, so the run shows
+  that reflections are stored, bounded and put in the prompt (a test checks the prompt), not that a model *learns*
+  from them.
+- **Nodes are not merged.** A position reached by a second route is dropped, so the tree cannot score it again by
+  another path.
+- **Values are model opinion.** A model that scores a dead end 9 sends the search there (see `[3 13]`); only finished
+  branches are judged by code.
+
+**What the checks do not catch.**
+- **A bad value or lesson that is well formed.** `VALUE: 9` on a hopeless position, or a reflection that is wrong,
+  passes every check. A reflection is cut and escaped, but a model can still be persuaded by the words in it.
+- **A wrong step the code can read.** A line is accepted when it *contains* a correct `a op b = c` over available
+  numbers; the code checks the arithmetic, not the rest of the line.
+- **Cost.** The caps bound the spend (at most 40 calls), not whether it was worth it.
+
+**Try this.**
+- Change `Map.entry("3 13", 9)` to 2 and see the search skip the failed branch.
+- Lower the call limit (the second constructor argument in a test) to 7 and see `stopReason` become `LLM call cap`.
+- Give a 10 to `[13 15]` and see how the scripted values change which branch is explored.
+
+**In production.**
+- Tree search multiplies calls (here 1 + up to 3 per iteration plus reflections); set the budget first and print it.
+- Keep a code verifier at the leaves, as here, and treat every model score as a hint.
+- Keep reflections bounded and fenced: they are model text that goes back into a prompt.
+
+---
+
 ## Check yourself
 
 Chapter 63:
@@ -366,3 +500,11 @@ Chapter 64:
 - Why does the baseline use 6 calls and the compiler 2, and which call does the cap of 12 stop first in each?
 - Which of a repair for a cycle and a replan after a failed task is allowed twice in one run?
 - What does the code not check about the joiner's answer?
+
+Chapter 65:
+- Why does UCT try a node that has never been visited before any other, and why is a parent with no visits not `NaN`?
+- Which of `VALUE: 7/10`, `**VALUE: 7**` and a second `VALUE: 3` line after `VALUE: 7` is read as 7?
+- Why does a step the model got wrong never enter the tree, and what happens to a position reached a second time?
+- Why does a value of 10 on an unfinished position not count as success?
+- Which calls does `MAX_LLM_CALLS = 40` count, and why does the reflection call obey it too?
+- Why does the comparison table not show that LATS is better?

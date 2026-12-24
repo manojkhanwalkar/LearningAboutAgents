@@ -95,5 +95,8 @@
 | **Circuit breaker** | A guard that stops a loop once a failure pattern appears (a ping-pong, a cycle, a spent budget) instead of letting it run on, and reports why |
 | **Ownership** | Exactly one agent being responsible for answering; when every agent declines, the router (code, not a model) picks an owner by a fixed rule and that owner may not decline |
 | **Syntax failure / schema violation / semantic error** | Three ways a structured reply can be wrong: it is not parseable JSON of the subset, it parses but breaks the schema (wrong type, enum, range, extra or missing property), or it is valid and still the wrong answer. Only the first two can be caught by a schema |
+| **Tree search (MCTS, LATS)** | Searching by repeating four steps: select a leaf, expand it with model-proposed steps, evaluate the new nodes and back the values up to every ancestor. Language agent tree search (LATS) does this over an agent's actions |
+| **UCT** | The score used to pick the next node to explore: the node's mean value plus an exploration bonus `c * sqrt(ln(parent visits) / visits)`; a node never visited is tried first |
+| **Reflection** | A one-line lesson the model writes about a failed attempt, stored in a bounded list and shown (as data) in later prompts so the next proposals can avoid it |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |
