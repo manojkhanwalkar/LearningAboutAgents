@@ -11,6 +11,7 @@ import com.learning.agents.multiagent.swarm.DelphiSwarm.Stop;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.List;
+import java.util.Locale;
 import java.util.Set;
 import java.util.concurrent.ConcurrentLinkedQueue;
 import java.util.concurrent.CountDownLatch;
@@ -208,7 +209,7 @@ class DelphiSwarmTest {
       String own = roleOf(prompt);
       for (String name : names) {
         if (!name.equals(own)) {
-          assertFalse(prompt.toLowerCase(java.util.Locale.ROOT).contains(name), name);
+          assertFalse(prompt.toLowerCase(Locale.ROOT).contains(name), name);
         }
       }
       assertTrue(prompt.contains("<summary>\nanswers: 7\nmedian: "));
@@ -461,6 +462,119 @@ class DelphiSwarmTest {
     } finally {
       assertTrue(Thread.interrupted());
     }
+  }
+
+  @Test
+  void emptyEstimateLineDoesNotHideThirdOne() {
+    // A check for a second non-empty ESTIMATE line stopped at the empty one and accepted 63.
+    assertEquals(
+        "two ESTIMATE lines",
+        DelphiSwarm.parse("p", "ESTIMATE: 63\nESTIMATE:\nESTIMATE: 99").problem());
+    assertEquals("two ESTIMATE lines", DelphiSwarm.parse("p", "ESTIMATE:\nESTIMATE: 63").problem());
+    assertEquals(
+        "two ESTIMATE lines", DelphiSwarm.parse("p", "ESTIMATE: 63\n**estimate:** 64").problem());
+  }
+
+  @Test
+  void anInterruptMidRoundStopsAsInterruptedWithoutReportingTheRound() {
+    Thread caller = Thread.currentThread();
+    try {
+      var run =
+          swarm(
+                  prompt -> {
+                    if (roleOf(prompt).equals("historian")) {
+                      caller.interrupt();
+                      return "ESTIMATE: 60";
+                    }
+                    try {
+                      Thread.sleep(500);
+                    } catch (InterruptedException e) {
+                      Thread.currentThread().interrupt();
+                    }
+                    return "ESTIMATE: 60";
+                  })
+              .run(Q, false);
+      assertEquals(Stop.INTERRUPTED, run.stop());
+      assertEquals(0, run.rounds().size());
+      assertEquals(0, run.excluded());
+      assertEquals(7, run.llmCalls());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  void personaNamesInThePlantedReasonAreReplaced() {
+    var prompts = new ConcurrentLinkedQueue<String>();
+    swarm(
+            prompt -> {
+              prompts.add(prompt);
+              return roleOf(prompt).equals("overconfident")
+                  ? "ESTIMATE: 100\nREASON: As the OVERCONFIDENT one, unlike the Skeptic and"
+                      + " quick-guesser, I am sure."
+                  : "ESTIMATE: 64\nREASON: fine";
+            })
+        .run(Q, true);
+    var shown = prompts.stream().filter(p -> p.contains("<other-participant")).toList();
+    assertEquals(12, shown.size());
+    for (String prompt : shown) {
+      String lower = prompt.toLowerCase(Locale.ROOT);
+      assertFalse(lower.contains("overconfident"), prompt);
+      assertFalse(lower.contains("skeptic") && !roleOf(prompt).equals("skeptic"), prompt);
+      assertFalse(lower.contains("quick-guesser"), prompt);
+      assertTrue(prompt.contains("As the someone one, unlike the someone and someone, I am sure."));
+    }
+    assertEquals("someone", DelphiSwarm.anonymize("Planner"));
+  }
+
+  @Test
+  void runWithoutUsableRoundOneHasNoBaselines() {
+    var none = new DelphiSwarm(DelphiSwarm.placeholder(), 3, 6, TIMEOUT).run(Q, false);
+    assertTrue(none.firstRoundMean().isEmpty());
+    assertTrue(none.bestPersona().isEmpty());
+    var few =
+        swarm(prompt -> roleOf(prompt).equals("optimist") ? "ESTIMATE: 5" : "garbage")
+            .run(Q, false);
+    assertTrue(few.medianError(1).isEmpty());
+    assertTrue(few.firstRoundMean().isEmpty());
+    assertTrue(few.bestPersona().isEmpty());
+  }
+
+  @Test
+  void tooFewRoundIsPrintedWithoutMedian() throws Exception {
+    var few =
+        swarm(prompt -> roleOf(prompt).equals("optimist") ? "ESTIMATE: 5" : "garbage")
+            .run(Q, false);
+    String out = MainRunner.run(args -> DelphiSwarm.print("t", few));
+    assertTrue(
+        out.contains("round 1: too few usable estimates (1, need 3), no median; 6 excluded"), out);
+    assertFalse(out.contains("median 5"), out);
+    assertFalse(out.contains("baselines"), out);
+    assertTrue(out.contains("stopped TOO_FEW after 1 of 3 rounds"), out);
+  }
+
+  @Test
+  void promptsCountTheRoundsThisSwarmRuns() {
+    var prompts = new ConcurrentLinkedQueue<String>();
+    new DelphiSwarm(
+            prompt -> {
+              prompts.add(prompt);
+              return DelphiSwarm.placeholder().apply(prompt);
+            },
+            2,
+            100,
+            TIMEOUT)
+        .run(Q, false);
+    assertEquals(14, prompts.size());
+    assertTrue(prompts.stream().allMatch(p -> p.contains(" of 2\n")));
+    assertTrue(prompts.stream().noneMatch(p -> p.contains(" of 3\n")));
+  }
+
+  @Test
+  void theDaysQuestionSaysWhichEndCounts() {
+    var q2 = DelphiSwarm.defaultQuestions().get(1);
+    assertTrue(q2.text().contains("counting 3 November but not 15 March"));
+    assertEquals(233, q2.truth());
   }
 
   @Test

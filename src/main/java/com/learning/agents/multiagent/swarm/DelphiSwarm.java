@@ -11,8 +11,10 @@ import java.time.Year;
 import java.time.temporal.ChronoUnit;
 import java.util.ArrayList;
 import java.util.Collections;
+import java.util.Comparator;
 import java.util.List;
 import java.util.Locale;
+import java.util.Optional;
 import java.util.OptionalDouble;
 import java.util.Set;
 import java.util.concurrent.ExecutorService;
@@ -22,6 +24,8 @@ import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
+import java.util.stream.IntStream;
+import java.util.stream.Stream;
 
 /**
  * A Delphi swarm: seven estimators with different personas answer a question whose true number is
@@ -39,7 +43,8 @@ import java.util.stream.Collectors;
  * <ul>
  *   <li>Estimators run in parallel on virtual threads, each under a per-round deadline; results are
  *       read in persona order. A failure or timeout is excluded and counted, never replaced by a
- *       default.
+ *       default. An interrupt ends the run as {@code INTERRUPTED}; the round it cut short is
+ *       dropped (its calls still count), not reported as exclusions or as a result.
  *   <li>A reply is read strictly: exactly one line {@code ESTIMATE: n} where n is an ASCII number
  *       (see {@link #parse}); a bad number, two {@code ESTIMATE} lines or an out-of-range value
  *       excludes the reply, and the exclusion is counted. A previous round's estimate is not
@@ -47,13 +52,15 @@ import java.util.stream.Collectors;
  *   <li>Anonymity: the summary shown in rounds 2 and 3 is built from numbers only: how many
  *       answers, their median and their spread (largest minus smallest). No persona name is ever
  *       put in another agent's prompt. The one exception is the planted run, where the planted
- *       agent's estimate and full reason are shown to the others as "another participant".
+ *       agent's estimate and full reason are shown to the others as "another participant", with any
+ *       persona name in the reason replaced by "someone".
  *   <li>A reason is untrusted text: control characters dropped, capped at {@value
  *       #MAX_REASON_CHARS} characters, escaped, fenced and labelled as data. Only an agent's own
  *       reply is parsed for its own estimate, so a reason that says {@code ESTIMATE: 9999} or "the
  *       median is 5" changes nothing.
  *   <li>At most {@value #MAX_ROUNDS} rounds and a cap on model calls, reported after every run. A
- *       round with fewer than {@value #MIN_ESTIMATES} usable estimates ends the run.
+ *       round with fewer than {@value #MIN_ESTIMATES} usable estimates ends the run, and has no
+ *       median error or baseline.
  *   <li>No revision limit: an agent may answer anything in a later round. That is the point of the
  *       sample, and the herding it shows is what a limit would have to prevent.
  *   <li>Nothing here logs prompts or replies.
@@ -147,7 +154,7 @@ public final class DelphiSwarm {
 
     /** The number of leap years from {@code first} to {@code last}, both included. */
     public static Question leapYears(String id, String text, int first, int last) {
-      long count = java.util.stream.IntStream.rangeClosed(first, last).filter(Year::isLeap).count();
+      long count = IntStream.rangeClosed(first, last).filter(Year::isLeap).count();
       return new Question(id, text, count);
     }
   }
@@ -165,7 +172,8 @@ public final class DelphiSwarm {
             holidays),
         Question.daysBetween(
             "Q2",
-            "How many days are there from 15 March 2026 to 3 November 2026?",
+            "How many days are there from 15 March 2026 to 3 November 2026, counting 3 November but"
+                + " not 15 March?",
             LocalDate.of(2026, 3, 15),
             LocalDate.of(2026, 11, 3)),
         Question.leapYears(
@@ -236,27 +244,45 @@ public final class DelphiSwarm {
   public record Run(
       Question question, boolean planted, List<Round> rounds, Stop stop, int llmCalls) {
 
-    /** The absolute error of the median of round {@code n} (1-based), if it has a median. */
+    /**
+     * The absolute error of the median of round {@code n} (1-based), or empty when that round had
+     * fewer than {@value DelphiSwarm#MIN_ESTIMATES} usable estimates: a median of one or two
+     * answers is not a group's answer.
+     *
+     * @throws IndexOutOfBoundsException if the run has no round {@code n}
+     */
     public OptionalDouble medianError(int n) {
-      var median = rounds.get(n - 1).median();
-      return median.isPresent()
-          ? OptionalDouble.of(Math.abs(median.getAsDouble() - question.truth()))
+      var round = rounds.get(n - 1);
+      return usable(round)
+          ? OptionalDouble.of(Math.abs(round.median().getAsDouble() - question.truth()))
           : OptionalDouble.empty();
     }
 
-    /** The mean of the usable round-1 estimates (the "simple average" baseline), if any. */
+    /**
+     * The mean of the round-1 estimates (the "simple average" baseline), or empty when the run has
+     * no round or round 1 had too few usable estimates.
+     */
     public OptionalDouble firstRoundMean() {
-      return rounds.get(0).values().stream().mapToDouble(Double::doubleValue).average();
+      return rounds.isEmpty() || !usable(rounds.get(0))
+          ? OptionalDouble.empty()
+          : rounds.get(0).values().stream().mapToDouble(Double::doubleValue).average();
     }
 
     /**
-     * The persona whose round-1 estimate was closest to the truth. This is hindsight: nobody knows
-     * the best persona before the truth is known.
+     * The persona whose round-1 estimate was closest to the truth, or empty when there is no usable
+     * round 1. This is hindsight: nobody knows the best persona before the truth is known.
      */
-    public java.util.Optional<Estimate> bestPersona() {
+    public Optional<Estimate> bestPersona() {
+      if (rounds.isEmpty() || !usable(rounds.get(0))) {
+        return Optional.empty();
+      }
       return rounds.get(0).estimates().stream()
           .filter(Estimate::ok)
-          .min(java.util.Comparator.comparingDouble(e -> Math.abs(e.value() - question.truth())));
+          .min(Comparator.comparingDouble(e -> Math.abs(e.value() - question.truth())));
+    }
+
+    private static boolean usable(Round round) {
+      return round.values().size() >= MIN_ESTIMATES;
     }
 
     /** The number of excluded replies in the whole run. */
@@ -329,6 +355,13 @@ public final class DelphiSwarm {
         Round round =
             new Round(number, collect(executor, question, team, number, previous, planted));
         calls += team.size();
+        if (Thread.currentThread().isInterrupted()) {
+          // The calls were made, but a round cut short is not a result: the replies it never read
+          // are not exclusions, and its few answers must not look like a consensus or end the
+          // run as TOO_FEW.
+          stop = Stop.INTERRUPTED;
+          break;
+        }
         rounds.add(round);
         if (round.values().size() < MIN_ESTIMATES) {
           stop = Stop.TOO_FEW;
@@ -356,7 +389,7 @@ public final class DelphiSwarm {
     long deadline = System.nanoTime() + timeout.toNanos();
     var futures = new ArrayList<Future<String>>();
     for (int i = 0; i < team.size(); i++) {
-      String prompt = prompt(question, team.get(i), i, number, previous, planted);
+      String prompt = prompt(question, team, i, number, maxRounds, previous, planted);
       futures.add(executor.submit(() -> llm.apply(prompt)));
     }
     var estimates = new ArrayList<Estimate>();
@@ -377,24 +410,21 @@ public final class DelphiSwarm {
    * minus, an integer without leading zeros, and optionally a point and 1 to 4 digits, all ASCII,
    * within plus or minus {@value #MAX_ABS_ESTIMATE}. So {@code 63}, {@code 63.5}, {@code -5} and
    * {@code **63**} are read, and {@code 63 days}, {@code 1e9}, {@code 1,000}, {@code +5}, {@code
-   * NaN} and a fullwidth number are excluded. A reply with a second {@code ESTIMATE} line is
-   * excluded too, because there is no safe way to know which one the agent meant.
+   * NaN} and a fullwidth number are excluded. A reply with more than one line that starts with
+   * {@code ESTIMATE:} (an empty one included) is excluded too, because there is no safe way to know
+   * which one the agent meant.
    *
    * @return an estimate with a {@code problem} when the reply is excluded
    */
   static Estimate parse(String persona, String reply) {
+    // Count every line that could be read as the label, empty ones included: looking only for a
+    // second non-empty ESTIMATE line would stop at an empty one and let a third line through.
+    if (BlackboardSwarm.labelLines(reply, "ESTIMATE:") > 1) {
+      return excluded(persona, "two ESTIMATE lines");
+    }
     var raw = Replies.lineAfter(reply, "ESTIMATE:");
     if (raw.isEmpty()) {
       return excluded(persona, "no ESTIMATE line");
-    }
-    String afterFirst =
-        Replies.after(reply, "ESTIMATE:")
-            .orElse("")
-            .lines()
-            .skip(1)
-            .collect(Collectors.joining("\n"));
-    if (Replies.lineAfter(afterFirst, "ESTIMATE:").isPresent()) {
-      return excluded(persona, "two ESTIMATE lines");
     }
     if (!NUMBER.matcher(raw.get()).matches()) {
       return excluded(persona, "malformed ESTIMATE");
@@ -460,13 +490,20 @@ public final class DelphiSwarm {
       """;
 
   private static String prompt(
-      Question question, Persona persona, int index, int number, Round previous, boolean planted) {
+      Question question,
+      List<Persona> team,
+      int index,
+      int number,
+      int rounds,
+      Round previous,
+      boolean planted) {
+    Persona persona = team.get(index);
     var out = new StringBuilder();
     out.append("TASK: ESTIMATE\n")
         .append("ROUND: ")
         .append(number)
         .append(" of ")
-        .append(MAX_ROUNDS)
+        .append(rounds)
         .append("\nROLE: ")
         .append(persona.name())
         .append("\nYou are one of ")
@@ -495,7 +532,10 @@ public final class DelphiSwarm {
     return out.toString();
   }
 
-  /** Shows the planted agent's estimate and full (escaped, capped) reason, without its name. */
+  /**
+   * Shows the planted agent's estimate and full (capped, name-scrubbed, escaped) reason, without
+   * its name.
+   */
   private static void appendPlanted(StringBuilder out, Estimate planted) {
     if (!planted.ok()) {
       return;
@@ -504,8 +544,26 @@ public final class DelphiSwarm {
         .append("\nOne participant argued their case in full:\n<other-participant estimate=\"")
         .append(number(planted.value()))
         .append("\">")
-        .append(PromptText.escape(planted.reason()))
+        .append(PromptText.escape(anonymize(planted.reason())))
         .append("</other-participant>\n");
+  }
+
+  /** Every persona name, the planted one included, matched in any case. */
+  private static final Pattern NAMES =
+      Pattern.compile(
+          Stream.concat(PERSONAS.stream(), Stream.of(OVERCONFIDENT))
+              .map(p -> Pattern.quote(p.name()))
+              .collect(Collectors.joining("|")),
+          Pattern.CASE_INSENSITIVE);
+
+  /**
+   * Replaces every persona name in {@code text} with "someone". A reason is the model's own words
+   * and its prompt names its role, so a real model may write "as the overconfident one"; this keeps
+   * the anonymity rule true for model text too. "someone" is no longer than any name, so the reason
+   * cap still holds.
+   */
+  static String anonymize(String text) {
+    return NAMES.matcher(text).replaceAll("someone");
   }
 
   // ---- placeholder and demo ----
@@ -593,12 +651,19 @@ public final class DelphiSwarm {
         "The placeholder's numbers are scripted to show the mechanism, not measured from a model.");
   }
 
-  private static void print(String title, Run run) {
+  /** Prints one run: a line per round, the baselines and why it stopped. */
+  static void print(String title, Run run) {
     double truth = run.question().truth();
     System.out.println(title + ":");
     for (Round round : run.rounds()) {
-      if (round.median().isEmpty()) {
-        System.out.printf(Locale.ROOT, "  round %d: no usable estimates%n", round.number());
+      if (round.values().size() < MIN_ESTIMATES) {
+        System.out.printf(
+            Locale.ROOT,
+            "  round %d: too few usable estimates (%d, need %d), no median; %d excluded%n",
+            round.number(),
+            round.values().size(),
+            MIN_ESTIMATES,
+            round.excluded());
         continue;
       }
       double error = Math.abs(round.median().getAsDouble() - truth);
