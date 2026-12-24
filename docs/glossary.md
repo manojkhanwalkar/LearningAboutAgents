@@ -119,5 +119,10 @@
 | **Leak (evaluation)** | A dataset task whose text equals a held-out task's. The sample catches equal text after lower-casing and whitespace folding, and not a paraphrase |
 | **Near-duplicate** | Two texts that differ only slightly (an added `!`, a changed number); exact-text deduplication keeps both |
 | **JSONL** | One JSON object per line; every string in it is escaped so a line cannot contain a raw newline, and control, bidirectional and invisible characters are written as `\uXXXX` |
+| **Event-driven agent** | An agent that waits for events (mail, timers), wakes, acts, checkpoints and sleeps again, instead of answering one request |
+| **Virtual clock** | An injected clock whose "sleep" jumps to the next event, so a simulated day runs in seconds and tests never wait |
+| **Late event** | An event dated before the last one handled; the sample counts and drops it rather than handling it out of order |
+| **Throttling** | Limiting how often the model wakes (here 20 per virtual hour); the sample drops and counts the overflow, it does not defer it |
+| **Idempotent event** | An event whose effect is written once per id and action, so a repeat delivery or a replay after a crash does not repeat it; the sample also skips repeats of the last 32 processed ids before the model sees them |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |

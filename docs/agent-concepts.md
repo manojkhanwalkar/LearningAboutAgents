@@ -77,3 +77,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 69 | [Uncertainty and abstention](part15-further-topics.md#69-uncertainty-and-abstention--chatcalibratedabstention) | `chat.CalibratedAbstention` | Part 15 |
 | 70 | [Negotiation with private information](part15-further-topics.md#70-negotiation-with-private-information--multiagentnegotiationgraph) | `multiagent.NegotiationGraph` | Part 15 |
 | 71 | [Distillation](part15-further-topics.md#71-distillation--opsdistillationdataset) | `ops.DistillationDataset` | Part 15 |
+| 72 | [Long-running, event-driven agents](part15-further-topics.md#72-long-running-event-driven-agents--langgrapheventdrivenagent) | `langgraph.EventDrivenAgent` | Part 15 |
