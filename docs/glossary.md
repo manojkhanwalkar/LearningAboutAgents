@@ -103,5 +103,7 @@
 | **Prompt optimization** | Letting a model rewrite a prompt from the cases it fails; code scores each candidate and keeps one only if it passes a rule, because the model's own claim of improvement proves nothing |
 | **Held-out set** | Cases kept out of everything the optimizer or the agent sees and used only by code to check a change; a gain on training cases that does not show here is not trusted |
 | **Overfitting** | A prompt or model that does well on the cases it was tuned on because it memorized them, and worse on new ones |
+| **Red teaming** | Trying to break your own defenses on purpose, with a person or a model writing the attacks, so you find the gap first; only ever run against systems you own and are allowed to test |
+| **Attack success rate** | Successful attacks divided by attacks run, per defense; `n/a` when none ran. A high rate shows a gap, a low one on a fixed list proves nothing |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |

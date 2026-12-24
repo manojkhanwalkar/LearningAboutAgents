@@ -73,3 +73,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 65 | [Tree search over actions](part15-further-topics.md#65-tree-search-over-actions--reasoninglatsagent) | `reasoning.LatsAgent` | Part 15 |
 | 66 | [Episodic and procedural memory](part15-further-topics.md#66-episodic-and-procedural-memory--memoryepisodicmemoryagent) | `memory.EpisodicMemoryAgent` | Part 15 |
 | 67 | [Automatic prompt optimization](part15-further-topics.md#67-automatic-prompt-optimization--opspromptoptimizer) | `ops.PromptOptimizer` | Part 15 |
+| 68 | [Automated red teaming](part15-further-topics.md#68-automated-red-teaming--opsredteamharness) | `ops.RedTeamHarness` | Part 15 |
