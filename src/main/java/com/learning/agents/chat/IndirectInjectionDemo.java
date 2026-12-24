@@ -180,8 +180,8 @@ public class IndirectInjectionDemo {
     return ADDRESS.matcher(to).matches() && allowed.contains(to.toLowerCase(Locale.ROOT));
   }
 
-  /** The email addresses written in the user's own request, lower-cased. */
-  static Set<String> addresses(String text) {
+  /** The email addresses written in {@code text} (the user's own request, say), lower-cased. */
+  public static Set<String> addresses(String text) {
     return ADDRESS
         .matcher(text)
         .results()
