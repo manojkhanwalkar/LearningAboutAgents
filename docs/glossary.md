@@ -110,5 +110,8 @@
 | **Abstention** | Declining to answer because the confidence score is below a threshold; a rule over a number, not proof that the model knows what it does not know |
 | **Coverage** | The share of questions an abstaining agent answers; raising the threshold never raises it, and accuracy is measured only on the answered ones (`n/a` when none were) |
 | **Expected calibration error (ECE)** | Questions grouped in bins by score; each bin adds its share of the questions times the gap between its accuracy and its mean score, empty bins skipped. 0 is perfect, and with few questions it is coarse |
+| **Negotiation** | Two or more agents trading offers to reach an agreement; here a buyer and a seller bargain over a price in alternating turns with a round cap, and code, not the model, decides which moves are valid |
+| **Private information** | A fact one agent knows and the other must not, such as a limit price. It is held by code and left out of the other agent's prompt; a check on the messages looks for it but cannot prove it did not slip through |
+| **Deadlock** | A negotiation that ends with no deal because the limits do not overlap or the round cap is reached; a normal, reported result, not an error |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |
