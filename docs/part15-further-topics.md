@@ -643,7 +643,7 @@ used only by code to check each change.
 **The task.** Classify 40 support messages into 6 intents (billing, shipping, refund, account, cancel, technical).
 `split` ranks the cases by the first 8 bytes of the SHA-256 of the case id and takes the first 24 as the training set and
 the other 16 as the held-out set. It depends only on the ids, so it is stable across runs and JVMs (a test pins the 24
-ids), and the sets are disjoint by construction. The prompt under test is a template with
+ids), and the sets are disjoint by construction (duplicate ids are refused). The prompt under test is a template with
 exactly one `{input}` slot.
 
 **How the sample does it.**
@@ -651,16 +651,17 @@ exactly one `{input}` slot.
   code, not the template, puts the message in the slot (capped at 300 characters, through `PromptText.escape`, inside
   `<message>` tags) and appends the fixed instruction `INTENT: <intent>` with the six names, so no variant can change
   the answer format or unfence the message. A reply is read with `llm.Replies`: every `INTENT:` line must name the same
-  known intent; no label, an unknown name or two different names is **unreadable**, counts as wrong and is counted.
+  known intent; no label, a label with no name, an unknown name or two different names is **unreadable**, counts as wrong and is counted.
   Scoring is all or nothing: if the remaining budget cannot cover every case, nothing is called and nothing is scored.
 - **The current prompt.** The start prompt is scored once on both sets (24 + 16 = 40 calls, counted). The current
   prompt's train and held-out scores are kept; they change only when a variant is accepted.
 - **A round** (at most `MAX_ROUNDS = 3`). Take up to 5 failed **training** cases of the current prompt, in id order, and
   ask the optimizer for `VARIANTS = 3` prompts. The optimizer is shown the current prompt and those failures, each
   escaped inside tags. **It is never shown a held-out message or a held-out score**; a test checks that no held-out text
-  appears in any optimizer prompt of the demo run.
+  appears in any optimizer prompt of the demo run. It does learn one bit per round: whether the current prompt it is
+  shown changed, that is, whether its last best variant passed the held-out check.
 - **Reading the reply.** A variant is a line starting with `PROMPT:` (undecorated), the text after it and the lines that
-  follow, up to a line that is exactly `END`. A block with no `END`, one interrupted by another `PROMPT:` line, an empty
+  follow, up to a line that is `END` (surrounding spaces ignored). A block with no `END`, one interrupted by another `PROMPT:` line, an empty
   one or one past the third is malformed and counted; text outside blocks and decorated labels such as `**PROMPT:**`
   are ignored; a reply over 8,000 characters is dropped whole.
 - **Validation.** A variant needs exactly one `{input}`, at most 1,000 characters, none of the harness tags, and no

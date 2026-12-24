@@ -23,7 +23,8 @@ import java.util.regex.Pattern;
  * prompts, and code decides which one to keep. The danger is <b>overfitting</b>: a prompt tuned on
  * its training cases can simply memorize them. So the cases are split, by a stable hash of the case
  * id, into a <b>training</b> set (the optimizer sees its failures) and a <b>held-out</b> set (it
- * never sees anything from it, not even a score). A variant is accepted only if it scores strictly
+ * never sees a message or a score from it; it only sees, through the current prompt it is shown,
+ * whether its last best variant was accepted). A variant is accepted only if it scores strictly
  * higher on the training set <em>and</em> does not lose more than {@value #TOLERANCE} case on the
  * held-out set, compared with the current prompt and with the starting prompt (so small drops
  * cannot add up over the rounds).
@@ -57,6 +58,7 @@ public class PromptOptimizer {
   static final List<String> INTENTS =
       List.of("billing", "shipping", "refund", "account", "cancel", "technical");
 
+  private static final String INTENT_LABEL = "INTENT:";
   private static final String OPTIMIZER_HEAD = "You improve a prompt template";
   private static final String START_PROMPT =
       "You are a support triage assistant. Classify the support message below into one intent.\n"
@@ -176,8 +178,16 @@ public class PromptOptimizer {
    * ranked by the first 8 bytes of the SHA-256 of their id (ties by id), so the split depends only
    * on the ids: stable across runs, JVMs and the order of the list, and disjoint by construction.
    * Both sets are returned in id order.
+   *
+   * @throws IllegalArgumentException if two cases share an id (they could land in both sets)
    */
   static Split split(List<Case> cases, int trainSize) {
+    Set<String> ids = new HashSet<>();
+    for (Case c : cases) {
+      if (!ids.add(c.id())) {
+        throw new IllegalArgumentException("duplicate case id: " + c.id());
+      }
+    }
     List<Case> ranked =
         cases.stream()
             .sorted(Comparator.comparingLong((Case c) -> hash(c.id())).thenComparing(Case::id))
@@ -271,9 +281,9 @@ public class PromptOptimizer {
 
   /**
    * Reads {@code INTENT: <name>} from a task reply. Every line starting with the label counts: they
-   * must all name the same known intent (case and a final period ignored). No label line, an
-   * unknown name, two different names or a reply over {@value #MAX_REPLY_CHARS} characters is
-   * unreadable.
+   * must all name the same known intent (case and a final period ignored). No label line, a label
+   * line with no name, an unknown name, two different names or a reply over {@value
+   * #MAX_REPLY_CHARS} characters is unreadable.
    */
   static Optional<String> parseIntent(String reply) {
     if (reply.length() > MAX_REPLY_CHARS) {
@@ -281,16 +291,34 @@ public class PromptOptimizer {
     }
     Set<String> seen = new HashSet<>();
     for (String line : (Iterable<String>) reply.lines()::iterator) {
-      Optional<String> value = Replies.lineAfter(line, "INTENT:");
-      if (value.isPresent()) {
-        String name = value.get().toLowerCase(Locale.ROOT).replaceAll("\\.$", "").strip();
-        if (!INTENTS.contains(name)) {
-          return Optional.empty();
-        }
-        seen.add(name);
+      if (!isIntentLine(line)) {
+        continue;
       }
+      // A label line with nothing after it is unreadable too, so it cannot hide behind a later one.
+      String name =
+          Replies.lineAfter(line, INTENT_LABEL)
+              .orElse("")
+              .toLowerCase(Locale.ROOT)
+              .replaceAll("\\.$", "")
+              .strip();
+      if (!INTENTS.contains(name)) {
+        return Optional.empty();
+      }
+      seen.add(name);
     }
     return seen.size() == 1 ? Optional.of(seen.iterator().next()) : Optional.empty();
+  }
+
+  /**
+   * Whether {@code line} starts with the label after leading decoration (anything but a letter or
+   * digit, as {@link Replies} skips it), whatever follows the label.
+   */
+  private static boolean isIntentLine(String line) {
+    int i = 0;
+    while (i < line.length() && !Character.isLetterOrDigit(line.charAt(i))) {
+      i++;
+    }
+    return line.regionMatches(true, i, INTENT_LABEL, 0, INTENT_LABEL.length());
   }
 
   // --------------------------------------------------------------- validation
@@ -336,10 +364,10 @@ public class PromptOptimizer {
   /**
    * Reads variants from an optimizer reply. A variant is a line starting with {@code PROMPT:}
    * (undecorated), the text after it on that line and the lines that follow, up to a line that is
-   * exactly {@code END}. A block with no {@code END}, one interrupted by another {@code PROMPT:}
-   * line, an empty one, or any block past the first {@value #VARIANTS} is malformed and counted.
-   * Text outside blocks, and decorated labels such as {@code **PROMPT:**}, are ignored. A reply
-   * over {@value #MAX_REPLY_CHARS} characters yields nothing.
+   * {@code END} (surrounding spaces ignored). A block with no {@code END}, one interrupted by
+   * another {@code PROMPT:} line, an empty one, or any block past the first {@value #VARIANTS} is
+   * malformed and counted. Text outside blocks, and decorated labels such as {@code **PROMPT:**},
+   * are ignored. A reply over {@value #MAX_REPLY_CHARS} characters yields nothing.
    */
   static Variants parseVariants(String reply) {
     if (reply.length() > MAX_REPLY_CHARS) {
