@@ -108,7 +108,7 @@
 | **Self-consistency** | Asking the same question several times and taking the majority answer; the share of votes for the winner (agreement) is a cheap confidence signal |
 | **Calibration** | Whether a confidence score means what it says: answers scored 0.8 should be right about 80% of the time. A score can separate right from wrong and still be badly calibrated |
 | **Abstention** | Declining to answer because the confidence score is below a threshold; a rule over a number, not proof that the model knows what it does not know |
-| **Coverage** | The share of questions an abstaining agent answers; raising the threshold lowers it, and accuracy is measured only on the answered ones (`n/a` when none were) |
+| **Coverage** | The share of questions an abstaining agent answers; raising the threshold never raises it, and accuracy is measured only on the answered ones (`n/a` when none were) |
 | **Expected calibration error (ECE)** | Questions grouped in bins by score; each bin adds its share of the questions times the gap between its accuracy and its mean score, empty bins skipped. 0 is perfect, and with few questions it is coarse |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |

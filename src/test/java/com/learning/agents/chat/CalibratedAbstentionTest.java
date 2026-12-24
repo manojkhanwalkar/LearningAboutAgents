@@ -13,6 +13,7 @@ import com.learning.agents.chat.CalibratedAbstention.Signal;
 import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
 import java.util.Optional;
 import java.util.OptionalInt;
 import java.util.Random;
@@ -610,6 +611,29 @@ class CalibratedAbstentionTest {
     }
   }
 
+  @Test
+  void interruptDuringOneQuestionStopsBeforeTheNext() {
+    var runner = Thread.currentThread();
+    var calls = new AtomicInteger();
+    Function<String, String> llm =
+        prompt -> {
+          calls.incrementAndGet();
+          if (prompt.contains("CONFIDENCE:")) {
+            runner.interrupt();
+            return "CONFIDENCE: 90";
+          }
+          return "ANSWER: paris";
+        };
+    try {
+      assertThrows(
+          InterruptedException.class, () -> CalibratedAbstention.run(llm, List.of(PARIS, PARIS)));
+      assertTrue(Thread.currentThread().isInterrupted());
+      assertEquals(CalibratedAbstention.CALLS_PER_QUESTION, calls.get());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
   // ---- calls with a deadline ----
 
   @Test
@@ -708,6 +732,29 @@ class CalibratedAbstentionTest {
 
     assertTrue(line.contains("n/a"), line);
     assertTrue(line.contains("0.0%"), line);
+  }
+
+  @Test
+  void coverageCountsQuestionsWithNoUsableAnswer() throws Exception {
+    Function<String, String> llm =
+        prompt -> {
+          if (prompt.contains("Who knows?")) {
+            return "no idea";
+          }
+          return prompt.contains("CONFIDENCE:") ? "CONFIDENCE: 90" : "ANSWER: paris";
+        };
+
+    var report = CalibratedAbstention.run(llm, List.of(PARIS, new Question("Who knows?", "x")));
+
+    var line =
+        CalibratedAbstention.render(report)
+            .lines()
+            .filter(l -> l.startsWith("0.1"))
+            .findFirst()
+            .orElseThrow();
+    // One of two answered at 0.1 in every signal: the question with no answer is an abstention.
+    var cell = String.format(Locale.ROOT, "  %7s %7s %5d", "100.0%", "50.0%", 1);
+    assertEquals("0.1" + cell.repeat(3), line);
   }
 
   @Test

@@ -203,6 +203,8 @@ public final class CalibratedAbstention {
    * @param llm maps a prompt to a model reply; called from several threads, so it must be
    *     thread-safe
    * @throws IllegalArgumentException if there are more than {@link #MAX_QUESTIONS} questions
+   * @throws InterruptedException if the thread is interrupted; the flag stays set and no further
+   *     question is started
    */
   static Report run(Function<String, String> llm, List<Question> questions)
       throws InterruptedException {
@@ -222,6 +224,11 @@ public final class CalibratedAbstention {
     int unreadable = 0;
     int singleCorrect = 0;
     for (var question : questions) {
+      // A call that is already done when get() runs does not see the interrupt, so check here: an
+      // interrupt stops the run before the next question, whatever the calls' timing.
+      if (Thread.currentThread().isInterrupted()) {
+        throw new InterruptedException("interrupted before a question");
+      }
       // Stop before a question that the cap could not finish: a half-asked question has no score.
       if (budget.remaining() < CALLS_PER_QUESTION) {
         break;
@@ -369,8 +376,9 @@ public final class CalibratedAbstention {
 
   /**
    * Expected calibration error: results are put in {@value #ECE_BINS} equal bins of score (a score
-   * of exactly 1.0 in the last, 0.0 in the first), and each bin adds {@code (bin size / total) *
-   * |accuracy - mean score|}. An empty bin adds nothing. Empty when there are no results.
+   * on an edge goes in the upper bin, so 0.2 is in the second; 1.0 is in the last, with 0.8, and
+   * 0.0 in the first), and each bin adds {@code (bin size / total) * |accuracy - mean score|}. An
+   * empty bin adds nothing. Empty when there are no results.
    */
   static OptionalDouble expectedCalibrationError(List<Result> results, Signal signal) {
     if (results.isEmpty()) {

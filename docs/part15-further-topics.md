@@ -915,8 +915,8 @@ The agent **abstains** when the score is below a threshold and answers when it i
 never abstains, and 1.0 answers only with a perfect score. Two numbers describe each threshold: **accuracy** (the
 share of the answered questions that were right) and **coverage** (the share of all questions that were answered). Raising
 the threshold trades coverage for accuracy. **Calibration** asks a different question: does a score of 0.8 mean the answer is
-right about 80% of the time? The **expected calibration error** (ECE) puts the questions in 5 bins by score (0 to 0.2,
-and so on; a score of exactly 1.0 goes in the last bin), and adds up, bin by bin, the gap between the bin's accuracy and its
+right about 80% of the time? The **expected calibration error** (ECE) puts the questions in 5 bins by score (0 up to 0.2,
+0.2 up to 0.4, and so on: a score on an edge goes in the upper bin, and 1.0 joins 0.8 in the last one), and adds up, bin by bin, the gap between the bin's accuracy and its
 mean score, each weighted by the bin's share of the questions. Empty bins add nothing. 0 is perfect; lower is better.
 
 **How the sample does it.**
