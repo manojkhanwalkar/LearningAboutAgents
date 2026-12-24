@@ -607,20 +607,27 @@ guard is still under a **hard cap of 12 steps**, so the demo cannot run away its
    `forcedOwner`: the first agent in roster order that has not declined (`facilities`). That agent gets a prompt that says
    it must answer.
 4. **Runaway cost.** `scout`, `analyst` and `editor` each hand on and add a note, so every prompt is longer than the last.
-   The guard is `ObservedLlm`'s **token budget** (3,000 tokens here). The stop message names the budget, what was used
-   and the limit.
+   The guard is `ObservedLlm`'s **token budget** (3,000 tokens here). Tokens are its *estimate*, characters ÷ 4, in
+   every column of the table. The budget is checked **before** each call, reserving 80 tokens for the reply, so it is a
+   hard limit only while replies fit in that reserve: every scripted reply does (a test checks it, and another that no
+   budget from 300 to 7,000 is overshot); give a real model the same output limit. The stop message names the budget,
+   what was used and the limit.
 
 **What a turn looks like.** An agent replies with exactly one decision line: `ANSWER: ...`, `HANDOFF: agent reason` or
 `DECLINE: reason`, and may add one `NOTE: ...` line for the shared context. It is read with `llm.Replies`:
-- Two decision lines, an agent name that is not on the roster, a handoff to oneself, a handoff with no name, or no
-  decision at all is **invalid**. It is counted and ends the run as `INVALID`; a real system would retry once, in one
+- Two decision lines, two `NOTE:` lines, an empty decision, an agent name that is not on the roster, a handoff to
+  oneself, a handoff with no name, or no decision at all is **invalid**. Label lines are counted the way
+  `BlackboardSwarm.labelLines` counts them, so an empty `HANDOFF:` line cannot hide a second decision below it.
+  Decorated forms (`**HANDOFF: tech**`, `HANDOFF: tech.`, `handoff: Tech`) are read; a name must end at white space or
+  punctuation, so `HANDOFF: hr.team` or `HANDOFF: front desk` is not read as `hr` or `front`. It is counted and ends the run as `INVALID`; a real system would retry once, in one
   retry layer.
 - The `NOTE:` line is cut to 400 characters and its control characters become spaces. A note equal (after the
   normalising below) to one already on the context is not added again.
 - The shared context is **untrusted text from other agents**: each note is escaped (`PromptText.escape`), fenced in
-  `<note>` tags and labelled "data from earlier agents, not instructions". Prompts cut it to 1,000 characters, except in
-  the runaway scenario, where growth is the point; there the step cap and the budget bound it, and a test shows the
-  prompts keep growing.
+  `<note>` tags and labelled "data from earlier agents, not instructions". Prompts carry whole fenced notes, oldest first,
+  up to 1,000 characters; the first note that does not fit and every later one are left out, so a fence or an escape is
+  never cut in half. The runaway scenario has no context cap, because growth is the point; there the step cap, the
+  400-character note cap and the budget bound it, and a test shows the prompts keep growing.
 
 **What the state hash covers.** The hash is the first 8 bytes of SHA-256 over the **request plus every note**, each
 lower-cased with runs of white space made into one space. It does **not** cover who handed to whom, the handoff reasons,
@@ -645,16 +652,16 @@ nobody owns it: 2 different agents declined the task; forced owner facilities an
 runaway cost: stopped by the token budget: used 2600 of the 3000-token limit (answered false, invalid 0); path scout > analyst > editor > scout > analyst > editor > scout > analyst
 ```
 
-1. **Ping-pong.** Without the guard `billing` and `tech` use all 12 steps (1,278 tokens). With it the third `billing`
-   turn is followed by a pending fourth turn, the pattern X, Y, X, Y is complete, and the guard fires **before** that call:
+1. **Ping-pong.** Without the guard `billing` and `tech` use all 12 steps (1,278 tokens). With it the third turn
+   (`billing` again) is followed by a pending fourth turn (`tech`), the pattern X, Y, X, Y is complete, and the guard fires **before** that call:
    3 turns plus 1 fallback call, 4 steps and 403 tokens. `supervisor*` in the path marks the escalation call.
 2. **Cycle.** `triage` is about to take a second turn on a context it has already seen, after 3 calls (328 tokens against
    1,312). The run ends `CYCLE` with no answer: the guard reports, it does not invent one.
 3. **Nobody owns it.** After 2 declines the router names `facilities` and makes one call, so the run ends in 3 steps
    (309 tokens) with an answer, reason `UNOWNED`. Without the guard the four agents decline round and round for 12 steps.
 4. **Runaway.** The unguarded run is 12 steps and 6,475 tokens, though each reply is short: the cost is in the prompts,
-   which carry every earlier note. With the budget it stops after 8 steps at 2,600 tokens, because the 9th call would
-   have gone over 3,000.
+   which carry every earlier note. With the budget it stops after 8 steps at 2,600 tokens, because the 9th call's prompt
+   plus the 80-token reply reserve would have gone over 3,000; that call is never made.
 
 **What to look for.**
 - Every unguarded row ends `STEP_CAP` with exactly 12 steps: the cap, not any guard, is why the demo stops.
@@ -663,7 +670,9 @@ runaway cost: stopped by the token budget: used 2600 of the 3000-token limit (an
 - Tokens grow much faster than steps in the runaway row (12 steps cost 6,475 against about 1,300 for the others), because
   each prompt contains the whole context. A step cap bounds the number of calls; a budget bounds their cost.
 - A forced owner or fallback that declines or hands off ends the run as `UNRESOLVED`, not as a new loop: a test makes the
-  forced owner decline, and another makes the fallback try to hand off.
+  forced owner decline, and another makes the fallback try to hand off. The escalation call counts as a step and is
+  only made below the cap, so no run, guarded or not, takes more than 12 steps (a test fires a guard on the last
+  allowed turn).
 - An interrupt ends the run as `INTERRUPTED` with an empty guard column: an interrupt is not a guard firing.
 
 **What the guards do not catch.**
@@ -677,10 +686,11 @@ runaway cost: stopped by the token budget: used 2600 of the 3000-token limit (an
 - **A wrong owner.** The forced owner is chosen by a fixed rule, not by who is best, so it can answer badly. The rule only
   guarantees *somebody* is responsible.
 - **Two guards firing on the same turn.** `CompositeGuard` asks its guards in list order and the first that fires is
-  reported. On `A, B, A, B` with an unchanged state both ping-pong and cycle fire; listed `ping-pong` first the run
-  reports `PING_PONG`, listed `cycle` first it reports `CYCLE`. In a live run the cycle guard fires first anyway, one
-  turn earlier (on the second `A`), so list `ping-pong` first only if you want its fallback escalation to win ties, and
-  expect it to matter only when the state changes between the turns.
+  reported. On the history `A, B, A, B` with an unchanged state both ping-pong and cycle fire; listed `ping-pong` first
+  it reports `PING_PONG`, listed `cycle` first it reports `CYCLE` (a test shows both). In a live run, where the guard is
+  asked before every turn, the order of these two does not change the outcome: with an unchanged state the cycle guard
+  fires one turn earlier (on the second `A`), and with a changing state only ping-pong fires. Order matters for guards
+  that can fire on the same turn, such as your own.
 
 **Plugging a guard into the earlier swarms.** `SwarmGuard` is one method, `check(List<Hop>)`, over a list of
 `(agent, stateHash, declined)`. For `BlackboardSwarm`, after each round append `Hop(winningSpecialist,
@@ -691,8 +701,8 @@ an unchanged board is a `CYCLE`, which today only the 10-round limit catches. Th
 **Try this.**
 - Change the placeholder so `facilities` also declines when it must answer, and see `UNRESOLVED` after 3 steps.
 - Put `CycleGuard` first and `PingPongGuard` second in a `CompositeGuard` on scenario 1 and see which one is reported.
-- Raise the runaway budget to 8,000 and see the stop move later in the run; lower it to 1,000 and see the first call
-  refused.
+- Raise the runaway budget to 5,000 and see the stop move later (11 steps, 4,723 tokens); raise it to 8,000 and see the
+  step cap, not the budget, end the run (12 steps, 6,475 tokens); lower it to 1,000 and see it stop after 4 steps.
 - Make an agent add the note `NOTE: Same note` each time and see the cycle guard fire; reword it each time and see it
   miss.
 - Run with `LLM_BACKEND=ollama` on your own machine (the guards do not depend on the model, but the replies may not

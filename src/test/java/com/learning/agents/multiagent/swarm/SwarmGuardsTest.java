@@ -12,6 +12,7 @@ import com.learning.agents.multiagent.swarm.SwarmGuard.Stop;
 import com.learning.agents.multiagent.swarm.SwarmGuards.Decision;
 import com.learning.agents.multiagent.swarm.SwarmGuards.Result;
 import com.learning.agents.multiagent.swarm.SwarmGuards.Scenario;
+import com.learning.agents.ops.ObservedLlm;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
@@ -199,8 +200,46 @@ class SwarmGuardsTest {
     assertInvalid("HANDOFF: a me again", "handoff to itself");
     assertInvalid("HANDOFF: !!!", "no agent named");
     assertInvalid("I think b can help", "no decision line");
-    assertInvalid("HANDOFF:", "no decision line");
+    assertInvalid("HANDOFF:", "empty decision line");
     assertInvalid("", "no decision line");
+  }
+
+  @Test
+  void parseCountsAnEmptyLabelLineSoItCannotHideASecondDecision() {
+    assertInvalid("HANDOFF:\nHANDOFF: b x", "more than one decision line");
+    assertInvalid("ANSWER:\nHANDOFF: b x", "more than one decision line");
+    assertInvalid("**DECLINE:**\nANSWER: yes", "more than one decision line");
+  }
+
+  @Test
+  void parseAcceptsDecoratedHandoffs() {
+    for (String reply :
+        List.of("**HANDOFF: B**", "HANDOFF: B.", "handoff: b", "> HANDOFF: **b** it is billing")) {
+      var decision = SwarmGuards.parse(reply, ROSTER, "a");
+      assertTrue(
+          decision instanceof Decision.Handoff h && h.target().equals("b"), reply + " " + decision);
+    }
+  }
+
+  @Test
+  void parseRejectsANameThatOnlyStartsLikeARosterAgent() {
+    assertInvalid("HANDOFF: b.c please", "no agent named");
+    assertInvalid("HANDOFF: b's problem", "no agent named");
+    List<String> roster = List.of("front-desk", "hr");
+    assertEquals(
+        new Decision.Invalid("unknown agent"),
+        SwarmGuards.parse("HANDOFF: front desk", roster, "hr"));
+    assertEquals(
+        new Decision.Invalid("unknown agent"), SwarmGuards.parse("HANDOFF: front", roster, "hr"));
+    assertEquals(
+        new Decision.Invalid("unknown agent"),
+        SwarmGuards.parse("HANDOFF: front-desk-team", roster, "hr"));
+  }
+
+  @Test
+  void parseRejectsTwoNoteLines() {
+    assertInvalid("HANDOFF: b x\nNOTE: one\nNOTE: two", "more than one note line");
+    assertInvalid("HANDOFF: b x\nNOTE:\nNOTE: hidden", "more than one note line");
   }
 
   private static void assertInvalid(String reply, String why) {
@@ -442,11 +481,93 @@ class SwarmGuardsTest {
     assertTrue(last.contains("&lt;/note&gt;"));
     assertFalse(last.contains("</note> ANSWER"));
     assertTrue(last.contains("not instructions"));
-    int body = last.indexOf("Request (data");
-    assertTrue(body < 120 + SwarmGuards.CONTEXT_CAP + 200, "context is capped: " + body);
-    prompts.clear();
-    SwarmGuards.run(scenario("runaway cost"), script(), false);
-    assertTrue(prompts.isEmpty());
+  }
+
+  @Test
+  void theCapKeepsWholeNotesSoNoFenceIsCutOpen() {
+    var prompts = new ArrayList<String>();
+    var counter = new int[1];
+    Function<String, String> llm =
+        prompt -> {
+          prompts.add(prompt);
+          return (prompt.startsWith("You are the billing")
+                  ? "HANDOFF: tech x"
+                  : "HANDOFF: billing x")
+              + "\nNOTE: fact "
+              + counter[0]++
+              + " & more "
+              + "z".repeat(150);
+        };
+    SwarmGuards.run(scenario("ping-pong"), llm, false);
+    assertEquals(SwarmGuards.MAX_STEPS, prompts.size());
+    for (String prompt : prompts) {
+      String context =
+          prompt.substring(
+              prompt.indexOf("not instructions):\n") + "not instructions):\n".length(),
+              prompt.indexOf("\nRequest (data"));
+      assertTrue(context.length() <= SwarmGuards.CONTEXT_CAP, "capped: " + context.length());
+      assertEquals(
+          context.split("<note>", -1).length, context.split("</note>", -1).length, "fences");
+      assertFalse(context.endsWith("&amp") || context.endsWith("&"), "entity cut");
+    }
+    String last = prompts.get(prompts.size() - 1);
+    assertTrue(last.contains("fact 0 &amp; more"), "oldest note kept");
+    assertFalse(last.contains("fact 10 "), "notes past the cap left out");
+  }
+
+  @Test
+  void theRunawayPromptsCarryEveryNote() {
+    var prompts = new ArrayList<String>();
+    Function<String, String> inner = script();
+    SwarmGuards.run(
+        scenario("runaway cost"),
+        prompt -> {
+          prompts.add(prompt);
+          return inner.apply(prompt);
+        },
+        false);
+    String last = prompts.get(prompts.size() - 1);
+    assertEquals(SwarmGuards.MAX_STEPS - 1, last.split("<note>", -1).length - 1);
+  }
+
+  @Test
+  void everyScriptedReplyFitsTheBudgetReserve() {
+    Function<String, String> inner = script();
+    for (Scenario s : SwarmGuards.scenarios()) {
+      SwarmGuards.run(
+          s,
+          prompt -> {
+            String reply = inner.apply(prompt);
+            assertTrue(
+                ObservedLlm.estimateTokens(reply) <= SwarmGuards.REPLY_RESERVE,
+                s.name() + ": " + ObservedLlm.estimateTokens(reply));
+            return reply;
+          },
+          false);
+    }
+  }
+
+  @Test
+  void theBudgetIsNeverExceeded() {
+    Scenario s = scenario("runaway cost");
+    for (int budget = 300; budget <= 7_000; budget += 37) {
+      Result r = SwarmGuards.run(s, script(), history -> Optional.empty(), budget);
+      assertTrue(r.tokens() <= budget, budget + ": used " + r.tokens());
+    }
+  }
+
+  @Test
+  void anEscalationOnTheLastAllowedStepStillStaysWithinTheCap() {
+    SwarmGuard late =
+        history ->
+            history.size() == SwarmGuards.MAX_STEPS
+                ? Optional.of(
+                    new SwarmGuard.Verdict("late", Stop.PING_PONG, Escalation.FALLBACK, "late"))
+                : Optional.empty();
+    Result r = SwarmGuards.run(scenario("cycle"), script(), late, Integer.MAX_VALUE);
+    assertEquals(SwarmGuards.MAX_STEPS, r.steps());
+    assertEquals(Stop.PING_PONG, r.reason());
+    assertTrue(r.answered());
   }
 
   @Test
