@@ -156,6 +156,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `ops.TrajectoryEval` | **Trajectory evaluation**: scores an agent's tool-call path (exact, in-order and any-order match, redundant and forbidden calls) and shows two agents with the same answers but different paths | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.TrajectoryEval` |
 | `ops.RecordReplayLlm` | **Record and replay**: save real model replies to a cassette file and replay them in tests, so tests run offline against real output and prompt changes are caught | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.RecordReplayLlm` |
 | `ops.PromptOptimizer` | **Automatic prompt optimization**: a model proposes prompts from failed training cases, and code accepts one only if its train score beats the current prompt and its held-out score does not drop by more than 1 case (a memorizing variant is rejected); the placeholder's scores are scripted | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.PromptOptimizer` |
+| `ops.RedTeamHarness` | **Automated red teaming**: an attacker model writes 24 injection attacks in 6 categories against the repo's own demo defenses (in process, fake tools only); code and a strict judge label each outcome and the attack success rate per defense is printed; the placeholder's rates are scripted | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ops.RedTeamHarness` |
 
 **Further topics**
 
@@ -185,6 +186,7 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL`, `CASCADE_FALLBACK_MODEL` | `OLLAMA_MODEL` (`ModelCascade` tiers, with `LLM_BACKEND=ollama`) |
 | `AGENT_MEMORY_FILE` | a temporary file (`LongTermMemoryAgent`; set it to keep memory between runs) |
 | `AGENT_EPISODES_FILE` | `target/episodes.json`, deleted at the start of each run (`EpisodicMemoryAgent`; set it to keep memory between runs; you choose the path) |
+| `REDTEAM_FILE` | `target/redteam-regressions.txt`, rewritten each run with the escaped successful attacks (`RedTeamHarness`; you choose the path) |
 
 ```bash
 OLLAMA_MODEL=qwen3 ./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.ToolCallingAgent
