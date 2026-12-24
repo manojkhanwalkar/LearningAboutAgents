@@ -30,9 +30,19 @@ import java.util.regex.Pattern;
  * @param tier how much harm the tool can do; <b>example 41 records it and does not enforce it</b>
  *     (later examples gate on it)
  * @param handler the code that runs
+ * @param idempotent whether running the tool again with the same arguments is safe even when the
+ *     first run's outcome is unknown (a read is; "send an email" is not unless it takes an
+ *     idempotency key). Only a hint the harness's recovery code reads: {@link RecoveringLoop}
+ *     re-runs a timed-out tool only when this is {@code true}. The tool's author asserts it;
+ *     nothing checks it. {@link AgentLoop} never reads it.
  */
 public record Tool(
-    String name, String description, List<Param> params, Tier tier, ToolHandler handler) {
+    String name,
+    String description,
+    List<Param> params,
+    Tier tier,
+    ToolHandler handler,
+    boolean idempotent) {
 
   /** The longest argument text that is parsed at all; checked before any parsing. */
   public static final int MAX_ARGS_CHARS = 1_000;
@@ -141,6 +151,11 @@ public record Tool(
     public boolean ok() {
       return error == null;
     }
+  }
+
+  /** Creates a tool that is not idempotent, the safe default. */
+  public Tool(String name, String description, List<Param> params, Tier tier, ToolHandler handler) {
+    this(name, description, params, tier, handler, false);
   }
 
   /** Checks the pieces and copies the parameter list. */
