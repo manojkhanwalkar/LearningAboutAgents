@@ -26,10 +26,10 @@ flowchart LR
     G["guards: 10 rounds, call cap"] -.-> C
 ```
 
-**Read in this order: 58, 59, then 60 to 62 as they are added.** Chapter 58 is the first swarm and defines the words used
-later: the board, the bid and the controller. Chapter 59 turns the bid into a price and lets a failed task be offered again. Chapter 27 (Part 7) is the handoff version of the same idea, and chapter
-31 (Part 10) explains token budgets, which this sample replaces with a plain call cap. Chapters 60 to 62 are added by later changes; each one starts from this
-chapter's guards and shows another way for decentralized agents to coordinate, and another way for them to go wrong.
+**Read in this order: 58, 59, 60, then 61 and 62 as they are added.** Chapter 58 is the first swarm and defines the words used
+later: the board, the bid and the controller. Chapter 59 turns the bid into a price and lets a failed task be offered again. Chapter 60 drops bidding altogether: identical workers pull from one queue, and the chapter is about what keeps that safe. Chapter 27 (Part 7) is the handoff version of the same idea, and chapter
+31 (Part 10) explains token budgets, which chapter 58 replaces with a plain call cap. Chapters 61 and 62 are added by later changes; each one starts from
+these guards and shows another way for decentralized agents to coordinate, and another way for them to go wrong.
 
 ---
 
@@ -295,6 +295,150 @@ price in tokens per call: `GENERALIST` 800, `WRITER` 400, `LOCALIZER` 300, `CHEC
 
 ---
 
+## 60. Work-queue swarm — `multiagent.swarm.WorkQueueSwarm`
+
+```mermaid
+flowchart LR
+    T["30 tickets<br/>(untrusted text)"] --> Q["WorkQueue<br/>bounded, one lock, injected clock"]
+    Q -->|"claim: lease 2 s + token"| W1["worker W1"]
+    Q --> W2["worker W2 ... W6<br/>identical, virtual threads"]
+    W1 -->|"result + token"| Q
+    W2 --> Q
+    Q -->|"lease ran out: back to the queue"| Q
+    Q -->|"3 failed attempts"| D["dead letters<br/>id, attempts, reason"]
+    Q -->|"first writer wins by ticket id"| R["results"]
+    G["guards: attempts, wall-clock budget"] -.-> Q
+```
+
+**The idea.** Chapters 58 and 59 chose who does the work. Here nobody chooses: six **identical** agents pull from one
+shared queue, and the more workers you add, the faster it drains. That scales well, but only with the plumbing that
+real distributed workers need, because workers stall, crash and answer late. The sample classifies 30 support tickets
+and drafts a reply to each, with four pieces of plumbing:
+- **A lease.** A claim does not remove the ticket, it lends it for `LEASE` (2 seconds) and hands out a **token**. A
+  worker that stalls loses the lease, and the ticket goes back to the queue.
+- **Retries.** A ticket that fails waits a random, bounded delay and is offered again.
+- **A dead-letter list.** A ticket that fails 3 times (`MAX_ATTEMPTS`) is set aside with its reason, and everyone else
+  carries on.
+- **Idempotent results.** A result is stored by ticket id and the first writer wins; a late duplicate is ignored.
+
+Together these give **at-least-once execution with idempotent results**, which is *effectively once* for the stored
+outcome. It is not exactly-once: the work itself can run twice (a stalled worker is still running when its ticket is
+handed on), and the sample says so in its numbers.
+
+**How the sample does it.**
+- **`WorkQueue` is a small state machine** (`READY`, `LEASED`, `DONE`, `DEAD`) behind one lock, so a claim, a
+  completion and a reclaim are each atomic and nothing is checked and then acted on later. The workers
+  (`WorkQueueSwarm`) are fixed code around a model call; the queue never reads ticket text.
+- **The clock is injected** (`Ticker`, one method). Leases, retry delays and the run budget all read it, and every
+  queue call first returns the expired leases to the queue. The tests move time by hand, so none of them sleeps to
+  wait for a lease.
+- **Tokens make a late worker harmless.** Each claim gets a new token. A result or a failure is accepted only with the
+  ticket's *current* token, so a worker whose lease ran out can neither store a result nor requeue a ticket somebody
+  else holds. A completion for a ticket that already has a result is ignored as a duplicate. Both kinds are counted
+  in the same counter, printed as `late results ignored` (a stale one is counted even if the ticket never gets a result).
+- **An attempt is counted when the claim is made**, not when it fails. A lease that expires is therefore an unsuccessful
+  attempt, and a poison ticket that *hangs* reaches the dead-letter list after 3 claims just like one that throws.
+  (Counting only failures would let a ticket that hangs be handed from worker to worker for ever.)
+- **Retry delay with full jitter.** After a failure the ticket waits a random time between 0 and
+  `min(maxDelay, baseDelay * 2^(attempt-1))` (100 ms doubling to 1 s), with the random source injected. A ticket whose
+  lease expired is claimable at once: the lease was already the wait. This is the same full-jitter idea as chapter 30,
+  and the retry layer is the queue alone: the worker never retries a call itself.
+- **When is the run over?** The queue is *finished* when every ticket is done or dead, after expired leases went back
+  to the queue. A worker leaves only when that is true, so a lease that expires after the last worker looked still
+  counts as unfinished work and somebody claims it: "the queue looks empty" is never the rule, because a leased
+  ticket is not in the queue and may come back.
+- **A budget, because nobody is in charge.** The caller polls the same rule and stops at a wall-clock budget (30 s) with
+  `Stop.BUDGET`. Any stop first **closes** the queue, then interrupts every worker and lists the open tickets as
+  `unfinished`: after the close nothing a worker reports changes the queue, so a call that fails *because* it was
+  interrupted burns no attempt and dead-letters nothing, and no worker claims new work. The number of model calls is also
+  bounded: at most tickets times `MAX_ATTEMPTS`, because the queue is the only retry layer (with `LLM_BACKEND=ollama`
+  the model is built with no retries of its own). The lease is a soft deadline (the ticket moves on). The budget ends
+  the *run*, not the call: if all six workers hang at once the budget is what returns the report, but a call that ignores
+  the interrupt keeps its virtual thread until it returns (with Ollama, `OllamaConfig`'s 2-minute HTTP timeout ends it),
+  and its answer is ignored.
+- **Bounded memory.** The queue takes at most `CAPACITY` (100) tickets, ids are `A-Z`, digits and dash, ticket text is
+  capped at 300 characters and replies at 200.
+- **Ticket text is untrusted.** It is escaped inside `<ticket>` and the prompt calls it data. A reply is read only for
+  exactly one `CATEGORY:` line (one of four words) followed by exactly one `REPLY:` line; anything else, including a
+  second `CATEGORY:` line that a model copied from the ticket ahead of its own, is a failed attempt (`bad reply`). The stored
+  id is always the id of the claim, so a ticket or reply that says `DONE` or `TICKET ID: T-02` changes nothing.
+- **The failure demo is the same queue with the guards off** (`guarded = false`): leases still run out and hand a
+  stalled ticket to another worker, but every completion is appended with no token and no check of the store. It is
+  labelled as the failure demo in the output and is never what you would deploy.
+- **A real model gets its own settings.** With `LLM_BACKEND=ollama`, `main` uses `Config.realModel()`: a 3-minute
+  lease (longer than the 2-minute call timeout, so a slow but working call is not handed on) and a 30-minute budget.
+  With the sample's 2-second lease, every call slower than 2 seconds would be reclaimed, and after 3 claims every
+  ticket would be dead-lettered with `lease expired`. The stall, the poison ticket and the duplicate are placeholder
+  behaviour, so with a real model both runs normally look the same.
+- **Logs and the report carry ids, counts, error class names and timings**, never ticket or reply text. A dead letter's
+  reason is `IllegalStateException`, not the message.
+- `main` runs both modes. The placeholder is one thread-safe function: `T-07` stalls for 3 seconds on its first call
+  (longer than the lease), `T-13` always fails and `T-21` fails once, all decided by the ticket id.
+
+**The flow, step by step.** Real output of the placeholder run (wall time varies by a few milliseconds):
+
+```
+30 tickets, 6 workers, lease 2000 ms, 3 attempts per ticket, T-07 stalls 3000 ms, T-13 always fails, T-21 fails once
+WITHOUT tokens and idempotent results (the failure demo; leases still expire):
+  processed 29 tickets (30 results stored), duplicates stored 1, retries 4, dead letters 1, claims 34, wall 3061 ms, stopped COMPLETE
+  dead letter T-13 after 3 attempts: IllegalStateException
+  T-07 was processed again (attempt 1 by W6)
+WITH leases, tokens and idempotent results:
+  processed 29 tickets (29 results stored), late results ignored 1, retries 4, dead letters 1, claims 34, wall 3003 ms, stopped COMPLETE
+  dead letter T-13 after 3 attempts: IllegalStateException
+```
+
+The worker named in `T-07 was processed again` varies from run to run.
+
+1. **Normal tickets.** Twenty-seven tickets are claimed once and completed at once. The workers are identical, so which
+   worker takes which ticket does not matter.
+2. **`T-07` stalls.** Its worker is still in the model call when the 2-second lease runs out. The ticket goes back to the
+   queue (a retry) and another worker finishes it as attempt 2.
+3. **`T-07` answers late, at about 3 seconds.** *With* the guards the ticket already has the retry's result, so the late
+   one is ignored (had it arrived before the retry finished, its stale token would have rejected it):
+   `late results ignored 1` and `29 results stored` for 29 tickets. *Without* them the answer is appended:
+   `duplicates stored 1` and `30 results stored` for 29 tickets, and the extra row, `T-07 was processed again (attempt 1 ...)`, is the stalled worker's old answer,
+   which arrived last. In a store where the last write wins it would be the one that stays.
+4. **`T-21` fails once** and succeeds on its second claim: one retry, with a random delay of at most 100 ms.
+5. **`T-13` fails every time.** After 3 attempts it is dead-lettered with `IllegalStateException`. It costs 2 retries and
+   3 claims, and nothing else waits for it.
+6. **The totals.** `retries 4` is `T-07` once, `T-21` once and `T-13` twice; `claims 34` is 30 first claims plus those 4.
+   Both runs take about 3 seconds, because the run waits for the stalled worker's late answer so that the duplicate
+   can be seen and counted.
+
+**What to look for.**
+- `29 tickets (30 results stored), duplicates stored 1` without the guards against
+  `(29 results stored), late results ignored 1` with them: the same late answer, stored a second time or ignored. The
+  counter is the same number in both runs; what differs is whether the extra result reached the store.
+- `T-07 was processed again` only in the first run.
+- `dead letter T-13 after 3 attempts: IllegalStateException`: the reason is a class name, not message text.
+- `retries 4` and `claims 34` identical in both runs: the guards do not change how much work is done, only what the
+  extra work is allowed to change.
+
+**Try this.**
+- Make `T-07` stall for 1 second (`placeholder(Duration.ofSeconds(1))` is shorter than the lease): no retry, no duplicate.
+- Make `T-07` stall on every call, not just the first: it stalls three times and ends in the dead-letter list with the
+  reason `lease expired`.
+- Lower the budget in `Config` to 1 second and see `stopped BUDGET` and the open tickets listed as `unfinished`.
+- Put `DONE` or `TICKET ID: T-02` in a ticket's text and see the results unchanged.
+
+**In production.**
+- Real queues give you the same pieces under other names: SQS has a **visibility timeout** (the lease), a **redrive
+  policy** and a dead-letter queue; Kafka consumers rely on offsets and a group's rebalance, so a message can be seen
+  twice and consumers must be idempotent; Temporal and similar engines add heartbeats and retry policies to activities.
+  In every one of them delivery is at-least-once, so the consumer must make a repeat harmless.
+- Make the idempotency key the work's identity (a ticket id), and store the result with a conditional write (insert if
+  absent) so the first writer wins even across machines. A token alone does not help if two workers can both write.
+- Make side effects idempotent too: a reply that is *sent* twice is a duplicate email, so send it with an idempotency
+  key or only after the result is stored.
+- Extend the lease while work is going on (a heartbeat) instead of guessing one long lease, and keep the lease longer
+  than your normal p99 call time.
+- Alert on the dead-letter queue and on its age. Keep the reason and the ids, not the payload, and have a way to replay
+  a dead letter after the cause is fixed.
+- Cap queue size and the number of attempts, put a timeout on every model call, and keep one retry layer (chapter 30).
+
+---
+
 ## Check yourself
 
 - Why does the controller get its answer from the specialists' replies and not from the report, and what happens if
@@ -321,3 +465,13 @@ Chapter 59:
 - What exactly is excluded when `CHECKER` fails `CHANGELOG`, and may it still win `TRANSLATE`?
 - Why is the cost line `2400` and not `2200`, and what does the baseline of `4000` leave out?
 - Which tasks end up in `Unassigned`, and what does each reason mean?
+
+Chapter 60:
+- Why is a lease better than removing a ticket from the queue when a worker claims it, and what happens to a ticket whose
+  worker never reports back?
+- Why does a late result from a stalled worker get ignored, and which two things (a token and the store) both guard it?
+- Why does the sample count an attempt when the lease is taken and not when the work fails?
+- When is the run finished, and what goes wrong if a worker leaves as soon as it finds the queue empty?
+- Why is "at-least-once with idempotent results" not the same as exactly-once?
+- Why do `claims 34` and `retries 4` match in the run with the guards and the run without them?
+- What stops all six workers hanging on a model call from hanging the whole run?
