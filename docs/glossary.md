@@ -88,4 +88,8 @@
 | **Delphi method** | Estimating in rounds: each participant answers alone, then sees an anonymous summary (median and spread) of everyone's answers and may revise; it keeps a crowd's independence for round 1 and measures what the later rounds add |
 | **Herding** | A group's answers converging on one number, often a wrong one, because everyone saw the same figure or one confident argument; the spread shrinks while the error grows |
 | **Spread** | How far apart a group's answers are; in the Delphi sample the largest minus the smallest, so one wild estimate shows. A small spread means agreement, not correctness |
+| **Ping-pong** | Two agents handing a task back and forth (A, B, A, B) with nothing getting done; a guard stops it and asks a fallback agent |
+| **Handoff cycle** | A task passing round three or more agents until an agent is asked again about the same shared context; detected by a repeated (agent, state hash) pair |
+| **Circuit breaker** | A guard that stops a loop once a failure pattern appears (a ping-pong, a cycle, a spent budget) instead of letting it run on, and reports why |
+| **Ownership** | Exactly one agent being responsible for answering; when every agent declines, the router (code, not a model) picks an owner by a fixed rule and that owner may not decline |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |
