@@ -432,6 +432,26 @@ class FeedbackToEvalsTest {
   }
 
   @Test
+  void validButOversizedFileIsRefused() throws IOException {
+    var p = pipeline(prompt -> reply("WRONG_FACT", "x", "none"));
+    p.intake(List.of(fb("a", "q")));
+    Path file = dir.resolve("suite").resolve(FeedbackToEvals.FILE_NAME);
+    String saved = Files.readString(file);
+    String pad = " ".repeat(FeedbackToEvals.MAX_FILE_BYTES);
+    Files.writeString(file, saved.substring(0, saved.length() - 1) + pad + "}");
+    assertTrue(p.cases().isEmpty());
+    assertTrue(p.loadProblem().orElseThrow().startsWith("unreadable suite"));
+  }
+
+  @Test
+  void sameSourceTwiceInOneBatchCountsTheSecondAsAlreadyCase() throws IOException {
+    var p = pipeline(prompt -> reply("WRONG_FACT", "x", "none"));
+    var in = p.intake(List.of(fb("a", "first question here"), fb("a", "a different question")));
+    assertEquals(1, in.added());
+    assertEquals(1, in.alreadyCases());
+  }
+
+  @Test
   void symlinkedSuiteFileIsRefused() throws IOException {
     Path suite = dir.resolve("suite");
     Files.createDirectories(suite);
