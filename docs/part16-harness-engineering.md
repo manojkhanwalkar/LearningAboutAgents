@@ -1142,7 +1142,8 @@ longer than its timeout.
   `HookedLoop`. A `Modify` changes the arguments the **next** hook sees, so a scanner has to be listed after every hook
   that can change what it scans. A test builds a modifier that appends a key to the content and a scanner: with the
   modifier first the call is denied, with the scanner first the key reaches the tool. A `Deny` or an honoured `Block` ends
-  its point (later hooks do not run); after-tool hooks all run.
+  its point (later hooks do not run); after-tool hooks all run after every tool run. A denied call never ran, so no
+  after-tool hook sees it: `audit_logger` logs tool runs, and the trace records the denial.
 - **A modify is checked again.** The new arguments are serialised and validated against the tool's schema before any
   later hook or the tool sees them. A hook cannot change the tool's name (a `Modify` carries arguments only), add an
   argument the schema does not list or break a type: that makes the hook fail.
@@ -1175,8 +1176,8 @@ longer than its timeout.
   redacted (`SecretPatterns` replaces well-known credential shapes with `[redacted]`), flattened to one line (every line
   break, including `U+2028`, `U+2029` and `U+0085`, and every control or invisible character becomes a space) where they
   are a reason, cut, and escaped with `PromptText.escape` when they enter the prompt. The model's reply is redacted before
-  it is stored, so a key the model typed does not come back in the next prompt. An unknown tool's name and a rejected
-  argument's name are never echoed (a key can be sent in either place). The trace holds names, enum values, sizes and
+  it is stored, so a key the model typed does not come back in the next prompt. An unknown tool's name is never echoed, and a
+  rejected argument's name reaches the model only cut to 40 chars and redacted (a key can be sent in either place). The trace holds names, enum values, sizes and
   these cleaned one-line texts; it never holds an argument value, a result or the text of a context line.
 - **Counters add up.** Every turn ends in exactly one step (`TOOL_OK`, `TOOL_ERROR`, `DENIED`, `STOP_BLOCKED`,
   `INVALID_REPLY`, `UNKNOWN_TOOL`, `INVALID_ARGS`, `FINAL`), and the steps add up to the turns. Every hook call ends in
@@ -1262,7 +1263,8 @@ answer: the rate is 0.10 and the tests pass.
   secrets out of the workspace and the model's reach.
 - *Hooks keep state.* The gate reads the workspace; the audit logger keeps a list. Build hooks fresh for a run, and make
   shared state safe for the hook threads (the workspace methods are synchronized). A hook that was cancelled may still be
-  running when the next one starts.
+  running when the next one starts, so `formatter` writes only if its thread was not interrupted and the file still
+  holds what it read (`Workspace.replace`): a late formatter cannot undo a newer write.
 - *Blocking a finish costs a turn each time.* The limits (2 blocks, once per condition) trade enforcement for
   liveness: a model that ignores the gate eventually finishes, flagged `FINAL_UNCHECKED`. A caller that must never
   accept an unchecked finish treats that stop reason as a failure.

@@ -138,7 +138,12 @@ public record Hook(String name, Point point, Policy policy, Duration timeout, Ha
    *
    * @param text one line; the harness flattens, redacts, cuts and escapes it
    */
-  public record AddContext(String text) implements Decision {}
+  public record AddContext(String text) implements Decision {
+    /** Checks the text, so a hook that passes {@code null} fails under its own policy. */
+    public AddContext {
+      Objects.requireNonNull(text, "text");
+    }
+  }
 
   /**
    * Refuse a finish and say what is still missing.

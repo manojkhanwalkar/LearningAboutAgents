@@ -88,6 +88,20 @@ public final class HooksHarness {
       version++;
     }
 
+    /**
+     * Writes {@code next} only if the file still holds {@code expected}, so a hook that read the
+     * file and was overtaken (a newer write, or its own cancellation) cannot undo a later change.
+     *
+     * @return whether the file was written
+     */
+    synchronized boolean replace(String path, String expected, String next) {
+      if (!expected.equals(files.get(path))) {
+        return false;
+      }
+      write(path, next);
+      return true;
+    }
+
     synchronized String read(String path) {
       return files.get(path);
     }
@@ -192,7 +206,11 @@ public final class HooksHarness {
           if (before == null || before.equals(after)) {
             return new Allow();
           }
-          workspace.write(path, after);
+          // A call the harness cancelled (timed out) must not change the workspace late, and a
+          // file that changed since the read is left alone.
+          if (Thread.currentThread().isInterrupted() || !workspace.replace(path, before, after)) {
+            return new Allow();
+          }
           return new AddContext("formatter removed trailing whitespace in " + path);
         });
   }
@@ -219,7 +237,10 @@ public final class HooksHarness {
     return out.toString();
   }
 
-  /** Records the tool name and sizes of every call; fail-open. */
+  /**
+   * Records the tool name and sizes of every tool run; fail-open. A call a before-tool hook denied
+   * never ran, so it reaches no after-tool hook; the trace records it.
+   */
   static Hook auditLogger(List<String> sink) {
     return Hook.afterTool(
         "audit_logger",

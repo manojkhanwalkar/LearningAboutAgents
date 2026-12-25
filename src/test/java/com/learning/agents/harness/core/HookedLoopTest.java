@@ -982,4 +982,118 @@ class HookedLoopTest {
     assertThrows(
         IllegalArgumentException.class, () -> new HookedLoop(new Model(), registry, many, e -> {}));
   }
+
+  // ---- review fixes (PR 65) ------------------------------------------------------------------
+
+  @Test
+  void contextWithNullTextFailsUnderTheHookPolicyInsteadOfCrashingTheRun() throws Exception {
+    var closed = before("closed", Policy.FAIL_CLOSED, e -> new AddContext(null));
+    var open = stop("open", Policy.FAIL_OPEN, e -> new AddContext(null));
+    var model = new Model(call("echo", "text", "hi"), "FINAL: done");
+
+    var r = run(model, List.of(closed, open), echo());
+
+    assertEquals(Stop.FINAL_ANSWER, r.stop());
+    assertEquals(List.of(), ran);
+    assertEquals(1, r.count(Verdict.FAILED_CLOSED));
+    assertEquals(1, r.count(Verdict.FAILED_OPEN));
+    assertEquals(1, r.steps().get(Step.DENIED));
+  }
+
+  @Test
+  void releaseInOneFinishDoesNotMarkLaterCheckedFinishUnchecked() {
+    var firstCalls = new AtomicInteger();
+    var secondCalls = new AtomicInteger();
+    var first =
+        stop(
+            "first",
+            Policy.FAIL_CLOSED,
+            e -> firstCalls.incrementAndGet() <= 2 ? new Block("x", "x first") : new Allow());
+    var second =
+        stop(
+            "second",
+            Policy.FAIL_CLOSED,
+            e -> secondCalls.incrementAndGet() == 1 ? new Block("y", "y first") : new Allow());
+    var model = new Model("FINAL: one", "FINAL: two", "FINAL: three");
+
+    var r = run(model, List.of(first, second), loud("x"));
+
+    assertEquals(2, r.stopBlocks());
+    assertEquals(1, r.count(Verdict.BLOCK_RELEASED));
+    assertEquals("three", r.answer());
+    assertEquals(Stop.FINAL_ANSWER, r.stop());
+  }
+
+  @Test
+  void honouredBlockEndsTheStopPoint() {
+    var laterCalls = new AtomicInteger();
+    var later =
+        stop(
+            "later",
+            Policy.FAIL_OPEN,
+            e -> {
+              laterCalls.incrementAndGet();
+              return new Allow();
+            });
+    var model = new Model("FINAL: one", "FINAL: two");
+
+    var r = run(model, List.of(gateOn(new AtomicInteger(), 1), later), loud("x"));
+
+    assertEquals(Stop.FINAL_ANSWER, r.stop());
+    assertEquals(1, laterCalls.get());
+  }
+
+  @Test
+  void deniedCallReachesNoAfterToolHook() throws Exception {
+    var afterCalls = new AtomicInteger();
+    var deny = before("deny", Policy.FAIL_CLOSED, e -> new Deny("no"));
+    var audit =
+        after(
+            "audit",
+            Policy.FAIL_OPEN,
+            e -> {
+              afterCalls.incrementAndGet();
+              return new Allow();
+            });
+    var model = new Model(call("echo", "text", "hi"), "FINAL: done");
+
+    var r = run(model, List.of(deny, audit), echo());
+
+    assertEquals(0, afterCalls.get());
+    assertEquals(0, r.toolRuns());
+    assertEquals(2, r.hookCalls());
+  }
+
+  @Test
+  void hooksThatIgnoreTheInterruptHoldAtMostTwoThreads() throws Exception {
+    var release = new CountDownLatch(1);
+    var started = new AtomicInteger();
+    Hook.BeforeToolHandler stuck =
+        e -> {
+          started.incrementAndGet();
+          while (true) {
+            try {
+              release.await();
+              return new Allow();
+            } catch (InterruptedException expected) {
+              // ignores the interrupt on purpose: it keeps its thread
+            }
+          }
+        };
+    var hooks =
+        List.of(
+            before("stuck-one", Policy.FAIL_OPEN, stuck),
+            before("stuck-two", Policy.FAIL_OPEN, stuck),
+            before("quick", Policy.FAIL_OPEN, e -> new Allow()));
+    var model = new Model(call("echo", "text", "hi"), "FINAL: done");
+    try {
+      var r = run(model, hooks, echo());
+
+      assertEquals(2, started.get(), "each stuck hook got a thread of its own");
+      assertEquals(3, r.count(Verdict.FAILED_OPEN), "the third hook found no free thread");
+      assertEquals(List.of("hi"), ran);
+    } finally {
+      release.countDown();
+    }
+  }
 }

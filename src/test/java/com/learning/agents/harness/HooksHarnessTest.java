@@ -215,4 +215,35 @@ class HooksHarnessTest {
     assertFalse(out.contains("FAKE0123"), out);
     assertFalse(out.contains("<result>"), out);
   }
+
+  @Test
+  void cancelledFormatterLeavesTheWorkspaceAlone() throws Exception {
+    var workspace = new Workspace();
+    workspace.write(HooksHarness.CONFIG, "rate=0.10   \n");
+    var formatter = HooksHarness.formatter(workspace);
+    var args = Map.<String, Object>of("path", HooksHarness.CONFIG);
+    Thread.currentThread().interrupt();
+    try {
+      assertInstanceOf(
+          Hook.Allow.class,
+          formatter.handler().handle(new Hook.AfterTool("write_file", args, "r", false)));
+    } finally {
+      Thread.interrupted();
+    }
+    assertEquals("rate=0.10   \n", workspace.read(HooksHarness.CONFIG));
+  }
+
+  @Test
+  void replaceWritesOnlyOverTheExpectedContent() {
+    var workspace = new Workspace();
+    workspace.markTested();
+
+    assertFalse(workspace.replace(HooksHarness.CONFIG, "newer text", "stale"));
+    assertEquals("rate=0.15\n", workspace.read(HooksHarness.CONFIG));
+    assertTrue(workspace.testsAreFresh(), "a refused replace is not a change");
+    assertFalse(workspace.replace("missing.txt", "x", "y"));
+    assertTrue(workspace.replace(HooksHarness.CONFIG, "rate=0.15\n", "rate=0.10\n"));
+    assertEquals("rate=0.10\n", workspace.read(HooksHarness.CONFIG));
+    assertFalse(workspace.testsAreFresh());
+  }
 }

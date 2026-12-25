@@ -42,7 +42,8 @@ import java.util.function.Function;
  * given to the constructor, and the order is part of the behaviour: a {@link Modify} changes the
  * arguments the <em>next</em> hook sees, so a scanner that must see the final content is listed
  * after every hook that can change it. A {@link Deny} or an honoured {@link Block} ends the point:
- * later hooks at that point do not run. Hooks at {@link Point#AFTER_TOOL} all run.
+ * later hooks at that point do not run. Hooks at {@link Point#AFTER_TOOL} all run, after every tool
+ * run; a denied call never ran, so no after-tool hook sees it.
  *
  * <p><b>Timeouts and failures.</b> Each hook call runs on a pool of at most {@value
  * #MAX_HOOK_THREADS} daemon threads that belongs to the run and is shut down when it ends. The
@@ -69,9 +70,10 @@ import java.util.function.Function;
  * are data. Each is cut, has secrets from {@link SecretPatterns} replaced by {@code [redacted]},
  * and is escaped with {@link PromptText#escape} where it enters the prompt; a reason or an error
  * line is also flattened to one line (every line break, including {@code U+2028}, {@code U+2029}
- * and {@code U+0085}, becomes a space). An unknown tool's name and a rejected argument's name are
- * never echoed. The trace holds names, sizes, enum values and these cleaned one-line texts; it
- * never holds a prompt, a reply, an argument value, a tool result or a hook's context text.
+ * and {@code U+0085}, becomes a space). An unknown tool's name is never echoed; a rejected
+ * argument's name reaches the model only cut to 40 chars and redacted. The trace holds names,
+ * sizes, enum values and these cleaned one-line texts; it never holds a prompt, a reply, an
+ * argument value, a tool result or a hook's context text.
  *
  * <p><b>What it does not do.</b> It does not sandbox tools, run the tool under a time limit, or
  * stop a model from repeating a call (the turn cap bounds that). Redaction finds listed shapes
@@ -325,7 +327,6 @@ public final class HookedLoop {
     private int stopBlocks;
     private int contextItems;
     private int contextDropped;
-    private boolean released;
     private String answer = "";
     private final String task;
 
@@ -523,6 +524,7 @@ public final class HookedLoop {
     private Stop finish(String candidate) {
       Block block = null;
       Hook blocker = null;
+      boolean released = false;
       for (Hook hook : at(Point.STOP)) {
         Settled s = call(hook, new Hook.Stop(candidate), null);
         if (s.decision() instanceof AddContext c) {
