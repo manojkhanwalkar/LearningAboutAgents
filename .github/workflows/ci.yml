@@ -1,11 +1,12 @@
 # Build, test and coverage gate.
 # Every push to main runs the whole suite: `./mvnw verify` runs the unit tests (no Ollama needed),
 # JaCoCo with a 95% line-coverage gate, spotless:check, Checkstyle (google_checks) and Error Prone.
-# A pull request compiles everything and runs the style and Error Prone checks, but only the tests
-# of the packages it changes (and of the packages that import them): see .github/scripts/select_tests.py.
+# A pull request compiles everything and runs the style and Error Prone checks, but only the test
+# classes that reach a changed class (directly or through the classes that mention it): see
+# .github/scripts/select_tests.py.
 # The 95% coverage gate needs the whole suite, so it is enforced on main, not on a pull request;
-# a change that drops coverage is therefore found after the merge. Anything outside src/main/java and
-# src/test/java, the shared `llm` package or an unreadable diff runs the full suite on the PR too.
+# a change that drops coverage is therefore found after the merge. Anything outside src/main/java,
+# src/test/java and the harness and traces resources, or an unreadable diff, runs the full suite on the PR too.
 name: CI
 
 on:

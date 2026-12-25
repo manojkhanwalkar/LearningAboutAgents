@@ -28,10 +28,16 @@ class SelectTests(unittest.TestCase):
     def run_for(self, changes, base_files=None):
         with tempfile.TemporaryDirectory() as root:
             git(root, "init", "-q")
-            write(root, f"{MAIN}/harness/A.java", "package com.learning.agents.harness;\n")
-            write(root, f"{MAIN}/ops/Uses.java",
-                  "import com.learning.agents.harness.A;\n")
-            write(root, f"{MAIN}/rag/Alone.java", "package com.learning.agents.rag;\n")
+            write(root, f"{MAIN}/harness/A.java", "class A {}\n")
+            write(root, f"{MAIN}/ops/Uses.java", "class Uses { A a; }\n")
+            write(root, f"{MAIN}/rag/Alone.java", "class Alone {}\n")
+            write(root, f"{MAIN}/harness/Reader.java", 'class Reader { String p = "harness/agents/x.md"; }\n')
+            write(root, f"{TEST}/harness/ATest.java", "class ATest { A a; }\n")
+            write(root, f"{TEST}/ops/UsesTest.java", "class UsesTest { Uses u; }\n")
+            write(root, f"{TEST}/rag/AloneTest.java", "class AloneTest { Alone a; }\n")
+            write(root, f"{TEST}/harness/ReaderTest.java", "class ReaderTest { Reader r; }\n")
+            write(root, f"{TEST}/harness/Helper.java", "class Helper { A a; }\n")
+            write(root, f"{TEST}/harness/ViaHelperTest.java", "class ViaHelperTest { Helper h; }\n")
             write(root, "README.md", "x\n")
             for rel, text in (base_files or {}).items():
                 write(root, rel, text)
@@ -51,33 +57,42 @@ class SelectTests(unittest.TestCase):
         result = self.run_for({"docs/part1.md": "y\n", "README.md": "z\n"})
         self.assertEqual("none", result["mode"])
 
-    def test_one_package_runs_that_package_and_its_importers(self):
-        result = self.run_for({f"{MAIN}/harness/A.java": "package com.learning.agents.harness;\n// x\n"})
+    def test_a_changed_class_runs_its_test_and_every_test_that_reaches_it(self):
+        result = self.run_for({f"{MAIN}/harness/A.java": "class A { int x; }\n"})
         self.assertEqual("selected", result["mode"])
-        self.assertEqual(
-            "com/learning/agents/harness/**/*Test,com/learning/agents/ops/**/*Test", result["tests"])
+        self.assertEqual("ATest,UsesTest,ViaHelperTest", result["tests"])
 
-    def test_an_unrelated_package_runs_only_itself(self):
-        result = self.run_for({f"{TEST}/rag/AloneTest.java": "package com.learning.agents.rag;\n// x\n"})
-        self.assertEqual("com/learning/agents/rag/**/*Test", result["tests"])
+    def test_an_unrelated_class_runs_only_its_own_test(self):
+        result = self.run_for({f"{MAIN}/rag/Alone.java": "class Alone { int x; }\n"})
+        self.assertEqual("AloneTest", result["tests"])
 
-    def test_a_subpackage_counts_as_its_top_level_package(self):
-        result = self.run_for({f"{MAIN}/rag/deep/Inner.java": "package com.learning.agents.rag.deep;\n"})
-        self.assertEqual("com/learning/agents/rag/**/*Test", result["tests"])
+    def test_a_changed_test_runs_itself_and_tests_that_use_it(self):
+        result = self.run_for({f"{TEST}/harness/Helper.java": "class Helper { A a; int x; }\n"})
+        self.assertEqual("ViaHelperTest", result["tests"])
 
-    def test_pom_or_workflow_or_resources_run_everything(self):
-        for rel in ("pom.xml", ".github/workflows/ci.yml", "src/main/resources/corpus/a.txt"):
+    def test_a_resource_runs_the_classes_that_name_its_folder(self):
+        result = self.run_for({"src/main/resources/harness/agents/a.md": "x\n"})
+        self.assertEqual("selected", result["mode"])
+        self.assertEqual("ReaderTest", result["tests"])
+
+    def test_a_resource_no_class_names_runs_everything(self):
+        result = self.run_for({"src/main/resources/harness/unread/a.md": "x\n"})
+        self.assertEqual("full", result["mode"])
+
+    def test_pom_or_workflow_or_shared_resources_run_everything(self):
+        for rel in ("pom.xml", ".github/workflows/ci.yml", "src/main/resources/corpus/a.txt",
+                    "src/main/resources/simplelogger.properties"):
             with self.subTest(rel=rel):
                 self.assertEqual("full", self.run_for({rel: "y\n"})["mode"])
-
-    def test_shared_llm_package_and_root_package_run_everything(self):
-        for rel in (f"{MAIN}/llm/Helper.java", f"{MAIN}/OllamaConfig.java"):
-            with self.subTest(rel=rel):
-                self.assertEqual("full", self.run_for({rel: "class Y {}\n"})["mode"])
 
     def test_code_plus_docs_still_selects(self):
         result = self.run_for({f"{MAIN}/rag/Alone.java": "// y\n", "docs/a.md": "y\n"})
         self.assertEqual("selected", result["mode"])
+
+    def test_a_class_no_test_mentions_runs_a_harmless_placeholder(self):
+        result = self.run_for({f"{MAIN}/rag/Orphan.java": "class Orphan {}\n"})
+        self.assertEqual("selected", result["mode"])
+        self.assertEqual("NoTestSelected", result["tests"])
 
     def test_an_unreadable_diff_runs_everything(self):
         with tempfile.TemporaryDirectory() as root:
@@ -86,8 +101,8 @@ class SelectTests(unittest.TestCase):
                                  check=True, capture_output=True, text=True).stdout
             self.assertIn("mode=full", out)
 
-    def test_a_hostile_package_name_never_reaches_the_command_line(self):
-        result = self.run_for({f"{MAIN}/Bad$(x)/Evil.java": "class E {}\n"})
+    def test_a_hostile_class_name_never_reaches_the_command_line(self):
+        result = self.run_for({f"{MAIN}/rag/Bad$(x).java": "class E {}\n"})
         self.assertEqual("full", result["mode"])
 
 
