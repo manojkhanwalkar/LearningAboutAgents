@@ -241,3 +241,5 @@
 | **Review queue** | A persisted queue of agent drafts that a person approves, edits, rejects or sends back; each item carries its sources, confidence, risk and the consequence of approval, and each decision records the reviewer and time |
 | **Edit diff** | The changed lines between an agent's draft and the text a reviewer approved, stored with the decision; it shows where the agent falls short |
 | **Stale version** | The version of an item a reviewer saw is older than the current one; the action is refused so nobody approves text they did not read |
+| **Handoff package** | What an agent gives the person who takes over a case: a summary, the customer's and order's facts, what was tried, why it stopped and a suggested next step, so the customer is not asked again |
+| **Escalation trigger** | A rule that makes an agent stop and hand a case to a person: an amount over its authority, a risk label, a request for a person, low confidence, a step failing twice or frustration over two turns; checked in code where it can be |
