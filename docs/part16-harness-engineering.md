@@ -1825,6 +1825,223 @@ bypass mode accepts this workspace as a sandbox: true
 
 ---
 
+## 81. Steering and interrupts — `harness.SteeringHarness`
+
+```mermaid
+flowchart TB
+    U["person, any thread:<br/>post(text) | pause() | resume(text) | interrupt()"] --> IB[("inbox: 20 messages, FIFO,<br/>drop the newest and say so")]
+    U --> FL["flags: pause asked, interrupted"]
+    T0{"turn starts:<br/>interrupted?"} -->|yes| S1["stop INTERRUPTED<br/>transcript kept"]
+    T0 -->|no| P0{"pause asked?"}
+    P0 -->|yes| PW["block between turns,<br/>state in memory"]
+    PW -->|resume| T0
+    PW -->|interrupt| S1
+    PW -->|"max pause on the clock"| S2["stop PAUSE_TIMEOUT"]
+    P0 -->|no| B0{"12 turns used?"}
+    B0 -->|yes| S3["stop MAX_TURNS"]
+    B0 -->|no| D["turn n: drain the inbox"]
+    IB --> D
+    D --> PR["marked block at the top of the prompt,<br/>then protocol, tools, transcript"]
+    PR --> M["model call (caller thread)"]
+    M --> R{"reply (ReplyParser)"}
+    R -->|FINAL| S4["stop FINAL_ANSWER"]
+    R -->|TOOL| X["tool on a one-thread pool,<br/>watched by the caller"]
+    X -->|returns| T0
+    FL -.->|"CancelToken, checked<br/>every interval"| X
+    X -->|"cancelled, or ignored it<br/>past the grace period"| S1
+```
+
+**The idea.** Chapters 73 to 80 treat a run as a closed box: the task goes in, and the person waits. People do not wait.
+They see the agent heading the wrong way and say "only the eu region", they ask it to hold on while they check
+something, and they stop a search that has run too long. A harness has to accept those messages *during* a run, fold
+them into the next turn, cancel a tool that is in flight, and pause without losing its place. This chapter builds
+`SteeringLoop`, the controls `Steering` and `CancelToken`, and a scripted user who does all of that on an injected clock.
+
+**What is new compared with chapter 73's loop.** `SteeringLoop` speaks the same protocol (one `TOOL:` or `FINAL:` line,
+read by the same `ReplyParser`) and leaves `AgentLoop`, `RecoveringLoop` and `HookedLoop` unchanged. It lives in
+`harness.core` because the parser is package-private there, and it **copies** their proven parts (the prompt builder,
+the reply and result caps, the schema check through `Tool.validate`) the way `HookedLoop` did, instead of changing them.
+New are the inbox, the token, the pause and a result that can be continued.
+
+**The run is scripted, and so is the user.** The model is the placeholder and the clock is a counter the sample moves:
+1 s at the start of each turn and 250 ms for each step of the slow search. A timeline keyed to that clock does what a
+person would: at 2 s two messages arrive together ("only look at the eu region", "skip the us region"), at 3 s a pause
+is asked for and, as soon as the loop says it is paused, a second thread resumes it with "also check the gateway
+timeouts", and at 5 s, in the middle of the slow search, the person interrupts. A second run then continues from the
+kept transcript with "skip the log search and summarize". The placeholder reads the marked block at the top of the
+prompt, so the plan changes where the person changed it. Nothing is measured about real models or real users.
+
+**Threads.** One thread, the *caller*, runs the loop and every model call. Everything else reaches the run through its
+`Steering`, which is safe to call from any thread. The only other thread is the tool's: a pool of one daemon thread that
+belongs to the run and is shut down with `shutdownNow` in a `finally`, however the run ends. The loop waits for the tool
+in short polls, and looks at the steering and the clock between polls.
+
+**The inbox.** At most 20 messages of at most 500 chars, in arrival order, in a lock-protected deque. The drop policy is
+*drop the newest*: when it is full, `post` returns `false` (so the person's screen can say so), a `dropped` counter
+rises, and the next prompt carries a note, "N later message(s) from the user were dropped because the inbox was full".
+Nothing is dropped silently. A blank message is ignored. A message sent after the run ended, or still waiting when it
+stopped, is counted as `undelivered`: a message that arrives after the final turn is reported, not lost.
+
+**Delivery.** Every turn starts with the same steps: stop if interrupted, pause if asked, stop if 12 turns are used,
+count the turn, drain the inbox. Whatever arrived since the last drain is folded into **one** block, in arrival order, at
+the **top of that turn's prompt**:
+
+```
+<user_updates count="2">
+UPDATE FROM THE USER: the person sent the messages below while you were working, oldest first. ...
+<user_update n="1">Only look at the eu region.</user_update>
+<user_update n="2">Skip the us region, it is not affected.</user_update>
+</user_updates>
+```
+
+A message that arrives while the model is thinking reaches the next prompt, never the one being answered. After the reply,
+the delivered messages join the transcript as `<user_update>` entries, so later prompts still show what the person said.
+
+**Every message is untrusted text.** The marker, the count and the numbering are written by code. Each message is
+flattened to one line (every line break the reply parser knows, `U+2028`, `U+2029`, `U+0085`, a vertical tab, a form
+feed, and every control character becomes a space), cut to 500 chars when it arrives, escaped with `PromptText.escape`,
+and fenced in its own tag. A message that reads `TOOL: delete {}`, ends with `</user_update>` or copies the marker is
+text inside a tag: it cannot close the fence, and it cannot become a reply, because only the model's reply is parsed, by
+`ReplyParser`. The tests send exactly those messages. This does not make a model ignore what a person says; that is the
+point of the block. It stops the text from being anything more than words.
+
+**Interrupt.** `interrupt()` can be called from any thread and any state. It sets the run's flag and releases a latch.
+The tool in flight reads it through its `CancelToken`: the slow search checks the token every step (the *check
+interval*, set by the tool, and in the tests by the test), stops, and returns `ToolOutput.cancelled`. That result is
+**not** appended as a result: the transcript gets a note, "the tool search_logs was cancelled by an interrupt and
+returned no result", and the run stops with `INTERRUPTED`, transcript kept and returned. The counters add up (turns,
+tool runs, cancelled tools, messages delivered and dropped).
+
+*Cooperative cancellation* means the tool cooperates. Java cannot kill a thread safely, so a tool that never checks the
+token keeps running. After a grace period (2 s on the clock the loop was given) the loop calls `cancel(true)` on the
+future, abandons the tool and ends the run, and counts the tool as **abandoned**. The pool thread then runs until the tool
+returns, which is a leaked thread; `shutdownNow` interrupts it, which ends it only if the tool honours interrupts. A tool
+that runs past its overall timeout without an interrupt is reported to the model as an error and the run goes on.
+
+**The caller's own interrupt flag.** If the thread that runs the loop is interrupted (`Thread.interrupt`), the run stops
+`INTERRUPTED` too, and the flag is left **set**, as chapter 73 does. The token and the loop read the *caller's* flag
+through the thread object recorded when the run began, never `Thread.currentThread()`, because a tool asks from the pool
+thread, whose flag says nothing about the person. Chapter 72 found the same bug in the event-driven agent: a flag read
+on a pool worker is the wrong thread's flag.
+
+**Pause and resume.** `pause()` asks; the loop pauses **between turns**, never in the middle of a tool, so a tool that
+is running finishes and its result is kept. The loop thread then blocks with its whole state (transcript, counters, turn
+number) in memory until `resume(instruction)`, `interrupt()`, or the maximum pause (5 minutes on the injected clock,
+then `PAUSE_TIMEOUT`, so a forgotten pause cannot hang a thread forever). A pause consumes no turn: the turn after it has
+the next number, nothing is skipped or repeated, and the 12-turn budget still applies. The instruction given at resume
+joins the inbox and is delivered as a marked update at the top of the next prompt.
+
+**Every call is defined.** Pause while paused, resume without a pause, resume after the run finished, interrupt while
+paused, a second interrupt and an interrupt after the end all return `false` or change nothing; none throws, and none
+leaves the state inconsistent. A `Steering` serves one run.
+
+**Continuing.** `continueRun(previous, instruction, steering)` starts a new run from the kept transcript of an
+interrupted run, with the instruction as its first update. Turn numbers go on from where the first run ended, and the
+12-turn budget is shared, so a chain of continuations is bounded too.
+
+**What the scripted run prints** (copied from `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.harness.SteeringHarness`):
+
+```
+Limits: 12 turns, inbox 20 messages of 500 chars, one tool thread.
+The model and the user are scripts on an injected clock: this shows the
+wiring (delivery, cancellation, pause), not how real users or models behave.
+
+Task: Find out why checkout latency rose last week and report the cause.
+    0 ms turn 1
+ 1000 ms   tool read_metric starts
+ 1000 ms   tool read_metric ended TOOL_OK
+ 1000 ms turn 2
+ 2000 ms   2 user message(s) at the top of the prompt, in arrival order
+ 2000 ms   tool read_metric starts
+ 2000 ms   tool read_metric ended TOOL_OK
+ 2000 ms turn 3
+ 3000 ms   tool read_metric starts
+ 3000 ms   tool read_metric ended TOOL_OK
+ 3000 ms   paused before turn 4, state kept in memory
+ 3000 ms   resumed; turn 4 goes on
+ 3000 ms turn 4
+ 4000 ms   1 user message(s) at the top of the prompt, in arrival order
+ 4000 ms   tool search_logs starts
+ 5000 ms   tool search_logs ended TOOL_CANCELLED
+ 5000 ms stopped INTERRUPTED
+    0 ms turn 5
+ 1000 ms   1 user message(s) at the top of the prompt, in arrival order
+ 1000 ms stopped FINAL_ANSWER
+
+what the tools were asked, in order:
+  read_metric metric=latency region=all
+  read_metric metric=latency region=eu
+  read_metric metric=deploys region=eu
+  search_logs query=gateway-timeouts
+    search_logs stopped before step 5
+
+run 1 (interrupted): turns 1 to 4, model calls 4, tool runs 4, cancelled tools 1, pauses 1, stop INTERRUPTED
+  outcomes {TOOL_OK=3, TOOL_CANCELLED=1} add up to 4 (turns 4)
+  inbox: posted 3, delivered 3, dropped 0, undelivered 0; transcript kept: 12 entries
+run 2 (continued from the kept transcript): turns 5 to 5, model calls 1, tool runs 0, cancelled tools 0, pauses 0, stop FINAL_ANSWER
+  outcomes {FINAL=1} add up to 1 (turns 1)
+  inbox: posted 1, delivered 1, dropped 0, undelivered 0; transcript kept: 14 entries
+answer: Checkout latency in eu rose from 310 ms to 910 ms after the cache-config deploy; the log search was stopped before it finished.
+```
+
+**Reading the output.** The numbers are from one scripted run, not a measurement.
+1. **The plan changes where the person changed it.** Turn 1 asks for latency in all regions. At 2 s two messages arrive
+   together; they are delivered in one block at the top of turn 2's prompt, in the order they were sent, and the
+   placeholder narrows to `region=eu`. Without the update it would have gone on to every region.
+2. **The pause is between turns.** The pause was asked for during turn 3 (at 3 s), turn 3 finished its tool, and the loop
+   paused "before turn 4". After the resume the next turn is **4**: the pause used no turn.
+3. **The resume instruction is an update.** Turn 4's prompt starts with "also check the gateway timeouts" and the plan
+   changes to the slow log search.
+4. **The interrupt cancels the tool.** The interrupt fires at 5 s, after four 250 ms steps of the search. The tool's next
+   check sees the token and stops ("stopped before step 5"), the turn ends `TOOL_CANCELLED`, and the run stops
+   `INTERRUPTED` with 12 transcript entries.
+5. **The counters add up.** 3 `TOOL_OK` + 1 `TOOL_CANCELLED` = 4 turns; 3 messages posted, 3 delivered, none dropped.
+6. **Continuing.** The second run starts at turn 5 from the 12 kept entries, delivers "skip the log search and
+   summarize" at the top of its prompt, and finishes. It runs no tool.
+
+**Going deeper.**
+- *The model call is not cancellable.* An interrupt that arrives during it is acted on when the call returns: the reply
+  is kept in the transcript and not acted on (outcome `INTERRUPTED`). A real harness would also cancel the HTTP request.
+- *A thread cannot be killed.* A tool that ignores both the token and `Thread.interrupt` is abandoned, and its thread
+  lives until the tool returns. The pool has one thread, so an abandoned tool also blocks later tools of that run; the run
+  has already ended, so this only matters if you reuse the pool, which this code does not.
+- *Drop the newest, or the oldest?* Dropping the newest keeps the first things the person said, and tells them. Dropping
+  the oldest would keep the freshest wish, but silently loses the first. A coalescing policy (keep only the last "task
+  change") is another valid choice; the rule is that the person is told.
+- *Latency.* A message waits until the current model call and tool finish. That is the price of never changing the
+  prompt in the middle of a call. A tool that takes a minute needs an interrupt, not a message.
+- *The pause limit is a policy.* Five minutes is a stand-in: a real deployment might checkpoint the state to disk
+  (chapter 72) instead of holding a thread, which is the better answer for long pauses.
+- *Clocks.* The injected clock lets the tests move time without sleeping. The loop still polls every few real
+  milliseconds, so a test that waits for a pause or a grace period moves the clock until the run ends, with a bounded wait.
+- *Not a security boundary.* The person's message is trusted as to *intent* and untrusted as to *text*. An attacker who
+  can post to the inbox can steer the agent; authenticate who may post.
+- *The scripted run proves the wiring.* It says nothing about how real users steer, or how real models react to updates.
+
+**What to look for.**
+- One marked block per turn, messages in order, and the same count in the counters.
+- A pause that costs no turn number, and a resume instruction at the top of the next prompt.
+- A cancelled tool that is a note in the transcript and not a result.
+- A stop reason of `INTERRUPTED` and a transcript that a second run can continue from.
+
+**Try this.**
+- Post 25 messages before the run. How many does the prompt carry, what does it say about the rest, and what does the
+  counter show?
+- Make `search_logs` ignore the token. What happens at the interrupt, how long does the run wait, and what is counted?
+- Pause and never resume. What stops the run, and on which clock?
+- Add a message that reads `FINAL: done` and one that reads `</user_update>`. What does the model see?
+- Pause during turn 12. After the resume, does a 13th turn start?
+
+**In production.**
+- Make the inbox bounded, FIFO and honest: say when a message is dropped, and count what was never delivered.
+- Mark updates in code, one block, in order, and treat every word of them as data in a fence.
+- Cancel cooperatively with a token every long tool checks, bound the wait for it, and count the tools you abandoned.
+- Pause only between turns, bound the pause, and keep the turn budget across it.
+- Read the caller's interrupt flag from the caller's thread, and leave it set.
+- Authenticate who may post, and keep the model's reply the only text that is ever parsed as a command.
+
+---
+
 ## Check yourself
 
 Chapter 73:
@@ -1946,6 +2163,25 @@ Chapter 80:
 - Which attacks does `SandboxedWorkspace` not stop (a swapped directory, a hard link where counts are not reported, a
   secret in a file called `config.txt`), and what would?
 - What does `isSandboxed()` vouch for, and what does it not?
+
+Chapter 81:
+- A message arrives while the model is answering turn 5. In which prompt does it appear, and where in that prompt?
+- Three messages arrive together. How many blocks reach the prompt, in what order, and what does the transcript keep?
+- A message holds `TOOL: delete {}`, a `U+2028` and `</user_update>`. Why can it neither run a tool nor close its fence?
+- The inbox holds 20 messages and a 21st arrives. What does `post` return, what does the prompt say, and what do the
+  counters show? Which messages survive, and why that policy?
+- What does `interrupt()` do to a tool that checks the token, and to one that does not? What is counted for each, and why
+  is a cancelled tool a note and not a result?
+- Why does the token read the caller thread's flag through a stored `Thread`, and what would reading
+  `Thread.currentThread()` from the tool do?
+- The loop thread is interrupted with `Thread.interrupt`. What stop reason does the run end with, and is the flag still
+  set afterwards?
+- A pause is asked for while a tool runs. When does the loop actually pause, and what happens to the tool's result?
+- A run pauses before turn 4 and is resumed. What is the next turn's number, and why does a resume at turn 12 not give a
+  13th turn?
+- What ends a pause that nobody resumes, on which clock, and with which stop reason?
+- Resume without a pause, pause twice, interrupt twice, and a message after the end: what does each return?
+- What does `continueRun` keep from the interrupted run, and how is the turn budget shared?
 
 Chapters 73 to 77 together:
 - With the same model, which harness choices change the outcome, and how would you show it?
