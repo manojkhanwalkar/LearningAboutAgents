@@ -37,17 +37,24 @@ visible: every step is typed as code, LLM, human or wait, in its Javadoc and in 
 - **Code steps.** `create_accounts` creates the new hire's account in the calendar and the task tracker (a `409` for a
   known email returns the existing id, so a rerun finds it); `order_laptop` places the equipment order. Every write
   carries an idempotency key built from the hire's email, so a retry or a rerun after a crash creates nothing twice.
+  Bodies are written with their fields in a fixed order: `Map.of` iterates differently in each JVM, and a service
+  refuses a known key sent with a different body.
   A `5xx` or network error is retried with full-jitter backoff, at most `CODE_ATTEMPTS = 3`; a `4xx` stops at once. A
   step that runs out of attempts **stops the process** with its reason (`stopped: create_accounts failed: ...`).
 - **The wait and its deadline.** Each tick resumes `await_laptop`, which asks the warehouse whether the laptop shipped.
   At `LAPTOP_DEADLINE = 3 days` after the order, and not a minute before, it escalates to IT, once: the LLM drafts the
-  message (a template if the draft is empty or the call fails) and code sends it as a task for the IT administrator.
+  message (a template if the draft is empty or the call fails), cut to the task tracker's 200-character title limit,
+  and code sends it as a task for the IT administrator. Sending is a code step: if it fails, the process stops with
+  the reason rather than carrying on with IT never told. If the node reruns after a crash and redrafts the message,
+  the service answers `422` for the reused key with a new body; that means the task already exists, so nothing is
+  sent twice.
 - **LLM steps with fallbacks.** `draft_plan` gets the role and the team documents, escaped inside tags, and must
   return `PLAN:` and 3 to 7 day lines within 2,000 characters; anything else, or a failed call, gives the template plan,
   and the process carries on. `answer_questions` retrieves the team document sharing the most words with each question
   and accepts an answer only if it cites that document as `[doc-id]`; otherwise the hire is told to ask their buddy.
 - **The human step.** `manager_review` reads a decision set from outside (`approve`, or `edit: <plan>`); with no
-  decision it pauses again.
+  decision it pauses again. `review` refuses any other decision, and refuses one while no plan is waiting: a decision
+  recorded early would approve a plan nobody has read.
 
 **The flow, step by step.** A scripted run (`./mvnw exec:java -Dexec.mainClass=com.learning.agents.workflow.HybridWorkflow`).
 The calendar answers `503` once, simulated days pass, the program restarts on day 2 (a new graph reads the

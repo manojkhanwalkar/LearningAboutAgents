@@ -76,8 +76,8 @@ public final class HybridWorkflow {
   /** The longest plan accepted from the model. */
   public static final int MAX_PLAN_CHARS = 2_000;
 
-  /** The longest escalation message sent. */
-  public static final int MAX_MESSAGE_CHARS = 500;
+  /** The longest escalation message sent: the task tracker's title limit. */
+  public static final int MAX_MESSAGE_CHARS = 200;
 
   /** The checkpoint thread of the sample's process. */
   public static final String THREAD = "onboarding-quinn";
@@ -165,9 +165,13 @@ public final class HybridWorkflow {
         Map.of("end", END, "next", "await_laptop"));
     graph.addConditionalEdges(
         "await_laptop",
-        edge_async(
-            state -> state.status().equals(OnboardingState.WAITING_LAPTOP) ? "wait" : "next"),
-        Map.of("wait", "await_laptop", "next", "draft_plan"));
+        edge_async(state -> {
+          if (stopped(state)) {
+            return "end";
+          }
+          return state.status().equals(OnboardingState.WAITING_LAPTOP) ? "wait" : "next";
+        }),
+        Map.of("end", END, "wait", "await_laptop", "next", "draft_plan"));
     graph.addEdge("draft_plan", "manager_review");
     graph.addConditionalEdges(
         "manager_review",
@@ -213,11 +217,42 @@ public final class HybridWorkflow {
     return graph.invoke(GraphInput.resume(), config()).orElseThrow();
   }
 
-  /** Records the manager's decision ({@code approve} or {@code edit: <plan>}) and resumes. */
+  /**
+   * Records the manager's decision ({@code approve} or {@code edit: <plan>}) and resumes.
+   *
+   * @throws IllegalArgumentException if the decision is neither
+   * @throws IllegalStateException if no plan is waiting for review: a decision taken earlier would
+   *     approve a plan nobody has read
+   */
   public static OnboardingState review(CompiledGraph<OnboardingState> graph, String decision)
       throws Exception {
-    var next = graph.updateState(config(), Map.of(OnboardingState.REVIEW, decision));
+    if (!validDecision(decision)) {
+      throw new IllegalArgumentException("a decision is approve or edit: <plan>");
+    }
+    String status = graph.getState(config()).state().status();
+    if (!status.equals(OnboardingState.WAITING_REVIEW)) {
+      throw new IllegalStateException("no plan is waiting for review: " + status);
+    }
+    var next = graph.updateState(config(), Map.of(OnboardingState.REVIEW, decision.strip()));
     return graph.invoke(GraphInput.resume(), next).orElseThrow();
+  }
+
+  static boolean validDecision(String decision) {
+    String d = decision == null ? "" : decision.strip();
+    return d.equals("approve") || (d.startsWith("edit:") && !d.substring(5).isBlank());
+  }
+
+  /**
+   * A JSON object with its fields in the order given. {@code Map.of} iterates in an order that
+   * changes from one JVM to the next, so a rerun after a restart would send the same idempotency
+   * key with a different body, which a service refuses.
+   */
+  private static String json(String... namesAndValues) {
+    var fields = new LinkedHashMap<String, Object>();
+    for (int i = 0; i < namesAndValues.length; i += 2) {
+      fields.put(namesAndValues[i], namesAndValues[i + 1]);
+    }
+    return Json.write(fields);
   }
 
   // ---- code steps ----
@@ -255,7 +290,7 @@ public final class HybridWorkflow {
         postWithRetry(
             s,
             service.resolve("/users"),
-            Json.write(Map.of("name", name, "email", email)),
+            json("name", name, "email", email),
             "user-" + email,
             Set.of(409));
     return new Created((String) Json.readObject(reply.reply().body()).get("id"), reply.retries());
@@ -319,7 +354,7 @@ public final class HybridWorkflow {
           postWithRetry(
               s,
               s.warehouse().resolve("/equipment-orders"),
-              Json.write(Map.of("item", "Engineer laptop", "for", state.hire())),
+              json("item", "Engineer laptop", "for", state.hire()),
               "laptop-" + state.email(),
               Set.of());
       return Map.of(
@@ -400,11 +435,13 @@ public final class HybridWorkflow {
     } catch (RuntimeException e) {
       source = "template";
       message =
-          "The laptop for "
-              + state.hire()
-              + " (order "
-              + state.equipmentId()
-              + ") is late; please chase it.";
+          PromptText.truncate(
+              "The laptop for "
+                  + state.hire()
+                  + " (order "
+                  + state.equipmentId()
+                  + ") is late; please chase it.",
+              MAX_MESSAGE_CHARS);
     }
     Company.Staff it =
         Company.seeded().staff().stream()
@@ -415,15 +452,22 @@ public final class HybridWorkflow {
     try {
       String itEmail = it.name().toLowerCase(Locale.ROOT).replace(' ', '.') + "@example.com";
       String itUser = ensureUser(s, s.tasks(), it.name(), itEmail).id();
-      postWithRetry(
-          s,
-          s.tasks().resolve("/tasks"),
-          Json.write(Map.of("user_id", itUser, "title", message)),
-          "escalate-" + state.equipmentId(),
-          Set.of());
-      outcome = "drafted by " + source + ", sent by code to " + it.name();
+      // A 422 means the key was used with another body: the node sent an earlier draft and the
+      // program died before the checkpoint, so the task exists and is not sent again.
+      var sent =
+          postWithRetry(
+              s,
+              s.tasks().resolve("/tasks"),
+              json("user_id", itUser, "title", message),
+              "escalate-" + state.equipmentId(),
+              Set.of(422));
+      outcome =
+          sent.reply().status() == 422
+              ? "already sent to " + it.name() + " before a restart"
+              : "drafted by " + source + ", sent by code to " + it.name();
     } catch (StepFailedException e) {
-      outcome = "drafted by " + source + ", NOT sent: " + e.getMessage();
+      // Sending is a code step: IT was not told, so the process stops with the reason.
+      return stop("escalate_to_it", e);
     }
     return Map.of(
         OnboardingState.ESCALATED,
@@ -490,7 +534,7 @@ public final class HybridWorkflow {
 
   private static Map<String, Object> managerReview(OnboardingState state) {
     String decision = state.review().strip();
-    if (decision.isEmpty()) {
+    if (!validDecision(decision)) {
       return Map.of(OnboardingState.STATUS, OnboardingState.WAITING_REVIEW);
     }
     var update = new LinkedHashMap<String, Object>();

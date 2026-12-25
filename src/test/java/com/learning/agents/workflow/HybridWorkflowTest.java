@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.fakes.FakeServices;
+import com.learning.agents.fakes.Json;
 import com.learning.agents.fakes.ManualClock;
 import com.learning.agents.integrations.HttpJson;
 import com.learning.agents.workflow.OnboardingState.Kind;
@@ -16,6 +17,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.List;
+import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import org.bsc.langgraph4j.CompiledGraph;
@@ -228,6 +230,97 @@ class HybridWorkflowTest {
         Set.of(Kind.CODE, Kind.LLM, Kind.HUMAN, Kind.WAIT),
         Set.copyOf(state.steps().stream().map(OnboardingState.Step::kind).toList()));
     assertEquals(4 * 24 * 60, state.steps().get(3).minutes());
+  }
+
+  @Test
+  void escalationDraftLongerThanTaskTitleIsStillSent() throws Exception {
+    Function<String, String> wordy = p -> p.contains("message to IT") ? "Hi IT, ".repeat(60) : "x";
+    var graph = graph(wordy);
+    begin(graph);
+    clock.advance(HybridWorkflow.LAPTOP_DEADLINE);
+    var state = HybridWorkflow.resume(graph);
+    assertEquals(1, fakes.taskTracker().items().size(), state.steps().toString());
+    assertTrue(fakes.taskTracker().items().get(0).title().length() <= 200);
+  }
+
+  @Test
+  void escalationThatCannotBeSentStopsTheProcess() throws Exception {
+    var graph = graph(HybridWorkflow.placeholder());
+    begin(graph);
+    fakes.taskTracker().faults().unavailable("/tasks", HybridWorkflow.CODE_ATTEMPTS);
+    clock.advance(HybridWorkflow.LAPTOP_DEADLINE);
+    var state = HybridWorkflow.resume(graph);
+    assertTrue(state.status().startsWith("stopped: escalate_to_it failed"), state.status());
+    assertEquals(0, fakes.taskTracker().items().size());
+  }
+
+  @Test
+  void escalationRedraftedAfterCrashIsNotSentTwice() throws Exception {
+    var graph = graph(HybridWorkflow.placeholder());
+    var state = begin(graph);
+    // The node sent an earlier draft, then the program died before the checkpoint was written.
+    var http = new HttpJson(Duration.ofSeconds(5));
+    String token = fakes.tokenFor("engine", Set.of("tasks:write")).accessToken();
+    var tasks = fakes.taskTracker().baseUri();
+    var user =
+        http.send(
+            "POST",
+            tasks.resolve("/users"),
+            Map.of("Authorization", "Bearer " + token),
+            "{\"name\":\"Riley Shaw\",\"email\":\"riley.shaw@example.com\"}",
+            "application/json");
+    String itUser = (String) Json.readObject(user.body()).get("id");
+    http.send(
+        "POST",
+        tasks.resolve("/tasks"),
+        Map.of(
+            "Authorization",
+            "Bearer " + token,
+            "Idempotency-Key",
+            "escalate-" + state.equipmentId()),
+        "{\"user_id\":\"" + itUser + "\",\"title\":\"an earlier draft\"}",
+        "application/json");
+    clock.advance(HybridWorkflow.LAPTOP_DEADLINE);
+    state = HybridWorkflow.resume(graph);
+    assertEquals(1, fakes.taskTracker().items().size());
+    assertEquals(OnboardingState.WAITING_LAPTOP, state.status());
+    var row = state.steps().getLast();
+    assertFalse(row.outcome().contains("NOT sent"), row.outcome());
+  }
+
+  @Test
+  void requestBodiesKeepFieldOrderSoRestartedRunReplays() throws Exception {
+    // An earlier program run (another JVM) sent this body under the same key.
+    var http = new HttpJson(Duration.ofSeconds(5));
+    String token = fakes.tokenFor("engine", Set.of("calendar:write")).accessToken();
+    var first =
+        http.send(
+            "POST",
+            fakes.calendar().baseUri().resolve("/users"),
+            Map.of("Authorization", "Bearer " + token, "Idempotency-Key", "user-quinn-example.com"),
+            "{\"name\":\"Quinn Abbott\",\"email\":\"quinn@example.com\"}",
+            "application/json");
+    assertEquals(201, first.status());
+    var state = begin(graph(HybridWorkflow.placeholder()));
+    assertEquals(OnboardingState.WAITING_LAPTOP, state.status(), state.status());
+    assertEquals(1, fakes.calendar().users().size());
+  }
+
+  @Test
+  void reviewAcceptsOnlyKnownDecisionWhilePlanWaits() throws Exception {
+    var graph = graph(HybridWorkflow.placeholder());
+    var state = begin(graph);
+    assertThrows(IllegalStateException.class, () -> HybridWorkflow.review(graph, "approve"));
+    fakes.warehouse().ship(state.equipmentId());
+    state = HybridWorkflow.resume(graph);
+    assertEquals(OnboardingState.WAITING_REVIEW, state.status());
+    assertEquals("", state.review(), "the early decision was not recorded");
+    assertThrows(IllegalArgumentException.class, () -> HybridWorkflow.review(graph, "reject"));
+    assertThrows(IllegalArgumentException.class, () -> HybridWorkflow.review(graph, "edit:  "));
+    state = HybridWorkflow.resume(graph);
+    assertEquals(OnboardingState.WAITING_REVIEW, state.status(), "still waiting for a decision");
+    state = HybridWorkflow.review(graph, "approve");
+    assertEquals(OnboardingState.DONE, state.status());
   }
 
   @Test
