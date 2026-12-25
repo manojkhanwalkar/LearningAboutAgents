@@ -7,6 +7,7 @@ import com.learning.agents.llm.PromptText;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.function.Function;
 
 /**
@@ -53,23 +54,28 @@ public interface AgentEnvironment extends AutoCloseable {
    */
   record Action(String tool, Map<String, Object> args) {
 
-    /** Copies the arguments. */
+    /** Copies the arguments; a null tool name or argument is refused here, not inside a step. */
     public Action {
+      Objects.requireNonNull(tool, "tool");
       args = Map.copyOf(args);
     }
   }
 
   /**
-   * What the agent sees: text, with control characters other than line breaks masked and a cut to
-   * {@link #MAX_OBSERVATION_CHARS} that says how much was dropped.
+   * What the agent sees: text, with every control character other than {@code \n} masked (also the
+   * C1 controls such as U+0085 and the Unicode line and paragraph separators) and a cut to {@link
+   * #MAX_OBSERVATION_CHARS} that says how much was dropped.
    *
    * @param text the observation text
    */
   record Observation(String text) {
 
+    /** Every control character (C0 and C1) and the Unicode line and paragraph separators but \n. */
+    private static final String MASKED = "[\\p{Cc}\\p{Zl}\\p{Zp}&&[^\\n]]";
+
     /** Masks control characters and cuts the text. */
     public Observation {
-      String flat = text.replaceAll("[\\p{Cntrl}&&[^\\n]]", "?");
+      String flat = text.replaceAll(MASKED, "?");
       if (flat.length() > MAX_OBSERVATION_CHARS) {
         flat =
             PromptText.truncate(flat, MAX_OBSERVATION_CHARS)
@@ -260,6 +266,6 @@ public interface AgentEnvironment extends AutoCloseable {
   }
 
   private static String flat(String text, int max) {
-    return PromptText.truncate(text, max).replaceAll("\\p{Cntrl}", "?");
+    return PromptText.truncate(text, max).replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]", "?");
   }
 }
