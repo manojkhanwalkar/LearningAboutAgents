@@ -514,13 +514,11 @@ public final class MeetingToTasks {
             .orElseThrow(() -> new IllegalArgumentException("unknown review item"));
     if (item.status() == Status.PENDING || item.status() == Status.REJECTED) {
       trace.add("execute " + plan.meeting().id() + ": not approved (" + item.status() + ")");
-      return new Outcome(
-          Result.NOT_APPROVED, 0, 0, 0, 0, 0, FollowUp.SKIPPED, Optional.empty());
+      return new Outcome(Result.NOT_APPROVED, 0, 0, 0, 0, 0, FollowUp.SKIPPED, Optional.empty());
     }
     if (executed.contains(plan.reviewId())) {
       trace.add("execute " + plan.meeting().id() + ": already run");
-      return new Outcome(
-          Result.ALREADY_RUN, 0, 0, 0, 0, 0, FollowUp.SKIPPED, Optional.empty());
+      return new Outcome(Result.ALREADY_RUN, 0, 0, 0, 0, 0, FollowUp.SKIPPED, Optional.empty());
     }
     String approved = item.decision().finalText();
     int rejected = 0;
@@ -653,7 +651,8 @@ public final class MeetingToTasks {
 
   /**
    * The summary draft. Only tasks the tracker holds as approved are listed as tasks and addressed;
-   * the others are listed apart, so whoever sends it does not announce a change that did not happen.
+   * the others are listed apart, so whoever sends it does not announce a change that did not
+   * happen.
    */
   private static Email email(Plan plan, Collection<Task> tasks, Map<Task, String> notApplied) {
     var body = new ArrayList<String>();
@@ -671,10 +670,8 @@ public final class MeetingToTasks {
     if (!notApplied.isEmpty()) {
       body.add("");
       body.add("Not in the tracker as written (check before sending):");
-      notApplied.forEach(
-          (t, why) ->
-              body.add(
-                  "- " + t.owner().name() + ": " + t.title() + " (due " + t.due() + "): " + why));
+      notApplied.forEach((t, why) ->
+          body.add("- " + t.owner().name() + ": " + t.title() + " (due " + t.due() + "): " + why));
     }
     return new Email(
         List.copyOf(to), "Meeting summary: " + plan.meeting().title(), String.join("\n", body));

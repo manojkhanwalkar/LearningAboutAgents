@@ -385,7 +385,7 @@ class MeetingToTasksTest {
   }
 
   @Test
-  void aCutTranscriptIsNotedInTheDraft() throws Exception {
+  void cutTranscriptIsNotedInTheDraft() throws Exception {
     var lines = new ArrayList<String>();
     for (int i = 0; i < MeetingToTasks.MAX_LINES + 1; i++) {
       lines.add("A: b");
@@ -396,7 +396,7 @@ class MeetingToTasksTest {
   }
 
   @Test
-  void aFailedFollowUpIsTriedAgainOnTheNextRun() throws Exception {
+  void failedFollowUpIsTriedAgainOnTheNextRun() throws Exception {
     var flow = sampleFlow();
     Plan plan = flow.plan(MeetingToTasks.sampleMeeting());
     approve(plan);
