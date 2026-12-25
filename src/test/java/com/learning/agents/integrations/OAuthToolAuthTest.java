@@ -355,6 +355,15 @@ class OAuthToolAuthTest {
   }
 
   @Test
+  void stepUpRevokesThePairItReplaces() {
+    var layer = layer();
+    layer.consent(OAuthToolAuth.START_SCOPES);
+    String old = tokens.current().orElseThrow().refreshToken();
+    layer.consent(Set.of("orders:read", "refunds:write"));
+    assertThrows(DeviceFlowClient.ConsentDeclinedException.class, () -> flow.refresh(old));
+  }
+
+  @Test
   void revokedRefreshTokenNeedsConsent() {
     var layer = layer();
     layer.consent(OAuthToolAuth.START_SCOPES);

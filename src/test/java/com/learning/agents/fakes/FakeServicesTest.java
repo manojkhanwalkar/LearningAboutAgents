@@ -119,6 +119,18 @@ class FakeServicesTest {
     // Without a key the write happens again.
     call(fakes.billing(), "POST", "/refunds", body);
     assertEquals(2, fakes.billing().refunds().size());
+    // Keys belong to one subject: another user's same key is a new request, not a replay.
+    String other = fakes.tokenFor("u2", Set.of("refunds:write")).accessToken();
+    var theirs =
+        http.send(
+            "POST",
+            fakes.billing().baseUri().resolve("/refunds"),
+            Map.of("Authorization", "Bearer " + other, "Idempotency-Key", "k-1"),
+            body,
+            "application/json");
+    assertEquals(201, theirs.status());
+    assertEquals(null, theirs.header("idempotent-replayed"));
+    assertEquals(3, fakes.billing().refunds().size());
   }
 
   @Test
