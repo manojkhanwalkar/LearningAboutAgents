@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.browser.SelfHealingWebAgent.Env;
@@ -170,6 +171,26 @@ class SelfHealingWebAgentTest {
   }
 
   @Test
+  void waitEndsEvenWhenThePauseDoesNotMoveTheClock() throws Exception {
+    agent().recordOnV1(opener(), KEY);
+    var frozen =
+        new SelfHealingWebAgent(
+            SelfHealingWebAgent.placeholder(),
+            secrets,
+            clock,
+            d -> {},
+            Duration.ZERO,
+            store,
+            Limits.DEFAULT,
+            trace::add);
+    RunResult r =
+        assertTimeoutPreemptively(
+            Duration.ofSeconds(20), () -> frozen.scriptAlone(stored(), opener()));
+    // the rows never appear on a clock that does not move: the table wait gives up
+    assertEquals(3, r.failedStep());
+  }
+
+  @Test
   void bannerWithAnotherNameIsLeftAloneAndStuckBannerIsClickedAtMostThreeTimes() throws Exception {
     agent().recordOnV1(opener(), KEY);
     tweak =
@@ -321,6 +342,34 @@ class SelfHealingWebAgentTest {
     assertTrue(lastDriver().url().startsWith(FakeBrowserDriver.BASE));
     assertTrue(r.log().stream().anyMatch(l -> l.contains("repair reply refused")));
     assertTrue(prompts.get(1).contains("YOUR LAST REPLY WAS REFUSED"));
+  }
+
+  @Test
+  void elementWhoseNameIsTooLongToRecordIsRefusedBeforeItIsClicked() throws Exception {
+    agent().recordOnV1(opener(), KEY);
+    tweak =
+        d ->
+            d.elementsHook =
+                e ->
+                    e.stream()
+                        .map(x ->
+                            x.name().equals("Download report")
+                                ? new PageElement(
+                                    x.id(),
+                                    x.role(),
+                                    "&".repeat(30) + "Download report",
+                                    x.value(),
+                                    x.enabled(),
+                                    x.commit(),
+                                    x.options())
+                                : x)
+                        .toList();
+    RunResult r =
+        agent(repairs(SelfHealingWebAgent.placeholder()), Limits.DEFAULT)
+            .hybrid("hybrid", opener(), KEY);
+    assertNotHealed(r, 2);
+    assertTrue(r.log().stream().anyMatch(l -> l.contains("too long")), r.log().toString());
+    assertTrue(r.bestSeller().isEmpty());
   }
 
   @Test

@@ -441,6 +441,7 @@ public final class SelfHealingWebAgent {
 
   private Optional<PageElement> locate(RecordedStep step, Run run) {
     Instant deadline = clock.instant().plus(limits.stepTimeout());
+    long polls = maxPolls();
     while (true) {
       dismissBanner(run);
       Optional<PageElement> match =
@@ -448,7 +449,9 @@ public final class SelfHealingWebAgent {
       if (match.isPresent()) {
         return match;
       }
-      if (!clock.instant().isBefore(deadline) || Thread.currentThread().isInterrupted()) {
+      if (!clock.instant().isBefore(deadline)
+          || Thread.currentThread().isInterrupted()
+          || polls-- <= 0) {
         return Optional.empty();
       }
       pause.pause(POLL);
@@ -561,15 +564,26 @@ public final class SelfHealingWebAgent {
 
   private boolean waitUntil(BooleanSupplier condition) {
     Instant deadline = clock.instant().plus(limits.stepTimeout());
+    long polls = maxPolls();
     while (true) {
       if (condition.getAsBoolean()) {
         return true;
       }
-      if (!clock.instant().isBefore(deadline) || Thread.currentThread().isInterrupted()) {
+      if (!clock.instant().isBefore(deadline)
+          || Thread.currentThread().isInterrupted()
+          || polls-- <= 0) {
         return false;
       }
       pause.pause(POLL);
     }
+  }
+
+  /**
+   * The most pauses one wait makes: the timeout in polls, plus one. A clock that does not move (a
+   * pause that does not advance a manual clock) still ends the wait.
+   */
+  private long maxPolls() {
+    return limits.stepTimeout().toMillis() / POLL.toMillis() + 1;
   }
 
   private String ask(String prompt) {
@@ -634,6 +648,10 @@ public final class SelfHealingWebAgent {
     }
     if (element.commit() || SUBMIT_NAME.matcher(element.name()).find()) {
       return new Chosen(null, "a submitting or deleting element is never chosen");
+    }
+    if (PageText.clean(element.name(), SnapshotBuilder.MAX_NAME_CHARS).length()
+        > RecordedStep.MAX_CHARS) {
+      return new Chosen(null, "the element's name is too long to record");
     }
     return new Chosen(element, "");
   }

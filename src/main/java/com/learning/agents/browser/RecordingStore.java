@@ -2,6 +2,7 @@ package com.learning.agents.browser;
 
 import com.learning.agents.llm.StrictJson;
 import java.io.IOException;
+import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
@@ -87,11 +88,14 @@ public final class RecordingStore {
     if (!Files.isRegularFile(file, LinkOption.NOFOLLOW_LINKS)) {
       return new Loaded(Optional.empty(), "no recording yet");
     }
-    try {
-      if (Files.size(file) > MAX_BYTES) {
+    // opened without following a link, and read to at most one byte past the cap, so a file
+    // swapped for a link or grown after the checks above is still refused
+    try (InputStream in = Files.newInputStream(file, LinkOption.NOFOLLOW_LINKS)) {
+      byte[] bytes = in.readNBytes(MAX_BYTES + 1);
+      if (bytes.length > MAX_BYTES) {
         return new Loaded(Optional.empty(), "the recording file is too large");
       }
-      String text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+      String text = new String(bytes, StandardCharsets.UTF_8);
       return new Loaded(Optional.of(fromJson(text)), "loaded");
     } catch (IOException e) {
       return new Loaded(Optional.empty(), "the recording file could not be read");
