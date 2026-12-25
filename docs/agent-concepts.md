@@ -83,3 +83,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 75 | [Tool design](part16-harness-engineering.md#75-tool-design--harnesstooldesignlab) | `harness.ToolDesignLab` | Part 16 |
 | 76 | [Shaping tool results](part16-harness-engineering.md#76-shaping-tool-results--harnesstoolresultshaping) | `harness.ToolResultShaping` | Part 16 |
 | 77 | [Error recovery](part16-harness-engineering.md#77-error-recovery--harnesserrorrecoveryharness) | `harness.ErrorRecoveryHarness` | Part 16 |
+| 78 | [Lifecycle hooks](part16-harness-engineering.md#78-lifecycle-hooks--harnesshooksharness) | `harness.HooksHarness` | Part 16 |
