@@ -150,12 +150,18 @@ recovery (another carrier), chosen from a list the code allows.
   `<saga id>-undo-<step>`, and the fakes treat a repeated key, a second release and a second refund as no-ops, so any
   step or compensation can run twice safely.
 - **The saga log** (`SagaLog`). One JSON line per transition (`STARTED`, `DONE` with the resource id, `FAILED`,
-  `RECOVERY`, `COMPENSATING`, `COMPENSATED`, `COMPENSATION_FAILED`, and the saga's own status), appended with
-  `SYNC` before the saga moves on. `run()` reads it first: finished steps are skipped, an interrupted step reruns with the
-  option and key it had, an interrupted compensation carries on from where it stopped, and a saga that already ended
-  just reports. A log over 500 lines is refused as corrupt.
+  `UNKNOWN`, `RECOVERY`, `COMPENSATING`, `COMPENSATED`, `COMPENSATION_FAILED`, and the saga's own status), appended
+  with `SYNC` before the saga moves on. `run()` reads it first: finished steps are skipped, an interrupted step reruns
+  with the option and key it had, an interrupted compensation carries on from where it stopped, and a saga that already
+  ended just reports. A last line without its newline is a write torn by a crash and is cut off; any other line that is
+  not JSON, or a log over 500 lines or 1 MiB, is refused as corrupt.
+- **A step that may have happened.** A timeout, a dropped connection, a 5xx other than 503 or a reply that cannot be
+  read does not prove the step failed: the charge may have gone through. The step is logged `UNKNOWN`, the saga tries
+  no other option (that could book twice) and compensates; compensation first replays the step with the same key, so
+  the service returns the first outcome (or does it now), and then undoes it. If the outcome stays unknown after three
+  attempts, the saga stops in `NEEDS_ATTENTION` with the step as an open item.
 - **Bounded recovery by the agent.** When a step with options fails, the model sees the step, the allowed options, what
-  was tried and the failure message (escaped, cut to 200 characters) and replies `TRY: <option>` or `GIVE UP`. Code
+  was tried and the failure message (flattened to one line, escaped, cut to 200 characters, fenced) and replies `TRY: <option>` or `GIVE UP`. Code
   accepts only an untried option from the list; anything else is **refused** and logged. Each proposal, refused or not,
   counts towards `MAX_RECOVERIES = 2`; then the saga compensates. A step with one option, or none, compensates at once.
 - **Compensation that fails.** Each compensation is tried `COMPENSATION_ATTEMPTS = 3` times with full-jitter backoff.
