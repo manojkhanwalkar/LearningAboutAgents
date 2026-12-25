@@ -216,6 +216,7 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `LLM_BACKEND` | `placeholder` (the agent-pattern samples only; `ollama` uses the settings above) |
 | `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` (embedding samples, with `LLM_BACKEND=ollama`; `ollama pull nomic-embed-text`) |
 | `OLLAMA_VISION_MODEL` | `gemma3` (`VisionAgent`, with `LLM_BACKEND=ollama`; needs a model that accepts images, such as `gemma3` 4B+ or `llava`) |
+| `THINKING_MODEL` | `OLLAMA_MODEL` (`ThinkingBudget` native mode, with `LLM_BACKEND=ollama`; needs a model with a native thinking mode) |
 | `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL`, `CASCADE_FALLBACK_MODEL` | `OLLAMA_MODEL` (`ModelCascade` tiers, with `LLM_BACKEND=ollama`) |
 | `AGENT_MEMORY_FILE` | a temporary file (`LongTermMemoryAgent`; set it to keep memory between runs) |
 | `AGENT_EPISODES_FILE` | `target/episodes.json`, deleted at the start of each run (`EpisodicMemoryAgent`; set it to keep memory between runs; you choose the path) |
