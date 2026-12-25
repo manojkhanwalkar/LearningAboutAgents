@@ -238,6 +238,9 @@
 | **Hybrid workflow** | A process whose steps are typed as code, LLM, human or wait; the engine owns state, deadlines and waiting, and the model is used only where language is needed |
 | **Saga** | A long process across several systems where each step has a compensating action; on failure the compensations of the finished steps run in reverse, since no transaction spans the systems |
 | **Compensating action** | The action that undoes a step's effect in another system (release a reservation, refund a charge); it is a new action, must be safe to repeat, and may itself fail |
+| **OCR** | Optical character recognition: reading the text in an image of a page, as a scanned PDF has no text layer to extract; a program such as Tesseract does it |
+| **Near-duplicate** | A document that is almost the same as another (one word changed); found by comparing word shingles, so the copy is not indexed twice |
+| **Shingle** | A window of a few consecutive words (here three); the share of shingles two texts have in common measures how alike they are |
 | **Review queue** | A persisted queue of agent drafts that a person approves, edits, rejects or sends back; each item carries its sources, confidence, risk and the consequence of approval, and each decision records the reviewer and time |
 | **Edit diff** | The changed lines between an agent's draft and the text a reviewer approved, stored with the decision; it shows where the agent falls short |
 | **Stale version** | The version of an item a reviewer saw is older than the current one; the action is refused so nobody approves text they did not read |

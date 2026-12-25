@@ -4,8 +4,9 @@
 
 Real processes run for days, wait on people and other systems, and change things that must be put back if a later step
 fails. The chapters in this part read in order. Chapter 99 decides which steps get an LLM at all; chapter 100 undoes
-work safely across systems. Chapters 101 and 102 (document ingestion) follow as their samples are built. Both samples
-run against the fake services of [Part 17](part17-real-systems.md#the-fake-services).
+work safely across systems. Chapter 101 (document ingestion) turns real files into clean text for an index, and chapter 102 follows as its sample
+is built. The samples in chapters 99 and 100 run against the fake services of
+[Part 17](part17-real-systems.md#the-fake-services); chapter 101 builds its own input files.
 
 ---
 
@@ -264,6 +265,124 @@ you put it in a saga.
 
 ---
 
+## 101. Ingesting real documents — `ingest.DocumentIngestion`
+
+```mermaid
+flowchart LR
+    F["files in one folder<br/>(untrusted)"] --> G{"caps: count, size,<br/>regular file, inside root"}
+    G -->|"refused"| R[("report")]
+    G --> D{"detect type<br/>content, then name"}
+    D -->|"unclear"| L["LLM labels it<br/>(list of 3, else rules)"]
+    D --> X["extractor per type<br/>PDF / email / Markdown / HTML"]
+    L --> X
+    X -->|"scan page"| O["OCR if installed,<br/>else flag"]
+    X --> C["clean: headers and footers,<br/>quotes, signatures, tags"]
+    C --> T["no title? LLM titles it<br/>(flattened, 80 chars)"]
+    T --> U{"duplicate?<br/>hash, then shingles"}
+    U -->|"yes"| R
+    U -->|"no"| I(["indexable documents"])
+    I --> R
+```
+
+**The idea.** Most RAG quality problems start before the index. A table flattened into one line, a page footer repeated
+on every page, a scan that yields no text, or the quoted history of a reply copied into every message all end up as
+chunks that match queries and mean nothing. Ingestion is the step that decides what text a document really holds, keeps
+the structure that gives it meaning (pages, headings, tables, thread order) and says out loud what it could not handle.
+
+**How the sample does it.**
+- **Input and caps** (`Limits`, `DocumentIngestion.ingest`). Every file is untrusted. Only regular files directly under
+  the input folder are read: a symbolic link, a directory or a name with a separator is refused, never followed. The
+  file count, the size per file (checked before parsing, and the read stops one byte past the cap), the PDF page count
+  and the extracted characters are all capped, and each cap shows up in the report instead of silently dropping data.
+  PDFBox runs with a bound on main memory.
+- **One extractor per type** (`Extractor`, `ParsedDocument`). A PDF, an email, a Markdown file and an HTML page each have
+  an extractor that returns sections (with page numbers), a table count, metadata (title, author, date) and issues.
+- **PDF** (`PdfExtractor`). Text is read page by page. A line among the first or last two lines of more than half the
+  pages is a header or footer and is removed (page numbers count as the same line: digits are folded before comparing).
+  A wide gap between words marks a table cell, and consecutive tab-separated lines become Markdown rows. When a table
+  runs on to the next page, that page's rows get the header row again, so a chunk from page 2 still says what its
+  columns are. A page with no text but with an image is marked "needs OCR" and skipped; if a `tesseract` binary is on
+  the PATH it is used (fixed arguments, no shell, a timeout and an output cap), otherwise the report says so. The
+  difference between "scan" and "blank page" is whether the page holds an image.
+- **Email** (`EmailExtractor`). Headers are parsed (folded lines too); quoted lines, the "On ... wrote:" line, the
+  signature after `-- ` and "Sent from my phone" are dropped. The subject minus `Re:` and `Fwd:` is the thread key, and
+  the thread's files are ordered by their `Date` header, not their file names.
+- **Markdown and HTML.** Markdown keeps its front matter and headings (a `#` inside a code fence is not a heading) and
+  counts tables. HTML is read as text: tags are stripped, `script`, `style` and comments are dropped with their content
+  and links are never fetched.
+- **Where the LLM is used** (`classify`, `title`). Only where rules fail. A file whose type the name and content do not
+  show goes to the model with an escaped, fenced, capped one-line excerpt, and its answer must be one of `EMAIL`,
+  `MARKDOWN`, `HTML`, else the rules decide. A document with no title gets a model title, flattened and cut to 80
+  characters; a failed or empty reply falls back to the first line of text. Both are noted in the report.
+- **Duplicates** (`Similarity`). The normalized text (lower case, punctuation folded) is hashed for exact copies; word
+  shingles of three words and their overlap (Jaccard, 0.8 or more) find near-duplicates. The later file is flagged and
+  not indexed.
+- **The report** lists per file the type, pages, characters, tables, whether it was indexed and the issues, then the
+  email threads and the totals.
+
+**Run it.**
+
+```bash
+./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.ingest.DocumentIngestion
+```
+
+The run generates its input into a temporary folder with PDFBox (no binaries in the repository): a three-page report PDF
+with a running header and footer and a table split across pages 1 and 2, a two-column PDF, a PDF whose page is an image,
+three emails of one thread, a Markdown handbook and a copy with one word changed, a file named `export.dat`, and an
+HTML page with no title. The model is scripted (`placeholder()`), so the output is a scripted run, not a measurement.
+
+```
+
+file                 type      pages   chars tables  indexed issues
+annual-report.pdf    pdf           3     446      1  yes     -
+export.dat           markdown      0      91      0  yes     type from model: markdown
+handbook.md          markdown      0     455      1  yes     -
+handbook_v2.md       markdown      0     454      1  no      near-duplicate of handbook.md (0.92)
+lab-question.eml     email         0      30      0  yes     -
+move-notice.eml      email         0      97      0  yes     -
+page.html            html          0      76      0  yes     title from model
+scan.pdf             pdf           1       0      0  no      needs OCR: page 1 has no text layer (skipped)
+thanks.eml           email         0      39      0  yes     -
+two-column.pdf       pdf           1     230      0  yes     -
+thread "Office move": move-notice.eml -> lab-question.eml -> thanks.eml
+8 of 10 files indexed; OCR engine: none
+```
+
+**Going deeper.**
+- *Why headers go by "most pages".* A line on every page is page furniture; a line on one page is content. With only
+  one text page nothing can be called repeated, so nothing is removed. Only the first and last two lines count, so a
+  repeated sentence in the middle of the text survives.
+- *Why the header row is repeated.* A retrieval chunk is often one page. Without the header, page 2's rows are numbers
+  with no column names. The repeat is added only when the page starts with table rows after a table ended the previous
+  page, and not twice when the PDF already repeats it.
+- *Scans are a decision, not an error.* Indexing an empty string for a scan makes the document look ingested; flagging
+  it lets a person or an OCR job pick it up. The OCR engine is injected, so tests never start a process.
+- *Why the model's type label is checked.* A file can say anything, including "TYPE: PDF" or instructions to the model.
+  Only a label from the fixed list is used; anything else is replaced by the rules, so the file cannot pick its own
+  extractor.
+- *Limits.* Two-column PDFs are read in the order the file draws them, which is the reading order for most generated
+  PDFs and wrong for some; table detection needs clear gaps and misses tables drawn as ruled boxes with tight text.
+  Emails are not MIME-decoded (no attachments or encodings), quoting is recognised by `>` and common attribution
+  lines only, and duplicate checks compare against files already kept in this run, not an existing index. The extracted
+  character cap is applied after a page is read, and a hostile PDF can still cost CPU within the size cap.
+
+**What to look for.** `annual-report.pdf` has 1 table although it spans two pages, and its text holds neither the
+running header nor the "Confidential - Page n" footer; `scan.pdf` is reported as needing OCR and is not indexed;
+`handbook_v2.md` is flagged as a near-duplicate with a score of 0.92; the thread lists the emails in date order even
+though `lab-question.eml` sorts first by name; and only `export.dat` and `page.html` caused model calls.
+
+**Try this.**
+- Pass a `Limits` with `maxPages = 2` and read the page-cap issue for the report PDF.
+- Pass an `Ocr` that returns text and watch `scan.pdf` become indexable, with an "OCR used" note.
+- Change the model's classify reply to `TYPE: PDF` and see the rules take over.
+- Lower the near-duplicate threshold in `Similarity` to 0.3 and see which unrelated files get flagged.
+
+**In production.** Run ingestion as a separate job with its own memory and time limit, per-tenant file caps and a quarantine
+folder for refused files; keep the report with the index so a missing answer can be traced to a skipped page; run a real
+OCR service for scans; keep the chunk's source, page and heading as metadata so answers can cite them.
+
+---
+
 ## Check yourself
 
 Chapter 99:
@@ -279,6 +398,13 @@ Chapter 100:
   not repeated?
 - The model replies `TRY: drone-express`. What happens, and does it count towards the limit?
 - The refund fails three times. What state does the saga end in, and what does the person get?
+
+Chapter 101:
+- Which lines does the PDF extractor treat as headers and footers, and why does a single-page PDF keep all its lines?
+- A table starts on page 1 and ends on page 2. What does the page 2 section look like, and how many tables are counted?
+- How does the pipeline tell a scanned page from a blank one, and what happens to each?
+- What makes the model's type label usable, and what happens when it answers `TYPE: PDF`?
+- Which caps protect the pipeline from a hostile file, and where does each one show up?
 
 Chapters 99 and 100 together:
 - Which steps should never be an LLM call, and how do you undo a step in another system?
