@@ -321,16 +321,18 @@ change. A mistake someone already paid to find then stays fixed.
   `review:R-1`, an input, the agent's answer, a note and a date. No reviewer id is carried over.
 - **A strict label from a fixed list.** The model is asked for `KIND:` (`WRONG_FACT`, `WRONG_TONE`, `MISSED_POLICY`,
   `WRONG_ACTION` or `TOO_LONG`), plus up to three `MUST:` and three `MUST NOT:` phrases. The kind must be exactly a
-  name from the list (upper case, nothing else on the line); `WRONG_VIBES`, `wrong_fact` or "WRONG_FACT or WRONG_TONE" is
-  rejected by code, the item is counted as unlabelled with its source named, and no case is made from it. A model that
-  throws is treated the same way. An item with a valid label but no usable property is counted apart.
+  name from the list (upper case, nothing else on the line); `WRONG_VIBES`, `wrong_fact`, "WRONG_FACT or WRONG_TONE" or a reply with two `KIND:`
+  lines is rejected by code, the item is counted as unlabelled with its source named, and no case is made from it. A model that
+  throws is treated the same way. An item with a valid label but no usable property is counted apart, and
+  a phrase that is both required and forbidden (which would fail every answer) is kept only as required.
 - **Personal data out first.** There is no privacy chapter yet (that comes later), so `PersonalDataRedactor` is a small
   documented stand-in: emails, IBAN-like account ids, card-like digit runs, phone-like numbers (with or without
   separators), other runs of 7 or more digits and the names of the company's customers and staff become `[EMAIL]`,
   `[ACCOUNT]`, `[CARD]`, `[PHONE]`, `[NUMBER]` and `[NAME]`. It runs before the text reaches the model and again when the
   suite is written, and a property phrase that contains personal data is dropped. Reviewer ids and customer names are
   never stored in a case.
-- **Feedback text is untrusted.** Each field is flattened (control characters become spaces), cut to 1,000 characters,
+- **Feedback text is untrusted.** Each field, and the item's source, is flattened (control characters become spaces),
+  cut to 4,000 characters before redaction (so a huge comment costs no more than a short one) and to 1,000 after,
   escaped with `PromptText.escape` and placed inside `<input>`, `<answer>` and `<feedback>` tags that the prompt calls
   data. The labels are read with `Replies` and checked against the list, so text inside a comment cannot make a label up.
 - **Properties are checks, not strings.** A case holds phrases the answer must contain and phrases it must not, matched as

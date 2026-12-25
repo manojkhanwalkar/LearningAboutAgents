@@ -81,6 +81,9 @@ public final class FeedbackToEvals {
   /** Longest property phrase; a longer one is discarded. */
   public static final int MAX_PHRASE = 60;
 
+  /** Most characters of an item's source shown to the model. */
+  static final int MAX_SOURCE = 100;
+
   /** Largest suite file, read or written. */
   public static final int MAX_FILE_BYTES = 1_000_000;
 
@@ -91,6 +94,7 @@ public final class FeedbackToEvals {
   public static final String FILE_NAME = "cases.json";
 
   private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
+  private static final Pattern NEWLINE = Pattern.compile("\n");
   private static final Pattern SEMICOLON = Pattern.compile(";");
   private static final Pattern NON_ALNUM = Pattern.compile("[^\\p{L}\\p{N}]+");
 
@@ -386,7 +390,7 @@ public final class FeedbackToEvals {
                 + MAX_PHRASE
                 + " characters each, separated by semicolons) a good answer must contain, or none",
             "MUST NOT: the same for phrases a good answer must not contain, or none",
-            "Item id: " + f.source(),
+            "Item id: " + PromptText.escape(clean(f.source(), MAX_SOURCE)),
             "<input>" + PromptText.escape(input) + "</input>",
             "<answer>" + PromptText.escape(clean(f.answer(), MAX_TEXT)) + "</answer>",
             "<feedback>" + PromptText.escape(clean(f.note(), MAX_TEXT)) + "</feedback>");
@@ -403,16 +407,26 @@ public final class FeedbackToEvals {
     if (kind.isEmpty()) {
       return Optional.empty();
     }
-    return Optional.of(
-        new Labelled(
-            kind.get(), new Properties(phrases(reply, "MUST:"), phrases(reply, "MUST NOT:"))));
+    List<String> must = phrases(reply, "MUST:");
+    // a phrase both required and forbidden would make every answer fail: keep only the requirement
+    List<String> mustNot =
+        phrases(reply, "MUST NOT:").stream()
+            .filter(n -> must.stream().noneMatch(n::equalsIgnoreCase))
+            .toList();
+    return Optional.of(new Labelled(kind.get(), new Properties(must, mustNot)));
   }
 
   /**
    * Reads the {@code KIND:} line and accepts it only when it is exactly the name of a {@link
-   * FailureKind} (upper case, nothing else on the line).
+   * FailureKind} (upper case, nothing else on the line). A reply with more than one {@code KIND:}
+   * line is ambiguous and rejected.
    */
   static Optional<FailureKind> parseKind(String reply) {
+    long kindLines =
+        NEWLINE.splitAsStream(reply).filter(l -> Replies.lineAfter(l, "KIND:").isPresent()).count();
+    if (kindLines > 1) {
+      return Optional.empty();
+    }
     return Replies.lineAfter(reply, "KIND:")
         .map(String::strip)
         .flatMap(value -> {
@@ -446,7 +460,10 @@ public final class FeedbackToEvals {
   }
 
   private String clean(String text, int max) {
-    String redacted = redactor.redact(text == null ? "" : text);
+    String redacted =
+        redactor.redact(
+            // cut first, with room to spare, so redaction never scans a huge input
+            PromptText.truncate(text == null ? "" : text, 4 * max));
     return PromptText.truncate(CONTROL.matcher(redacted).replaceAll(" ").strip(), max);
   }
 
