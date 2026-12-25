@@ -219,6 +219,7 @@ waiting, and the model is used only where language is needed. Read them in
 | Example | Concept | Run |
 |---|---|---|
 | `workflow.HybridWorkflow` | **Hybrid workflow**: an onboarding process where code owns state, deadlines and waiting, the LLM drafts and answers, people review, and the process survives restarts. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.workflow.HybridWorkflow` |
+| `workflow.SagaWorkflow` | **Sagas and compensation**: steps paired with compensating actions run in reverse on failure, a persisted saga log, bounded recovery by the agent, and escalation when compensation itself fails. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.workflow.SagaWorkflow` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
