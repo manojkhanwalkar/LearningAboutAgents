@@ -31,6 +31,8 @@ that implements it, so read it next to the code and run the sample as you go.
    17. **[Connecting to real systems](part17-real-systems.md)**: tools that call other people's services over HTTP, against local fake services: OAuth device-flow consent with per-tool scopes, step-up, refresh and revocation, with secrets kept out of prompts and traces; rate limits, retries, pagination, idempotency keys and tolerant parsing; signed webhooks, schedules and polling. Read 96, 97, then 98, and end with the question: where do tokens live, and what makes retrying a call safe?
    18. **[Processes and documents](part18-processes-and-documents.md)**: business processes that run for days: a hybrid workflow where code owns state, deadlines and waiting and the LLM drafts and answers, a saga that undoes work across systems with compensating actions, how documents become text an agent can use, and how to keep the index built from them true to its source, re-embedding only what changed. Read 99 to 102 and end with the question: which steps should never be an LLM call, and how do you undo a step in another system?
    19. **[People in the loop](part19-people-in-the-loop.md)**: agents that hand work to people and learn from what they decide: a review queue where items carry sources, confidence and consequences, decisions are tied to the version the reviewer saw, edits are recorded as diffs and only low-risk items are approved in a batch; escalation with clear triggers and a handoff package; and feedback turned into evaluation cases. Read 107, 108, then 109, and end with the question: what does a reviewer need to decide in under a minute, and where do their corrections go?
+   20. **[Capstones](part20-capstones.md)**: workflows that combine earlier chapters into one dependable process, with the model reading and code deciding anything that moves money, each graded on the state it leaves behind. Chapter 93 resolves support tickets end to end: a signed webhook, structured extraction, scoped lookups, cited policy, refunds the code limits to 50.00 and a person approves above it, guarded replies and redacted traces. Chapter 94 reads PDF invoices, checks sums, the three-way match against purchase order and goods receipt, and duplicates in code, sends exceptions to people and posts the rest as a saga that undoes itself. Chapter 95 turns a meeting transcript into approved tasks: dates such as "next Friday" are resolved by code from the meeting date, an owner who could be two people becomes a question for the approver, nothing is created before approval, and an idempotency key means running it twice creates no duplicates. Read 93, 94, then 95, and end with the question: for each capstone, name the earlier chapter behind every step.
+   21. **[Beyond APIs: browsers and code](part21-browsers-and-code.md)**: agents that work where there is no API. A browser agent that sees a page as a short numbered list instead of HTML or a screenshot, acts on elements by reference inside one allowed origin, types passwords through a tool the model cannot read, asks approval before submitting and reads a downloaded report in code; and a hybrid that replays recorded steps with waits on element state and calls the agent only for the step that failed, then saves the repaired recording; chapters on coding agents follow as their samples are built. Read 103 then 104 and end with the question: which checks stay in code, whatever the page says, and what does a heal have to prove before it is saved?
 
 Keep the **[glossary](glossary.md)** open as you read.
 
@@ -52,7 +54,7 @@ Each part opens with a diagram of how its chapters relate, and ends with questio
 
 The chapter numbers are stable ids (the code's comments refer to them); the parts put them in a teaching order.
 
-- **The whole guide**: Parts 1 to 14 in order, then the independent chapters of Part 15 in any order, then Parts 16 to 19 in order. The first three parts give you the vocabulary for the rest.
+- **The whole guide**: Parts 1 to 14 in order, then the independent chapters of Part 15 in any order, then Parts 16 to 21 in order. The first three parts give you the vocabulary for the rest.
 - **One hour**: [Part 1](part1-foundations.md) and [Part 3](part3-workflows.md).
 - **Building a question-answering bot**: Part 1, then chapters 10, 12 and 13 ([Part 2](part2-dependable-calls.md)),
   then [Part 5](part5-retrieval-and-memory.md), then chapter 29 ([Part 10](part10-production.md)).
@@ -61,7 +63,7 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
   ([Part 4](part4-reasoning.md)) and chapter 31 ([Part 10](part10-production.md)).
 - **Harness engineering, a shorter path**: chapters 73, 75, 76, 78, 80, 83, 85, 87, 88, 89 and 90 of [Part 16](part16-harness-engineering.md)
   (chapters 91 and later are added as their samples are built; until then read 73 to 90 in order).
-- **Ship a support agent**: chapters 96, 97 and 98 of [Part 17](part17-real-systems.md), then 107, 108, 93, 110, 113
+- **Ship a support agent**: chapters 96, 97 and 98 of [Part 17](part17-real-systems.md), then 107, 108, then 93 of [Part 20](part20-capstones.md), 110, 113
   and 115 (added as their samples are built).
 - **Long-running agents**: [Part 6](part6-context-engineering.md), then chapters 23 and 43
   ([Part 9](part9-langgraph.md)).
@@ -162,6 +164,9 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 90 | [Self-improving harness](part16-harness-engineering.md#90-self-improving-harness--harnessevalselfimprovingharness) | `harness.eval.SelfImprovingHarness` | Part 16 |
 | 91 | [Thinking budgets](part4-reasoning.md#91-thinking-budgets--reasoningthinkingbudget) | `reasoning.ThinkingBudget` | Part 4 |
 | 92 | [Memory consolidation](part5-retrieval-and-memory.md#92-memory-consolidation--memorymemoryconsolidation) | `memory.MemoryConsolidation` | Part 5 |
+| 93 | [Support ticket resolver](part20-capstones.md#93-support-ticket-resolver--capstonesupportresolver) | `capstone.SupportResolver` | Part 20 |
+| 94 | [Invoice processing](part20-capstones.md#94-invoice-processing--capstoneinvoiceprocessing) | `capstone.InvoiceProcessing` | Part 20 |
+| 95 | [Meeting notes to tasks](part20-capstones.md#95-meeting-notes-to-tasks--capstonemeetingtotasks) | `capstone.MeetingToTasks` | Part 20 |
 | 96 | [OAuth, scopes and secrets](part17-real-systems.md#96-oauth-scopes-and-secrets--integrationsoauthtoolauth) | `integrations.OAuthToolAuth` | Part 17 |
 | 97 | [Real API behaviour](part17-real-systems.md#97-real-api-behaviour--integrationsresilientapiclient) | `integrations.ResilientApiClient` | Part 17 |
 | 98 | [Webhooks and schedules](part17-real-systems.md#98-webhooks-and-schedules--integrationstriggeredagent) | `integrations.TriggeredAgent` | Part 17 |
@@ -169,6 +174,8 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 100 | [Sagas and compensation](part18-processes-and-documents.md#100-sagas-and-compensation--workflowsagaworkflow) | `workflow.SagaWorkflow` | Part 18 |
 | 101 | [Ingesting real documents](part18-processes-and-documents.md#101-ingesting-real-documents--ingestdocumentingestion) | `ingest.DocumentIngestion` | Part 18 |
 | 102 | [Keeping an index fresh](part18-processes-and-documents.md#102-keeping-an-index-fresh--ingestincrementalindexer) | `ingest.IncrementalIndexer` | Part 18 |
+| 103 | [Navigating the web](part21-browsers-and-code.md#103-navigating-the-web--browserwebnavigatoragent) | `browser.WebNavigatorAgent` | Part 21 |
+| 104 | [Recovering from site changes](part21-browsers-and-code.md#104-recovering-from-site-changes--browserselfhealingwebagent) | `browser.SelfHealingWebAgent` | Part 21 |
 | 107 | [Review queues](part19-people-in-the-loop.md#107-review-queues--humanreviewqueue) | `human.ReviewQueue` | Part 19 |
 | 108 | [Escalation and handoff](part19-people-in-the-loop.md#108-escalation-and-handoff--humanescalationagent) | `human.EscalationAgent` | Part 19 |
 | 109 | [Feedback into evals](part19-people-in-the-loop.md#109-feedback-into-evals--humanfeedbacktoevals) | `human.FeedbackToEvals` | Part 19 |

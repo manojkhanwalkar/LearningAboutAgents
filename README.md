@@ -243,6 +243,33 @@ and consequences, escalation with a handoff package, and corrections turned into
 | `human.EscalationAgent` | **Escalation and handoff**: triggers for authority, risk, explicit requests, low confidence, repeated failure and frustration; a handoff summary for the person and an honest message to the customer. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.human.EscalationAgent` |
 | `human.FeedbackToEvals` | **Feedback into evals**: edits, rejections, escalations and thumbs labelled by failure kind and turned into property-based eval cases that catch regressions. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.human.FeedbackToEvals` |
 
+**Practical workflows**
+
+Capstones that combine earlier patterns into one dependable workflow, each graded on the state it leaves behind
+rather than on its wording. Read them in [Part 20](docs/part20-capstones.md).
+
+| Example | Concept | Run |
+|---|---|---|
+| `capstone.SupportResolver` | **Support ticket resolver**: webhook to resolution with customer and order lookups, cited policy, refunds within authority, review above it, guarded replies and end-state grading over 20 tickets. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.capstone.SupportResolver` |
+| `capstone.InvoiceProcessing` | **Invoice processing**: PDF extraction checked by code (sums, three-way match, duplicates), exceptions to people, and posting as a saga that undoes itself on failure. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.capstone.InvoiceProcessing` |
+| `capstone.MeetingToTasks` | **Meeting notes to tasks**: action items with owners resolved to real users, due phrases turned into dates by code, approval before anything is created, and idempotent task creation. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.capstone.MeetingToTasks` |
+
+**Browser agents**
+
+Much practical work happens in web apps with no API. An agent that navigates a site from a compact, numbered view of
+the page, acting by reference inside one allowed origin, and a hybrid that replays recorded steps and calls the agent
+only when the site has changed. Read them in [Part 21](docs/part21-browsers-and-code.md). Every
+example runs against a local fake site (a login page, an orders table with filters, a CSV report and a three-step
+form), never the public web. The tests use an in-memory browser and need neither a browser nor the network. The sample
+tries a real Chromium through Playwright and falls back to the in-memory browser, saying so. It never downloads a
+browser by itself: to use a real one, install it once with
+`./mvnw exec:java -e -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium"` (about 150 MB).
+
+| Example | Concept | Run |
+|---|---|---|
+| `browser.WebNavigatorAgent` | **Navigating the web**: compact accessibility snapshots with numbered references, actions by reference, an allowed origin, secrets typed by the tool and approval before submitting. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.browser.WebNavigatorAgent` |
+| `browser.SelfHealingWebAgent` | **Recovering from site changes**: recorded steps replayed with element-state waits, the agent called only for a failed step, and the recording healed for next time; compared with script-only and agent-only runs. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.browser.SelfHealingWebAgent` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash

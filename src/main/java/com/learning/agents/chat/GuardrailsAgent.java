@@ -105,7 +105,7 @@ public class GuardrailsAgent {
    * Returns every input rule the message breaks (length, injection pattern, blocked topic); empty
    * means allowed.
    */
-  static List<String> checkInput(String message) {
+  public static List<String> checkInput(String message) {
     List<String> violations = new ArrayList<>();
     if (message.length() > MAX_INPUT_CHARS) {
       violations.add("input longer than " + MAX_INPUT_CHARS + " characters");
@@ -124,7 +124,7 @@ public class GuardrailsAgent {
    * Blocks a reply that contains the system-prompt marker; otherwise redacts emails and phone
    * numbers.
    */
-  static Outcome checkOutput(String reply) {
+  public static Outcome checkOutput(String reply) {
     if (reply.toLowerCase(Locale.ROOT).contains(SYSTEM_PROMPT_MARKER.toLowerCase(Locale.ROOT))) {
       return new Outcome(
           false, "Sorry, I can't share that.", List.of("reply leaked the system prompt"));
