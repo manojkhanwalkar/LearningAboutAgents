@@ -93,6 +93,10 @@ src/main/java/com/learning/agents/
                              # and the sample workspace (SampleWorkspace, WorkspaceTests); no LangChain4j or LangGraph4j
   ops/                       # evaluation (answers and trajectories), model cascade and retries, observability and budgets,
                              # semantic cache, record and replay
+  fakes/                     # local fake SaaS services on JDK HttpServer, port 0: OAuth server (device flow), billing,
+                             # ticketing (signed webhooks), CRM, calendar, task tracker, warehouse; scopes, rate limits,
+                             # cursors, idempotency keys; one seeded company (Company)
+  integrations/              # tools that call real services over HTTP: OAuth consent and secrets (from example 64)
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part15-*.md (chapters by theme), glossary.md
@@ -145,6 +149,9 @@ src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software
 - Graph nodes take their LLM as a `Function<String, String>` (or similar) so they can be unit-tested with a fake. **Unit tests must not require a running Ollama server.**
 - Put graph state in a dedicated `AgentState` subclass with constant keys and typed accessors.
 - Use Java records, text blocks, `var`, and other modern language features where they improve clarity.
+- Practical examples (`integrations/`, `workflow/` and later packages of the workflows spec) talk to `fakes/` over real
+  HTTP; tests start the fakes on port 0 (`FakeServices.start(new ManualClock())`) and never use the network. Tokens and
+  secrets stay in the tool layer, never in prompts, traces or graph state.
 - Logging goes through SLF4J (`slf4j-simple`, configured in `src/main/resources/simplelogger.properties`).
 
 ## Fast loop and parallel agents

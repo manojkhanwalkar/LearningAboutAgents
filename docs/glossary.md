@@ -226,3 +226,7 @@
 | **Write zone (optimizer)** | The exact list of files an optimizer may change; the graders, the bench and the permission rules are outside it, and a write outside it is refused and logged |
 | **Held-out tasks** | Tasks the optimizer never sees; an edit is kept only if training improves and held-out does not get worse, which catches an edit that copies the training answers |
 | **Thinking budget** | A cap, set by the harness, on how many tokens a model may spend reasoning before it must answer; the thinking is cut at the cap and never counts as the answer |
+| **Device authorization flow** | An OAuth flow for programs without a browser (RFC 8628): the program shows a short code, the user approves it on another device, and the program polls until it gets tokens |
+| **Scope** | A named right a token carries, such as `refunds:write`; a service refuses a call whose token lacks the scope it needs (403) |
+| **Step-up consent** | Asking the user for more scopes when the task reaches a call that needs them, instead of asking for everything up front |
+| **Token refresh** | Trading a refresh token for a new access token before the old one expires; with rotation the old pair stops working at once |
