@@ -132,6 +132,21 @@ class FakeServicesTest {
                 "/refunds",
                 "{\"order_id\":1042,\"amount_cents\":" + (amount + 1) + "}")
             .status());
+    assertEquals(
+        201,
+        call(fakes.billing(), "POST", "/refunds", "{\"order_id\":1042,\"amount_cents\":100}")
+            .status());
+    // 100 already refunded plus this amount overflows a long; it must still be refused.
+    long overflowing = Long.MAX_VALUE - 50;
+    assertEquals(
+        422,
+        call(
+                fakes.billing(),
+                "POST",
+                "/refunds",
+                "{\"order_id\":1042,\"amount_cents\":" + overflowing + "}")
+            .status());
+    assertEquals(1, fakes.billing().refunds().size());
     assertEquals(404, call(fakes.billing(), "GET", "/orders/99", null).status());
     assertEquals(404, call(fakes.billing(), "GET", "/orders/abc", null).status());
     assertEquals(400, call(fakes.billing(), "POST", "/refunds", "not json").status());

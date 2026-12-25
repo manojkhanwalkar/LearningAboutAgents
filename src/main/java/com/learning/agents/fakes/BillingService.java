@@ -93,7 +93,8 @@ public final class BillingService extends FakeService {
         throw new ApiError(409, "full", "too many refunds");
       }
       long done = refunded.getOrDefault(orderId, 0L);
-      if (amount <= 0 || done + amount > order.amountCents()) {
+      // Compared as "more than what is left", so a huge amount cannot overflow past the check.
+      if (amount <= 0 || amount > order.amountCents() - done) {
         throw new ApiError(422, "amount_too_large", "the refund is more than the amount left");
       }
       refunded.put(orderId, done + amount);
