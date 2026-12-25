@@ -796,7 +796,10 @@ public class EventDrivenAgent {
    * is ended here as interrupted, and what it held is counted as abandoned. The caller's flag is
    * left set. LangGraph4j would go on running the steps on the pool, so the run is closed when the
    * caller stops waiting, and every node that calls the model or writes an effect checks that
-   * first: after the interrupt, no model call and no effect starts.
+   * first: once {@code start} has returned, no model call and no effect starts. The guarantee is
+   * not exact at the moment of the interrupt: when LangGraph4j stops waiting it clears the caller's
+   * flag and restores it a moment later, and a pool step that checks in that window, or that passed
+   * its check just before, can still call the model or write one effect.
    */
   private static World run(
       Env env, CompiledGraph<EventState> graph, GraphInput input, boolean emptyIfInterrupted) {

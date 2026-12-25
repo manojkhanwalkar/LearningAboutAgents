@@ -1377,7 +1377,11 @@ forward to the next event.
   while it waits, LangGraph4j stops waiting and returns the last node's state; `start` ends that run as `interrupted`,
   counts what it held as abandoned and leaves the flag set. LangGraph4j would go on running steps on the pool after
   that, so the run is marked closed when `start` returns, and `wait`, `classify` and `act` check it before any step,
-  model call or effect. A thread that is already interrupted when `start` is called gets no run at all: LangGraph4j
+  model call or effect. That makes "nothing new starts once `start` has returned" the guarantee, not "nothing after
+  the interrupt": LangGraph4j clears the caller's flag when it stops waiting and restores it a moment later, so a pool
+  step that checks in that window, or passed its check just before, can still make its model call or write one effect.
+  Closing that window would mean running the graph off the caller thread and setting `closed` before the flag comes
+  back. A thread that is already interrupted when `start` is called gets no run at all: LangGraph4j
   returns no state and `start` throws `IllegalStateException`. A thread interrupted just after `start` began, before it read
   any step, gets an empty world ended `interrupted`. The step that would pass `MAX_STEPS` is not counted,
   so a capped run reports `steps 400 (cap 400)`. The idle path, a queue and a source that are empty, makes no

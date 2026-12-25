@@ -36,14 +36,21 @@ import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
 import java.nio.file.Path;
 import java.util.ArrayList;
+import java.util.LinkedList;
 import java.util.List;
 import java.util.Locale;
 import java.util.concurrent.CopyOnWriteArrayList;
 import java.util.concurrent.CountDownLatch;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
+import java.util.concurrent.atomic.AtomicReference;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
+import org.bsc.langgraph4j.RunnableConfig;
+import org.bsc.langgraph4j.checkpoint.Checkpoint;
+import org.bsc.langgraph4j.checkpoint.FileSystemSaver;
+import org.bsc.langgraph4j.serializer.std.ObjectStreamStateSerializer;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -609,6 +616,75 @@ class EventDrivenAgentTest {
       for (Thread t : nodeThreads) {
         assertTrue(t == caller || !t.isInterrupted(), "no pool thread is left interrupted");
       }
+    } finally {
+      startReturned.countDown();
+      Thread.interrupted();
+    }
+  }
+
+  /**
+   * The first checkpoint is written on the pool before LangGraph4j hands the caller its first step,
+   * so an interrupt from there lands before the caller has read anything and the graph returns no
+   * state. The saver keeps nothing on disk, and holds the pool until {@code start} has returned.
+   */
+  @Test
+  // The overridden saver methods take a LinkedList because AbstractCheckpointSaver declares them
+  // so.
+  @SuppressWarnings("NonApiType")
+  void interruptBeforeTheCallerReadsAnyStepGivesAnEmptyInterruptedWorld() throws Exception {
+    Thread caller = Thread.currentThread();
+    var startReturned = new CountDownLatch(1);
+    var secondCheckpoint = new CountDownLatch(1);
+    var checkpoints = new AtomicInteger();
+    var afterWait = new AtomicReference<Object>();
+    var saver =
+        new FileSystemSaver(dir, new ObjectStreamStateSerializer<>(EventState::new)) {
+          @Override
+          protected void insertedCheckpoint(
+              RunnableConfig config, LinkedList<Checkpoint> list, Checkpoint checkpoint)
+              throws InterruptedException {
+            int n = checkpoints.incrementAndGet();
+            if (n == 1) {
+              caller.interrupt();
+              startReturned.await(10, TimeUnit.SECONDS);
+            } else if (n == 2) {
+              afterWait.set(checkpoint.state().get(EventState.WORLD));
+              secondCheckpoint.countDown();
+            }
+          }
+
+          @Override
+          protected void updatedCheckpoint(
+              RunnableConfig config, LinkedList<Checkpoint> list, Checkpoint checkpoint) {
+            // Nothing is written, so nothing is left in the directory when the test ends.
+          }
+        };
+    var calls = new CopyOnWriteArrayList<String>();
+    Function<String, String> llm =
+        prompt -> {
+          calls.add(prompt);
+          return "ACTION: reply";
+        };
+    var sink = new EffectSink();
+    try {
+      var w =
+          EventDrivenAgent.start(
+              env(llm, List.of(now("a", 10)), Limits.DEFAULT, sink, () -> false), saver);
+
+      assertTrue(caller.isInterrupted(), "the caller's flag is left set");
+      Thread.interrupted();
+      assertEquals(EventDrivenAgent.INTERRUPTED, w.endReason());
+      assertTrue(w.done());
+      assertEquals(0, w.count(RECEIVED), "the caller read no step");
+      assertBalanced(w);
+      startReturned.countDown();
+      assertTrue(secondCheckpoint.await(10, TimeUnit.SECONDS), "the pool ran the wait step");
+      assertEquals(
+          EventDrivenAgent.INTERRUPTED,
+          ((World) afterWait.get()).endReason(),
+          "the wait step saw the closed run and ended it");
+      assertTrue(calls.isEmpty(), "the closed run makes no model call");
+      assertTrue(sink.keys().isEmpty(), "the closed run writes no effect");
     } finally {
       startReturned.countDown();
       Thread.interrupted();
