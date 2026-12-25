@@ -2456,8 +2456,6 @@ The verdict is computed from the checks, not from what the agent says.
 
 ---
 
----
-
 ## 84. Multi-session work — `harness.MultiSessionHarness`
 
 ```mermaid
