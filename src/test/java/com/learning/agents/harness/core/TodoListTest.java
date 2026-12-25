@@ -230,4 +230,31 @@ class TodoListTest {
     assertTrue(Status.parse("In_Progress").isEmpty());
     assertTrue(Status.parse("cancelled").isEmpty());
   }
+
+  @Test
+  void doneItemCopiedBackAsTheListShowsItIsNotAnEdit() {
+    var todo = new TodoList();
+    todo.write(List.of(item("Check List<Order> & Map", Status.IN_PROGRESS)));
+    todo.write(List.of(item("Check List<Order> & Map", Status.DONE)));
+    String shown = "Check List&lt;Order&gt; &amp; Map";
+    assertTrue(todo.render().contains("1. [done] " + shown + "\n"), todo.render());
+    var result =
+        assertInstanceOf(
+            Accepted.class,
+            todo.write(List.of(item(shown, Status.DONE), item("next", Status.IN_PROGRESS))));
+    assertTrue(result.changed());
+    assertEquals("Check List<Order> & Map", todo.items().get(0).text());
+    var edited = List.of(item("Check List", Status.DONE), item("next", Status.IN_PROGRESS));
+    assertTrue(refused(todo.write(edited)).contains("item 1 is done"));
+  }
+
+  @Test
+  void pendingItemCopiedBackAsShownIsNoChange() {
+    var todo = new TodoList();
+    todo.write(List.of(item("a & b", Status.PENDING)));
+    var result =
+        assertInstanceOf(Accepted.class, todo.write(List.of(item("a &amp; b", Status.PENDING))));
+    assertFalse(result.changed());
+    assertEquals("a & b", todo.items().get(0).text());
+  }
 }

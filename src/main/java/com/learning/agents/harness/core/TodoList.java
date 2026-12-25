@@ -33,7 +33,10 @@ import java.util.Optional;
  * </ol>
  *
  * <p>Text of items that are not done may be edited freely, which also means a model can reorder its
- * pending items by rewriting them.
+ * pending items by rewriting them. An item's text written back exactly as {@link #render} showed
+ * it (escaped, so {@code &} as {@code &amp;}) counts as the stored text, not as an edit: otherwise
+ * a done item holding {@code &}, {@code <} or {@code >} could never be copied back, and every later
+ * write would be refused.
  *
  * <p><b>The list is untrusted text.</b> {@link #clean} turns every item's text into one line (any
  * control character or line separator becomes a space, a backtick becomes an apostrophe) cut to
@@ -166,6 +169,10 @@ public final class TodoList {
       String text = clean(proposed.get(i).text());
       if (text.isEmpty()) {
         return new Rejected("item " + (i + 1) + " has no text");
+      }
+      if (i < items.size() && text.equals(clean(PromptText.escape(items.get(i).text())))) {
+        // The model copied the item as render() showed it, escaped: that is the stored text.
+        text = items.get(i).text();
       }
       total += text.length();
       next.add(new Item(text, proposed.get(i).status()));

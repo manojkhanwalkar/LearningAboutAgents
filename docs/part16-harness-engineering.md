@@ -2092,6 +2092,8 @@ against the list the harness already holds:
 5. At most one item is `in_progress`; none is allowed.
 
 Text of items that are not done may be edited, so a model can reorder pending items by rewriting them.
+An item written back exactly as the list shows it (escaped, `A &amp; B` for a stored `A & B`) is the stored text, not an
+edit, so a done item with `&`, `<` or `>` in it can still be copied back.
 A write that breaks a rule gets a message the model can read, the list stays as it was, and the `rejected` counter goes
 up. Arguments that are not the right shape at all (not JSON, a status that does not exist) are `INVALID_ARGS`, a
 different counter.
