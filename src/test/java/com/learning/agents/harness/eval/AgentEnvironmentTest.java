@@ -133,6 +133,21 @@ class AgentEnvironmentTest {
   }
 
   @Test
+  void submitAsTheLastAllowedStepIsNotReportedAsTheCap() {
+    try (var env = new SchedulingEnvironment()) {
+      env.reset(3);
+      for (int i = 1; i < AgentEnvironment.MAX_STEPS; i++) {
+        env.step(new Action("show_calendar", Map.of()));
+      }
+
+      var last = env.step(new Action("submit", Map.of()));
+
+      assertTrue(last.done());
+      assertEquals("submitted", last.observation().text());
+    }
+  }
+
+  @Test
   void submitEndsTheEpisodeAndAnUnknownActionIsAnObservation() {
     try (var env = new SchedulingEnvironment()) {
       env.reset(3);

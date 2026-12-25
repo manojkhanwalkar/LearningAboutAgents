@@ -48,12 +48,24 @@ public final class SchedulingEnvironment extends BaseEnvironment {
   /** One busy block of one person. */
   record Busy(String person, int start, int end) {}
 
-  /** One seeded scenario; immutable. */
-  record Scenario(List<Meeting> meetings, List<Busy> busy) {
+  /**
+   * One seeded scenario; immutable.
+   *
+   * @param meetings the meetings to book
+   * @param busy everyone's busy blocks
+   * @param plan the feasible calendar the generator planned first (meeting id to start minute),
+   *     kept for tests and never shown to the agent; empty for a hand-made scenario
+   */
+  record Scenario(List<Meeting> meetings, List<Busy> busy, Map<String, Integer> plan) {
 
     Scenario {
       meetings = List.copyOf(meetings);
       busy = List.copyOf(busy);
+      plan = Map.copyOf(plan);
+    }
+
+    Scenario(List<Meeting> meetings, List<Busy> busy) {
+      this(meetings, busy, Map.of());
     }
   }
 
@@ -78,6 +90,7 @@ public final class SchedulingEnvironment extends BaseEnvironment {
     Collections.shuffle(titles, new Random(rnd.nextLong()));
     var meetings = new ArrayList<Meeting>();
     var planned = new ArrayList<int[]>();
+    var plan = new TreeMap<String, Integer>();
     int cursor = DAY_START + 15 * rnd.nextInt(8);
     int[] lengths = {30, 45, 60};
     for (int m = 0; m < 3; m++) {
@@ -87,6 +100,7 @@ public final class SchedulingEnvironment extends BaseEnvironment {
       int minutes = lengths[rnd.nextInt(lengths.length)];
       meetings.add(new Meeting("M" + (m + 1), titles.get(m), attendees, minutes));
       planned.add(new int[] {cursor, cursor + minutes});
+      plan.put("M" + (m + 1), cursor);
       cursor += minutes + 15 * rnd.nextInt(6);
     }
     var busy = new ArrayList<Busy>();
@@ -110,7 +124,7 @@ public final class SchedulingEnvironment extends BaseEnvironment {
         }
       }
     }
-    return new Scenario(meetings, busy);
+    return new Scenario(meetings, busy, plan);
   }
 
   /** Formats minutes since midnight as {@code HH:MM}. */

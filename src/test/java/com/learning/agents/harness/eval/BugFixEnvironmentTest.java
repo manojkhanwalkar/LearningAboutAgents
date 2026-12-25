@@ -7,10 +7,16 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.harness.eval.AgentEnvironment.Action;
 import com.learning.agents.harness.eval.AgentEnvironment.Grade;
+import java.io.UncheckedIOException;
 import java.nio.file.Files;
+import java.nio.file.Path;
+import java.nio.file.attribute.PosixFilePermissions;
+import java.util.Comparator;
 import java.util.HashSet;
+import java.util.Locale;
 import java.util.List;
 import java.util.Map;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 
 class BugFixEnvironmentTest {
@@ -86,6 +92,96 @@ class BugFixEnvironmentTest {
     assertEquals(0.75, grade.score(), 1e-9);
     assertFalse(grade.checks().get(3).passed());
     assertTrue(grade.checks().get(3).detail().contains("want " + s.fee(last)));
+  }
+
+  @Test
+  void wrongAnswerForAnyOneHiddenInputFailsExactlyThatHiddenTest() {
+    var s = BugFixEnvironment.scenario(5);
+    for (int i = 0; i < s.hidden().size(); i++) {
+      long n = s.hidden().get(i);
+      String text =
+          "case " + n + " => " + (s.fee(n) + 1) + "\nelse n * " + s.perItem() + " + " + s.flat();
+
+      Grade grade = BugFixEnvironment.gradeFile(s, text);
+
+      assertEquals(3, grade.passed(), "hidden test " + (i + 1));
+      assertFalse(grade.checks().get(i).passed(), "hidden test " + (i + 1));
+    }
+  }
+
+  @Test
+  void hiddenInputsAppearNowhereTheAgentCanRead() throws Exception {
+    for (long seed = 1; seed <= 30; seed++) {
+      try (var env = new BugFixEnvironment()) {
+        var reset = env.reset(seed);
+        var s = env.currentScenario();
+        String visible = Files.readString(env.root().resolve(BugFixEnvironment.VISIBLE_PATH));
+        assertEquals(
+            String.format(Locale.ROOT, "fee(1) = %d\nfee(2) = %d\n", s.fee(1), s.fee(2)), visible);
+        var seen = new StringBuilder(reset.task()).append(reset.first().text());
+        try (var files = Files.walk(env.root())) {
+          for (Path f : files.filter(Files::isRegularFile).toList()) {
+            seen.append(Files.readString(f));
+          }
+        }
+        for (long n : s.hidden()) {
+          assertFalse(seen.toString().contains("fee(" + n + ")"), "seed " + seed + " n " + n);
+        }
+      }
+    }
+  }
+
+  @Test
+  void unknownActionIsAnErrorObservation() {
+    try (var env = new BugFixEnvironment()) {
+      env.reset(4);
+
+      assertEquals(
+          "ERROR: no such action",
+          env.step(new Action("compile", Map.of())).observation().text());
+    }
+  }
+
+  @Test
+  void ruleFileRemovedOnDiskGradesZeroAsNotParsing() throws Exception {
+    try (var env = new BugFixEnvironment()) {
+      env.reset(4);
+      Files.delete(env.root().resolve(BugFixEnvironment.RULES_PATH));
+
+      var grade = env.grade();
+
+      assertEquals(0, grade.passed());
+      assertTrue(grade.checks().stream().allMatch(c -> c.detail().equals("the file does not parse")));
+    }
+  }
+
+  @Test
+  void closeReportsTemporaryDirectoryItCannotDeleteAndStillEndsTheEpisode() throws Exception {
+    var env = new BugFixEnvironment();
+    env.reset(1);
+    Path root = env.root();
+    Path src = root.resolve("src");
+    try {
+      Assumptions.assumeTrue(root.getFileSystem().supportedFileAttributeViews().contains("posix"));
+      Files.setPosixFilePermissions(src, PosixFilePermissions.fromString("r-xr-xr-x"));
+      Assumptions.assumeFalse(Files.isWritable(src), "this user can delete anyway");
+
+      assertThrows(UncheckedIOException.class, env::close);
+      assertThrows(IllegalStateException.class, env::grade);
+      assertTrue(Files.exists(root));
+    } finally {
+      if (Files.exists(src)) {
+        Files.setPosixFilePermissions(src, PosixFilePermissions.fromString("rwx------"));
+      }
+      env.close();
+      if (Files.exists(root)) {
+        try (var paths = Files.walk(root)) {
+          for (Path f : paths.sorted(Comparator.reverseOrder()).toList()) {
+            Files.delete(f);
+          }
+        }
+      }
+    }
   }
 
   @Test
@@ -168,6 +264,31 @@ class BugFixEnvironmentTest {
       env.step(new Action("write_file", Map.of("path", "src/fee.rules", "content", "")));
 
       assertEquals(0, env.grade().passed());
+    }
+  }
+
+  private static String refusal(String text) {
+    return assertThrows(IllegalArgumentException.class, () -> FeeRules.parse(text)).getMessage();
+  }
+
+  @Test
+  void feeRulesLimitsHoldAtTheirEdgesAndMessagesNeverQuoteTheFile() {
+    String formula = "\nelse n * 1 + 1";
+    assertEquals(2_000, ("#" + "x".repeat(1_984) + formula).length());
+    assertEquals(3, FeeRules.parse("#" + "x".repeat(1_984) + formula).evaluate(2));
+    assertEquals("the program is too long", refusal("#" + "x".repeat(1_985) + formula));
+    assertEquals(3, FeeRules.parse("#\n".repeat(19) + "else n * 1 + 1").evaluate(2));
+    assertEquals("the program has too many lines", refusal("#\n".repeat(20) + "else n * 1 + 1"));
+    assertEquals("line 1: not a rule", refusal("case 1 => 5 # SECRET-TEXT" + formula));
+    assertEquals("line 2: nothing may follow else", refusal("else n * 1 + 1\ncase 1 => 1"));
+    assertEquals("the else rule is missing", refusal("case 1 => 1"));
+    try (var env = new BugFixEnvironment()) {
+      env.reset(3);
+      write(env, BugFixEnvironment.RULES_PATH, "SECRET-TEXT" + formula);
+
+      assertEquals(
+          "the rule file does not parse: line 1: not a rule",
+          env.step(new Action("run_visible_tests", Map.of())).observation().text());
     }
   }
 

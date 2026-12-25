@@ -69,6 +69,24 @@ class SchedulingEnvironmentTest {
   }
 
   @Test
+  void everySeedPlansFeasibleCalendarAndNobodysBusyBlocksOverlap() {
+    for (long seed = 1; seed <= 1_000; seed++) {
+      var s = SchedulingEnvironment.scenario(seed);
+
+      assertEquals(3, s.plan().size(), "seed " + seed);
+      assertEquals(5, SchedulingEnvironment.gradeCalendar(s, s.plan()).passed(), "seed " + seed);
+      for (int i = 0; i < s.busy().size(); i++) {
+        for (int j = i + 1; j < s.busy().size(); j++) {
+          Busy a = s.busy().get(i);
+          Busy b = s.busy().get(j);
+          boolean apart = a.end() <= b.start() || b.end() <= a.start();
+          assertTrue(apart || !a.person().equals(b.person()), "seed " + seed + " " + a + " " + b);
+        }
+      }
+    }
+  }
+
+  @Test
   void correctCalendarPassesEveryConstraint() {
     var grade = SchedulingEnvironment.gradeCalendar(HAND, good());
 
@@ -122,6 +140,24 @@ class SchedulingEnvironmentTest {
   }
 
   @Test
+  void attendeeIsFreeWhenBusyBlockEndsAndNonAttendeesBusyBlockDoesNotCount() {
+    var calendar = Map.of("M1", 9 * 60, "M2", 12 * 60, "M3", 13 * 60);
+
+    assertEquals(5, SchedulingEnvironment.gradeCalendar(HAND, calendar).passed());
+  }
+
+  @Test
+  void swappedMeetingsThatOnlyTouchBreakTheOrderButDoNotOverlap() {
+    var swapped = Map.of("M1", 10 * 60, "M2", 9 * 60, "M3", 11 * 60);
+
+    var grade = SchedulingEnvironment.gradeCalendar(HAND, swapped);
+
+    assertEquals("FAIL violated by [M2 before M1 ends]", check(grade, "meetings in order"));
+    assertEquals("pass holds", check(grade, "no two"));
+    assertEquals(4, grade.passed());
+  }
+
+  @Test
   void missingMeetingFailsEveryCheckAndAnEmptyCalendarScoresZero() {
     var two = Map.of("M1", 9 * 60, "M2", 10 * 60);
 
@@ -138,6 +174,8 @@ class SchedulingEnvironmentTest {
       env.reset(2);
       assertEquals(
           "ERROR: start must look like 09:30", env.step(book("M1", "25:00")).observation().text());
+      assertEquals(
+          "ERROR: start must look like 09:30", env.step(book("M1", "24:00")).observation().text());
       assertEquals(
           "ERROR: start must look like 09:30", env.step(book("M1", "9:5")).observation().text());
       assertEquals(

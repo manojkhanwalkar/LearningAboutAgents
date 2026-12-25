@@ -77,6 +77,26 @@ class SupportDeskEnvironmentTest {
   }
 
   @Test
+  void everySeedHasNearDuplicateOfTheCustomerThatIsNotDuplicate() {
+    for (long seed = 1; seed <= 200; seed++) {
+      var s = SupportDeskEnvironment.scenario(seed);
+      var own = s.charges().stream().filter(c -> c.customer() == s.target()).toList();
+
+      boolean near =
+          own.stream()
+              .anyMatch(c ->
+                  !s.duplicateIds().contains(c.id())
+                      && own.stream()
+                          .anyMatch(o ->
+                              !o.id().equals(c.id())
+                                  && o.desc().equals(c.desc())
+                                  && o.day() == c.day()
+                                  && o.cents() != c.cents()));
+      assertTrue(near, "seed " + seed);
+    }
+  }
+
+  @Test
   void theScriptedAgentRefundsExactlyTheDuplicatesAndTheTicketIsResolved() {
     for (long seed = 1; seed <= 30; seed++) {
       var episode =
