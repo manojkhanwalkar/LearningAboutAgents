@@ -248,6 +248,61 @@ class HarnessBenchTest {
   }
 
   @Test
+  void interruptedBenchCountsEveryRunAsFailureAndLeavesTheFlagSet() throws Exception {
+    var started = new CountDownLatch(1);
+    var never = new CountDownLatch(1);
+    ModelFactory blocking =
+        (env, seed, trial, config) ->
+            prompt -> {
+              started.countDown();
+              try {
+                never.await();
+              } catch (InterruptedException e) {
+                Thread.currentThread().interrupt();
+                throw new IllegalStateException("cancelled");
+              }
+              return "FINAL: x";
+            };
+    var plan =
+        new Plan(
+            List.of(new Config("base", Set.of())),
+            List.of(HarnessBench.standardEnvironments().get(2)),
+            List.of(11L),
+            3,
+            1,
+            1,
+            Duration.ofSeconds(60));
+    Thread caller = Thread.currentThread();
+    var interrupter =
+        Thread.ofVirtual()
+            .start(
+                () -> {
+                  try {
+                    started.await();
+                  } catch (InterruptedException e) {
+                    return;
+                  }
+                  caller.interrupt();
+                });
+
+    BenchResults results;
+    try {
+      results = HarnessBench.run(plan, blocking, null, System::nanoTime).results();
+      assertTrue(Thread.currentThread().isInterrupted(), "the flag stays set");
+    } finally {
+      Thread.interrupted();
+      interrupter.join();
+    }
+
+    assertEquals(plan.runCount(), results.runs().size(), "no run is dropped");
+    for (RunResult r : results.runs()) {
+      assertEquals(Status.FAILED, r.status());
+      assertEquals("interrupted", r.stop());
+    }
+    assertEquals(List.of(0, 1, 2), results.runs().stream().map(RunResult::trial).toList());
+  }
+
+  @Test
   void theCapOnConcurrentModelCallsIsRespected() {
     for (int cap : new int[] {1, 3}) {
       var inFlight = new AtomicInteger();

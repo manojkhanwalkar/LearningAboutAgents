@@ -75,7 +75,9 @@ import java.util.regex.Pattern;
  * flight (a {@link Semaphore}) and at most {@code maxRuns} runs are active; a run that is not done
  * within the timeout (the wait for a model slot counts) is interrupted and counts as a failure; one
  * that ignores the interrupt is abandoned, so the bench still ends, but it keeps its thread, its
- * environment and any model-call permit it holds until it returns.
+ * environment and any model-call permit it holds until it returns. An interrupt of the caller
+ * cancels the bench: every run not yet finished or started is a failure named {@code interrupted},
+ * so the counters still add up, and the flag stays set.
  * Runs share nothing, the placeholder is a pure function of its run, and results are collected in
  * plan order, so a parallel bench gives results equal to a serial one.
  *
@@ -283,6 +285,10 @@ public final class HarnessBench {
       }
       for (int i = 0; i < futures.size(); i++) {
         results.add(await(futures.get(i), specs.get(i)));
+      }
+      // Runs never started because the caller was interrupted are failures too: counters add up.
+      for (int i = futures.size(); i < specs.size(); i++) {
+        results.add(failure(specs.get(i), Status.FAILED, "interrupted"));
       }
     }
     return new Report(
