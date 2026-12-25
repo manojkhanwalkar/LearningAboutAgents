@@ -33,6 +33,13 @@ class TesseractOcrTest {
   }
 
   @Test
+  void nonExecutableFileIsNotTaken() throws IOException {
+    Path binary = Files.createFile(dir.resolve("tesseract"));
+    assertTrue(binary.toFile().setExecutable(false));
+    assertTrue(TesseractOcr.find(dir.toString()).isEmpty());
+  }
+
+  @Test
   void detectUsesTheInjectedProbe() {
     assertEquals("none", TesseractOcr.detect(Optional::empty, null).name());
     var found = TesseractOcr.detect(() -> Optional.of(Path.of("/bin/tesseract")), null);

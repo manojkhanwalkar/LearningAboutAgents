@@ -110,6 +110,15 @@ class DocumentIngestionTest {
   }
 
   @Test
+  void emailWithoutUsableDateGoesLastInItsThread() throws IOException {
+    write("a-undated.eml", "From: x@example.com\nSubject: Re: Plan\n\nSecond.\n");
+    String dated = "From: y@example.com\nDate: Mon, 5 Jan 2026 10:00:00 +0000\nSubject: Plan\n";
+    write("b-dated.eml", dated + "\nFirst message.\n");
+    var threads = pipeline().ingest(dir).threads();
+    assertEquals(List.of("b-dated.eml", "a-undated.eml"), threads.get("Plan"));
+  }
+
+  @Test
   void theModelIsUsedOnlyForTheTwoDocumentsThatNeedIt() throws IOException {
     SampleFiles.generate(dir);
     var result = pipeline(llm("TYPE: MARKDOWN", "TITLE: Cafeteria"), Limits.defaults()).ingest(dir);

@@ -118,6 +118,12 @@ class TextExtractorsTest {
   }
 
   @Test
+  void htmlCommentIsDroppedWithItsClosingMarker() {
+    byte[] html = "<p>before<!-- hidden -->after</p>".getBytes(StandardCharsets.UTF_8);
+    assertEquals("beforeafter", new HtmlExtractor().extract("c.html", html, limits).text());
+  }
+
+  @Test
   void htmlKeepsTitleHeadingsMetadataAndTables() {
     var html =
         """
