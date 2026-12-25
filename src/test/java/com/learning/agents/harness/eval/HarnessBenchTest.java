@@ -102,6 +102,9 @@ class HarnessBenchTest {
       assertEquals(Status.OK, r.status());
       assertEquals(capable, r.success(), r.config() + " " + r.task() + " trial " + r.trial());
       assertEquals(0, r.toolErrors(), r.config() + " " + r.task());
+      if (r.config().equals("base") && !capable) {
+        assertEquals(1, r.toolRuns(), "gives up after its first tool call: " + r.task());
+      }
     }
   }
 
