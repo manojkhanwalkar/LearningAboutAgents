@@ -157,6 +157,97 @@ stays.
 
 ---
 
+## 97. Real API behaviour — `integrations.ResilientApiClient`
+
+```mermaid
+flowchart LR
+    C["call"] --> R{"answer"}
+    R -->|"2xx / 304"| OK["result"]
+    R -->|"429"| RA{"Retry-After<br/>over 60 s?"}
+    RA -->|"no, safe to repeat"| W1["wait exactly Retry-After"] --> C
+    RA -->|"yes, or a write without a key"| E["tool error"]
+    R -->|"5xx or timeout"| S{"safe to repeat?<br/>(GET, or a key)"}
+    S -->|"yes, attempts left"| W2["full-jitter backoff"] --> C
+    S -->|"no"| E
+    R -->|"other 4xx"| E
+    OK --> P["tolerant parse:<br/>unknown fields ignored,<br/>missing field = error + warning"]
+```
+
+**The idea.** Real APIs limit your rate, split results into pages, fail part-way, time out and change their response
+format. A tool layer that handles these keeps the model from seeing the mess, and from causing one: a model that
+retries a refund after a timeout may refund twice.
+
+**How the sample does it.**
+- **One retry layer, with rules** (`send`). `429` waits exactly the `Retry-After` seconds it was given (one second if
+  the header is missing or not a number) and fails if it asks for more than `MAX_RETRY_AFTER = 60 s`. `5xx`, connection
+  errors and timeouts back off with **full jitter**: a random wait between zero and a ceiling of 200 ms that doubles per
+  retry up to 5 s, the rule of chapter 30. Other `4xx` answers are never retried. `MAX_ATTEMPTS = 4` per call, the first
+  included.
+- **Writes are retried only with an idempotency key.** A `POST` without a key is never repeated, on any failure:
+  after a timeout or a 503 nobody knows whether it happened, and the model is told exactly that ("it may have happened").
+  With a key the service replays the first answer, so a retry is safe.
+- **Pagination two ways.** `list_unpaid_invoices` returns one page and its `next_cursor`, and the model asks for the
+  next page: it sees every row and can stop early, at the cost of a model call per page. `unpaid_invoices_total` reads
+  every page itself, up to `MAX_PAGES = 10`, totals in code and says `complete: yes` or `no: stopped at the 10-page cap`:
+  one model call, and the arithmetic is not the model's. A cursor the model sends back is checked against the shape the
+  tool returned before it goes into a URL.
+- **Tolerant parsing** (`parsePage`). Unknown fields are ignored. A missing or renamed required field (`id`,
+  `amount_due`, `status`) is a tool error ("the billing response format changed") plus a warning that lists the fields it
+  did see, never a crash and never a silent zero.
+- **Conditional requests** (`customerProfile`). The profile is fetched with `If-None-Match`; a `304` reuses the cached
+  body and counts a saved transfer. The cache keeps at most 100 entries.
+- **No real sleeping.** Waits go through an injected sleeper, a clock advance in tests and in `main`, so a 2-second
+  `Retry-After` costs nothing. Timeouts are real: the slow fault holds the answer 600 ms against a 250 ms client timeout.
+
+**The flow, step by step.** A scripted run (`./mvnw exec:java
+-Dexec.mainClass=com.learning.agents.integrations.ResilientApiClient`). Run 1 injects one 429 (`Retry-After: 2`), one
+503 and one slow answer on the first page; the scripted model follows the cursors and adds up the amounts it was shown:
+
+```
+Run 1: the model pages (one page per tool call), with faults
+  answer: Customer 7 owes $166.25 in unpaid invoices (17 invoices).
+  tool calls 4; requests 7, retries 2, rate-limit waits 1, waited 2.9 s, pages 4, errors to the model 0, 304s 0, warnings 0
+Run 2: the tool fetches every page (cap 10) and totals
+  answer: Customer 7 owes $166.25 in unpaid invoices.
+  tool calls 1; requests 4, retries 0, rate-limit waits 0, waited 0.0 s, pages 4, errors to the model 0, 304s 0, warnings 0
+Run 3: the service switches to v2 (amount_due renamed total_due)
+  answer: I could not read the invoices: the billing tool reported an error.
+  WARNING response format changed: an invoice is missing id, amount_due or status (fields seen: [due_date, id, status, total_due])
+Conditional requests: the billing profile three times
+  requests sent 3, answered 304 (body reused): 2
+Writes: POST /charges meets one 503
+  without a key: POST failed with 503 and is not safe to repeat: it may have happened
+  with a key: retried, answered 201; charges made: 1
+```
+
+Run 1 made 7 requests for 4 pages: the 429 cost a 2-second wait, the 503 and the timeout one jittered retry each, and
+the model saw none of it. Run 2 got the same total with one tool call. Run 3 met the renamed field and the model was told
+the format changed, with the details in the warning, not in the prompt.
+
+**Going deeper.**
+- *Why not retry the 429 for a write?* Most services refuse a 429 before doing anything, but some answer it after the
+  work (a gateway timing out in front of a slow backend). Without a key you cannot tell, so the rule stays simple.
+- *Which pagination when.* Model paging suits browsing and early stopping ("find the first overdue invoice"); fetch-all
+  suits totals, counts and anything a model should not do in its head. The cap matters in both: say when you stopped.
+- *Why a warning and an error.* The error tells the model to stop using this tool now; the warning tells the operator
+  the contract changed. Silently mapping `total_due` to `amount_due` would hide the change until it mattered.
+- *Limits.* The jitter source is seeded, so runs repeat. There is one retry layer: the HTTP client below does not
+  retry. A `Retry-After` given as a date is read as one second.
+
+**What to look for.** `rate-limit waits 1` and `retries 2` in run 1; one tool call in run 2; the warning naming
+`total_due` in run 3; two `304`s out of three profile reads; one charge made, not two.
+
+**Try this.**
+- Inject `faults.unavailable(..., 4)` on the invoices path and see the tool give up after `MAX_ATTEMPTS`.
+- Call `allUnpaid(7, 2)` and read `complete: false`.
+- Change the slow fault to 100 ms and watch the timeout retry disappear.
+
+**In production.** Put the retry rules in one client used by every tool, publish metrics for retries, waits and
+surfaced errors per service, alert on format warnings, and honour a service's documented rate limits before it has to
+send a 429.
+
+---
+
 ## Check yourself
 
 Chapter 96:
@@ -166,3 +257,10 @@ Chapter 96:
 - The user revokes access between two calls. Which status does the next call get, and what does the layer do?
 - Name three ways the trace could have leaked a token and the rule that stops each.
 - Why does the file store refuse a file on a file system without POSIX permissions?
+
+Chapter 97:
+- Which failures does the client retry, which does it never retry, and what makes a `POST` safe to retry?
+- A 429 says `Retry-After: 3600`. What does the client do, and why?
+- When would you give the model the paged tool, and when the fetch-all tool?
+- The service renames `amount_due`. What does the model see, and what does the operator see?
+- Why does run 1 make 7 requests for 4 pages?

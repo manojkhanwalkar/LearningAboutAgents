@@ -230,3 +230,6 @@
 | **Scope** | A named right a token carries, such as `refunds:write`; a service refuses a call whose token lacks the scope it needs (403) |
 | **Step-up consent** | Asking the user for more scopes when the task reaches a call that needs them, instead of asking for everything up front |
 | **Token refresh** | Trading a refresh token for a new access token before the old one expires; with rotation the old pair stops working at once |
+| **`Retry-After`** | A response header (with 429 or 503) saying how many seconds to wait before trying again; a good client waits exactly that, and gives up if it is too long |
+| **Cursor pagination** | Pages addressed by an opaque cursor the service returns with each page, instead of page numbers; stable while rows are added |
+| **ETag** | A tag for a version of a resource; sending it back in `If-None-Match` gets `304 Not Modified` and no body when nothing changed |
