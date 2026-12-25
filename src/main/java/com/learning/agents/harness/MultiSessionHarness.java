@@ -48,9 +48,9 @@ import java.util.regex.Pattern;
  *       model's {@code write_file} refuses both names after NFKC folding, lower casing and dropping
  *       trailing dots and spaces, and whatever the directory part ({@code ./}, {@code x/../}, a
  *       link to the root). The workspace itself refuses {@code ..}, a write through a final
- *       symbolic link and a file with several hard links. As a second line, every session end
- *       compares {@code features.json} with the board's digests and rewrites it if anything
- *       differs.
+ *       symbolic link and a file with several hard links. As a second line, every working
+ *       session's start and end compare {@code features.json} with the board's digests and
+ *       rendered text and rewrite it if anything differs.
  *   <li><em>The pass gate.</em> {@code passes} turns true only through {@code feature_pass}: the
  *       feature's test must have passed after the last edit (a version counter, see {@link
  *       FeatureBoard}), the feature must not already pass, the id must exist, and a session may
@@ -417,8 +417,8 @@ public final class MultiSessionHarness {
 
   /**
    * The model as the loop sees it, with the session's rules in front: at most {@link #TURN_BUDGET}
-   * model calls, and one grace call after a pass (for the note). A call over the limit is not made;
-   * the loop gets a final answer written by code.
+   * model calls, and after a pass at most one more (for the note), inside that budget. A call over
+   * either limit is not made; the loop gets a final answer written by code.
    */
   private static final class Budgeted implements Function<String, String> {
     private final Function<String, String> llm;

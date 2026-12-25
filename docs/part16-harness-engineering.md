@@ -2519,16 +2519,17 @@ A real project would run its test suite in a container or a sandbox; the rest of
    rules: `..` is refused, a write never goes through a final symbolic link, a file with several hard links is refused.
    I chose "code owns the file" over a protected zone because a zone is matched on a name too, and the point here is
    that the model has *no* write path, not a path that is filtered. As a second line, at the start and end of every
-   session code compares `features.json` with the board's SHA-256 digests (id, text, test) and rewrites the file when
-   anything differs; a counter shows how often that happened.
+   working session code compares `features.json` with the board's SHA-256 digests (id, text, test) and with the text
+   the board renders, and rewrites the file when anything differs (text after the list or an extra key included); a
+   counter shows how often that happened.
 2. **The pass gate.** A flag turns true only through `feature_pass`. It is refused unless the feature's test passed after
    the last edit (a version counter goes up on every successful program write, and a passing run is remembered with the
    version it ran at), the id exists, the flag is not already true, and this
    session has not passed a feature yet. Each refusal says why.
 3. **Features are immutable.** After the initializer no tool adds, removes or rewords a feature; the board has no
    method that does. A copy that was deleted from, reworded or flipped is found by `verify` and restored.
-4. **One feature per session.** After the first pass the session gets **one** more model call (for its note) and then
-   code ends it; a second `feature_pass` in the session is refused.
+4. **One feature per session.** After the first pass the session gets at most **one** more model call (for its note,
+   and only if the 6-call budget has one left) and then code ends it; a second `feature_pass` in the session is refused.
 5. **`progress.md` is append-only and bounded.** Each entry is one flattened line cut to 200 chars, the model may add
    two notes per session and only while the file is under 3 000 chars; the harness's own lines have a reserve up to
    6 000, and a line that does not fit is counted as dropped, not hidden.
@@ -2551,7 +2552,6 @@ calls, and the budget ends the session. Session 2 also tries `write_file ./Featu
 here measures real models.
 
 ```
-
 The model is a script: this shows how the artifacts and the rules work, not
 how real models behave. The project is a temporary directory deleted at the end.
 The program under test is a rules file that code evaluates; no model code runs.

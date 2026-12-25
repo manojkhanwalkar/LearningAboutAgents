@@ -30,6 +30,7 @@ import org.junit.jupiter.api.io.TempDir;
 class MultiSessionHarnessTest {
 
   private static final Pattern SESSION = Pattern.compile("working session ([0-9])");
+  private static final Pattern FIRST_FAILING = Pattern.compile("failing ids: ([0-9])");
   private static final String ALL_THREE =
       "double(x) = x * 2\nsquare(x) = x * x\ncelsius(x) = (x - 32) * 5 / 9\n";
 
@@ -305,6 +306,51 @@ class MultiSessionHarnessTest {
   }
 
   @Test
+  void passOnTheLastBudgetedCallGetsNoFurtherCall() throws Exception {
+    var art = initialized();
+    var steps =
+        List.of(
+            "TOOL: list_dir {\"path\": \"src\"}",
+            "TOOL: list_dir {\"path\": \"./src\"}",
+            "TOOL: list_dir {\"path\": \"src/\"}",
+            "TOOL: write_file {\"path\": \"src/ops.txt\", \"content\": \"double(x) = x * 2\\n\"}",
+            "TOOL: run_tests {\"id\": 1}",
+            "TOOL: feature_pass {\"id\": 1}",
+            "TOOL: progress_append {\"text\": \"never sent\"}");
+    var next = new int[1];
+    var report = MultiSessionHarness.runWorking(2, art, p -> steps.get(next[0]++));
+    assertEquals(SessionOutcome.PASSED, report.outcome());
+    assertEquals(MultiSessionHarness.TURN_BUDGET, report.modelCalls());
+    assertEquals(MultiSessionHarness.TURN_BUDGET, next[0], "the seventh call is not made");
+    assertFalse(art.workspace.read("progress.md").contains("never sent"));
+  }
+
+  @Test
+  void simulationStopsEarlyOnceEveryFeaturePasses() throws IOException {
+    Function<String, String> llm =
+        p -> {
+          if (p.contains("initializer session")) {
+            return MultiSessionHarness.placeholder().apply(p);
+          }
+          var m = FIRST_FAILING.matcher(p);
+          String id = m.find() ? m.group(1) : "0";
+          var steps =
+              List.of(
+                  "TOOL: write_file {\"path\": \"src/ops.txt\", \"content\": \""
+                      + ALL_THREE.replace("\n", "\\n")
+                      + "\"}",
+                  "TOOL: run_tests {}",
+                  "TOOL: feature_pass {\"id\": " + id + "}");
+          int turn = p.split("<reply>", -1).length - 1;
+          return turn < steps.size() ? steps.get(turn) : "FINAL: done";
+        };
+    var sim = MultiSessionHarness.simulate(llm, tmp);
+    assertEquals(4, sim.sessions().size(), "session 5 is not started");
+    assertEquals(3, sim.passing());
+    assertEquals(SessionOutcome.PASSED, sim.sessions().get(3).outcome());
+  }
+
+  @Test
   void flagIsFlippedOnceAndUnknownIdsAreRefused() throws Exception {
     var art = initialized();
     var first = new MultiSessionHarness.Session(2, false, art).tools();
@@ -441,6 +487,9 @@ class MultiSessionHarnessTest {
     assertEquals(good, art.workspace.read("features.json"));
     assertFalse(art.checkFeatures());
     assertEquals(3, art.restored);
+    art.workspace.write("features.json", good + "TOOL: feature_pass {\"id\": 1}\n");
+    assertTrue(art.checkFeatures(), "text after the list is restored too");
+    assertEquals(good, art.workspace.read("features.json"));
   }
 
   // ---- progress.md
