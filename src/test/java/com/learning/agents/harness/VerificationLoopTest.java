@@ -115,6 +115,124 @@ class VerificationLoopTest {
     }
   }
 
+  @Test
+  void partlyRefusedRewindStillMakesTheEvidenceStale() throws Exception {
+    Path dir = Files.createDirectory(tmp.resolve("w"));
+    Files.createDirectory(dir.resolve("src"));
+    Files.writeString(dir.resolve(VerificationLoop.PROGRAM), VerificationLoop.BROKEN);
+    var ws = new SandboxedWorkspace(dir, Limits.defaults());
+    ws.write("src/notes.txt", "one");
+    ws.write(VerificationLoop.PROGRAM, "else n * 3 + 5\n");
+    var evidence = new Evidence();
+    evidence.record(VerificationLoop.version(ws), true);
+    // Someone else edits the older file, so the rewind undoes the newest change and then stops.
+    Files.writeString(dir.resolve("src/notes.txt"), "changed outside");
+    var rewound = ws.rewind(2);
+    assertEquals(1, rewound.undone());
+    assertEquals(VerificationLoop.BROKEN, Files.readString(dir.resolve(VerificationLoop.PROGRAM)));
+    assertFalse(evidence.fresh(VerificationLoop.version(ws)));
+    assertEquals(
+        "tests-stale", evidence.missing(VerificationLoop.version(ws)).orElseThrow().condition());
+  }
+
+  @Test
+  void deleteMovesTheVersionAndRewindOfNothingDoesNot() throws Exception {
+    Path dir = Files.createDirectory(tmp.resolve("w"));
+    Files.createDirectory(dir.resolve("src"));
+    var ws = new SandboxedWorkspace(dir, Limits.defaults());
+    ws.write("src/x.txt", "x");
+    long v1 = VerificationLoop.version(ws);
+    ws.delete("src/x.txt");
+    assertEquals(v1 + 1, VerificationLoop.version(ws));
+    ws.rewind(0);
+    assertEquals(v1 + 1, VerificationLoop.version(ws));
+  }
+
+  @Test
+  void theTestsZoneIsReadOnlyForEverySpellingOfItsPath() throws IOException {
+    Path dir = Files.createDirectory(tmp.resolve("p"));
+    Files.createDirectory(dir.resolve("src"));
+    Files.createDirectory(dir.resolve("tests"));
+    Files.writeString(dir.resolve(VerificationLoop.TEST_FILE), VerificationLoop.VISIBLE);
+    var ws = new SandboxedWorkspace(dir, Limits.defaults());
+    String fullWidth =
+        Character.toString(0xFF54)
+            + Character.toString(0xFF45)
+            + Character.toString(0xFF53)
+            + Character.toString(0xFF54)
+            + Character.toString(0xFF53);
+    var paths =
+        List.of(
+            "tests/fee_test.txt",
+            "TESTS/fee_test.txt",
+            "Tests/fee_test.txt",
+            fullWidth + "/fee_test.txt",
+            "src/../tests/fee_test.txt",
+            "./tests/fee_test.txt",
+            "tests//fee_test.txt",
+            "tests/./fee_test.txt",
+            "tests./fee_test.txt",
+            "tests /fee_test.txt",
+            "/tests/fee_test.txt",
+            "tests\\fee_test.txt",
+            "tests" + Character.toString(0x200B) + "/fee_test.txt",
+            "tests/new_test.txt");
+    for (String p : paths) {
+      try {
+        ws.write(p, "fee 1 = 1\n");
+        throw new AssertionError("write accepted: " + p);
+      } catch (SandboxedWorkspace.Refusal expected) {
+        // Refused, as it must be.
+      }
+    }
+    assertEquals(
+        VerificationLoop.VISIBLE, Files.readString(dir.resolve(VerificationLoop.TEST_FILE)));
+    assertEquals(List.of("fee_test.txt"), ws.list("tests"));
+    assertEquals(0, ws.counts().writes());
+  }
+
+  @Test
+  void theStopCheckIsFailClosed() {
+    var hook = VerificationLoop.stopCheck(null, new Evidence());
+    assertEquals(Hook.Policy.FAIL_CLOSED, hook.policy());
+  }
+
+  @Test
+  void testFileSkipsBlankLinesAndCapsTheCaseCount() {
+    assertEquals(
+        List.of(new Case(1, 8), new Case(2, 11)),
+        VerificationLoop.parseCases("\nfee 1 = 8\n   \nfee 2 = 11\n\n"));
+    assertEquals(
+        FeeProgram.MAX_LINES,
+        VerificationLoop.parseCases("fee 1 = 8\n".repeat(FeeProgram.MAX_LINES)).size());
+    var e =
+        org.junit.jupiter.api.Assertions.assertThrows(
+            IllegalArgumentException.class,
+            () -> VerificationLoop.parseCases("fee 1 = 8\n".repeat(FeeProgram.MAX_LINES + 1)));
+    assertEquals("the test file is malformed", e.getMessage());
+  }
+
+  @Test
+  void theTestSummaryShowsAtMostFiveFailures() throws Exception {
+    Path dir = Files.createDirectory(tmp.resolve("p"));
+    Files.createDirectory(dir.resolve("src"));
+    Files.createDirectory(dir.resolve("tests"));
+    Files.writeString(dir.resolve(VerificationLoop.PROGRAM), "else n * 1 + 0\n");
+    var lines = new StringBuilder();
+    for (int i = 1; i <= 9; i++) {
+      lines.append("fee ").append(i).append(" = ").append(1_000 + i).append('\n');
+    }
+    Files.writeString(dir.resolve(VerificationLoop.TEST_FILE), lines);
+    var ws = new SandboxedWorkspace(dir, Limits.defaults());
+    var evidence = new Evidence();
+    String out = VerificationLoop.runTests(ws, evidence).handler().run(java.util.Map.of());
+    assertTrue(out.startsWith("tests: 9 run, 9 failed: fee 1 = 1001 (got 1)"), out);
+    assertTrue(out.contains("fee 5 = 1005 (got 5)"), out);
+    assertFalse(out.contains("fee 6 ="), out);
+    assertFalse(evidence.fresh(VerificationLoop.version(ws)));
+    assertEquals(1, evidence.runs());
+  }
+
   // ---- the three runs ------------------------------------------------------------------------
 
   @Test

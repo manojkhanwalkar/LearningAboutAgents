@@ -2272,11 +2272,12 @@ asks a second reader, and computes the verdict in code. The agent's claim never 
 
 1. **Visible tests, run after the last edit.** A stop check, a chapter 78 `Hook` at the stop point, refuses `FINAL:`
    unless `run_tests` ran *after the last change to the workspace* and passed. "After" is a number: the workspace's
-   count of journalled writes, deletes and rewinds (`counts().writes() + deletes() + rewinds()`). `run_tests` records the
-   number it saw and whether every test passed; the check compares it with the number now. A write the sandbox refuses
-   (a path in `tests/`, a path that leaves the root) changes no file and journals nothing, so it does not move the
-   number; a write that succeeds does, and so does a rewind, so a run from before an edit is stale. A failing run never
-   counts. The tests live in `tests/`, the read-only zone of chapter 80's `SandboxedWorkspace` (the real class, not a
+   journal entries (journalled writes and deletes) plus the entries a rewind undid. `run_tests` records the number it saw
+   and whether every test passed; the check compares it with the number now. A write the sandbox refuses (a path in
+   `tests/`, a path that leaves the root) changes no file and journals nothing, so it does not move the number; a write
+   that succeeds does, and so does every entry a rewind undoes, so a run from before an edit is stale. Counting undone
+   entries rather than `counts().rewinds()` matters: a rewind that undoes one entry and then stops at a file changed
+   outside the journal is counted as `refused`, yet it did change a file. A failing run never counts. The tests live in `tests/`, the read-only zone of chapter 80's `SandboxedWorkspace` (the real class, not a
    copy), so the agent can read the assertions but cannot edit or delete them.
 2. **Hidden tests.** They live in the harness (`HiddenTests`), not in the workspace, so `list_dir` shows `src/` and
    `tests/` and `read_file` has nothing to read. They run once, after the agent finished, against the final

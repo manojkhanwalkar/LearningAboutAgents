@@ -36,11 +36,12 @@ import java.util.regex.Pattern;
  * <ol>
  *   <li><b>Visible tests, after the last edit.</b> A stop check (a chapter 78 {@link Hook} at the
  *       stop point) refuses {@code FINAL:} unless {@code run_tests} ran <em>after the last change
- *       to the workspace</em> and passed. "After" is a version number: the workspace's count of
- *       journalled writes, deletes and rewinds. A refused write (a protected zone, a path that
- *       escapes) changes no file and so does not move the number; a test run that failed does not
- *       count. The tests live in {@code tests/}, a read-only zone of {@link SandboxedWorkspace}
- *       (the real zones, chapter 80), so the agent cannot edit or delete an assertion to pass.
+ *       to the workspace</em> and passed. "After" is a version number: the workspace's journal
+ *       entries (journalled writes and deletes) plus the entries a rewind undid. A refused write (a
+ *       protected zone, a path that escapes) changes no file and so does not move the number; a
+ *       test run that failed does not count. The tests live in {@code tests/}, a read-only zone of
+ *       {@link SandboxedWorkspace} (the real zones, chapter 80), so the agent cannot edit or delete
+ *       an assertion to pass.
  *   <li><b>Hidden tests</b> that the agent never sees. They live in this harness, not in the
  *       workspace, so {@code list_dir} and {@code read_file} cannot show them; they run once, after
  *       the agent has finished, against the final file. Only the pass count and the total are ever
@@ -215,10 +216,15 @@ public final class VerificationLoop {
     }
   }
 
-  /** The workspace's change counter: journalled writes, deletes and rewinds. */
+  /**
+   * The workspace's change counter: journal entries (journalled writes and deletes) plus entries
+   * undone. It moves exactly when the file tools change a file: a rewind that undid some entries
+   * and was then refused (counted as {@code refused}, not as a rewind) still moves it, and a rewind
+   * that undid nothing does not.
+   */
   static long version(SandboxedWorkspace workspace) {
-    var c = workspace.counts();
-    return (long) c.writes() + c.deletes() + c.rewinds();
+    var journal = workspace.journal();
+    return journal.size() + journal.stream().filter(SandboxedWorkspace.Entry::rewound).count();
   }
 
   /** The stop check: refuses a finish until the evidence is fresh; fail-closed. */
