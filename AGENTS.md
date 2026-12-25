@@ -96,7 +96,9 @@ src/main/java/com/learning/agents/
   fakes/                     # local fake SaaS services on JDK HttpServer, port 0: OAuth server (device flow), billing,
                              # ticketing (signed webhooks), CRM, calendar, task tracker, warehouse; scopes, rate limits,
                              # cursors, idempotency keys; one seeded company (Company)
-  integrations/              # tools that call real services over HTTP: OAuth consent and secrets (from example 64)
+  integrations/              # tools that call real services over HTTP: OAuth consent and secrets, resilient clients,
+                             # webhooks, schedules and polling (from example 64)
+  workflow/                  # long-running business processes: hybrid workflow (from example 67)
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part15-*.md (chapters by theme), glossary.md
