@@ -226,3 +226,15 @@
 | **Write zone (optimizer)** | The exact list of files an optimizer may change; the graders, the bench and the permission rules are outside it, and a write outside it is refused and logged |
 | **Held-out tasks** | Tasks the optimizer never sees; an edit is kept only if training improves and held-out does not get worse, which catches an edit that copies the training answers |
 | **Thinking budget** | A cap, set by the harness, on how many tokens a model may spend reasoning before it must answer; the thinking is cut at the cap and never counts as the answer |
+| **Device authorization flow** | An OAuth flow for programs without a browser (RFC 8628): the program shows a short code, the user approves it on another device, and the program polls until it gets tokens |
+| **Scope** | A named right a token carries, such as `refunds:write`; a service refuses a call whose token lacks the scope it needs (403) |
+| **Step-up consent** | Asking the user for more scopes when the task reaches a call that needs them, instead of asking for everything up front |
+| **Token refresh** | Trading a refresh token for a new access token before the old one expires; with rotation the old pair stops working at once |
+| **`Retry-After`** | A response header (with 429 or 503) saying how many seconds to wait before trying again; a good client waits exactly that, and gives up if it is too long |
+| **Cursor pagination** | Pages addressed by an opaque cursor the service returns with each page, instead of page numbers; stable while rows are added |
+| **ETag** | A tag for a version of a resource; sending it back in `If-None-Match` gets `304 Not Modified` and no body when nothing changed |
+| **HMAC signature** | A keyed hash of a message (here of `timestamp.body` with SHA-256) that proves it came from someone holding the shared secret and was not changed |
+| **Replay protection** | Refusing a valid message delivered again later: a signed timestamp limits how old it may be, and an id dedupe catches repeats inside that window |
+| **Hybrid workflow** | A process whose steps are typed as code, LLM, human or wait; the engine owns state, deadlines and waiting, and the model is used only where language is needed |
+| **Saga** | A long process across several systems where each step has a compensating action; on failure the compensations of the finished steps run in reverse, since no transaction spans the systems |
+| **Compensating action** | The action that undoes a step's effect in another system (release a reservation, refund a charge); it is a new action, must be safe to repeat, and may itself fail |
