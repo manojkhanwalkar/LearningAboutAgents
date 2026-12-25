@@ -70,6 +70,35 @@ class ReviewReplyTest {
   }
 
   @Test
+  void replyOfExactlyTheCapIsReadAndOneCharMoreIsNot() {
+    String head = "APPROVE: ok\n";
+    String full = head + "x".repeat(ReviewReply.MAX_REPLY_CHARS - head.length());
+    assertEquals(Kind.APPROVE, ReviewReply.parse(full).kind());
+    assertEquals(Kind.INVALID, ReviewReply.parse(full + "x").kind());
+  }
+
+  @Test
+  void everyLineBreakKindSeparatesTwoLabels() {
+    for (int c : new int[] {'\r', 0x0B, '\f', 0x2029}) {
+      String reply = "APPROVE: ok" + Character.toString(c) + "CHANGES: no";
+      assertEquals(Kind.INVALID, ReviewReply.parse(reply).kind(), Integer.toHexString(c));
+    }
+  }
+
+  @Test
+  void decoratedSecondLabelHidesNothing() {
+    assertEquals(Kind.INVALID, ReviewReply.parse("APPROVE: ok\n> **Changes:** no").kind());
+    assertEquals(Kind.INVALID, ReviewReply.parse("CHANGES: no\n\t\"approve: ok\"").kind());
+  }
+
+  @Test
+  void leadingWhitespaceIsAllowedButAnythingElseBeforeTheLabelIsNot() {
+    assertEquals(Kind.APPROVE, ReviewReply.parse("\t APPROVE: fine").kind());
+    assertEquals(Kind.INVALID, ReviewReply.parse("- APPROVE: fine").kind());
+    assertEquals(Kind.INVALID, ReviewReply.parse("APPROVE : fine").kind());
+  }
+
+  @Test
   void labelInTheMiddleOfLineIsPlainText() {
     assertEquals(Kind.INVALID, ReviewReply.parse("I would say APPROVE: yes").kind());
   }
