@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.harness.core.TodoLoop.Config;
 import com.learning.agents.harness.core.TodoLoop.TurnOutcome;
+import com.learning.agents.ops.ObservedLlm;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
@@ -309,6 +310,22 @@ class TodoLoopTest {
     } finally {
       Thread.interrupted();
     }
+  }
+
+  @Test
+  void refusedModelCallStopsWithTheTokenBudgetReasonLikeAgentLoop() {
+    var script = new Script(FIRST_LIST, READ, READ, FINAL);
+    var observed = new ObservedLlm(script, 450, 100);
+    var result = new TodoLoop(observed, tools(), new Config(10, 3, true)).run("the task");
+    assertEquals(StopReason.TOKEN_BUDGET, result.reason());
+    assertTrue(result.modelCalls() >= 1, "at least one call fit");
+    assertEquals(result.modelCalls() + 1, result.turns());
+    assertEquals(1, result.count(TurnOutcome.BUDGET));
+    assertEquals(result.turns(), result.log().size());
+    assertEquals(
+        result.turns(), result.outcomes().values().stream().mapToInt(Integer::intValue).sum());
+    assertEquals(TurnOutcome.BUDGET, result.log().getLast().outcome());
+    assertEquals(2, result.list().size());
   }
 
   @Test

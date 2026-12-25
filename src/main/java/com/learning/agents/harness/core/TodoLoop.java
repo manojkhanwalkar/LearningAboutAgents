@@ -11,6 +11,7 @@ import com.learning.agents.harness.core.Message.Role;
 import com.learning.agents.harness.core.TodoList.Item;
 import com.learning.agents.harness.core.TodoList.Status;
 import com.learning.agents.llm.PromptText;
+import com.learning.agents.ops.ObservedLlm;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.EnumMap;
@@ -43,7 +44,10 @@ import java.util.function.Function;
  * <p><b>Differences from {@link AgentLoop}.</b> The turn limit is a setting, not 10. The "same call
  * three times" stop is not copied: the turn limit bounds a model that repeats itself. A {@code
  * FINAL:} stops the run whatever the list holds; the list is not a gate, and the result keeps the
- * final list so a caller can compare it with what really happened.
+ * final list so a caller can compare it with what really happened. Kept from {@link AgentLoop}: a
+ * model call refused by {@link ObservedLlm.BudgetExceededException} stops the run with {@link
+ * StopReason#TOKEN_BUDGET} (outcome {@link TurnOutcome#BUDGET}); not copied: the event listener,
+ * the injected clock and the count of cut results.
  *
  * <p><b>Privacy and threads.</b> The loop never logs prompts, replies, arguments, results or item
  * text; the turn log holds names, numbers and enum values. The thread's interrupt flag is read at
@@ -119,7 +123,9 @@ public final class TodoLoop {
     /** A todo write broke a rule and was refused. */
     TODO_REJECTED,
     /** The turn produced the final answer. */
-    FINAL
+    FINAL,
+    /** The token budget refused the model call ({@link ObservedLlm}); the run stops. */
+    BUDGET
   }
 
   /**
@@ -185,7 +191,10 @@ public final class TodoLoop {
     this.config = config;
   }
 
-  /** Runs one task to a stop. A model call that throws propagates; the caller owns retries. */
+  /**
+   * Runs one task to a stop. A model call refused by the token budget stops the run; a model call
+   * that throws anything else propagates, and the caller owns retries.
+   */
   public Result run(String task) {
     return new Run(PromptText.truncate(task, AgentLoop.MAX_TASK_CHARS)).execute();
   }
@@ -237,7 +246,14 @@ public final class TodoLoop {
       if (remind) {
         reminders++;
       }
-      String reply = llm.apply(prompt(remind));
+      String reply;
+      try {
+        reply = llm.apply(prompt(remind));
+      } catch (ObservedLlm.BudgetExceededException e) {
+        outcomes.merge(TurnOutcome.BUDGET, 1, Integer::sum);
+        log.add(new Turn(turn, "", TurnOutcome.BUDGET, stale, remind));
+        return Optional.of(StopReason.TOKEN_BUDGET);
+      }
       modelCalls++;
       reply = PromptText.truncate(reply == null ? "" : reply, MAX_REPLY_CHARS);
       history.add(new Message(Role.ASSISTANT, reply));

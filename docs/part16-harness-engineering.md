@@ -2099,7 +2099,8 @@ up. Arguments that are not the right shape at all (not JSON, a status that does 
 different counter.
 
 **Where the list goes.** `TodoLoop` is the chapter 73 loop (copied, so that loop and its tests stay as they were, with a
-settable turn budget, no "same call three times" stop and the todo tool built in). Each prompt is the protocol, the tools,
+settable turn budget, no "same call three times" stop and the todo tool built in; a model call refused by the token
+budget still stops it with `TOKEN_BUDGET`, and it emits no events). Each prompt is the protocol, the tools,
 the escaped transcript, and **then** a fenced block with the list, then "Your next reply:". Item text is escaped with
 `PromptText.escape` and holds no backtick, so it cannot close the fence or a tag, and a line such as `FINAL: done` in
 an item is only text on a numbered line: replies are read from the model's reply, never from the prompt.
