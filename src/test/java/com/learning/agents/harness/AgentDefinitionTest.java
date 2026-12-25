@@ -301,4 +301,41 @@ class AgentDefinitionTest {
         AgentDefinition.MAX_AGENTS, AgentDefinition.parseAll(texts, PARENT, MODELS).size());
   }
 
+  @Test
+  void theRecordKeepsTheParsedInvariants() {
+    var tools = List.of("read_file");
+    for (String bad : List.of("Reviewer", "reviewer ", "a\"b", "")) {
+      assertEquals(
+          Problem.BAD_NAME,
+          assertThrows(
+                  DefinitionException.class,
+                  () -> new AgentDefinition(bad, "d", tools, 3, "default", "p"))
+              .problem(),
+          bad);
+    }
+    for (int turns : new int[] {0, -1, AgentDefinition.HARD_MAX_TURNS + 1}) {
+      assertEquals(
+          Problem.BAD_MAX_TURNS,
+          assertThrows(
+                  DefinitionException.class,
+                  () -> new AgentDefinition("a", "d", tools, turns, "default", "p"))
+              .problem());
+    }
+    assertEquals(
+        Problem.BAD_TOOLS,
+        assertThrows(
+                DefinitionException.class,
+                () -> new AgentDefinition("a", "d", List.of(), 3, "default", "p"))
+            .problem());
+    assertEquals(
+        Problem.MISSING_FIELD,
+        assertThrows(
+                DefinitionException.class,
+                () -> new AgentDefinition("a", null, tools, 3, "default", "p"))
+            .problem());
+    var mutable = new java.util.ArrayList<>(tools);
+    var def = new AgentDefinition("a", "d", mutable, 3, "default", "p");
+    mutable.add("write_file");
+    assertEquals(tools, def.tools(), "the tools are copied");
+  }
 }

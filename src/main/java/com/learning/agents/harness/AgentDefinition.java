@@ -169,6 +169,34 @@ public record AgentDefinition(
     }
   }
 
+  /**
+   * Checks what {@link #parse} guarantees, so a definition built in code cannot skip it: a folded
+   * name of {@code [a-z0-9-]{1,32}} (the orchestrator matches the verdict agent and writes the name
+   * into the lead's prompt as it is), one to eight different tools (copied), a {@code maxTurns} from
+   * 1 to {@value #HARD_MAX_TURNS}, and no missing text. The model allow-list is a {@link #parse}
+   * argument and is checked there.
+   *
+   * @throws DefinitionException on any problem
+   */
+  public AgentDefinition {
+    if (description == null || model == null || prompt == null) {
+      throw new DefinitionException(Problem.MISSING_FIELD);
+    }
+    if (name == null || !NAME.matcher(name).matches()) {
+      throw new DefinitionException(Problem.BAD_NAME);
+    }
+    if (tools == null
+        || tools.isEmpty()
+        || tools.size() > MAX_TOOLS
+        || new HashSet<>(tools).size() != tools.size()) {
+      throw new DefinitionException(Problem.BAD_TOOLS);
+    }
+    if (maxTurns < 1 || maxTurns > HARD_MAX_TURNS) {
+      throw new DefinitionException(Problem.BAD_MAX_TURNS);
+    }
+    tools = List.copyOf(tools);
+  }
+
   /** Folds a name the way definitions and requests are matched: NFKC, trimmed, lower case. */
   public static String fold(String name) {
     return Normalizer.normalize(name, Normalizer.Form.NFKC).strip().toLowerCase(Locale.ROOT);
