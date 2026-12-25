@@ -45,9 +45,6 @@ public final class FactStore {
   /** A stored fact with its embedding. */
   private record Entry(String text, Embedding embedding) {}
 
-  /** A fact with its similarity to a query. */
-  private record Scored(String text, double score) {}
-
   private final Path file;
   private final EmbeddingModel embeddings;
   private final List<Entry> entries = new ArrayList<>();
@@ -143,23 +140,44 @@ public final class FactStore {
     return removed;
   }
 
+  /** A recalled fact and its cosine similarity to the query. */
+  public record Match(String text, double score) {}
+
   /**
    * Returns up to {@code k} facts whose cosine similarity to {@code query} is at least {@code
    * minScore}, best first. This is raw cosine (-1 to 1, 0 = unrelated), not the (cosine + 1) / 2
    * relevance score of LangChain4j stores. A blank query recalls nothing.
    */
   public List<String> recall(String query, int k, double minScore) {
+    return search(query, k, minScore).stream().map(Match::text).toList();
+  }
+
+  /** Like {@link #recall} but keeps each fact's score, so a caller can say why it was chosen. */
+  public List<Match> search(String query, int k, double minScore) {
     if (query == null || query.isBlank()) {
       return List.of();
     }
     Embedding q = embed(query);
     return entries.stream()
-        .map(e -> new Scored(e.text(), CosineSimilarity.between(q, e.embedding())))
+        .map(e -> new Match(e.text(), CosineSimilarity.between(q, e.embedding())))
         .filter(scored -> scored.score() >= minScore)
-        .sorted(Comparator.comparingDouble(Scored::score).reversed())
+        .sorted(Comparator.comparingDouble(Match::score).reversed())
         .limit(k)
-        .map(Scored::text)
         .toList();
+  }
+
+  /**
+   * Removes the one fact whose text equals {@code text} exactly (ignoring case) and saves.
+   *
+   * @return whether a fact was removed
+   */
+  public boolean remove(String text) {
+    String needle = normalize(text);
+    boolean removed = entries.removeIf(e -> sameFact(e.text(), needle));
+    if (removed) {
+      save();
+    }
+    return removed;
   }
 
   /** Returns a snapshot of the stored facts, oldest first. */

@@ -75,6 +75,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `rag.MultiHopRagGraph` | **Multi-hop RAG**: retrieve, extract a fact, write the next search from it, and repeat until the question can be answered; compared with a single search that fails | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.MultiHopRagGraph` |
 | `memory.LongTermMemoryAgent` | **Long-term memory**: facts extracted from user messages are saved to a JSON file and recalled by similarity in a later session, with secret filtering and `forget` | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.memory.LongTermMemoryAgent` |
 | `memory.EpisodicMemoryAgent` | **Episodic and procedural memory**: successful routings are retrieved as worked examples and failures become rules that are tracked and retired when they hurt; the placeholder's scripted success rate rises 25%, 50%, 100% over three sessions (memory file `target/episodes.json`, or `AGENT_EPISODES_FILE`) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.memory.EpisodicMemoryAgent` |
+| `memory.MemoryConsolidation` | **Memory consolidation**: a background pass that keeps only stated, durable facts, merges duplicates, replaces changed facts with history, forgets on request and filters secrets; the next session reads only relevant memories | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.memory.MemoryConsolidation` |
 
 **Reasoning and planning**
 
