@@ -141,6 +141,14 @@
 | **Retry budget** | A cap on the retries of a whole run, whatever their kind, checked before each retry; a spent budget means the failure is reported and not retried |
 | **Tool circuit breaker** | A per-tool, per-run guard: the third failure in a row opens it for the rest of the run, the model is told, and a call to the open tool is refused without running; there is no half-open state |
 | **Fault injection** | Wrapping a tool so its first calls fail, time out or succeed on a fixed schedule, which makes a failure repeatable in a test or a drill |
+| **Hook** | Code the harness runs at a fixed point of the loop (session start, prompt submitted, before a tool, after a tool, stop) to allow, deny, modify, add context or block a finish; the model never calls one, so it cannot talk its way past it |
+| **Hook decision** | What a hook returns: allow, deny with a reason sent to the model, modify the tool's arguments, add a context line to the next prompt, or (on stop) block the finish and say what is missing; only some decisions are valid at each point |
+| **Hook ordering** | Hooks of one point run in list order and a modify changes what the next hook sees, so a check must be listed after every hook that can change what it checks |
+| **Fail-open** | A hook failure policy: when the hook throws, times out or answers wrongly the run carries on as if it had allowed, and the failure is reported; right for a log, wrong for a security control |
+| **Fail-closed** | A hook failure policy: when the hook fails the harness refuses with a fixed message (denies the call, refuses the run, withholds the result or blocks the finish); right for a secret scanner, an outage if the hook is often slow |
+| **Stop hook** | A hook that runs when the model sends `FINAL:` and can block the finish until something is true (the tests ran after the last change); blocks are capped per run and per condition so a block cannot trap a run |
+| **Secret scanner** | A before-tool hook that denies a call whose arguments match known credential shapes; its reason names the rule and never the text, and it only finds the shapes it lists |
+| **Unchecked finish** | A run that ended with `FINAL:` while a stop hook still objected, released by a block limit; reported as its own stop reason so a caller can treat it as a failure |
 | **Mistake-proofing** | Making the wrong call harmless or impossible: here a replacement that refuses when its target matches more than once, and says how many times |
 | **Path boundary** | The one place that resolves every model-supplied path against a root and refuses `..`, paths elsewhere and symbolic links, so no tool can leave the workspace |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |

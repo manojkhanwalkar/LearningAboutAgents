@@ -181,6 +181,7 @@ from [Part 16](docs/part16-harness-engineering.md).
 | `harness.ToolDesignLab` | **Tool design**: the same task with a poorly designed and a well designed tool set (names, descriptions, arguments, error messages, output bounds, mistake-proofing), compared on success, turns and errors. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.ToolDesignLab` |
 | `harness.ToolResultShaping` | **Shaping tool results**: truncation with offsets, paging, structure summaries, collapsed repeats and explicit empty results, compared with raw results on context size and success. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.ToolResultShaping` |
 | `harness.ErrorRecoveryHarness` | **Error recovery**: a handler per failure type, retries only where safe, a circuit breaker per tool and fault injection to make failures repeatable. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.ErrorRecoveryHarness` |
+| `harness.HooksHarness` | **Lifecycle hooks**: code that runs before and after tools, on prompts and on stop, to deny, modify, add context or block finishing, with ordering, timeouts and fail-open or fail-closed policies. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.HooksHarness` |
 
 Running them against your Ollama server, for example on another machine on your network:
 

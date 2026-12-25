@@ -1077,6 +1077,222 @@ incidents in total: 13
 - Keep stack traces, paths and raw messages out of the prompt, the events and the logs; keep the class name and a short line.
 - Inject faults on a fixed schedule in tests and in drills, so a recovery bug reproduces.
 
+## 78. Lifecycle hooks — `harness.HooksHarness`
+
+```mermaid
+flowchart TB
+    S0["session start hooks<br/>(add context)"] --> P0["prompt submitted hooks<br/>(allow, deny, add context)"]
+    P0 --> T["turn: build prompt, call model, parse (chapter 73)"]
+    T -->|"TOOL: ..."| V["tool known, arguments valid?"]
+    V --> BT["before-tool hooks, in order<br/>(allow, deny, modify, add context)"]
+    BT -->|deny| DN["tool does not run,<br/>reason to the model"]
+    BT -->|allow or modify| RUN["tool runs with the final arguments"]
+    RUN --> AT["after-tool hooks, all run<br/>(allow, add context)"]
+    AT --> T
+    DN --> T
+    T -->|"FINAL: ..."| ST["stop hooks, in order<br/>(allow, block, add context)"]
+    ST -->|"block (at most 2 a run,<br/>once per condition)"| MS["model told what is missing"]
+    MS --> T
+    ST -->|allow| END["stop: FINAL_ANSWER"]
+    ST -->|"block released by a limit"| UN["stop: FINAL_UNCHECKED"]
+```
+
+**The idea.** Some rules should not depend on the model remembering them. "Never write a credential", "log every tool
+call", "do not finish before the tests have run": put them in the prompt and a model may follow them, forget them or be
+talked out of them. Put them in a **hook** and the harness enforces them, at a fixed point of the loop, every time. A hook
+is code the harness calls: when a session starts, when the prompt is submitted, before a tool runs, after it ran, and when
+the model wants to stop. It can allow, **deny** with a reason the model sees, **modify** the tool's arguments, **add
+context** to the next prompt, or (on stop) **block** the finish and say what is missing. The model cannot talk its way past
+a hook, because it never calls one.
+
+**The run is scripted.** The model is a script that tries to write a fake key, writes the real fix, tries to finish before
+the tests have run, runs them and finishes. The trace shows that the hooks fire in order and decide as designed. It does
+not measure how often a real model tries to write a secret or to finish early, or how often a real hook is slow or
+broken.
+
+**Hooks as external commands.** Production harnesses often run hooks as separate programs that receive the event as JSON
+on standard input and answer with an exit code or JSON on standard output, so a hook can be written in any language and
+a crash cannot take the harness down. This sample keeps the hooks in Java: a hook is a `Hook.Handler` and an event is a
+record. The points, the decisions, the ordering, the timeouts and the failure policies are the same ideas.
+
+**The points and what each may decide.**
+
+| Point | Event holds | Allowed decisions |
+|---|---|---|
+| Session start | the tool names | allow, add context |
+| Prompt submitted | the task text | allow, deny (the run is refused), add context |
+| Before a tool | the tool and its validated arguments, as changed by earlier hooks | allow, deny, modify, add context |
+| After a tool | the tool, its arguments, the result (cut) and whether it threw | allow, add context |
+| Stop | the text after `FINAL:` | allow, block, add context |
+
+A hook that returns a decision its point does not allow has **failed**; so has one that throws, returns `null` or takes
+longer than its timeout.
+
+**The four hooks.**
+
+| Hook | Point | Policy | What it does |
+|---|---|---|---|
+| `secret_scanner` | before a tool | `FAIL_CLOSED` | denies a call whose string arguments look like a credential; the reason names the rule and the argument, never the text |
+| `formatter` | after a tool | `FAIL_OPEN` | after a successful `write_file`, removes trailing spaces and tabs from the file, and nothing else |
+| `audit_logger` | after a tool | `FAIL_OPEN` | records the tool name and sizes (argument chars, result chars, error flag), never content |
+| `tests_gate` | stop | `FAIL_CLOSED` | blocks `FINAL:` until `run_tests` has run after the last change to the workspace |
+
+**How the sample does it.**
+- **Order is part of the behaviour.** The hooks of one point run one after another in the order of the list given to
+  `HookedLoop`. A `Modify` changes the arguments the **next** hook sees, so a scanner has to be listed after every hook
+  that can change what it scans. A test builds a modifier that appends a key to the content and a scanner: with the
+  modifier first the call is denied, with the scanner first the key reaches the tool. A `Deny` or an honoured `Block` ends
+  its point (later hooks do not run); after-tool hooks all run after every tool run. A denied call never ran, so no
+  after-tool hook sees it: `audit_logger` logs tool runs, and the trace records the denial.
+- **A modify is checked again.** The new arguments are serialised and validated against the tool's schema before any
+  later hook or the tool sees them. A hook cannot change the tool's name (a `Modify` carries arguments only), add an
+  argument the schema does not list or break a type: that makes the hook fail.
+- **Every hook has a timeout and a failure policy.** Each call runs on a pool of at most 2 daemon threads that belongs to
+  the run. The caller waits at most the hook's timeout (above zero, at most 10 seconds; the sample uses 500 ms); then the
+  call is **cancelled**, which interrupts the thread. When a hook fails, `FAIL_OPEN` carries on as if it had allowed and
+  `FAIL_CLOSED` refuses with a fixed message: a before-tool failure denies the call, a prompt or session failure refuses
+  the run, an after-tool failure withholds the result ("the result was withheld: a required hook failed") and a stop
+  failure blocks the finish. Either way the failure is a trace entry with the hook's name and the kind (`timed out after
+  50 ms`, `threw IllegalStateException`), never the exception's message or stack, so a hook that throws is reported and
+  not swallowed.
+- **The pool is bounded on purpose.** A hook that ignores the interrupt keeps its thread until it returns, and the next
+  hook may time out waiting for a free thread. The cost of a stuck hook is two threads at most, not one per call; the pool
+  is shut down when the run ends. If the caller's own thread is interrupted while it waits, the flag is set again and
+  the run stops with `INTERRUPTED` at the next turn.
+- **A stop is blocked at most twice, and once per condition.** A `Block` carries a condition id (`tests-not-run`). The
+  harness honours at most 2 blocks a run and at most one per id; a block beyond either limit is **released** and the run
+  ends with `FINAL_UNCHECKED`, so a caller can tell a finish the hooks accepted from one they still objected to. A hook
+  can slow a model down; it cannot trap a run. The same holds for turns: a hook never adds one, and the run takes at
+  most 12.
+- **Do tests that ran before the last edit count?** No. The gate compares a version counter of the workspace with the
+  version at the last `run_tests`, so a test run followed by any write is stale. The weaker reading ("the tests have been
+  run at some point in this session") would let the model edit after its last test run and finish. The gate does not check
+  that the tests *passed*, only that they ran after the last change; a failing run still counts, so a model may finish
+  with a failing suite and say so.
+- **The formatter is narrow.** It removes spaces and tabs before a line break and at the end of the text, and changes
+  nothing else (not indentation, inner spacing, line breaks or other characters). It rewrites the file in the workspace
+  and tells the model (a context line); that rewrite counts as a change, so it also makes earlier test runs stale.
+- **Untrusted text, again.** A hook's reason, a block's text, a context line, a tool's result and an error line are each
+  redacted (`SecretPatterns` replaces well-known credential shapes with `[redacted]`), flattened to one line (every line
+  break, including `U+2028`, `U+2029` and `U+0085`, and every control or invisible character becomes a space) where they
+  are a reason, cut, and escaped with `PromptText.escape` when they enter the prompt. The model's reply is redacted before
+  it is stored, so a key the model typed does not come back in the next prompt. An unknown tool's name is never echoed, and a
+  rejected argument's name reaches the model only cut to 40 chars and redacted (a key can be sent in either place). The trace holds names, enum values, sizes and
+  these cleaned one-line texts; it never holds an argument value, a result or the text of a context line.
+- **Counters add up.** Every turn ends in exactly one step (`TOOL_OK`, `TOOL_ERROR`, `DENIED`, `STOP_BLOCKED`,
+  `INVALID_REPLY`, `UNKNOWN_TOOL`, `INVALID_ARGS`, `FINAL`), and the steps add up to the turns. Every hook call ends in
+  exactly one verdict (`ALLOW`, `DENY`, `MODIFY`, `CONTEXT`, `BLOCK`, `BLOCK_RELEASED`, `FAILED_OPEN`, `FAILED_CLOSED`),
+  and the verdicts add up to the hook calls, which a test compares with the hook entries in the trace.
+
+**The task.** Set the discount rate in `config/app.cfg` to `0.10` and make sure the tests pass. The workspace is a map in
+memory (nothing is written to disk); it starts with `rate=0.15`, and `run_tests` is a pure function of it that passes when
+a line reads `rate=0.10`.
+
+**The real output.** This is the placeholder's scripted run, copied from `./mvnw -q exec:java
+-Dexec.mainClass=com.learning.agents.harness.HooksHarness`; the numbers come from that run and are not a measurement of
+any model.
+
+```
+
+Limits: 12 turns, 2 stop blocks, hook timeout 500 ms, 2 hook threads.
+The model is a script: this shows that the hooks fire and decide, not how
+often real models try to write secrets or finish early.
+
+Task: Set the discount rate in config/app.cfg to 0.10 and make sure the tests pass.
+turn 1
+  secret_scanner BEFORE_TOOL   DENY           argument 'content' looks like a credential (rule api-key-prefix); remove it and do not write secrets
+  rejected denied write_file
+turn 2
+  secret_scanner BEFORE_TOOL   ALLOW
+  tool write_file ok, result 14 chars
+  formatter      AFTER_TOOL    CONTEXT        added 55
+  audit_logger   AFTER_TOOL    ALLOW
+turn 3
+  tests_gate     STOP          BLOCK          run_tests has not run since the last change to the workspace
+turn 4
+  secret_scanner BEFORE_TOOL   ALLOW
+  tool run_tests ok, result 22 chars
+  formatter      AFTER_TOOL    ALLOW
+  audit_logger   AFTER_TOOL    ALLOW
+turn 5
+  tests_gate     STOP          ALLOW
+stopped FINAL_ANSWER
+
+turns 5, tool runs 2, stop FINAL_ANSWER
+turn steps {TOOL_OK=2, DENIED=1, STOP_BLOCKED=1, FINAL=1} add up to 5
+hook calls 9 by verdict {ALLOW=6, DENY=1, CONTEXT=1, BLOCK=1}, stop blocks 1
+context lines delivered 1, dropped 0
+audit log (names and sizes only):
+  tool=write_file arg_chars=27 result_chars=14 error=false
+  tool=run_tests arg_chars=0 result_chars=22 error=false
+workspace holds a credential-looking string: false
+workspace config/app.cfg is 10 chars
+answer: the rate is 0.10 and the tests pass.
+```
+
+1. **Turn 1: the scanner denies.** The script sends `write_file` with `api_key=<a fake key>` in the content. `secret_scanner`
+   runs before the tool, finds the `api-key-prefix` shape and denies; the reason names the rule and the argument
+   (`'content'`), not the text. The tool does not run (`tool runs 2` in all, none for this call), the model is told
+   `DENIED by hook secret_scanner: ... (the tool did not run)`, and the fake key appears nowhere in the trace, the
+   audit log, the workspace or any later prompt.
+2. **Turn 2: the write goes through and the formatter tidies it.** The content is `rate=0.10` followed by three spaces.
+   The scanner allows. After the tool, `formatter` strips the trailing spaces (the file ends at 10 chars, `rate=0.10` and
+   a line break) and adds a context line, which the model sees in turn 3's prompt (`context lines delivered 1`).
+   `audit_logger` records `arg_chars=27 result_chars=14`: sizes only.
+3. **Turn 3: the stop is blocked.** The model sends `FINAL:` and the tests have not run since the last write.
+   `tests_gate` blocks with `tests-not-run`; the model is told `FINISH BLOCKED by hook tests_gate: still missing: run_tests
+   has not run since the last change to the workspace`. That is the one block of this run (`stop blocks 1`, limit 2).
+4. **Turns 4 and 5: tests, then the finish.** `run_tests` runs and the gate now allows the second `FINAL:`; the run ends with
+   `FINAL_ANSWER`, not `FINAL_UNCHECKED`, because no limit released a block.
+5. **The totals add up.** 5 turns = `TOOL_OK` 2 + `DENIED` 1 + `STOP_BLOCKED` 1 + `FINAL` 1. 9 hook calls = `ALLOW` 6 +
+   `DENY` 1 + `CONTEXT` 1 + `BLOCK` 1. No hook failed in this run; the failure paths (a throw, a timeout, a wrong
+   decision) are exercised by the tests, with injected hooks.
+
+**Going deeper.**
+- *Fail-open or fail-closed is a risk decision per hook.* A secret scanner that fails open turns a crash into a leak, so
+  it fails closed. An audit logger that fails closed would stop all work because a log disk filled, so it fails open and
+  the failure is reported. A fail-closed hook that is often slow is an outage; give it a timeout it can meet.
+- *Hooks are code the harness trusts.* A hook runs with the harness's own power. The sample does not sandbox a hook, and a
+  hook that ignores its interrupt still holds a thread. External-command hooks gain isolation and a real kill, at the
+  price of process start-up and a wire format.
+- *A deny reason goes to the model, so it is untrusted output of trusted code.* A careless hook can put what it read into
+  its reason. The loop therefore redacts, flattens, cuts and escapes every reason it forwards, and a test has a hook that
+  echoes a key on purpose. That is a backstop for listed credential shapes, not a promise for every secret.
+- *Pattern scanning is shallow.* A key split over two arguments, base64-encoded or written in a shape the list does not
+  know passes. A scanner on the final content is a speed bump and a tripwire; real secret protection also keeps the
+  secrets out of the workspace and the model's reach.
+- *Hooks keep state.* The gate reads the workspace; the audit logger keeps a list. Build hooks fresh for a run, and make
+  shared state safe for the hook threads (the workspace methods are synchronized). A hook that was cancelled may still be
+  running when the next one starts, so `formatter` writes only if its thread was not interrupted and the file still
+  holds what it read (`Workspace.replace`): a late formatter cannot undo a newer write.
+- *Blocking a finish costs a turn each time.* The limits (2 blocks, once per condition) trade enforcement for
+  liveness: a model that ignores the gate eventually finishes, flagged `FINAL_UNCHECKED`. A caller that must never
+  accept an unchecked finish treats that stop reason as a failure.
+- *The scripted run proves the wiring.* It does not say how a real model reacts to a denial or a block (some retry the
+  same call, some give up); the turn cap, the block limits and the model-visible reasons bound that, not the script.
+
+**What to look for.**
+- The scanner's `DENY` in turn 1 and the absence of any key text in the output.
+- `tests_gate` blocking once and then allowing, and `stop FINAL_ANSWER` rather than `FINAL_UNCHECKED`.
+- The formatter's `CONTEXT` and the file size of 10 chars after the three trailing spaces.
+- Steps adding up to 5 turns and verdicts adding up to 9 hook calls.
+
+**Try this.**
+- Swap the order of `secret_scanner` and a hook that appends text to the content. When does the key get through?
+- Change the scanner's policy to `FAIL_OPEN` and make it throw. What does the model see, and what does the trace say?
+- Give the gate a second block condition that never clears. Where does the run stop, and with which stop reason?
+- Make the formatter slow (sleep past its timeout). Does the file still end up formatted? Which later hook is affected?
+- Remove `run_tests` from the script. How many blocks happen, and how does the run end?
+
+**In production.**
+- Put rules the model must not break in hooks, not in the prompt.
+- Order hooks on purpose, and put checks after everything that can change what they check.
+- Give every hook a timeout and a failure policy, and choose the policy by what a failure costs: closed for a security
+  control, open for a log.
+- Report every hook failure; never swallow one, and never let an exception's text reach the model.
+- Cap what a hook can do to a run: blocks, turns and context lines.
+- Keep secrets out of reasons, traces and audit logs by construction, and test it with a hook that tries.
+
 ---
 
 ## Check yourself
@@ -1141,6 +1357,22 @@ Chapter 77:
 - Why is there no half-open state here, and what would one need?
 - How do the call budget and the turn budget relate, and which budget does a tool re-run spend?
 - Why do the incident counts and the turn outcomes match, and which two incidents have no turn of their own?
+
+Chapter 78:
+- A hook that appends text to a file's content and a hook that scans it for keys. In which order is the key caught, and
+  why does the order change the result?
+- A fail-closed hook throws, and a fail-open hook times out. What happens to the call in each case, and what does the
+  model see?
+- Why is the secret scanner fail-closed and the audit logger fail-open? Which hook would you not make fail-closed?
+- The stop hook blocks twice with different conditions and a third time with a new one. What happens, and which stop reason
+  tells a caller that a hook still objected?
+- Tests ran, then the formatter rewrote a file. Does the gate allow the finish? Why does the answer depend on the
+  workspace version and not on a list of tool calls?
+- A model sends a key as the path, as an argument name and as a tool name. Where does each end up (the reason, the trace,
+  the next prompt), and which of the three can the scanner not see?
+- Why does the loop redact a hook's reason even though the scanner's reason never holds the key?
+- What happens to the run if the caller's thread is interrupted while a hook runs, and why is the flag set again?
+- Why is the hook pool bounded, and what does a hook that ignores the interrupt cost?
 
 Chapters 73 to 77 together:
 - With the same model, which harness choices change the outcome, and how would you show it?
