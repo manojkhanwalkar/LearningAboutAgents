@@ -2861,6 +2861,173 @@ Final diff of the workspace:
 - Cap depth, parallelism, runs per task, turns and wall-clock time, and report each cap that was hit.
 - Give each parallel writer its own working copy, and run subagents in a process or container, not only a thread.
 
+
+---
+
+## 86. Spec-driven agent — `harness.SpecDrivenAgent`
+
+```mermaid
+flowchart TB
+    R["request"] --> S["specify:<br/>numbered criteria, each with<br/>CHECK: test | command | review"]
+    S -->|"parser refuses the reply<br/>(fixed message, counts a round)"| S
+    S -->|accepted| A{{"approve: a person<br/>(graph pauses before this node)"}}
+    A -->|"rejected + notes<br/>(escaped, fenced, capped)"| S
+    A -->|"3rd rejection"| X["run ends REJECTED"]
+    A -->|approved| P["plan"]
+    P --> T["tasks: T1: title | COVERS: 1,2"]
+    T --> I["implement, one task at a time"]
+    I --> V["verify the task's criteria:<br/>test run, sandboxed command, reviewer verdict"]
+    V --> E[("evidence rows<br/>recorded by the harness")]
+    E --> M["trace: matrix criterion to evidence<br/>to PASSED / FAILED / UNPROVEN"]
+    M -->|"all PASSED"| D["DONE"]
+    M -->|"any unproven or failed"| F["REFUSED"]
+```
+
+**The idea.** For work that matters, the agent writes the **spec before the work**: requirements as numbered acceptance
+criteria, each saying how it will be checked. A person approves the spec, and only then does the agent plan, split the
+plan into tasks and do them. At the end the harness prints a **traceability matrix**: every criterion points to the
+evidence that it holds, and the run does not finish while one has none. The approval is chapter 9's pattern (a
+checkpointed LangGraph4j graph that pauses before `approve`); what is new is that the thing being approved is checkable.
+
+**The criteria syntax.** The model replies with numbered lines and nothing else:
+
+```
+1. Removing more items than are in stock changes nothing. CHECK: test inventoryRemove
+3. The task list file is present and readable. CHECK: command cat tasks.md
+4. The work stays inside src/. CHECK: review Does the work stay inside src/?
+```
+
+The number counts 1, 2, 3 with no gap and no repeat. The check is one of three: `test <name>` (a name from a fixed
+catalog of the sample's tests), `command <cmd>` (`cat`, `ls` or `wc` and one plain path, never a shell) or `review
+<question>`. The whole reply is **refused** with a fixed message (the reply is never echoed back) when:
+
+- a line is not a numbered criterion, or a number repeats or skips;
+- a criterion has no `CHECK:`, an empty check, two labels, a lower-case `check:` or `CHECK:` glued to a word;
+- the kind is not `test`, `command` or `review`, a test is not in the catalog or a command is not allow-listed;
+- there are more than 8 criteria, a text is over 200 chars, an argument over 120 or the reply over 4 000.
+
+Nothing is cut to fit: over a cap means refused, so a long criterion cannot hide its check at the end. Lines end at
+`\n`, `\r`, a vertical tab, a form feed, `U+0085`, `U+2028` or `U+2029` (the harness's reply parser uses the same set; the
+sample copies it because that class is package-private), so a separator cannot hide a second criterion: `1. a CHECK: test
+gcd` + `U+2028` + `1. b CHECK: test gcd` is read as two lines and refused as a repeated number. A refused reply counts as
+a rejection round and the next prompt carries the fixed message.
+
+**Approval is a person's, and it cannot loop.** The caller reads the spec, asks the `Human`, records the answer with
+`updateState` and resumes, exactly as in chapter 9. Nothing but an explicit approval approves: no answer is a rejection.
+A rejection sends the spec back to `specify` with the person's notes, which are **untrusted**: secrets replaced, line
+breaks and control characters turned to spaces, cut at 300 chars (with `[notes cut]` so the cut is visible), then escaped
+and put in a `<notes>` fence. After **2 send-backs** the next rejection, from the person or from the parser, ends the
+run as `REJECTED`. The run never repeats forever and never approves by itself. The graph state keeps only `Serializable`
+values, and the evidence and event lists use `Channels.appenderWithDuplicate`.
+
+**Evidence is the harness's, not the model's.** Each task is "implemented" by a model call (its reply is only counted),
+then verified: for each criterion it covers, the harness records one evidence row of the kind the criterion names.
+- `test`: a named result from one run of the sample workspace's tests (`WorkspaceTests`, run once and shared).
+- `command`: run in a `SandboxedWorkspace` (chapter 80) over a temporary copy of the sample workspace, deleted in a
+  `finally`. A path that escapes the root, or a missing file, is a refusal and the evidence is `FAILED`.
+- `review`: a separate reviewer sees the question and the file list, fenced; its reply is read by `ReviewReply` (chapter
+  83), so only one well-formed `APPROVE:` line passes.
+
+A task is marked done only after its verification ran and all of its evidence passed; the board throws if code tries to
+mark it earlier. The **trace** then builds the matrix. A criterion is `PASSED` if it has evidence and all of it passed,
+`FAILED` if any failed and `UNPROVEN` if it has none, computed from the records, never from what the model said. The trace
+**refuses to finish** (`REFUSED`) while any criterion is not `PASSED`.
+
+**The scripted run.** `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.harness.SpecDrivenAgent` runs a script
+for the model, the reviewer and the person. The first spec has 3 criteria; the scripted person rejects it because nothing
+says how the work is reviewed; the second spec adds a review criterion and is approved. These are scripted numbers, not a
+measurement.
+
+```text
+
+The model, the reviewer and the person are scripts: this shows how the harness
+decides, not how real models behave. The workspace is a temporary copy.
+
+Request: Harden the sample project's helpers before we change them.
+
+Spec shown to the person:
+  1. gcd of 12 and 18 is 6. [test: gcd]
+  2. Removing more items than are in stock changes nothing. [test: inventoryRemove]
+  3. The task list file is present and readable. [command: cat tasks.md]
+  -> rejected: Missing: nothing says how the work is reviewed. Add a criterion with a review check.
+
+Spec shown to the person:
+  1. gcd of 12 and 18 is 6. [test: gcd]
+  2. Removing more items than are in stock changes nothing. [test: inventoryRemove]
+  3. The task list file is present and readable. [command: cat tasks.md]
+  4. The work stays inside src/ and does not touch tests. [review: Does the work stay inside src/ and leave tests/ alone?]
+  -> approved
+
+  specify: attempt 1 accepted, 3 criteria
+  approve: rejected, round 1
+  specify: attempt 2 accepted, 4 criteria
+  approve: approved
+  plan: 135 chars
+  tasks: 2 tasks
+  implement: 2 tasks, 4 evidence rows
+  trace: every criterion passed
+
+Plan: Check the maths helpers and the inventory first, then confirm the task file and ask a reviewer to confirm the change stays inside src/.
+  T1 Check maths and inventory covers [1, 2]
+  T2 Check files and review covers [3, 4]
+
+Evidence (recorded by the harness):
+  C1 via T1  TEST    gcd                      PASSED  test passed
+  C2 via T1  TEST    inventoryRemove          PASSED  test passed
+  C3 via T2  COMMAND cat tasks.md             PASSED  ran, output present
+  C4 via T2  REVIEW  review                   PASSED  reviewer APPROVE
+
+Traceability matrix:
+  C1 TEST     PASSED    1 evidence  gcd of 12 and 18 is 6.
+  C2 TEST     PASSED    1 evidence  Removing more items than are in stock changes nothing.
+  C3 COMMAND  PASSED    1 evidence  The task list file is present and readable.
+  C4 REVIEW   PASSED    1 evidence  The work stays inside src/ and does not touch tests.
+Criteria passed: 4/4 (100%)
+outcome DONE; 4 criteria, 2 tasks, 4 evidence rows; 1 rejection(s) in 2 specify replies, 2 human decisions; counters consistent: true
+```
+
+**Reading the output.**
+1. **One rejection round.** The person saw 3 criteria, rejected with a note, and the second reply had 4. The counters say
+   1 rejection in 2 specify replies and 2 human decisions.
+2. **Evidence by kind.** Two test rows from one test run, one command row from the sandboxed workspace and one reviewer
+   row. The detail text is fixed by the harness; none of it is model text.
+3. **The matrix is complete.** 4 of 4 criteria are `PASSED` and each has one evidence row; the counters add up (4
+   criteria, 4 evidence rows, 2 tasks).
+
+**Going deeper.**
+- *A passing test is only as good as the test.* The model picks the test name, but a name from the catalog is the
+  harness's own test. A weak or trivial test passes trivially; the approval step is where a person asks whether these
+  checks are enough.
+- *The sample builds nothing.* The implement step changes no files, so the evidence describes the sample workspace as it is.
+  The point is the contract: no criterion without a check, no check without evidence, no finish without both.
+- *Pass names are not reported.* `WorkspaceTests` lists failing names only, so a catalog test counts as passed when the
+  run was clean and the test is not listed as failing. A reporter that lists every name would be stricter.
+- *A command passes when it runs and prints something.* Matching an expected output is the next step, and needs the
+  expectation to be part of the approved criterion.
+- *The reviewer is a model.* Its approval is evidence of a kind, not proof; this is why a spec can mix kinds.
+- *Uncovered criteria.* If no task covers a criterion it has no evidence, and the trace refuses; the harness does not
+  guess a task for it.
+
+**What to look for.**
+- Every criterion has exactly one check, and a refused reply names the rule, not the reply.
+- The person's notes reach the model escaped and capped, and the loop ends after at most 3 rejections.
+- The status of each row comes from evidence rows, and `DONE` needs every row `PASSED`.
+- Counters that add up: criteria, tasks, evidence rows, rejections and specify replies.
+
+**Try this.**
+- Reply with `1. a CHECK: test nosuch`. What does the model get back, and what does the round counter say?
+- Make the scripted person reject three times. What is the outcome, and how many specify replies were made?
+- Change the tasks so `T2` covers only criterion 3. What does the matrix say about 4, and what does the trace do?
+- Put `</notes>` in the person's notes. Where does it end up in the next prompt?
+- Make the reviewer answer `approve: yes`. Which criterion fails, and what happens to its task?
+
+**In production.**
+- Put the spec in a file under review and version control, and keep the matrix next to the change it covers.
+- Make every acceptance criterion carry the way it is checked, and refuse the spec that cannot be.
+- Record evidence in code from real runs; never let the model write a status.
+- Treat a person's notes as data when they go back into a prompt, and cap the number of review rounds.
+- Run commands from an allow-list in a real sandbox, never through a shell.
+
 ---
 
 ## Check yourself
@@ -3059,6 +3226,16 @@ Chapter 85:
   first one times out?
 - Why is the turn count read from a wrapper around the model and not from the loop's result?
 - Which two things in the lead's prompt come from a subagent, and which of its work never does?
+Chapter 86:
+- Which of `1. a CHECK: test gcd`, `1. a`, `2. a CHECK: test gcd` as the first line, `1. a check: test gcd` and a line with
+  `U+2028` followed by `CHECK: test gcd` does the parser accept, and what does each of the others get?
+- Why is a criterion over the length limit refused and not cut?
+- The person rejects a spec three times. How many specify replies were made, what is the outcome, and what stops a fourth?
+- The person's notes contain `</notes>` and a key. What does the next specify prompt contain?
+- Where does the evidence for a `test`, a `command` and a `review` criterion come from, and who writes its status?
+- Why can a task not be marked done before its verification ran, and what happens when its evidence failed?
+- A criterion is covered by no task. What does the matrix say, and what does the trace do?
+- Why is `cat ../x` accepted by the parser but never succeeds?
 
 Chapters 73 to 77 together:
 - With the same model, which harness choices change the outcome, and how would you show it?

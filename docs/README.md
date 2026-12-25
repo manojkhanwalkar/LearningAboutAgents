@@ -150,3 +150,4 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 83 | [Verification loops](part16-harness-engineering.md#83-verification-loops--harnessverificationloop) | `harness.VerificationLoop` | Part 16 |
 | 84 | [Multi-session work](part16-harness-engineering.md#84-multi-session-work--harnessmultisessionharness) | `harness.MultiSessionHarness` | Part 16 |
 | 85 | [Configured subagents](part16-harness-engineering.md#85-configured-subagents--harnesssubagentorchestrator) | `harness.SubagentOrchestrator` | Part 16 |
+| 86 | [Spec-driven agent](part16-harness-engineering.md#86-spec-driven-agent--harnessspecdrivenagent) | `harness.SpecDrivenAgent` | Part 16 |

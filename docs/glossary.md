@@ -203,3 +203,7 @@
 | **Depth limit** | The rule that a subagent cannot start another: it has no spawn tool, and a `SPAWN:` line in its summary is data |
 | **`SPAWN:` / `SPAWN_ALL:`** | The lead's labels for starting one subagent (`SPAWN: name \| task`) or one to three in parallel (`SPAWN_ALL:` then one `name \| task` line each), read strictly by `SpawnReply` |
 | **Run tree** | The printed table of a task: the lead and each subagent run with task, turns, tokens, tools run, refused calls and outcome, whose totals are the sums of the rows |
+| **Acceptance criterion** | One numbered, checkable statement of what must hold, written with how it is checked: `N. text CHECK: test <name> \| command <cmd> \| review <question>`; a criterion with no check is refused |
+| **Spec-driven agent** | An agent that writes and gets approved a spec (criteria with checks) before it plans and works, and finishes only when every criterion has evidence |
+| **Traceability matrix** | The table criterion, evidence, status that the trace builds from the harness's records; a row is `PASSED`, `FAILED` or `UNPROVEN`, and the run cannot finish while any row is not `PASSED` |
+| **Send-back round** | A rejected spec returned to the specify step with the person's notes; at most 2, then the next rejection ends the run as `REJECTED` |
