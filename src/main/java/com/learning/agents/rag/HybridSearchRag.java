@@ -109,7 +109,7 @@ public class HybridSearchRag {
    * Indexes {@code docs} once for both searches: TF-IDF for keywords and {@code embeddings} for
    * vectors (one embedding call per batch of chunks). Document ids must be unique.
    */
-  HybridSearchRag(List<Doc> docs, EmbeddingModel embeddings) {
+  public HybridSearchRag(List<Doc> docs, EmbeddingModel embeddings) {
     this.keyword = new KeywordRetriever(docs);
     var texts = new LinkedHashMap<String, String>();
     docs.forEach(d -> texts.put(d.id(), d.text()));
@@ -132,7 +132,7 @@ public class HybridSearchRag {
   }
 
   /** The fused ranking of both methods. */
-  List<String> hybridRanking(String query) {
+  public List<String> hybridRanking(String query) {
     return rankings(query).hybrid();
   }
 

@@ -102,7 +102,8 @@ src/main/java/com/learning/agents/
   ingest/                    # document ingestion: PDF, email, Markdown and HTML extractors, OCR flag, duplicates;
                              # incremental indexing with a manifest and consistency check (from example 69)
   human/                     # people in the loop: review queues, escalation and handoff, feedback turned into eval cases (from example 75)
-  capstone/                  # capstone workflows that combine earlier examples (from example 61); invoice processing (example 62)
+  capstone/                  # capstone workflows that combine earlier examples (from example 61): support ticket resolver,
+                             # invoice processing (62)
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md

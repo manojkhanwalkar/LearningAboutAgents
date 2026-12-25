@@ -54,6 +54,11 @@ public final class FakeServices implements AutoCloseable {
     return new FakeServices(clock, Company.seeded(), ACCESS_TTL);
   }
 
+  /** Starts every service over {@code company} with {@link #ACCESS_TTL}. */
+  public static FakeServices start(ManualClock clock, Company company) {
+    return new FakeServices(clock, company, ACCESS_TTL);
+  }
+
   /** Starts every service with access tokens that live {@code accessTtl}. */
   public static FakeServices start(ManualClock clock, Duration accessTtl) {
     return new FakeServices(clock, Company.seeded(), accessTtl);

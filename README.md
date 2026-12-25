@@ -245,11 +245,12 @@ and consequences, escalation with a handoff package, and corrections turned into
 
 **Practical workflows**
 
-Capstones that combine earlier examples into one working process, with the model reading and code deciding. Read them in
-[Part 20](docs/part20-capstones.md).
+Capstones that combine earlier patterns into one dependable workflow, each graded on the state it leaves behind
+rather than on its wording. Read them in [Part 20](docs/part20-capstones.md).
 
 | Example | Concept | Run |
 |---|---|---|
+| `capstone.SupportResolver` | **Support ticket resolver**: webhook to resolution with customer and order lookups, cited policy, refunds within authority, review above it, guarded replies and end-state grading over 20 tickets. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.capstone.SupportResolver` |
 | `capstone.InvoiceProcessing` | **Invoice processing**: PDF extraction checked by code (sums, three-way match, duplicates), exceptions to people, and posting as a saga that undoes itself on failure. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.capstone.InvoiceProcessing` |
 
 Running them against your Ollama server, for example on another machine on your network:
