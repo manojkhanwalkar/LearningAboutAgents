@@ -2893,8 +2893,8 @@ checkpointed LangGraph4j graph that pauses before `approve`); what is new is tha
 
 ```
 1. Removing more items than are in stock changes nothing. CHECK: test inventoryRemove
-3. The task list file is present and readable. CHECK: command cat tasks.md
-4. The work stays inside src/. CHECK: review Does the work stay inside src/?
+2. The task list file is present and readable. CHECK: command cat tasks.md
+3. The work stays inside src/. CHECK: review Does the work stay inside src/?
 ```
 
 The number counts 1, 2, 3 with no gap and no repeat. The check is one of three: `test <name>` (a name from a fixed
@@ -2939,7 +2939,6 @@ says how the work is reviewed; the second spec adds a review criterion and is ap
 measurement.
 
 ```text
-
 The model, the reviewer and the person are scripts: this shows how the harness
 decides, not how real models behave. The workspace is a temporary copy.
 
@@ -3001,7 +3000,14 @@ outcome DONE; 4 criteria, 2 tasks, 4 evidence rows; 1 rejection(s) in 2 specify 
 - *The sample builds nothing.* The implement step changes no files, so the evidence describes the sample workspace as it is.
   The point is the contract: no criterion without a check, no check without evidence, no finish without both.
 - *Pass names are not reported.* `WorkspaceTests` lists failing names only, so a catalog test counts as passed when the
-  run was clean and the test is not listed as failing. A reporter that lists every name would be stricter.
+  run was clean (no error, no time-out, every failure listed), the test file defines it with exactly one top-level
+  `check("name", ...)` call and it is not listed as failing; a test the file does not define has no result and fails. A
+  `check` hidden inside a method that is never called would still count, so a reporter that lists every name would be
+  stricter.
+- *An interrupt stops at the next check.* The graph's nodes run on the run's own virtual threads, not on the caller. When
+  the caller is interrupted, the run returns `INTERRUPTED`, but first waits for the running node: the implement step
+  reads the caller's flag before each task and each check, so a model call already under way finishes and nothing after
+  it starts. The flag is left set.
 - *A command passes when it runs and prints something.* Matching an expected output is the next step, and needs the
   expectation to be part of the approved criterion.
 - *The reviewer is a model.* Its approval is evidence of a kind, not proof; this is why a spec can mix kinds.

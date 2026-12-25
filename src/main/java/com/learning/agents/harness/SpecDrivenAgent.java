@@ -1,5 +1,6 @@
 package com.learning.agents.harness;
 
+import static java.nio.charset.StandardCharsets.UTF_8;
 import static org.bsc.langgraph4j.StateGraph.END;
 import static org.bsc.langgraph4j.StateGraph.START;
 import static org.bsc.langgraph4j.action.AsyncEdgeAction.edge_async;
@@ -13,7 +14,9 @@ import com.learning.agents.harness.core.WorkspaceTests;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
+import java.io.IOException;
 import java.io.Serializable;
+import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -25,6 +28,8 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Set;
 import java.util.UUID;
+import java.util.concurrent.Executors;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
 import org.bsc.langgraph4j.CompileConfig;
@@ -77,8 +82,10 @@ import org.bsc.langgraph4j.checkpoint.MemorySaver;
  *
  * <p><b>Honest limits.</b> The model's implementation reply is only counted, not used; the sample
  * changes no files, so evidence shows the sample workspace as it is. {@link WorkspaceTests} does
- * not report the names of passing tests: a catalog test counts as passed when the run was clean and
- * the test is not listed as failing. A command passes when it runs and prints something.
+ * not report the names of passing tests: a catalog test counts as passed when the run was clean,
+ * the test file defines it once and it is not listed as failing. A command passes when it runs and
+ * prints something. An interrupted caller gets {@code INTERRUPTED} only after the running graph
+ * node has stopped, at the next task or check.
  */
 public final class SpecDrivenAgent {
 
@@ -123,6 +130,7 @@ public final class SpecDrivenAgent {
   private static final String APPROVE = "APPROVE";
   private static final String NODE_APPROVE = "approve";
   private static final Duration TEST_TIMEOUT = Duration.ofSeconds(30);
+  private static final String GRAPH_INTERRUPTED = "the caller was interrupted while the graph ran";
 
   private SpecDrivenAgent() {}
 
@@ -737,6 +745,12 @@ public final class SpecDrivenAgent {
 
   /** Runs the sample workspace's tests and maps the catalog's names to a result. */
   static Map<String, Boolean> runSampleTests(Path root) {
+    String testFile;
+    try {
+      testFile = Files.readString(root.resolve("tests").resolve("Tests.java"), UTF_8);
+    } catch (IOException e) {
+      return Map.of();
+    }
     WorkspaceTests.Report report;
     try {
       report = WorkspaceTests.run(root, TEST_TIMEOUT);
@@ -744,6 +758,16 @@ public final class SpecDrivenAgent {
       Thread.currentThread().interrupt();
       return Map.of();
     }
+    return catalogResults(report, testFile);
+  }
+
+  /**
+   * Maps a test run to the catalog. {@link WorkspaceTests} lists failing names only, so a catalog
+   * test is passed when the run was clean (no error, no time-out, every failure listed), the test
+   * file defines it with exactly one top-level {@code check("name", ...)} call (so a clean run ran
+   * it) and it is not listed as failing. A test the file does not define has no result.
+   */
+  static Map<String, Boolean> catalogResults(WorkspaceTests.Report report, String testFile) {
     boolean clean =
         report.errors().isEmpty()
             && !report.timedOut()
@@ -751,7 +775,12 @@ public final class SpecDrivenAgent {
             && report.passes() + report.failureCount() >= TEST_CATALOG.size();
     var results = new HashMap<String, Boolean>();
     for (String display : TEST_CATALOG.values()) {
-      results.put(display, clean && !report.failures().contains(display));
+      String call = "check(\"" + display + "\",";
+      int at = testFile.indexOf(call);
+      boolean definedOnce = at >= 0 && testFile.indexOf(call, at + 1) < 0;
+      if (definedOnce) {
+        results.put(display, clean && !report.failures().contains(display));
+      }
     }
     return results;
   }
@@ -889,7 +918,7 @@ public final class SpecDrivenAgent {
     return update;
   }
 
-  private static Map<String, Object> approve(SpecState state) {
+  static Map<String, Object> approve(SpecState state) {
     String decision = state.decision();
     var update = new HashMap<String, Object>();
     update.put(SpecState.DECISION, "");
@@ -963,12 +992,7 @@ public final class SpecDrivenAgent {
     state.criteria().forEach(c -> byNumber.put(c.number(), c));
     for (TaskItem task : state.tasks()) {
       if (interrupted.getAsBoolean()) {
-        return Map.of(
-            SpecState.STATUS, Outcome.INTERRUPTED.name(),
-            SpecState.REASON, "the caller was interrupted before task " + task.id(),
-            SpecState.RESULTS, List.copyOf(results),
-            SpecState.EVIDENCE, evidence,
-            SpecState.EVENTS, List.of("implement: interrupted before " + task.id()));
+        return stopped(task, results, evidence);
       }
       int noteChars =
           llm.apply(
@@ -978,7 +1002,10 @@ public final class SpecDrivenAgent {
                       "Do this task and reply with one line saying what you did.",
                       fence("task", task.id() + " " + task.title())))
               .length();
-      List<Evidence> mine = verifyTask(verifier, byNumber, task, board);
+      List<Evidence> mine = verifyTask(verifier, byNumber, task, board, interrupted);
+      if (mine == null) {
+        return stopped(task, results, evidence);
+      }
       evidence.addAll(mine);
       results.add(
           new TaskResult(task.id(), task.title(), board.status(task.id()), mine.size(), noteChars));
@@ -991,11 +1018,35 @@ public final class SpecDrivenAgent {
                 "implement: " + results.size() + " tasks, " + evidence.size() + " evidence rows"));
   }
 
-  /** Verifies one task: records its evidence, then marks it done or failed. */
+  /**
+   * Ends the implement phase at {@code task} because the caller was interrupted; only finished
+   * tasks keep their evidence, so the counters still add up.
+   */
+  private static Map<String, Object> stopped(
+      TaskItem task, List<TaskResult> results, List<Evidence> evidence) {
+    return Map.of(
+        SpecState.STATUS, Outcome.INTERRUPTED.name(),
+        SpecState.REASON, "the caller was interrupted at task " + task.id(),
+        SpecState.RESULTS, List.copyOf(results),
+        SpecState.EVIDENCE, evidence,
+        SpecState.EVENTS, List.of("implement: interrupted at " + task.id()));
+  }
+
+  /**
+   * Verifies one task: records its evidence, then marks it done or failed. Returns {@code null},
+   * leaving the task pending, when the caller is interrupted before one of its checks.
+   */
   private static List<Evidence> verifyTask(
-      Verifier verifier, Map<Integer, Criterion> byNumber, TaskItem task, TaskBoard board) {
+      Verifier verifier,
+      Map<Integer, Criterion> byNumber,
+      TaskItem task,
+      TaskBoard board,
+      BooleanSupplier interrupted) {
     var mine = new ArrayList<Evidence>();
     for (int number : task.covers()) {
+      if (interrupted.getAsBoolean()) {
+        return null;
+      }
       mine.add(verifier.check(byNumber.get(number), task.id()));
     }
     board.verificationRan(task.id());
@@ -1044,13 +1095,29 @@ public final class SpecDrivenAgent {
     if (caller.isInterrupted()) {
       return finish(null, Outcome.INTERRUPTED, "the caller was interrupted before the run");
     }
-    try (var sample = SampleWorkspace.copy()) {
+    // The graph's nodes run on graphThreads, not on the caller. When the caller is interrupted,
+    // invoke stops waiting and returns at once, but the node that is running goes on; closing
+    // graphThreads (before the workspace is deleted) waits for it, and the implement node reads the
+    // caller's flag before each task and each check, so it stops at the next one. The flag is
+    // copied into stop first, because ExecutorService.close clears it while it waits.
+    try (var sample = SampleWorkspace.copy();
+        var graphThreads = Executors.newVirtualThreadPerTaskExecutor()) {
       var workspace = new SandboxedWorkspace(sample.root(), Limits.defaults());
       var verifier = new Verifier(workspace, sample.root(), testRunner, reviewer);
-      var graph = build(llm, verifier, caller::isInterrupted);
-      var thread = RunnableConfig.builder().threadId(UUID.randomUUID().toString()).build();
+      var stop = new AtomicBoolean();
+      var graph = build(llm, verifier, () -> stop.get() || caller.isInterrupted());
+      var thread =
+          RunnableConfig.builder()
+              .threadId(UUID.randomUUID().toString())
+              .emitterExecutor(graphThreads)
+              .build();
       SpecState state =
-          graph.invoke(GraphInput.args(Map.of(SpecState.REQUEST, request)), thread).orElseThrow();
+          graph.invoke(GraphInput.args(Map.of(SpecState.REQUEST, request)), thread).orElse(null);
+      if (caller.isInterrupted()) {
+        stop.set(true);
+        return finish(state, Outcome.INTERRUPTED, GRAPH_INTERRUPTED);
+      }
+      requireState(state);
       // Every pass through the loop below ends in one decision, and a decision either finishes the
       // run or spends one of the MAX_ROUNDS send-backs, so the bound is a safety net only.
       // A run that is still RUNNING after an invoke is paused before approve; any other status
@@ -1068,9 +1135,20 @@ public final class SpecDrivenAgent {
                 ? APPROVE
                 : REJECT + cleanNotes(decision == null ? "" : decision.notes());
         var resume = graph.updateState(thread, Map.of(SpecState.DECISION, text));
-        state = graph.invoke(GraphInput.resume(), resume).orElseThrow();
+        state = graph.invoke(GraphInput.resume(), resume).orElse(null);
+        if (caller.isInterrupted()) {
+          stop.set(true);
+          return finish(state, Outcome.INTERRUPTED, GRAPH_INTERRUPTED);
+        }
+        requireState(state);
       }
       return finish(state, null, null);
+    }
+  }
+
+  private static void requireState(SpecState state) {
+    if (state == null) {
+      throw new IllegalStateException("the graph returned no state");
     }
   }
 

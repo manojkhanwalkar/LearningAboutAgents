@@ -11,6 +11,7 @@ import com.learning.agents.MainRunner;
 import com.learning.agents.harness.SpecDrivenAgent.Accepted;
 import com.learning.agents.harness.SpecDrivenAgent.AcceptedTasks;
 import com.learning.agents.harness.SpecDrivenAgent.Check;
+import com.learning.agents.harness.SpecDrivenAgent.Counters;
 import com.learning.agents.harness.SpecDrivenAgent.Criterion;
 import com.learning.agents.harness.SpecDrivenAgent.Decision;
 import com.learning.agents.harness.SpecDrivenAgent.Evidence;
@@ -30,10 +31,15 @@ import com.learning.agents.harness.SpecDrivenAgent.TestRunner;
 import com.learning.agents.harness.SpecDrivenAgent.Verdict;
 import com.learning.agents.harness.SpecDrivenAgent.Verifier;
 import com.learning.agents.harness.core.SampleWorkspace;
+import com.learning.agents.harness.core.WorkspaceTests;
+import java.nio.file.Files;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -669,5 +675,151 @@ class SpecDrivenAgentTest {
     assertTrue(out.contains("counters consistent: true"));
     String other = MainRunner.run(SpecDrivenAgent::main, "another", "task");
     assertTrue(other.contains("Request: another task"));
+  }
+
+  // ---- review of example 54 ------------------------------------------------------------------
+
+  @Test
+  void interruptWhileTheGraphRunsWaitsForTheNodeAndRunsNoFurtherCheck() throws Exception {
+    Thread caller = Thread.currentThread();
+    var nodeDone = new AtomicBoolean();
+    var reviews = new AtomicInteger();
+    var testRuns = new AtomicInteger();
+    var never = new CountDownLatch(1);
+    try {
+      Result r =
+          go(
+              p -> {
+                if (p.startsWith("PHASE: specify")) {
+                  return "1. a CHECK: test gcd\n2. b CHECK: review q?";
+                }
+                if (p.startsWith("PHASE: tasks")) {
+                  return "T1: x | COVERS: 1,2";
+                }
+                if (p.startsWith("PHASE: implement")) {
+                  caller.interrupt();
+                  try {
+                    // run() must wait for this node instead of returning while it still works
+                    boolean released = never.await(10, TimeUnit.SECONDS);
+                    assertFalse(released);
+                  } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                  } finally {
+                    nodeDone.set(true);
+                  }
+                }
+                return "ok";
+              },
+              spec -> new Decision(true, ""),
+              root -> {
+                testRuns.incrementAndGet();
+                return Map.of();
+              },
+              p -> {
+                reviews.incrementAndGet();
+                return "APPROVE: ok";
+              });
+      assertTrue(nodeDone.get(), "run() returned while a graph node was still running");
+      assertEquals(Outcome.INTERRUPTED, r.outcome());
+      assertEquals("the caller was interrupted while the graph ran", r.reason());
+      assertEquals(0, reviews.get());
+      assertEquals(0, testRuns.get());
+      assertTrue(r.evidence().isEmpty());
+      assertTrue(r.consistent());
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  void catalogTestTheTestFileDoesNotDefineHasNoResult() throws Exception {
+    try (var sample = SampleWorkspace.copy()) {
+      var file = sample.root().resolve("tests").resolve("Tests.java");
+      String without =
+          Files.readString(file).replace("check(\"isPrime(97)\", MathUtil.isPrime(97));", "");
+      Files.writeString(file, without);
+      Map<String, Boolean> results = SpecDrivenAgent.runSampleTests(sample.root());
+      assertNull(results.get("isPrime(97)"));
+      assertEquals(true, results.get("gcd(12, 18) is 6"));
+    }
+  }
+
+  @Test
+  void catalogResultsNeedCleanRunAndOneDefinition() {
+    String file =
+        String.join(
+            "\n",
+            "check(\"gcd(12, 18) is 6\", true);",
+            "check(\"isPrime(97)\", true);",
+            "check(\"isPrime(97)\", true);",
+            "check(\"remove too many changes nothing\", true);",
+            "check(\"countWords with repeated spaces\", false);");
+    var clean =
+        new WorkspaceTests.Report(
+            3, List.of("countWords with repeated spaces"), 1, List.of(), 0, false);
+    Map<String, Boolean> ok = SpecDrivenAgent.catalogResults(clean, file);
+    assertEquals(true, ok.get("gcd(12, 18) is 6"));
+    assertEquals(false, ok.get("countWords with repeated spaces"));
+    assertNull(ok.get("isPrime(97)"), "defined twice");
+    var errored = new WorkspaceTests.Report(4, List.of(), 0, List.of("exception X"), 0, false);
+    assertEquals(false, SpecDrivenAgent.catalogResults(errored, file).get("gcd(12, 18) is 6"));
+    var timedOut = new WorkspaceTests.Report(4, List.of(), 0, List.of(), 0, true);
+    assertEquals(false, SpecDrivenAgent.catalogResults(timedOut, file).get("gcd(12, 18) is 6"));
+    var unlisted = new WorkspaceTests.Report(4, List.of(), 1, List.of(), 0, false);
+    assertEquals(false, SpecDrivenAgent.catalogResults(unlisted, file).get("gcd(12, 18) is 6"));
+    var few = new WorkspaceTests.Report(3, List.of(), 0, List.of(), 0, false);
+    assertEquals(false, SpecDrivenAgent.catalogResults(few, file).get("gcd(12, 18) is 6"));
+  }
+
+  @Test
+  void commandWithEmptyOutputFailsAndOperandMustBeAscii() throws Exception {
+    try (var sample = SampleWorkspace.copy()) {
+      Files.writeString(sample.root().resolve("empty.txt"), "");
+      var ws = new SandboxedWorkspace(sample.root(), SandboxedWorkspace.Limits.defaults());
+      var v = new Verifier(ws, sample.root(), ALL_PASS, p -> "");
+      Evidence e = v.check(of(Kind.COMMAND, "cat empty.txt"), "T1");
+      assertEquals(Verdict.FAILED, e.verdict());
+      assertEquals("ran, no output", e.detail());
+    }
+    assertEquals(
+        "a command check must be cat, ls or wc with one plain path",
+        rejected("1. t CHECK: command cat tasks" + Character.toString(0xE9) + ".md"));
+  }
+
+  @Test
+  void notesOverTheCapGetAVisibleMarker() {
+    assertEquals("x".repeat(300), SpecDrivenAgent.cleanNotes("x".repeat(300)));
+    String cut = SpecDrivenAgent.cleanNotes("x".repeat(301));
+    assertTrue(cut.endsWith(" [notes cut]"), cut);
+    assertEquals("", SpecDrivenAgent.cleanNotes(null));
+  }
+
+  @Test
+  void approveWithoutRecordedDecisionIsRejection() {
+    var update = SpecDrivenAgent.approve(new SpecState(Map.of(SpecState.REQUEST, "x")));
+    assertEquals(false, update.get(SpecState.APPROVED));
+    assertEquals("no decision was recorded", update.get(SpecState.NOTES));
+    var weird =
+        SpecDrivenAgent.approve(
+            new SpecState(Map.of(SpecState.REQUEST, "x", SpecState.DECISION, "APPROVED!")));
+    assertEquals(false, weird.get(SpecState.APPROVED));
+  }
+
+  @Test
+  void rejectedResultNeedsOneRejectionPerSpecifyReply() {
+    var bad =
+        new Result(
+            Outcome.REJECTED,
+            "r",
+            List.of(),
+            "",
+            List.of(),
+            List.of(),
+            List.of(),
+            List.of(),
+            new Counters(0, 0, 0, 2, 3, 2),
+            List.of());
+    assertFalse(bad.consistent());
   }
 }
