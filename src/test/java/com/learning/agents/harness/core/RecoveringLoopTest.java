@@ -649,6 +649,121 @@ class RecoveringLoopTest {
     assertEquals(result.toolRuns(), runs.get());
   }
 
+  // ---- review additions ----------------------------------------------------------------------
+
+  private static Body timesOut() {
+    return () -> {
+      throw new ToolTimeoutException("slow");
+    };
+  }
+
+  @Test
+  void timeoutAndItsRetryAreTwoFailedRunsSoTheNextTimeoutOpensTheBreakerAndIsNotRetried() {
+    var llm = new Script("TOOL: t {\"n\": 1}", "TOOL: t {\"n\": 2}", "FINAL: x");
+    var result = run(llm, tool("t", true, timesOut()));
+
+    assertEquals(3, runs.get());
+    assertEquals(3, result.toolRuns());
+    assertEquals(1, result.retries());
+    assertEquals(List.of("t"), result.openedTools());
+    assertEquals(
+        Resolution.NOT_RETRIED_LIMIT,
+        result.incidents().stream()
+            .filter(i -> i.failure() == Failure.TIMEOUT)
+            .reduce((a, b) -> b)
+            .orElseThrow()
+            .resolution());
+  }
+
+  /** Six idempotent tools that always time out spend the whole retry budget in six turns. */
+  private static List<String> spendTheRetryBudget(List<Tool> tools) {
+    var calls = new ArrayList<String>();
+    for (int i = 1; i <= RecoveringLoop.MAX_RETRIES; i++) {
+      tools.add(
+          new Tool("t" + i, "A test tool", List.of(), Tier.READ, args -> timesOut().run(), true));
+      calls.add("TOOL: t" + i + " {}");
+    }
+    return calls;
+  }
+
+  @Test
+  void spentRetryBudgetStopsTheRunAtTheFirstBadReplyWithoutReprompting() {
+    for (String bad : List.of("not a call", " ")) {
+      var tools = new ArrayList<Tool>();
+      var calls = spendTheRetryBudget(tools);
+      calls.add(bad);
+      calls.add("FINAL: never");
+      var result = run(new Script(calls.toArray(String[]::new)), tools.toArray(Tool[]::new));
+
+      assertEquals(Stop.GAVE_UP, result.stop(), bad);
+      assertEquals(RecoveringLoop.MAX_RETRIES, result.retries(), bad);
+      assertEquals(RecoveringLoop.MAX_RETRIES + 1, result.turns(), bad);
+      assertEquals(Resolution.GAVE_UP, result.incidents().getLast().resolution(), bad);
+    }
+  }
+
+  @Test
+  void oneLoopRunTwiceStartsTheSecondRunWithEveryBreakerClosedAndNoRepeats() {
+    var llm =
+        new Script(
+            "TOOL: bad {\"n\": 1}",
+            "TOOL: bad {\"n\": 2}",
+            "TOOL: bad {\"n\": 3}",
+            "FINAL: x",
+            "TOOL: bad {\"n\": 1}",
+            "FINAL: y");
+    var loop = new RecoveringLoop(llm, ToolRegistry.of(List.of(tool("bad", false, fails()))));
+    var first = loop.run("task");
+    var second = loop.run("task");
+
+    assertEquals(List.of("bad"), first.openedTools());
+    assertEquals(List.of(), second.openedTools());
+    assertEquals(0, second.steps().getOrDefault(Step.BREAKER_OPEN, 0));
+    assertEquals(0, count(second.incidents(), Failure.REPEATED_CALL));
+    assertEquals(0, second.retries());
+    assertEquals(4, runs.get());
+  }
+
+  @Test
+  void interruptedTimeoutIsNotRetriedAndTheRunStops() {
+    var llm = new Script("TOOL: t {}", "FINAL: x");
+    var result =
+        run(
+            llm,
+            tool(
+                "t",
+                true,
+                () -> {
+                  Thread.currentThread().interrupt();
+                  throw new ToolTimeoutException("gave up waiting");
+                }));
+
+    assertEquals(1, runs.get());
+    assertEquals(0, result.retries());
+    assertEquals(Stop.INTERRUPTED, result.stop());
+    assertEquals(Resolution.NOT_RETRIED_LIMIT, result.incidents().getFirst().resolution());
+    assertTrue(Thread.currentThread().isInterrupted());
+  }
+
+  @Test
+  void messageThatThrowsAndFramesFromVersionedModulesAreHandled() {
+    var throwing =
+        new IllegalStateException() {
+          private static final long serialVersionUID = 1L;
+
+          @Override
+          public String getMessage() {
+            throw new UnsupportedOperationException("no message");
+          }
+        };
+    assertEquals("Exception", RecoveringLoop.describe(throwing));
+    assertEquals(
+        "IllegalStateException: boom",
+        RecoveringLoop.describe(
+            new IllegalStateException(
+                "boom\n\tat com.acme@1.0-SNAPSHOT/com.acme.App.run(App.java:3)")));
+  }
+
   @Test
   void ratesPrintNotApplicableForZero() {
     assertEquals("n/a", RecoveringLoop.ratio(0, 0));

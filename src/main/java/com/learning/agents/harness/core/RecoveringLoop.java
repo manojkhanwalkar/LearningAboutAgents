@@ -71,10 +71,11 @@ import java.util.regex.Pattern;
  *
  * <p><b>What it does not do.</b> It measures no time (a timeout is an exception), puts no limit on
  * a handler (a handler that never returns hangs the run), and does not enforce {@link Tool.Tier}.
- * The thread's interrupt flag is read on the caller's thread at the start of each turn; if set the
- * run stops with {@link Stop#INTERRUPTED} and the flag stays set. The model call is the caller's;
- * this class is the one retry layer for tool failures, so wrap the model without retries of its
- * own. An instance keeps no state between runs.
+ * The thread's interrupt flag is read on the caller's thread at the start of each turn and before a
+ * timed-out tool is run again (an interrupted thread gets no re-run); if set the run stops with
+ * {@link Stop#INTERRUPTED} and the flag stays set. The model call is the caller's; this class is
+ * the one retry layer for tool failures, so wrap the model without retries of its own. An instance
+ * keeps no state between runs.
  */
 public final class RecoveringLoop {
 
@@ -110,7 +111,8 @@ public final class RecoveringLoop {
   /** Starts a stack trace inside a message: an {@code at x.Y(...)} frame or a cause line. */
   private static final Pattern STACK =
       Pattern.compile(
-          "(?:^|\\s)(?:at\\s+[\\w.$<>/]+\\([^)]*\\)|Caused by:|Suppressed:|\\.\\.\\. \\d+ more)");
+          "(?:^|\\s)(?:at\\s+[\\w.$<>/@+-]+\\([^)]*\\)|Caused by:|Suppressed:|\\.\\.\\. \\d+"
+              + " more)");
 
   /** How one turn ended; the counts add up to the run's turns. */
   public enum Step {
@@ -184,7 +186,10 @@ public final class RecoveringLoop {
     GAVE_UP,
     /** A timed-out tool that is not idempotent was not run again; its outcome is unknown. */
     NOT_RETRIED_UNSAFE,
-    /** A timed-out idempotent tool was not run again because a limit was reached. */
+    /**
+     * A timed-out idempotent tool was not run again: the retry budget was spent, its breaker had
+     * just opened, or the thread was interrupted.
+     */
     NOT_RETRIED_LIMIT,
     /** The call was refused without running (open breaker). */
     REFUSED,
@@ -263,14 +268,18 @@ public final class RecoveringLoop {
 
   /**
    * Turns an exception into one safe line: the class's simple name and its message with stack-trace
-   * text cut off, every control, separator or invisible character made a space, runs of spaces
-   * collapsed and the result cut to {@value #MAX_MESSAGE_CHARS} chars.
+   * text (an {@code at x.Y(...)} frame, module-qualified or not, or a cause line) cut off, a
+   * message that throws when read treated as none, every control, separator or invisible character
+   * made a space, runs of spaces collapsed and the result cut to {@value #MAX_MESSAGE_CHARS} chars.
    */
   static String describe(Throwable e) {
-    String simple = e.getClass().getSimpleName();
-    String name = CLASS_NAME.matcher(simple).matches() ? simple : "Exception";
-    String raw =
-        e.getMessage() == null ? "" : PromptText.truncate(e.getMessage(), MAX_RAW_MESSAGE_CHARS);
+    String message;
+    try {
+      message = e.getMessage();
+    } catch (RuntimeException broken) {
+      message = null; // a message that cannot be read is shown as none
+    }
+    String raw = message == null ? "" : PromptText.truncate(message, MAX_RAW_MESSAGE_CHARS);
     var stack = STACK.matcher(raw);
     if (stack.find()) {
       raw = raw.substring(0, stack.start());
@@ -290,6 +299,8 @@ public final class RecoveringLoop {
           }
         });
     String line = PromptText.truncate(sb.toString().strip(), MAX_MESSAGE_CHARS).strip();
+    String simple = e.getClass().getSimpleName();
+    String name = CLASS_NAME.matcher(simple).matches() ? simple : "Exception";
     return line.isEmpty() ? name : name + ": " + line;
   }
 
@@ -455,7 +466,9 @@ public final class RecoveringLoop {
       if (attempt.failure() == Failure.TIMEOUT) {
         if (!tool.idempotent()) {
           timeoutNote = Resolution.NOT_RETRIED_UNSAFE;
-        } else if (retries >= MAX_RETRIES || open.contains(tool.name())) {
+        } else if (retries >= MAX_RETRIES
+            || open.contains(tool.name())
+            || Thread.currentThread().isInterrupted()) {
           timeoutNote = Resolution.NOT_RETRIED_LIMIT;
         } else {
           retries++;

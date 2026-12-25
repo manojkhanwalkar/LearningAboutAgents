@@ -1141,3 +1141,6 @@ Chapter 77:
 - Why is there no half-open state here, and what would one need?
 - How do the call budget and the turn budget relate, and which budget does a tool re-run spend?
 - Why do the incident counts and the turn outcomes match, and which two incidents have no turn of their own?
+
+Chapters 73 to 77 together:
+- With the same model, which harness choices change the outcome, and how would you show it?
