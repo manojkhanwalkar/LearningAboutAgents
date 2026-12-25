@@ -906,6 +906,41 @@ class InvoiceProcessingTest {
   }
 
   @Test
+  void copyOfAnInvoiceWaitingForReviewIsDuplicate() throws IOException {
+    Spec waiting =
+        variant("a.pdf", "INV-9001", "INV-9001", "2026-02-10", new Line("TONER", 1, 8_000));
+    Spec misread =
+        new Spec(
+            waiting.file(),
+            waiting.vendor(),
+            waiting.number(),
+            waiting.date(),
+            waiting.po(),
+            waiting.lines(),
+            waiting.printedTax(),
+            waiting.printedTotal(),
+            "",
+            waiting.number(),
+            1);
+    var results =
+        together(
+            misread,
+            variant("b.pdf", "INV-9001B", "INV-9001", "2026-02-12", new Line("TONER", 1, 8_000)));
+    assertEquals(List.of("sum"), results.get(0).failedChecks());
+    assertEquals(List.of("duplicate"), results.get(1).failedChecks());
+    assertTrue(ledger.liabilities().isEmpty());
+  }
+
+  @Test
+  void theSamePdfTwiceInTheInboxIsCaughtAsDuplicateNotRefused() throws IOException {
+    InvoiceSamples.writePdf(inbox.resolve("invoice-01.pdf"), spec(1));
+    Files.copy(inbox.resolve("invoice-01.pdf"), inbox.resolve("invoice-01-copy.pdf"));
+    var results = processing().processInbox(inbox);
+    assertEquals(Outcome.POSTED, results.get(0).outcome());
+    assertEquals(List.of("duplicate"), results.get(1).failedChecks());
+  }
+
+  @Test
   void mainPrintsTheOutcomeOfEveryInvoice() throws Exception {
     var buffer = new ByteArrayOutputStream();
     PrintStream saved = System.out;
