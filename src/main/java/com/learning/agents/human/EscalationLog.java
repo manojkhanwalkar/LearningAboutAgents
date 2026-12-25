@@ -20,8 +20,9 @@ import java.util.Optional;
 /**
  * The record of what people decided on escalated cases (chapter 108), kept as one JSON file so
  * example 77 can turn the outcomes into evaluation cases. The file is written atomically (temp file
- * and move), loaded with a size cap, and a corrupt file is reported through {@link #loadProblem()}
- * rather than crashing. Recording the same case twice keeps the first outcome.
+ * and move), loaded with a size cap, and a corrupt or oversized file is reported through {@link
+ * #loadProblem()} rather than crashing, and never overwritten: recording into it fails. Recording
+ * the same case twice keeps the first outcome.
  *
  * <p>This is the public surface example 77 reads: {@link #outcomes()} (case id, trigger, resolution
  * text, date).
@@ -75,12 +76,18 @@ public final class EscalationLog {
    * Records the person's resolution of a case.
    *
    * @return true if it was recorded, false if the case already has an outcome (the first stays)
-   * @throws IllegalStateException if the file already holds {@value #MAX_OUTCOMES} outcomes
-   * @throws IOException if the file cannot be written
+   * @throws IllegalStateException if the file already holds {@value #MAX_OUTCOMES} outcomes, or
+   *     this one would take it over {@value #MAX_FILE_BYTES} bytes
+   * @throws IOException if the file cannot be written, or it exists but cannot be read (it is left
+   *     as it is, see {@link #loadProblem()})
    */
   public synchronized boolean record(String caseId, Trigger trigger, String resolution)
       throws IOException {
     List<Outcome> all = new ArrayList<>(load());
+    if (problem != null) {
+      // Writing now would replace every outcome in the unusable file with this one.
+      throw new IOException("will not overwrite an unusable escalation log: " + problem);
+    }
     if (all.stream().anyMatch(o -> o.caseId().equals(caseId))) {
       return false;
     }
@@ -150,11 +157,16 @@ public final class EscalationLog {
       m.put("date", o.date().toString());
       items.add(m);
     }
+    byte[] bytes = Json.write(Map.of("outcomes", items)).getBytes(StandardCharsets.UTF_8);
+    if (bytes.length > MAX_FILE_BYTES) {
+      // A file over the cap would not load again, and the next record would replace it.
+      throw new IllegalStateException("escalation log is full: " + MAX_FILE_BYTES + " bytes");
+    }
     Path dir = file.getParent();
     Files.createDirectories(dir);
     Path tmp = Files.createTempFile(dir, "escalations-", ".tmp");
     try {
-      Files.writeString(tmp, Json.write(Map.of("outcomes", items)), StandardCharsets.UTF_8);
+      Files.write(tmp, bytes);
       Files.move(tmp, file, StandardCopyOption.REPLACE_EXISTING, StandardCopyOption.ATOMIC_MOVE);
     } catch (IOException | RuntimeException e) {
       Files.deleteIfExists(tmp);

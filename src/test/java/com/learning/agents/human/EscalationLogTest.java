@@ -5,12 +5,16 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.learning.agents.fakes.Json;
 import com.learning.agents.fakes.ManualClock;
 import com.learning.agents.human.EscalationAgent.Trigger;
 import java.io.IOException;
+import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.LocalDate;
+import java.util.ArrayList;
+import java.util.Map;
 import java.util.stream.Stream;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -58,8 +62,54 @@ class EscalationLogTest {
     var log = new EscalationLog(file, clock);
     assertTrue(log.outcomes().isEmpty());
     assertTrue(log.loadProblem().orElseThrow().startsWith("unreadable file"));
-    assertTrue(log.record("c1", Trigger.AUTHORITY, "x"));
-    assertEquals(1, log.outcomes().size());
+  }
+
+  @Test
+  void corruptFileIsNeverOverwrittenByRecording() throws IOException {
+    Path file = dir.resolve("log.json");
+    Files.writeString(file, "{not json");
+    var log = new EscalationLog(file, clock);
+    assertThrows(IOException.class, () -> log.record("c1", Trigger.AUTHORITY, "x"));
+    assertEquals("{not json", Files.readString(file));
+  }
+
+  @Test
+  void oversizedFileIsNeverOverwrittenByRecording() throws IOException {
+    Path file = dir.resolve("log.json");
+    Files.write(file, new byte[EscalationLog.MAX_FILE_BYTES + 1]);
+    var log = new EscalationLog(file, clock);
+    assertThrows(IOException.class, () -> log.record("c1", Trigger.AUTHORITY, "x"));
+    assertEquals(EscalationLog.MAX_FILE_BYTES + 1, Files.size(file));
+  }
+
+  @Test
+  void recordThatWouldPassTheSizeCapIsRefusedAndTheLogStaysReadable() throws IOException {
+    Path file = dir.resolve("log.json");
+    String big = "€".repeat(EscalationLog.MAX_RESOLUTION);
+    var items = new ArrayList<Map<String, Object>>();
+    while (true) {
+      var next = new ArrayList<>(items);
+      next.add(
+          Map.of(
+              "caseId",
+              "c" + items.size(),
+              "trigger",
+              "AUTHORITY",
+              "resolution",
+              big,
+              "date",
+              "2026-03-02"));
+      if (Json.write(Map.of("outcomes", next)).getBytes(StandardCharsets.UTF_8).length
+          > EscalationLog.MAX_FILE_BYTES) {
+        break;
+      }
+      items = next;
+    }
+    Files.writeString(file, Json.write(Map.of("outcomes", items)), StandardCharsets.UTF_8);
+    var log = new EscalationLog(file, clock);
+    String nextId = "c" + items.size();
+    assertThrows(IllegalStateException.class, () -> log.record(nextId, Trigger.AUTHORITY, big));
+    assertEquals(items.size(), log.outcomes().size());
     assertTrue(log.loadProblem().isEmpty());
   }
 
