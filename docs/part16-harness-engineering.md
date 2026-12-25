@@ -3233,7 +3233,7 @@ chapter, wired by what it wraps:
 | `all` | all three | `HookedLoop` with that stop check, shaped results, and the real `TodoList` behind a plain `todo_write` tool |
 
 Two honest compromises. The `VERIFY` stop check follows chapter 83's rule (evidence must be fresher than the last change)
-but not its `run_tests` tool, which exists only for the bug-fix workspace: here a change is a write or execute tool
+but not its `run_tests` tool, nor its demand that the check passed (any read-only call counts as evidence), which exists only for the bug-fix workspace: here a change is a write or execute tool
 other than `submit`, and a check is any read-only tool other than the todo list. And `TodoLoop` and `HookedLoop` are
 separate loops (each is a copy of chapter 73's loop with its own additions), so they cannot be stacked. In `all` the
 todo list is the same `TodoList` class with its rules, but behind an ordinary tool, **without** `TodoLoop`'s rendering
@@ -3259,7 +3259,8 @@ are collected in plan order, so a parallel bench gives results **equal** to a se
 
 An agent that is right half the time per trial has pass@4 near 94% and pass^4 near 6%: the same agent looks usable or
 useless depending on which number you read. Also reported: mean turns (model calls) per run, tokens (chars / 4 of every
-prompt and reply, the repo's estimate), tool errors (a tool that threw or returned `ERROR ...`), and an **estimated**
+prompt and reply, the repo's estimate), tool errors (a tool that threw or returned `ERROR ...`; a call the loop rejects
+before the tool runs, such as an unknown tool or bad arguments, is not counted), and an **estimated**
 cost at an assumed 0.002 USD per 1000 tokens, which is a constant in the code and not a price list.
 
 **Error bars.** Every rate gets a **Wilson score interval** (95%, z = 1.96):
@@ -3322,8 +3323,8 @@ the chance is 40% for `base` plus 10, 15 and 20 points for shaping, todo and ver
 written for this sample. A run the draw rejects gives up after its first tool call. The same draw is used under every
 configuration, so a configuration with more features succeeds on a superset of the runs. The numbers therefore show how the
 bench works, not what these features do for a model; real comparisons need `LLM_BACKEND=ollama`. What is real in the output:
-1. **The loops and their costs.** `+todo` adds exactly one turn per run (the plan), `+verify` adds one turn only on runs
-   that changed state and were then blocked once (the model checks, then finishes), and `all` adds both: 3.7, 4.8,
+1. **The loops and their costs.** `+todo` adds exactly one turn per run (the plan), `+verify` adds two turns only on runs
+   that changed state and were then blocked once (the blocked finish and the check, then the model finishes), and `all` adds both: 3.7, 4.8,
    4.9 and 7.4 mean turns. Tokens grow with them.
 2. **The error bars.** With 48 trials per configuration, `+shaping` (52%) and `+verify` (58%) against `base` (50%) are
    "not distinguishable" and the six overlap warnings say which pairs; only `all` (92%) separates from `base`. Notice that

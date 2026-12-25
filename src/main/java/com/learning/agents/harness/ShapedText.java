@@ -1,7 +1,7 @@
 package com.learning.agents.harness;
 
 /**
- * A public door to {@link ResultShaper} (chapter 44) for code outside this package, such as the
+ * A public door to {@link ResultShaper} (chapter 76) for code outside this package, such as the
  * harness benchmark of chapter 88. It adds no behaviour: it shapes a text with the shaper's default
  * limits and no header, and returns only the text.
  */

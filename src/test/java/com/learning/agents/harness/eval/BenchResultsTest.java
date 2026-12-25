@@ -1,6 +1,7 @@
 package com.learning.agents.harness.eval;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -117,6 +118,45 @@ class BenchResultsTest {
 
     Files.writeString(file, text + " trailing");
     assertThrows(IllegalArgumentException.class, () -> BenchResults.read(file));
+  }
+
+  @Test
+  void fileOverTheCapIsRefusedBeforeParsing(@TempDir Path dir) throws IOException {
+    Path file = dir.resolve("results.json");
+    sample().write(file);
+    String text = Files.readString(file);
+    int pad = (int) BenchResults.MAX_FILE_BYTES - text.length() + 1;
+    Files.writeString(file, text + " ".repeat(pad));
+
+    var e = assertThrows(IllegalArgumentException.class, () -> BenchResults.read(file));
+
+    assertTrue(e.getMessage().contains("over " + BenchResults.MAX_FILE_BYTES), e.getMessage());
+    Files.writeString(file, text + " ".repeat(pad - 1));
+    assertEquals(sample(), BenchResults.read(file), "exactly at the cap is read");
+  }
+
+  @Test
+  void errorNamesThePositionButNeverTheContent(@TempDir Path dir) throws IOException {
+    Path file = dir.resolve("results.json");
+    sample().write(file);
+    String text = Files.readString(file);
+    Files.writeString(file, text.replace("\"base\"", "\"SECRET-../name\""));
+
+    var e = assertThrows(IllegalArgumentException.class, () -> BenchResults.read(file));
+
+    assertTrue(e.getMessage().startsWith("results file is not valid"), e.getMessage());
+    assertFalse(e.getMessage().contains("SECRET"), e.getMessage());
+  }
+
+  @Test
+  void trialCountOutsideTheRangeIsRejected() {
+    var configs = List.of(new Config("base", Set.of()));
+    assertThrows(
+        IllegalArgumentException.class, () -> new BenchResults(1, 0, List.of(), configs, List.of()));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new BenchResults(1, 65, List.of(), configs, List.of()));
+    assertEquals(64, new BenchResults(1, 64, List.of(), configs, List.of()).trials());
   }
 
   @Test

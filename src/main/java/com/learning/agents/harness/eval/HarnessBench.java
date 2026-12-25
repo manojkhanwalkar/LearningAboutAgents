@@ -63,10 +63,11 @@ import java.util.regex.Pattern;
  *
  * <p><b>Configurations are data</b> ({@link Config}: a name and a set of {@link Feature}s). The
  * features are the real pieces, chosen by what they wrap: with none, {@link AgentLoop} (chapter
- * 41); {@code SHAPING} passes every tool result through the result shaper (44); {@code TODO} runs
- * {@link TodoLoop} (50); {@code VERIFY} runs {@link HookedLoop} with a stop check that refuses a
+ * 73); {@code SHAPING} passes every tool result through the result shaper (76); {@code TODO} runs
+ * {@link TodoLoop} (82); {@code VERIFY} runs {@link HookedLoop} with a stop check that refuses a
  * finish while the last change to the environment has not been followed by a read-only tool call,
- * the evidence rule of chapter 51 without its bug-fix-only {@code run_tests} tool. {@code TodoLoop}
+ * the evidence rule of chapter 83 without its bug-fix-only {@code run_tests} tool and without
+ * requiring the check to pass. {@code TodoLoop}
  * and {@code HookedLoop} are separate loops, so with both features the todo list is the real {@link
  * TodoList} behind a plain {@code todo_write} tool inside {@code HookedLoop}, without the loop's
  * rendering after the conversation and its stale reminders.
@@ -118,11 +119,11 @@ public final class HarnessBench {
 
   /** A harness feature the benchmark can switch on. */
   public enum Feature {
-    /** Shape every tool result (chapter 44). */
+    /** Shape every tool result (chapter 76). */
     SHAPING,
-    /** A todo list (chapter 50). */
+    /** A todo list (chapter 82). */
     TODO,
-    /** A stop check that wants fresh evidence (chapter 51). */
+    /** A stop check that wants fresh evidence (chapter 83). */
     VERIFY
   }
 
@@ -785,18 +786,18 @@ public final class HarnessBench {
     overlapWarnings(results).forEach(w -> out.append(w).append('\n'));
   }
 
+  /** The real backend: one Ollama chat model (built without a call) shared by every run. */
+  static ModelFactory ollamaModels() {
+    Function<String, String> real = OllamaConfig.chatModel()::chat;
+    return (env, seed, trial, config) -> real;
+  }
+
   /** Runs the standard bench with the scripted placeholder and prints the tables. */
   public static void main(String[] args) throws IOException {
     ModelFactory scripted =
         (env, seed, trial, config) ->
             BenchModel.create(env.name(), env.script().get(), seed, trial, config);
-    ModelFactory models =
-        LlmProvider.resolveBackend(
-            scripted,
-            () -> {
-              Function<String, String> real = OllamaConfig.chatModel()::chat;
-              return (env, seed, trial, config) -> real;
-            });
+    ModelFactory models = LlmProvider.resolveBackend(scripted, HarnessBench::ollamaModels);
     var plan =
         new Plan(
             standardConfigs(),

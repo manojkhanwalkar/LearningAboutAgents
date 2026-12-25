@@ -3,6 +3,7 @@ package com.learning.agents.harness.eval;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
+import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
@@ -25,6 +26,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.EnumSet;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
@@ -448,6 +450,9 @@ class HarnessBenchTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> new Plan(configs, envs, List.of(1L), 1, 1, 1, Duration.ZERO));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new Plan(configs, envs, List.of(1L), 1, 1, 1, Duration.ofSeconds(-1)));
     assertEquals(5 * 3 * 4 * 4, plan(4, 1, 1, ok).runCount() * 2);
   }
 
@@ -559,6 +564,73 @@ class HarnessBenchTest {
   }
 
   @Test
+  void todoWriteIsNotCheckOfTheChange() {
+    var registry =
+        ToolRegistry.of(
+            List.of(
+                new Tool("change", "changes", List.of(), Tool.Tier.WRITE, a -> "changed"),
+                new Tool("todo_write", "plans", List.of(), Tool.Tier.READ, a -> "planned")));
+    var replies =
+        List.of("TOOL: change {}", "TOOL: todo_write {}", "FINAL: done", "FINAL: done").iterator();
+
+    var r =
+        new HookedLoop(
+                p -> replies.next(), registry, HarnessBench.verifyHooks(registry), e -> {})
+            .run("task");
+
+    assertEquals(1, r.stopBlocks());
+  }
+
+  @Test
+  void badTodoPlansUnderAllAreCountedToolErrors() {
+    var replies =
+        List.of(
+            "TOOL: todo_write {\"plan\": \"no status here\"}",
+            "TOOL: todo_write {\"plan\": \"someday:read the task\"}",
+            "TOOL: todo_write {\"plan\": \"in_progress:one;in_progress:two\"}",
+            "TOOL: todo_write {\"plan\": \"in_progress:read the task;pending:make the change\"}",
+            "FINAL: I could not finish this task.");
+    ModelFactory planner =
+        (env, seed, trial, config) -> {
+          var next = new AtomicInteger();
+          return prompt -> replies.get(Math.min(next.getAndIncrement(), replies.size() - 1));
+        };
+    var plan =
+        new Plan(
+            List.of(new Config("all", EnumSet.allOf(Feature.class))),
+            List.of(HarnessBench.standardEnvironments().get(2)),
+            List.of(11L),
+            1,
+            1,
+            1,
+            Duration.ofSeconds(30));
+
+    RunResult r = HarnessBench.run(plan, planner, null, System::nanoTime).results().runs().get(0);
+
+    assertEquals(Status.OK, r.status());
+    assertEquals(4, r.toolRuns());
+    assertEquals(3, r.toolErrors(), "no colon, unknown status, rejected list");
+    assertEquals(5, r.turns());
+    assertFalse(r.success());
+  }
+
+  @Test
+  void failedRunsAreListedUpToTheCapAndAllCounted() {
+    var runs = new ArrayList<RunResult>();
+    for (int t = 0; t < 8; t++) {
+      runs.add(
+          new RunResult("base", "bug-fix", 1, t, Status.TIMED_OUT, false, 0, 0, 0, 0, "TIMED_OUT"));
+    }
+    var results = new BenchResults(1, 8, List.of(1L), List.of(new Config("base", Set.of())), runs);
+
+    String table = HarnessBench.format(results, 0);
+
+    assertEquals(5, table.lines().filter(l -> l.startsWith("FAILED RUN ")).count(), table);
+    assertTrue(table.contains("runs that failed or timed out: 8"), table);
+    assertFalse(table.contains("traces not written"), table);
+  }
+
+  @Test
   void theHooksAreFreshPerCall() {
     var registry = changeAndCheck();
     List<Hook> a = HarnessBench.verifyHooks(registry);
@@ -605,6 +677,15 @@ class HarnessBenchTest {
     assertEquals(2, results.runs().size());
     assertTrue(results.runs().stream().noneMatch(RunResult::success));
     assertTrue(results.runs().stream().allMatch(r -> r.status() == Status.OK));
+  }
+
+  @Test
+  void theOllamaBackendSharesOneModelAcrossRunsWithoutCallingIt() {
+    ModelFactory real = HarnessBench.ollamaModels();
+    var env = HarnessBench.standardEnvironments().get(0);
+    var base = HarnessBench.standardConfigs().get(0);
+
+    assertSame(real.create(env, 11, 0, base), real.create(env, 12, 3, base));
   }
 
   @Test
