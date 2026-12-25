@@ -18,7 +18,7 @@ import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * The bug-fix environment: a fee rule file in a {@link SandboxedWorkspace} (chapter 74) in a
+ * The bug-fix environment: a fee rule file in a {@link SandboxedWorkspace} (chapter 80) in a
  * temporary directory that is deleted when the episode ends. The seed changes the shop name, the
  * per-item and flat fee and the wrong flat part in the file.
  *
