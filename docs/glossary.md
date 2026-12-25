@@ -256,3 +256,5 @@
 | **Authority limit** | A rule the code enforces at the moment of an action (here: a refund over 50.00, or for an at-risk customer, needs a reviewer), checked again at the call whatever the routing said; text and model replies cannot raise it |
 | **Grounded extraction** | A record a model pulled from text, accepted only if its key values (order id, amount) can be found in that text and match the system of record |
 | **Accessibility snapshot** | A compact text view of a page for an agent: one numbered line per element a person could see or use (role, name, value), cleaned and capped, with a note when it is cut; the agent acts by number and the numbers die when the page reloads |
+| **Due-date resolution** | Turning a spoken due phrase ("next Friday", "end of month") into a date in code, from the meeting's own date, with one documented rule per phrase; a phrase it does not know stays a question |
+| **Owner matching** | Looking up the name a speaker used among real users: an exact or unique match is used, two matches are ambiguous and become a question, no match is unknown; never a guess |

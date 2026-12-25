@@ -100,6 +100,7 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 92 | [Memory consolidation](part5-retrieval-and-memory.md#92-memory-consolidation--memorymemoryconsolidation) | `memory.MemoryConsolidation` | Part 5 |
 | 93 | [Support ticket resolver](part20-capstones.md#93-support-ticket-resolver--capstonesupportresolver) | `capstone.SupportResolver` | Part 20 |
 | 94 | [Invoice processing](part20-capstones.md#94-invoice-processing--capstoneinvoiceprocessing) | `capstone.InvoiceProcessing` | Part 20 |
+| 95 | [Meeting notes to tasks](part20-capstones.md#95-meeting-notes-to-tasks--capstonemeetingtotasks) | `capstone.MeetingToTasks` | Part 20 |
 | 96 | [OAuth, scopes and secrets](part17-real-systems.md#96-oauth-scopes-and-secrets--integrationsoauthtoolauth) | `integrations.OAuthToolAuth` | Part 17 |
 | 97 | [Real API behaviour](part17-real-systems.md#97-real-api-behaviour--integrationsresilientapiclient) | `integrations.ResilientApiClient` | Part 17 |
 | 98 | [Webhooks and schedules](part17-real-systems.md#98-webhooks-and-schedules--integrationstriggeredagent) | `integrations.TriggeredAgent` | Part 17 |
