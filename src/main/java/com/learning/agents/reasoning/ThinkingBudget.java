@@ -43,7 +43,7 @@ public class ThinkingBudget {
   static final int MAX_THOUGHT_CHARS = 400;
 
   private static final int CHARS_PER_TOKEN = 4;
-  private static final Pattern NUMBER = Pattern.compile("-?\\d{1,9}(?!\\d)");
+  private static final Pattern NUMBER = Pattern.compile("(?<!\\d)-?\\d{1,9}(?!\\d)");
   private static final Pattern QUESTION_ID = Pattern.compile("^Q(\\d+):", Pattern.MULTILINE);
   private static final Pattern KEPT_TOKENS =
       Pattern.compile("^KEPT-TOKENS: (\\d+)", Pattern.MULTILINE);
@@ -278,6 +278,12 @@ public class ThinkingBudget {
     return outcome(question, Optional.empty(), generated, thoughts.toString().strip(), false);
   }
 
+  /**
+   * Budget mode: thinking, cut to the budget, then an answer from what was kept. The tokens counted
+   * for the thinking call are capped at the budget, which is what a generation stopped at the cap
+   * would cost. The cut here happens after the call, so a real model still generates (and bills)
+   * its whole thinking unless the generation itself is capped (Ollama's {@code numPredict}).
+   */
   private Outcome budgeted(Mode mode, Question question) {
     String first = llm.apply(prompt("BUDGET_THINK", question));
     String thinking = parse(first).thinking();
@@ -433,7 +439,7 @@ public class ThinkingBudget {
       AiMessage reply =
           model.chat(UserMessage.from(prompt.replace("MODE: NATIVE", ""))).aiMessage();
       String thinking = reply.thinking() == null ? "" : reply.thinking().replaceAll("\\s+", " ");
-      return "THINK: " + thinking + "\n" + reply.text();
+      return "THINK: " + thinking + "\n" + (reply.text() == null ? "" : reply.text());
     };
   }
 
@@ -447,7 +453,8 @@ public class ThinkingBudget {
             LlmProvider.resolve(placeholder()),
             LlmProvider.resolveBackend(nativePlaceholder(), ThinkingBudget::ollamaNative));
     System.out.println(
-        "Scripted run: counts are estimates (4 characters per token), not measured.");
+        "Token counts are estimates (4 characters per token); budget rows count only the thinking"
+            + " kept, as if generation stopped at the cap.");
     runner.evaluate(QUESTIONS).forEach(s -> System.out.println(format(s)));
     ContextSize size = contextSize(runner.conversation(QUESTIONS));
     System.out.println(

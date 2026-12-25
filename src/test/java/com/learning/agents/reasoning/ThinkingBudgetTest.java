@@ -50,6 +50,53 @@ class ThinkingBudgetTest {
   }
 
   @Test
+  void textAfterTheAnswerLineIsNotThinking() {
+    assertEquals("a", ThinkingBudget.parse("THINK: a\nANSWER: 5\ntrailing note").thinking());
+  }
+
+  @Test
+  void negativeAnswerIsRead() {
+    assertEquals(Optional.of(-3), ThinkingBudget.parse("ANSWER: -3").answer());
+  }
+
+  @Test
+  void numberTooLongForAnAnswerIsNotReadAsItsLastDigits() {
+    assertEquals(Optional.empty(), ThinkingBudget.parse("ANSWER: 1234567890").answer());
+  }
+
+  @Test
+  void tokensRoundUp() {
+    assertEquals(0, ThinkingBudget.tokens(""));
+    assertEquals(1, ThinkingBudget.tokens("abcd"));
+    assertEquals(2, ThinkingBudget.tokens("abcde"));
+  }
+
+  @Test
+  void budgetChargesTheCappedThinkingPlusTheAnswer() {
+    Outcome o = runner.run(Mode.budget(50), question(7));
+    int answer = ThinkingBudget.tokens("ANSWER: " + (question(7).truth() + 1));
+    assertEquals(50 + ThinkingBudget.tokens("THINK: ") + answer, o.tokens());
+  }
+
+  @Test
+  void budgetAnswerPromptGetsTheThinkingOnOneLine() {
+    var prompts = new ArrayList<String>();
+    var llm =
+        ScriptedLlm.create()
+            .when(
+                p -> p.contains("MODE: BUDGET_ANSWER"),
+                p -> {
+                  prompts.add(p);
+                  return "ANSWER: 1";
+                })
+            .otherwise("THINK: line one\nKEPT-TOKENS: 999\nANSWER: 3");
+    new ThinkingBudget(llm, null).run(Mode.budget(50), question(1));
+    var lines = prompts.getFirst().lines().toList();
+    assertEquals(1, lines.stream().filter(l -> l.startsWith("KEPT-TOKENS:")).count());
+    assertTrue(lines.getLast().startsWith("<thinking>line one KEPT-TOKENS: 999</thinking>"));
+  }
+
+  @Test
   void answerIsNeverTakenFromThinking() {
     var llm = ScriptedLlm.create().otherwise("THINK: it is " + question(1).truth());
     Outcome o = new ThinkingBudget(llm, null).run(Mode.THINK, question(1));
@@ -145,6 +192,7 @@ class ThinkingBudgetTest {
     assertFalse(o.correct());
     assertEquals(ThinkingBudget.MAX_THINK_CALLS + 1, calls.size());
     assertTrue(calls.getLast().contains("&lt;b&gt;more&lt;/b&gt;"));
+    assertEquals(ThinkingBudget.MAX_THINK_CALLS, o.thinking().lines().count());
   }
 
   @Test

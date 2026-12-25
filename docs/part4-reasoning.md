@@ -235,8 +235,10 @@ ways and prints accuracy and mean tokens for each.
   records the thought. The thought is untrusted text, so it goes back into the prompt flattened to one line, capped
   at 400 characters and escaped inside a `<thought>` tag. A reply with neither a call nor an answer stops the run.
 - **`budget 50`, `200`, `800`.** Call 1 asks for thinking only. Code cuts it to the budget (one token is about four
-  characters), and call 2 gets the cut thinking, fenced and escaped, and must answer. The cost counted is the
-  tokens actually kept plus the answer, because a real generation would stop at the cap.
+  characters), and call 2 gets the cut thinking, flattened, fenced and escaped, and must answer. The cost counted
+  is the tokens kept plus the answer, which is what a generation stopped at the cap would cost. The sample cuts
+  after call 1 returns, so a real model still generates its whole thinking; to save those tokens, cap the
+  generation too (Ollama's `numPredict`).
 - **`native`.** The pinned LangChain4j (1.22.0) does expose Ollama's own thinking mode: the builder has `think(true)`
   and `returnThinking(true)`, and the reply carries the reasoning in `AiMessage.thinking()`.
   `OllamaConfig.thinkingModel()` turns both on; set `THINKING_MODEL` to a model that supports it (for example
@@ -262,6 +264,7 @@ flowchart LR
 **The flow, step by step.** A scripted run (the placeholder model, no Ollama), not a measurement:
 
 ```
+Token counts are estimates (4 characters per token); budget rows count only the thinking kept, as if generation stopped at the cap.
 direct       accuracy 6/8 (75%)  mean tokens 3.0
 think        accuracy 8/8 (100%)  mean tokens 62.3
 think tool   accuracy 8/8 (100%)  mean tokens 25.5
@@ -296,19 +299,21 @@ question; `budget 200` and `budget 800` costing the same; and the context line.
 
 **Try this.**
 - Change a need in `NEEDED` so that question 6 needs 60 tokens, and see `budget 50` miss two.
-- Allow only one think-tool call (`MAX_THINK_CALLS`) and watch the long scheduling puzzle fail.
+- Allow only one think-tool call (`MAX_THINK_CALLS`) and watch both scheduling puzzles fail.
 
 **In production.**
 - Pick the budget from a measured accuracy-and-cost curve on your own questions, as the table does, not from a
   default.
 - Treat thinking as untrusted text: do not show it as the answer, escape it when it goes back into a prompt, and
   cap its size.
-- Hosted thinking models count thinking tokens as output tokens, so the budget is also a cost cap.
+- Hosted thinking models count thinking tokens as output tokens, so a budget that caps the generation is also a
+  cost cap.
 
 **Honest limits.** The token counts are an estimate (four characters per token) and the placeholder's thinking
 lengths are scripted, so the run shows the harness, not how a model behaves. The native row in the scripted run is
 a stand-in; its real behaviour, and which models support thinking, depend on the Ollama model you pick, and this
-sample has not been run against one. The think tool echoes the thought and does no work of its own.
+sample has not been run against one. The think tool echoes the thought and does no work of its own, and the sample has no other tools, so the
+thoughts come before the answer rather than between real tool results.
 
 ---
 
