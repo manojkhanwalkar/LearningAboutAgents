@@ -250,7 +250,8 @@ class TodoLoopTest {
                 + " \"pending\"}]}",
             "TOOL: todo_write {\"items\": [{\"text\": \"a\", \"status\": \"pending\","
                 + " \"status\": \"in_progress\"}]}",
-            "TOOL: todo_write {\"items\": [{\"text\": \"a\", \"status\": \"pending\"}]} {\"x\": 1}");
+            "TOOL: todo_write {\"items\": [{\"text\": \"a\", \"status\": \"pending\"}]} {\"x\":"
+                + " 1}");
     for (String bad : cases) {
       var result = run(new Script(bad, FINAL), true, 3, 5);
       assertEquals(1, result.count(TurnOutcome.INVALID_ARGS), bad);
@@ -274,8 +275,10 @@ class TodoLoopTest {
   void theTaskAndTheReplyAreCutToAgentLoopsCaps() {
     var llm = new Script("FINAL: " + "y".repeat(5_000));
     var result =
-        new TodoLoop(llm, tools(), new Config(3, 3, true)).run("x".repeat(AgentLoop.MAX_TASK_CHARS * 2));
-    assertTrue(llm.prompts.get(0).contains("<task>" + "x".repeat(AgentLoop.MAX_TASK_CHARS) + "</task>"));
+        new TodoLoop(llm, tools(), new Config(3, 3, true))
+            .run("x".repeat(AgentLoop.MAX_TASK_CHARS * 2));
+    assertTrue(
+        llm.prompts.get(0).contains("<task>" + "x".repeat(AgentLoop.MAX_TASK_CHARS) + "</task>"));
     assertEquals(TodoLoop.MAX_REPLY_CHARS - "FINAL: ".length(), result.answer().length());
   }
 

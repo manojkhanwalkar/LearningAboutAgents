@@ -33,9 +33,9 @@ import java.util.Optional;
  * </ol>
  *
  * <p>Text of items that are not done may be edited freely, which also means a model can reorder its
- * pending items by rewriting them. An item's text written back exactly as {@link #render} showed
- * it (escaped, so {@code &} as {@code &amp;}) counts as the stored text, not as an edit: otherwise
- * a done item holding {@code &}, {@code <} or {@code >} could never be copied back, and every later
+ * pending items by rewriting them. An item's text written back exactly as {@link #render} showed it
+ * (escaped with {@link PromptText#escape}) counts as the stored text, not as an edit: otherwise a
+ * done item holding {@code &}, {@code <} or {@code >} could never be copied back, and every later
  * write would be refused.
  *
  * <p><b>The list is untrusted text.</b> {@link #clean} turns every item's text into one line (any
