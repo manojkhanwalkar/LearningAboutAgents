@@ -309,11 +309,18 @@ public final class ResilientApiClient {
     sleeper.accept(Duration.ofMillis(wait));
   }
 
-  /** The {@code Retry-After} seconds; a missing or unreadable value means one second. */
+  /**
+   * The {@code Retry-After} seconds; a missing or unreadable value means one second. A number too
+   * long to parse is far over {@link #MAX_RETRY_AFTER}, so it reads as just over the cap (the call
+   * fails) rather than as unreadable (a one-second retry the service asked us not to make).
+   */
   static Duration retryAfter(HttpJson.Reply reply) {
     String value = reply.header("retry-after");
-    if (value != null && value.strip().matches("\\d{1,6}")) {
-      return Duration.ofSeconds(Long.parseLong(value.strip()));
+    if (value != null && value.strip().matches("\\d+")) {
+      String digits = value.strip().replaceFirst("^0+(?=\\d)", "");
+      return digits.length() > 9
+          ? MAX_RETRY_AFTER.plusSeconds(1)
+          : Duration.ofSeconds(Long.parseLong(digits));
     }
     return Duration.ofSeconds(1);
   }

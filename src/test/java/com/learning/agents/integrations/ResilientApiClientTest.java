@@ -95,6 +95,19 @@ class ResilientApiClientTest {
   }
 
   @Test
+  void hugeRetryAfterIsOverTheCapNotOneSecond() {
+    for (String huge : List.of("8640000", "86400000000", "99999999999999999999999")) {
+      var wait =
+          ResilientApiClient.retryAfter(new HttpJson.Reply(429, Map.of("retry-after", huge), ""));
+      assertTrue(wait.compareTo(ResilientApiClient.MAX_RETRY_AFTER) > 0, huge + " read as " + wait);
+    }
+    assertEquals(
+        Duration.ofSeconds(5),
+        ResilientApiClient.retryAfter(
+            new HttpJson.Reply(429, Map.of("retry-after", "00000000005"), "")));
+  }
+
+  @Test
   void serverErrorsBackOffWithFullJitterUnderTheCeiling() throws Exception {
     var half =
         new Random() {
