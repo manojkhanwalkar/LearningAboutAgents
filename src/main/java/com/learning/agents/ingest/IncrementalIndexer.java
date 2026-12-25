@@ -60,10 +60,11 @@ import java.util.stream.Stream;
  * under the real source root (symlinks are refused), at most {@link #MAX_FILE_BYTES} bytes, and the
  * folder is capped at {@link #MAX_FILES} files and {@link #MAX_CHUNKS} chunks; whatever is refused
  * is reported by name and reason, and a refused file is not indexed (an earlier version of it is
- * removed, so the index fails closed). The manifest is written atomically, loaded with a size cap,
- * and a corrupt one means a full re-index with the reason reported. Retrieved text is untrusted: it
- * is escaped, fenced, flattened and capped before it goes into a prompt, and only chunks the
- * manifest lists can be retrieved, so a planted orphan is never served.
+ * removed, so the index fails closed). A folder with more than 1000 entries can't be listed whole,
+ * so a run or check on it throws and changes nothing. The manifest is written atomically, loaded
+ * with a size cap, and a corrupt one means a full re-index with the reason reported. Retrieved text
+ * is untrusted: it is escaped, fenced, flattened and capped before it goes into a prompt, and only
+ * chunks the manifest lists can be retrieved, so a planted orphan is never served.
  *
  * <p>Limits: the vector store is in memory, so after a restart the manifest says what should be
  * there and the first run re-embeds what is missing; freshness is measured from when a check first
@@ -502,7 +503,8 @@ public final class IncrementalIndexer {
         all.entrySet().stream()
             .filter(e -> e.getValue().deleted())
             .sorted(
-                Comparator.comparing((Map.Entry<String, DocEntry> e) -> e.getValue().deletedAt())
+                Comparator.comparing((Map.Entry<String, DocEntry> e) ->
+                        parse(e.getValue().deletedAt(), Instant.EPOCH))
                     .thenComparing(Map.Entry::getKey))
             .map(Map.Entry::getKey)
             .toList();
@@ -595,10 +597,16 @@ public final class IncrementalIndexer {
   }
 
   private static Instant parse(String text, Instant fallback) {
+    Instant parsed = instant(text);
+    return parsed == null ? fallback : parsed;
+  }
+
+  /** The instant {@code text} names, or null when it is null or not an ISO-8601 instant. */
+  private static Instant instant(String text) {
     try {
-      return Instant.parse(text);
+      return text == null ? null : Instant.parse(text);
     } catch (RuntimeException e) {
-      return fallback;
+      return null;
     }
   }
 
@@ -655,15 +663,20 @@ public final class IncrementalIndexer {
   // ---------------------------------------------------------------- source scan
 
   private Scan scan() {
-    var found = new TreeMap<String, Scanned>();
-    var refused = new ArrayList<String>();
     List<Path> paths;
     try (Stream<Path> walk = Files.walk(sourceRoot, MAX_WALK_DEPTH)) {
-      paths =
-          walk.limit(MAX_WALK_ENTRIES).filter(p -> p.toString().endsWith(".md")).sorted().toList();
+      paths = walk.limit(MAX_WALK_ENTRIES + 1L).toList();
     } catch (IOException e) {
       throw new UncheckedIOException("source folder can't be listed", e);
     }
+    if (paths.size() > MAX_WALK_ENTRIES) {
+      // Files past the cap would be unseen and their documents deleted; refuse the whole scan.
+      throw new IllegalStateException(
+          "source folder has more than " + MAX_WALK_ENTRIES + " entries");
+    }
+    paths = paths.stream().filter(p -> p.toString().endsWith(".md")).sorted().toList();
+    var found = new TreeMap<String, Scanned>();
+    var refused = new ArrayList<String>();
     for (Path path : paths) {
       String id = sourceRoot.relativize(path).toString().replace('\\', '/');
       if (found.size() >= MAX_FILES) {
@@ -791,7 +804,7 @@ public final class IncrementalIndexer {
           || doc.contentHash() == null
           || !HASH.matcher(doc.contentHash()).matches()
           || doc.chunks() == null
-          || (doc.deleted() && !doc.chunks().isEmpty())) {
+          || (doc.deleted() && (!doc.chunks().isEmpty() || instant(doc.deletedAt()) == null))) {
         return "manifest has an invalid document entry";
       }
       chunks += doc.chunks().size();

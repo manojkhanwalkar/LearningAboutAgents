@@ -299,6 +299,27 @@ class IncrementalIndexerTest {
   }
 
   @Test
+  void tombstoneWithoutUsableTimeMeansFullReindex() throws IOException {
+    write("a.md", POLICY);
+    Files.createDirectories(state);
+    String tombstone =
+        "{\"contentHash\":\"" + "a".repeat(64) + "\",\"deleted\":true,\"chunks\":[]%s}";
+    for (String time : new String[] {"", ",\"deletedAt\":\"yesterday\""}) {
+      Files.writeString(
+          state.resolve("manifest.json"),
+          "{\"version\":1,\"docs\":{\"x.md\":"
+              + tombstone.formatted(time)
+              + ",\"y.md\":"
+              + tombstone.formatted(",\"deletedAt\":\"2026-03-02T09:00:00Z\"")
+              + "}}");
+      var reopened = new IncrementalIndexer(source, state, counting, clock);
+      var report = reopened.run();
+      assertEquals("manifest has an invalid document entry", report.fullReindexReason(), time);
+      assertEquals(4, reopened.chunkIdsOf("a.md").size());
+    }
+  }
+
+  @Test
   void manifestWithTooManyChunksIsRefused() throws IOException {
     var json = new StringBuilder("{\"version\":1,\"docs\":{\"x.md\":{\"contentHash\":\"");
     json.append("a".repeat(64)).append("\",\"chunks\":[");
@@ -417,6 +438,21 @@ class IncrementalIndexerTest {
     assertEquals(List.of("many.md: too many chunks"), second.refused());
     assertEquals(1, second.added());
     assertTrue(indexer.chunkIdsOf("many.md").isEmpty());
+  }
+
+  @Test
+  void sourceTooLargeToListIsRefusedWithoutChangingTheIndex() throws IOException {
+    write("a.md", POLICY);
+    indexer.run();
+    for (int i = 0; i < 1000; i++) {
+      write(String.format("n%04d.txt", i), "x");
+    }
+    var thrown = assertThrows(IllegalStateException.class, indexer::run);
+    assertTrue(thrown.getMessage().contains("more than 1000 entries"));
+    assertThrows(IllegalStateException.class, indexer::check);
+    assertEquals(4, indexer.chunkIdsOf("a.md").size());
+    assertEquals(4, indexer.store().size());
+    assertNull(indexer.tombstone("a.md"));
   }
 
   @Test

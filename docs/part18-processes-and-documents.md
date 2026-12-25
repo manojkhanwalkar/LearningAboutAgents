@@ -418,7 +418,7 @@ document and a hash and id for each chunk, and on each run do only the work the 
   and trailing spaces do not count as edits), and per chunk its hash and id (`<document>#<n>`). It is JSON under a
   fixed state folder, written to a temporary file and moved into place atomically, and loaded with a size cap. A
   manifest that is oversize, not JSON or fails validation (bad hashes, ids that do not belong to the document, too many
-  chunks) is not trusted: the run re-indexes everything and says why in `RunReport.fullReindexReason`.
+  chunks, a tombstone without a valid time) is not trusted: the run re-indexes everything and says why in `RunReport.fullReindexReason`.
 - **Chunks** are the frontmatter and each `##` section, each prefixed with the document title. A changed document is
   re-chunked and each new chunk takes the embedding of an old chunk with the same hash, so editing one section embeds
   one chunk (`chunksEmbedded`), not the whole file.
@@ -438,7 +438,9 @@ document and a hash and id for each chunk, and on each run do only the work the 
 - **Safe reading.** Only regular `.md` files under the real source root are read: symlinks, names outside a safe
   pattern and files over 64 KiB are refused (read at most the cap plus one byte), at most 200 files, 50 chunks per
   document and 2000 chunks in all. A refused file is reported by name and reason and is not indexed: an earlier version
-  of it is removed, so the index fails closed rather than keeping text nobody can verify.
+  of it is removed, so the index fails closed rather than keeping text nobody can verify. A folder with more than 1000
+  entries is refused as a whole (the run throws and changes nothing): files past a listing cap would go unseen, and
+  their documents would be deleted without a word.
 - **Untrusted text in the prompt.** Retrieved chunks and the question are flattened (control characters), capped,
   escaped with `PromptText.escape` and fenced in `<doc>` tags, and the reply must carry an `ANSWER:` line.
 
