@@ -236,3 +236,5 @@
 | **HMAC signature** | A keyed hash of a message (here of `timestamp.body` with SHA-256) that proves it came from someone holding the shared secret and was not changed |
 | **Replay protection** | Refusing a valid message delivered again later: a signed timestamp limits how old it may be, and an id dedupe catches repeats inside that window |
 | **Hybrid workflow** | A process whose steps are typed as code, LLM, human or wait; the engine owns state, deadlines and waiting, and the model is used only where language is needed |
+| **Saga** | A long process across several systems where each step has a compensating action; on failure the compensations of the finished steps run in reverse, since no transaction spans the systems |
+| **Compensating action** | The action that undoes a step's effect in another system (release a reservation, refund a charge); it is a new action, must be safe to repeat, and may itself fail |

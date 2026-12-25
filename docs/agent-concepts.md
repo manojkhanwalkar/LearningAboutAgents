@@ -102,3 +102,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 97 | [Real API behaviour](part17-real-systems.md#97-real-api-behaviour--integrationsresilientapiclient) | `integrations.ResilientApiClient` | Part 17 |
 | 98 | [Webhooks and schedules](part17-real-systems.md#98-webhooks-and-schedules--integrationstriggeredagent) | `integrations.TriggeredAgent` | Part 17 |
 | 99 | [Hybrid workflow](part18-processes-and-documents.md#99-hybrid-workflow--workflowhybridworkflow) | `workflow.HybridWorkflow` | Part 18 |
+| 100 | [Sagas and compensation](part18-processes-and-documents.md#100-sagas-and-compensation--workflowsagaworkflow) | `workflow.SagaWorkflow` | Part 18 |

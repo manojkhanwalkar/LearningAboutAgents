@@ -98,10 +98,10 @@ src/main/java/com/learning/agents/
                              # cursors, idempotency keys; one seeded company (Company)
   integrations/              # tools that call real services over HTTP: OAuth consent and secrets, resilient clients,
                              # webhooks, schedules and polling (from example 64)
-  workflow/                  # long-running business processes: hybrid workflow (from example 67)
+  workflow/                  # long-running business processes: hybrid workflow, sagas with compensation (from example 67)
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
-                             # core-ideas.md, part1-…part15-*.md (chapters by theme), glossary.md
+                             # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md
 src/main/resources/harness/workspace/  # the sample workspace for the harness examples: 3 sources, a task list and a test file;
                              # each run copies it to a temporary directory
 src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software docs (frontmatter + ## sections),

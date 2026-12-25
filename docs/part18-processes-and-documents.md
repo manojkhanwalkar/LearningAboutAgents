@@ -114,6 +114,143 @@ when a code step stops the process.
 
 ---
 
+## 100. Sagas and compensation — `workflow.SagaWorkflow`
+
+```mermaid
+flowchart LR
+    R["reserve_stock<br/>undo: release"] --> C["charge_card<br/>undo: refund"]
+    C --> B["book_shipping<br/>undo: cancel"]
+    B --> M["send_confirmation<br/>(nothing to undo)"]
+    M --> OK(["COMPLETED"])
+    B -->|"fails"| A{"agent: TRY one<br/>allowed option?<br/>(at most 2)"}
+    A -->|"allowed, untried"| B
+    A -->|"refused, gave up, limit"| U["compensate in reverse"]
+    U -->|"each undo: 3 attempts, backoff"| CP(["COMPENSATED"])
+    U -->|"an undo still fails"| NA(["NEEDS_ATTENTION<br/>summary for a person"])
+    LOG[("saga log on disk<br/>every transition, synced")] -.- R
+    LOG -.- U
+```
+
+**The idea.** When a step fails after earlier steps changed other systems, there is no transaction to roll back across
+a warehouse, a payment provider and a carrier. A **saga** pairs each step with a **compensating action** and, on
+failure, runs the compensations of the finished steps in reverse. Before giving up, the agent may try a bounded
+recovery (another carrier), chosen from a list the code allows.
+
+**How the sample does it.**
+- **Steps and their undo** (`Step`). Order fulfilment against the fakes: reserve stock (undo: release it), charge the
+  card (undo: refund the charge), book shipping with a carrier (undo: cancel the booking), send the confirmation
+  (nothing to undo; it is the last step). Every step's key is `<saga id>-<step>[-<option>]` and every compensation's is
+  `<saga id>-undo-<step>`, and the fakes treat a repeated key, a second release and a second refund as no-ops, so any
+  step or compensation can run twice safely.
+- **The saga log** (`SagaLog`). One JSON line per transition (`STARTED`, `DONE` with the resource id, `FAILED`,
+  `RECOVERY`, `COMPENSATING`, `COMPENSATED`, `COMPENSATION_FAILED`, and the saga's own status), appended with
+  `SYNC` before the saga moves on. `run()` reads it first: finished steps are skipped, an interrupted step reruns with the
+  option and key it had, an interrupted compensation carries on from where it stopped, and a saga that already ended
+  just reports. A log over 500 lines is refused as corrupt.
+- **Bounded recovery by the agent.** When a step with options fails, the model sees the step, the allowed options, what
+  was tried and the failure message (escaped, cut to 200 characters) and replies `TRY: <option>` or `GIVE UP`. Code
+  accepts only an untried option from the list; anything else is **refused** and logged. Each proposal, refused or not,
+  counts towards `MAX_RECOVERIES = 2`; then the saga compensates. A step with one option, or none, compensates at once.
+- **Compensation that fails.** Each compensation is tried `COMPENSATION_ATTEMPTS = 3` times with full-jitter backoff.
+  If it still fails, the saga stops in `NEEDS_ATTENTION` and the result lists the open items for a person: each step
+  that is still done or half undone, with its resource id.
+
+**The flow, step by step.** A scripted run (`./mvnw exec:java -Dexec.mainClass=com.learning.agents.workflow.SagaWorkflow`).
+The scripted model proposes carrier B when carrier A fails, `drone-express` (not on the list) when carrier B fails, and
+gives up otherwise. Run 4 allows carrier C only and makes the refund fail three times:
+
+```
+Run 1: everything works
+  reserve_stock STARTED
+  reserve_stock DONE rsv_1
+  charge_card STARTED
+  charge_card DONE ch_1
+  book_shipping STARTED [carrier-a]
+  book_shipping DONE shp_1 [carrier-a]
+  send_confirmation STARTED
+  send_confirmation DONE msg_1
+  saga completed
+  => COMPLETED, recoveries 0
+Run 2: carrier A is down; the agent proposes carrier B
+  reserve_stock STARTED
+  reserve_stock DONE rsv_2
+  charge_card STARTED
+  charge_card DONE ch_2
+  book_shipping STARTED [carrier-a]
+  book_shipping FAILED [carrier-a]
+  book_shipping failed: /shipments answered 503: carrier-a is not taking bookings
+  the agent proposes carrier-b
+  book_shipping STARTED [carrier-b]
+  book_shipping DONE shp_2 [carrier-b]
+  send_confirmation STARTED
+  send_confirmation DONE msg_2
+  saga completed
+  => COMPLETED, recoveries 1
+Run 3: carriers A and B are down; a proposal outside the list is refused, so the saga compensates
+  reserve_stock STARTED
+  reserve_stock DONE rsv_3
+  charge_card STARTED
+  charge_card DONE ch_3
+  book_shipping STARTED [carrier-a]
+  book_shipping FAILED [carrier-a]
+  book_shipping failed: /shipments answered 503: carrier-a is not taking bookings
+  the agent proposes carrier-b
+  book_shipping STARTED [carrier-b]
+  book_shipping FAILED [carrier-b]
+  book_shipping failed: /shipments answered 503: carrier-b is not taking bookings
+  refused proposal drone-express: not an untried allowed option [carrier-a, carrier-b, carrier-c]
+  compensating in reverse
+  charge_card COMPENSATING ch_3
+  charge_card COMPENSATED ch_3
+  reserve_stock COMPENSATING rsv_3
+  reserve_stock COMPENSATED rsv_3
+  saga compensated
+  => COMPENSATED, recoveries 2
+Run 4: carrier C is down with no alternative, and the refund fails during compensation
+  reserve_stock STARTED
+  reserve_stock DONE rsv_4
+  charge_card STARTED
+  charge_card DONE ch_4
+  book_shipping STARTED [carrier-c]
+  book_shipping FAILED [carrier-c]
+  book_shipping failed: /shipments answered 503: carrier-c is not taking bookings
+  compensating in reverse
+  charge_card COMPENSATING ch_4
+  charge_card COMPENSATION_FAILED ch_4
+  compensation of charge_card failed: /charges/ch_4/refund answered 503: try again later (attempt 3 of 3)
+  => NEEDS_ATTENTION, recoveries 0
+  OPEN: reserve_stock (rsv_4) is done: undo it by hand
+  OPEN: charge_card (ch_4) is compensation failed: undo it by hand
+Stock FS-LEDGER 97 (of 100: two orders shipped, one still reserved)
+Shipments {shp_1=booked, shp_2=booked}
+```
+
+**Going deeper.**
+- *Why reverse order.* Later steps often depend on earlier ones: you cancel the shipment before refunding the money,
+  and release stock last, so a person reading the log mid-way sees a consistent picture.
+- *Compensation is not undo.* A refund is a new transaction, not the charge disappearing; the customer sees both.
+  Some steps cannot be compensated at all (an email sent), which is why the confirmation is last: the pivot after
+  which the saga only goes forward.
+- *Why the model's choice is checked.* The failure message comes from another system and could say anything. The
+  model may only pick from options the code already trusts; a proposal outside them is refused, not attempted.
+- *Limits.* The log is a local file and one process runs a saga at a time (no lock against two runners). Recoveries
+  apply to the step that failed, not to earlier steps. The open-item summary is text for a person, not a ticket.
+
+**What to look for.** Run 2's single recovery; run 3's refused proposal and the compensations in reverse; run 4's three
+attempts at the refund and the two open items; stock 97 at the end: two orders shipped and one reservation still held,
+waiting for the person.
+
+**Try this.**
+- Pass `crashAfterCompensations = 1` and run the saga again with a new object: the refund is not repeated.
+- Raise `MAX_RECOVERIES` to 3 with all carriers down and count the bookings tried.
+- Make the model propose `carrier-a` again after it failed and read why it is refused.
+
+**In production.** Keep the saga log in the database of the service that runs it, with a lock per saga; give each
+compensation a human runbook entry; alert on `NEEDS_ATTENTION`; and make every step's API accept idempotency keys before
+you put it in a saga.
+
+---
+
 ## Check yourself
 
 Chapter 99:
@@ -122,3 +259,13 @@ Chapter 99:
 - What happens when the plan draft is unusable, and what happens when account creation fails three times?
 - The program restarts while it waits for the laptop. What carries over, and why is nothing created twice?
 - When exactly does the escalation fire, and what stops it firing every day after?
+
+Chapter 100:
+- In which order are the compensations run, and why that order?
+- The process dies after the refund but before the stock is released. What does the next run do, and why is the refund
+  not repeated?
+- The model replies `TRY: drone-express`. What happens, and does it count towards the limit?
+- The refund fails three times. What state does the saga end in, and what does the person get?
+
+Chapters 99 and 100 together:
+- Which steps should never be an LLM call, and how do you undo a step in another system?
