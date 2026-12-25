@@ -248,3 +248,5 @@
 | **Escalation trigger** | A rule that makes an agent stop and hand a case to a person: an amount over its authority, a risk label, a request for a person, low confidence, a step failing twice or frustration over two turns; checked in code where it can be |
 | **Property-based eval case** | A test case made from a piece of feedback: an input plus properties a good answer must have (phrases it must contain and must not contain, whole words, any case) instead of one exact answer; it is run on every prompt or model change |
 | **Failure kind** | One of a fixed list of ways an answer went wrong (wrong fact, wrong tone, missed policy, wrong action, too long); a model proposes it and code accepts it only if it is exactly on the list |
+| **Content hash** | A fingerprint (here SHA-256 of the normalized text) of a document or chunk: equal hashes mean equal content, so unchanged text is never embedded again and a renamed file is recognised by its hash |
+| **Tombstone** | A record kept for a deleted item (here its hash, when it went and the new name if it was a rename) so the index remembers it existed; its chunks are gone |

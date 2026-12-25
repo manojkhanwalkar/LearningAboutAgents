@@ -4,9 +4,9 @@
 
 Real processes run for days, wait on people and other systems, and change things that must be put back if a later step
 fails. The chapters in this part read in order. Chapter 99 decides which steps get an LLM at all; chapter 100 undoes
-work safely across systems. Chapter 101 (document ingestion) turns real files into clean text for an index, and chapter 102 follows as its sample
-is built. The samples in chapters 99 and 100 run against the fake services of
-[Part 17](part17-real-systems.md#the-fake-services); chapter 101 builds its own input files.
+work safely across systems. Chapter 101 turns real files into clean text for an index, and chapter 102 keeps the index
+built from them true to its source. The samples in chapters 99 and 100 run against the fake services of
+[Part 17](part17-real-systems.md#the-fake-services); chapters 101 and 102 build their own input files.
 
 ---
 
@@ -383,6 +383,107 @@ OCR service for scans; keep the chunk's source, page and heading as metadata so 
 
 ---
 
+## 102. Keeping an index fresh — `ingest.IncrementalIndexer`
+
+```mermaid
+flowchart LR
+    SRC[("source folder<br/>.md files")] --> SC["scan<br/>regular files, caps, hash"]
+    SC --> PL{"compare with<br/>the manifest"}
+    MF[("manifest.json<br/>doc hash, chunk hash + id,<br/>tombstones")] --> PL
+    PL -->|"new"| EM["embed"]
+    PL -->|"changed chunk"| EM
+    PL -->|"same chunk hash"| RE["reuse embedding"]
+    PL -->|"renamed, same content"| RE
+    PL -->|"deleted"| TB["drop every chunk,<br/>leave a tombstone"]
+    EM --> ST[("vector store<br/>by chunk id")]
+    RE --> ST
+    TB --> ST
+    ST --> CK["check<br/>orphans, missing, staleness"]
+    SC --> CK
+```
+
+**The idea.** An index is a copy of the source, and copies go stale. If a policy changes from 30 to 14 days and the
+index still holds the old text, the agent answers confidently and wrongly. The cure is not a nightly full rebuild (it
+re-embeds everything, and most of it did not change): keep a **manifest** that records a **content hash** of each
+document and a hash and id for each chunk, and on each run do only the work the change needs.
+
+**How the sample does it.**
+- **Manifest** (`Manifest`, `DocEntry`, `ChunkEntry`). Per document the SHA-256 of its normalized text (line endings
+  and trailing spaces do not count as edits), and per chunk its hash and id (`<document>#<n>`). It is JSON under a
+  fixed state folder, written to a temporary file and moved into place atomically, and loaded with a size cap. A
+  manifest that is oversize, not JSON or fails validation (bad hashes, ids that do not belong to the document, too many
+  chunks) is not trusted: the run re-indexes everything and says why in `RunReport.fullReindexReason`.
+- **Chunks** are the frontmatter and each `##` section, each prefixed with the document title. A changed document is
+  re-chunked and each new chunk takes the embedding of an old chunk with the same hash, so editing one section embeds
+  one chunk (`chunksEmbedded`), not the whole file.
+- **Deletes and renames.** A document that disappears loses every chunk and leaves a **tombstone** (its hash and the
+  time). A new file whose content hash equals a vanished file's is a rename: the chunks are re-keyed to the new id with
+  their embeddings and no embedding call happens. Tombstones are capped at 500, the oldest dropped first.
+- **Savings** are counted against a full re-index: `saved() = fullReindexCost - chunksEmbedded`, so the first run
+  saves nothing and a one-section edit saves almost everything. A wrapping model (`CountingEmbeddings`) counts calls
+  and segments independently, so the tests do not trust the indexer's own counts.
+- **All embedding happens before anything is changed.** If the model fails halfway the store and manifest stay as they
+  were, and the next run repeats the work.
+- **Consistency check** (`check()`). Orphan chunks are in the store but not in the manifest; missing chunks are in the
+  manifest but not the store; documents missing from the index exist only in the source; documents missing from the
+  source are indexed but gone. Answers retrieve only chunks the manifest lists, so an orphan can never be served.
+- **Freshness** (`staleFor`). For each document whose source differs from the index, the time since a check first saw
+  the difference, from an injected `Clock` (the tests advance a `ManualClock`; nothing sleeps).
+- **Safe reading.** Only regular `.md` files under the real source root are read: symlinks, names outside a safe
+  pattern and files over 64 KiB are refused (read at most the cap plus one byte), at most 200 files, 50 chunks per
+  document and 2000 chunks in all. A refused file is reported by name and reason and is not indexed: an earlier version
+  of it is removed, so the index fails closed rather than keeping text nobody can verify.
+- **Untrusted text in the prompt.** Retrieved chunks and the question are flattened (control characters), capped,
+  escaped with `PromptText.escape` and fenced in `<doc>` tags, and the reply must carry an `ANSWER:` line.
+
+**Run it** (a scripted run on the placeholder model and a hashing-based concept embedding, not a measurement; the demo
+copies the shared corpus of 30 documents into a temporary folder):
+
+```text
+1. First run: added 30, changed 0, renamed 0, deleted 0, unchanged 0, repaired 0 | embedded 120 chunks in 4 calls, reused 0 | a full re-index would embed 120, saved 0
+   Q: How many days do customers have to request a refund?
+   A: 30 days from the date of purchase (annual plans).
+2. The refund policy file was edited. Stale for: {p-refunds.md=PT2H}
+   Before the incremental run: 30 days from the date of purchase (annual plans).
+3. Incremental run: added 0, changed 1, renamed 0, deleted 0, unchanged 29, repaired 0 | embedded 1 chunks in 1 calls, reused 3 | a full re-index would embed 120, saved 119
+   After: 14 days from the date of purchase (annual plans).
+4. Renamed p-travel.md: added 0, changed 0, renamed 1, deleted 0, unchanged 29, repaired 0 | embedded 0 chunks in 0 calls, reused 4 | a full re-index would embed 120, saved 120
+   Embedding calls for the rename: 0
+5. Deleted p-leave.md: added 0, changed 0, renamed 0, deleted 1, unchanged 29, repaired 0 | embedded 0 chunks in 0 calls, reused 0 | a full re-index would embed 116, saved 116
+   Chunks in the store: 120 -> 116; chunks left for p-leave.md: 0; tombstone: true
+6. After a leftover chunk was planted: orphans [p-leave.md#0]
+```
+
+**Going deeper.**
+- *Why hashes of chunks and not just of documents.* A document hash tells you something changed; the chunk hashes tell
+  you what, and embedding is the cost that matters (a call to a model per chunk, or a paid API).
+- *Why a rename is a special case.* Without it, a renamed file looks like one deletion and one new document, and every
+  chunk is embedded again; with it, the same content keeps its vectors. Two copies of one file are not a rename of each
+  other: each vanished file pairs with at most one new file.
+- *Deletes need a tombstone.* Without one, nothing records that a document used to exist, and an index restored from a
+  backup quietly brings a deleted policy back. Here the tombstone is a record in the manifest.
+- *Limits.* The vector store is in memory, so after a restart the manifest says what should be there and the first run
+  re-embeds every chunk (`repaired` counts the documents). Staleness is measured from the first check that saw the
+  difference, not from the moment the file changed, so a rare check under-reports. One process runs the indexer: there
+  is no lock against two. The chunker is a simple section splitter, and a chunk that did not change but whose
+  neighbour's meaning did (a new "except" clause) is not re-embedded.
+
+**What to look for.** Step 2: the edited policy file is stale for two hours, and the question is still answered with
+30 days. Step 3: one chunk embedded, three reused, 119 embeddings saved, and the answer is now 14 days. Step 4: the
+rename costs zero embedding calls. Step 5: the deleted document's four chunks leave the store and its tombstone stays.
+Step 6: the planted leftover chunk is the only thing the check reports.
+
+**Try this.**
+- Edit a second section of the refund policy and check that two chunks are embedded.
+- Truncate `manifest.json` in the state folder and read the reason on the next run.
+- Replace a file with a symlink to a file outside the source folder and read the refusal.
+
+**In production.** Run the indexer on a schedule and on change events, keep the vector store in a database with the
+manifest in the same transaction, alert on `staleFor` over your freshness target and on any orphan, and re-key the
+whole index when the embedding model or chunker changes (the hashes then no longer mean the same thing).
+
+---
+
 ## Check yourself
 
 Chapter 99:
@@ -406,5 +507,13 @@ Chapter 101:
 - What makes the model's type label usable, and what happens when it answers `TYPE: PDF`?
 - Which caps protect the pipeline from a hostile file, and where does each one show up?
 
-Chapters 99 and 100 together:
+
+Chapter 102:
+- A policy file changes one section. What is embedded, what is reused, and what does the agent answer before the run?
+- A file is renamed without changing a byte. What happens to its chunks, and how many embedding calls are made?
+- A document is deleted. What is left in the store, what is left in the manifest, and why?
+- The manifest file is corrupt. What does the next run do, and how do you find out?
+- What is an orphan chunk, why can it never be served, and what does the check report for one?
+
+Chapters 99 to 102 together:
 - Which steps should never be an LLM call, and how do you undo a step in another system?
