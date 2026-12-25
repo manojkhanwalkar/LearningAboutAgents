@@ -13,6 +13,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
+import java.net.ServerSocket;
 import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
@@ -233,6 +234,52 @@ class ResilientApiClientTest {
     }
   }
 
+  /** A client aimed at a port nobody listens on, so every call is a connection error. */
+  private ResilientApiClient refused() throws Exception {
+    int port;
+    try (var socket = new ServerSocket(0, 1, InetAddress.getLoopbackAddress())) {
+      port = socket.getLocalPort();
+    }
+    return new ResilientApiClient(
+        URI.create("http://127.0.0.1:" + port),
+        new HttpJson(Duration.ofSeconds(2)),
+        "t",
+        waits::add,
+        new Random(1));
+  }
+
+  @Test
+  void connectionErrorRetriesReadsButNotWritesWithoutKey() throws Exception {
+    var down = refused();
+    var write =
+        assertThrows(
+            ResilientApiClient.ToolErrorException.class,
+            () -> down.send("POST", "/charges", CHARGE, null, Map.of()));
+    assertTrue(write.getMessage().contains("not safe to repeat"), write.getMessage());
+    assertEquals(1, down.stats().requests());
+    var read =
+        assertThrows(
+            ResilientApiClient.ToolErrorException.class,
+            () -> down.send("GET", "/customers/7", null, null, Map.of()));
+    assertTrue(read.getMessage().contains("could not connect 4 times"), read.getMessage());
+    assertEquals(1 + ResilientApiClient.MAX_ATTEMPTS, down.stats().requests());
+    assertEquals(ResilientApiClient.MAX_ATTEMPTS - 1, down.stats().retries());
+  }
+
+  @Test
+  void retryAfterOfExactlyTheCapIsWaited() throws Exception {
+    fakes.billing().faults().rateLimit("/customers", 1, 60);
+    client.unpaidPage(7, null);
+    assertEquals(List.of(ResilientApiClient.MAX_RETRY_AFTER), waits);
+  }
+
+  @Test
+  void overlongCursorIsRefused() {
+    assertThrows(
+        ResilientApiClient.ToolErrorException.class, () -> client.unpaidPage(7, "a".repeat(41)));
+    assertEquals(0, client.stats().requests());
+  }
+
   @Test
   void clientErrorsAreNotRetried() {
     var e =
@@ -259,6 +306,7 @@ class ResilientApiClientTest {
     assertFalse(capped.complete());
     assertEquals(2, capped.pages());
     assertEquals(10, capped.invoices().size());
+    assertEquals(6, client.stats().pagesFetched());
   }
 
   @Test
