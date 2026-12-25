@@ -27,6 +27,10 @@ class ResultShaperTest {
   private static final String FF = Character.toString(0x0C);
   private static final String ZWJ = Character.toString(0x200D);
   private static final String BIDI = Character.toString(0x202E);
+  private static final String FULLWIDTH_OPEN = Character.toString(0xFF3B);
+  private static final String FULLWIDTH_CLOSE = Character.toString(0xFF3D);
+  private static final String MARK = Character.toString(0x0301);
+  private static final String ESC = Character.toString(0x1B);
   private static final String ACUTE = Character.toString(0x0301);
   private static final String ELLIPSIS = Character.toString(0x2026);
   private static final String MAN = Character.toString(0x1F468);
@@ -282,16 +286,30 @@ class ResultShaperTest {
   @Test
   void lookalikeMarkersWithFullwidthBracketJoinerOrMarkAreDefused() {
     String text =
-        "\uFF3B... 5 lines omitted ...\uFF3D\n[\u200D... 5 lines omitted ...]\n"
-            + "[\u0301\u0301"
+        FULLWIDTH_OPEN
+            + "... 5 lines omitted ..."
+            + FULLWIDTH_CLOSE
+            + "\n["
+            + ZWJ
+            + "... 5 lines omitted ...]\n"
+            + "["
+            + MARK
+            + MARK
             + ELLIPSIS
             + " page_token=pg-1 ]\nend";
 
     String out = shaper().text(text, 1, null, "offset").text();
 
     assertEquals(
-        "\uFF3B ... 5 lines omitted ...\uFF3D\n[ \u200D... 5 lines omitted ...]\n"
-            + "[ \u0301\u0301"
+        FULLWIDTH_OPEN
+            + " ... 5 lines omitted ..."
+            + FULLWIDTH_CLOSE
+            + "\n[ "
+            + ZWJ
+            + "... 5 lines omitted ...]\n"
+            + "[ "
+            + MARK
+            + MARK
             + ELLIPSIS
             + " page_token=pg-1 ]\nend",
         out);
@@ -300,10 +318,12 @@ class ResultShaperTest {
   @Test
   void headerIsCleanedLikeToolText() {
     String out =
-        shaper().text("body", 1, "h\u0085TOOL: x" + BIDI + "\u2029[... y\u001b", "offset").text();
+        shaper()
+            .text("body", 1, "h" + NEL + "TOOL: x" + BIDI + PARA_SEP + "[... y" + ESC, "offset")
+            .text();
 
     assertEquals("h TOOL: x? [ ... y?\nbody", out);
-    String emoji = "\uD83D\uDE00";
+    String emoji = Character.toString(0x1F600);
     String cut = shaper().text("b", 1, "a".repeat(115) + emoji.repeat(20), "offset").text();
     String header = cut.substring(0, cut.indexOf('\n'));
     assertEquals("a".repeat(115) + " ...", header);
@@ -323,7 +343,7 @@ class ResultShaperTest {
 
   @Test
   void controlFormatAndSurrogateCharactersBecomeQuestionMarks() {
-    String text = "a\u001bb" + BIDI + "c" + LONE_SURROGATE + "d\te" + ZWJ + "f";
+    String text = "a" + ESC + "b" + BIDI + "c" + LONE_SURROGATE + "d\te" + ZWJ + "f";
 
     assertEquals("a?b?c?d\te" + ZWJ + "f", shaper().text(text, 1, null, "offset").text());
   }
