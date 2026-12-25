@@ -85,3 +85,8 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 77 | [Error recovery](part16-harness-engineering.md#77-error-recovery--harnesserrorrecoveryharness) | `harness.ErrorRecoveryHarness` | Part 16 |
 | 78 | [Lifecycle hooks](part16-harness-engineering.md#78-lifecycle-hooks--harnesshooksharness) | `harness.HooksHarness` | Part 16 |
 | 79 | [Permission rules and modes](part16-harness-engineering.md#79-permission-rules-and-modes--harnesspermissionmodes) | `harness.PermissionModes` | Part 16 |
+| 80 | [Sandboxed workspace](part16-harness-engineering.md#80-sandboxed-workspace--harnesssandboxedworkspace) | `harness.SandboxedWorkspace` | Part 16 |
+| 81 | [Steering and interrupts](part16-harness-engineering.md#81-steering-and-interrupts--harnesssteeringharness) | `harness.SteeringHarness` | Part 16 |
+| 82 | [Todo planning](part16-harness-engineering.md#82-todo-planning--harnesstodoplanningharness) | `harness.TodoPlanningHarness` | Part 16 |
+| 83 | [Verification loops](part16-harness-engineering.md#83-verification-loops--harnessverificationloop) | `harness.VerificationLoop` | Part 16 |
+| 84 | [Multi-session work](part16-harness-engineering.md#84-multi-session-work--harnessmultisessionharness) | `harness.MultiSessionHarness` | Part 16 |
