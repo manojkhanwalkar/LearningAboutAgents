@@ -221,6 +221,15 @@ waiting, and the model is used only where language is needed. Read them in
 | `workflow.HybridWorkflow` | **Hybrid workflow**: an onboarding process where code owns state, deadlines and waiting, the LLM drafts and answers, people review, and the process survives restarts. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.workflow.HybridWorkflow` |
 | `workflow.SagaWorkflow` | **Sagas and compensation**: steps paired with compensating actions run in reverse on failure, a persisted saga log, bounded recovery by the agent, and escalation when compensation itself fails. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.workflow.SagaWorkflow` |
 
+**Working with people**
+
+The agent drafts and a person stays accountable: queues of drafts with sources, confidence and consequences, and
+reviewer decisions that are recorded. Read them in [Part 19](docs/part19-people-in-the-loop.md).
+
+| Example | Concept | Run |
+|---|---|---|
+| `human.ReviewQueue` | **Review queues**: drafts with sources, confidence and consequences; approve, edit, reject or request changes; edit diffs recorded; batch approval only for low-risk items; queue metrics. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.human.ReviewQueue` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
@@ -247,6 +256,7 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `REDTEAM_FILE` | `target/redteam-regressions.txt`, rewritten each run with the escaped successful attacks (`RedTeamHarness`; you choose the path) |
 | `DISTILL_DIR` | `target/distill`; `dataset.jsonl` in it is replaced by each run that keeps a trace (`DistillationDataset`; you choose the path) |
 | `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` | `OLLAMA_MODEL` (`DistillationDataset` roles, with `LLM_BACKEND=ollama`) |
+| `REVIEW_QUEUE_FILE` | `target/review-queue.json`, kept between runs; an unreadable file is moved to `<file>.corrupt` (`ReviewQueue` on a terminal; a scripted run uses a temporary file; you choose the path) |
 
 ```bash
 OLLAMA_MODEL=qwen3 ./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.ToolCallingAgent
