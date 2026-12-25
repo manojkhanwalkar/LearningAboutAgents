@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.MainRunner;
@@ -27,6 +28,7 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -200,6 +202,49 @@ class HarnessBenchTest {
     assertTrue(timedOut.stream().noneMatch(RunResult::success));
     assertTrue(timedOut.stream().allMatch(r -> r.stop().equals("TIMED_OUT")));
     assertEquals(55, results.runs().stream().filter(r -> r.status() == Status.OK).count());
+  }
+
+  @Test
+  void runThatIgnoresTheInterruptIsAbandonedAndDoesNotHangTheBench() {
+    var release = new CountDownLatch(1);
+    ModelFactory deaf =
+        (env, seed, trial, config) -> {
+          if (trial == 0) {
+            return prompt -> {
+              while (true) {
+                try {
+                  if (release.await(1, TimeUnit.DAYS)) {
+                    return "FINAL: late";
+                  }
+                } catch (InterruptedException e) {
+                  Thread.onSpinWait(); // a call that ignores the interrupt
+                }
+              }
+            };
+          }
+          return SCRIPTED.create(env, seed, trial, config);
+        };
+    var plan =
+        new Plan(
+            List.of(new Config("base", Set.of())),
+            List.of(HarnessBench.standardEnvironments().get(2)),
+            List.of(11L),
+            2,
+            4,
+            4,
+            Duration.ofMillis(300));
+
+    try {
+      var results =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(20),
+              () -> HarnessBench.run(plan, deaf, null, System::nanoTime).results());
+
+      assertEquals(Status.TIMED_OUT, results.runs().get(0).status());
+      assertEquals(Status.OK, results.runs().get(1).status());
+    } finally {
+      release.countDown();
+    }
   }
 
   @Test

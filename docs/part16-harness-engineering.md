@@ -3243,7 +3243,9 @@ anything here, because an environment's observations are already cut at 800 char
 **Running in parallel, deterministically.** Runs go on virtual threads. A `Semaphore` caps the model calls in flight (4), a
 second one caps the active runs (16, so at most 16 environments, and bug-fix temporary directories, exist at once), and each run
 has a timeout (60 s, counting the wait for a model slot): a run that is over it is cancelled by interrupt and counts as a
-**failure** that is named in the report, without losing the other runs. A run that throws is the same. Each run has its
+**failure** that is named in the report, without losing the other runs. A run whose model ignores the interrupt is
+abandoned rather than awaited, so the bench still ends, but until it returns it keeps its thread, its environment (one
+more than the 16) and any model-call permit it holds. A run that throws is the same. Each run has its
 own environment, loop, recorder and scripted model, the scripted model is a pure function of its run, and the results
 are collected in plan order, so a parallel bench gives results **equal** to a serial one; a test runs both and compares.
 

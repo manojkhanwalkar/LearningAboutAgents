@@ -39,6 +39,7 @@ import java.util.concurrent.CancellationException;
 import java.util.concurrent.ExecutionException;
 import java.util.concurrent.Executors;
 import java.util.concurrent.Future;
+import java.util.concurrent.FutureTask;
 import java.util.concurrent.Semaphore;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.TimeoutException;
@@ -72,7 +73,9 @@ import java.util.regex.Pattern;
  *
  * <p><b>Concurrency.</b> Runs go on virtual threads. At most {@code maxCalls} model calls are in
  * flight (a {@link Semaphore}) and at most {@code maxRuns} runs are active; a run that is not done
- * within the timeout (the wait for a model slot counts) is interrupted and counts as a failure.
+ * within the timeout (the wait for a model slot counts) is interrupted and counts as a failure; one
+ * that ignores the interrupt is abandoned, so the bench still ends, but it keeps its thread, its
+ * environment and any model-call permit it holds until it returns.
  * Runs share nothing, the placeholder is a pure function of its run, and results are collected in
  * plan order, so a parallel bench gives results equal to a serial one.
  *
@@ -330,25 +333,27 @@ public final class HarnessBench {
     String stop = "";
     boolean success = false;
     StopReason reason = null;
-    try (var exec = Executors.newVirtualThreadPerTaskExecutor()) {
-      Future<Graded> work = exec.submit(() -> execute(spec, models, calls, rec));
-      try {
-        Graded g = work.get(plan.timeout().toNanos(), TimeUnit.NANOSECONDS);
-        stop = g.stop();
-        success = g.success();
-        reason = g.reason();
-      } catch (TimeoutException e) {
-        work.cancel(true);
-        status = Status.TIMED_OUT;
-        stop = "TIMED_OUT";
-        reason = StopReason.INTERRUPTED;
-      } catch (ExecutionException e) {
-        status = Status.FAILED;
-        stop = e.getCause().getClass().getSimpleName();
-      } catch (InterruptedException e) {
-        work.cancel(true);
-        throw e;
-      }
+    // A bare thread, not an executor that close() would wait for: a run that ignores the
+    // interrupt is abandoned (it keeps its thread, environment and any model-call permit until it
+    // returns) instead of hanging the bench.
+    var work = new FutureTask<Graded>(() -> execute(spec, models, calls, rec));
+    Thread.ofVirtual().start(work);
+    try {
+      Graded g = work.get(plan.timeout().toNanos(), TimeUnit.NANOSECONDS);
+      stop = g.stop();
+      success = g.success();
+      reason = g.reason();
+    } catch (TimeoutException e) {
+      work.cancel(true);
+      status = Status.TIMED_OUT;
+      stop = "TIMED_OUT";
+      reason = StopReason.INTERRUPTED;
+    } catch (ExecutionException e) {
+      status = Status.FAILED;
+      stop = e.getCause().getClass().getSimpleName();
+    } catch (InterruptedException e) {
+      work.cancel(true);
+      throw e;
     }
     rec.stopped(reason);
     if (traceDir != null) {
