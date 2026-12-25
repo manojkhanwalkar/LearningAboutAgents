@@ -633,6 +633,9 @@ class MeetingToTasksTest {
     assertEquals(new User("u3", "Sam Rivera", "sam.rivera@fernhill.example"), rows.get(2));
     fakes.taskTracker().rateLimit(100_000, 100_000);
     for (int i = 0; i < MeetingToTasks.MAX_USERS; i++) {
+      if (i == MeetingToTasks.MAX_USERS - 5) {
+        assertEquals(MeetingToTasks.MAX_USERS, MeetingToTasks.users(tracker).size());
+      }
       tracker.send(
           "POST",
           "/users",
