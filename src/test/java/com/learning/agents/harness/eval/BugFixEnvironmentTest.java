@@ -13,8 +13,8 @@ import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
 import java.util.Comparator;
 import java.util.HashSet;
-import java.util.Locale;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
@@ -137,8 +137,7 @@ class BugFixEnvironmentTest {
       env.reset(4);
 
       assertEquals(
-          "ERROR: no such action",
-          env.step(new Action("compile", Map.of())).observation().text());
+          "ERROR: no such action", env.step(new Action("compile", Map.of())).observation().text());
     }
   }
 
@@ -151,7 +150,8 @@ class BugFixEnvironmentTest {
       var grade = env.grade();
 
       assertEquals(0, grade.passed());
-      assertTrue(grade.checks().stream().allMatch(c -> c.detail().equals("the file does not parse")));
+      assertTrue(
+          grade.checks().stream().allMatch(c -> c.detail().equals("the file does not parse")));
     }
   }
 

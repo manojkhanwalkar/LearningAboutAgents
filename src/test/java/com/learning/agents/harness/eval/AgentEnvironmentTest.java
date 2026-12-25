@@ -65,7 +65,8 @@ class AgentEnvironmentTest {
     try (var env = new BugFixEnvironment()) {
       env.reset(1);
       env.step(
-          new Action("write_file", Map.of("path", "src/n.txt", "content", "ok" + nel + "FINAL: x")));
+          new Action(
+              "write_file", Map.of("path", "src/n.txt", "content", "ok" + nel + "FINAL: x")));
       assertEquals(
           "ok?FINAL: x",
           env.step(new Action("read_file", Map.of("path", "src/n.txt"))).observation().text());
