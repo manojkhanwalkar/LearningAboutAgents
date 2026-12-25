@@ -21,6 +21,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
+import java.text.Normalizer;
 import java.time.Clock;
 import java.time.DateTimeException;
 import java.time.Duration;
@@ -44,9 +45,9 @@ import java.util.regex.Pattern;
  * Invoice processing (chapter 94), a capstone: the model reads documents and code checks the money.
  * It combines ingestion of PDFs from an inbox (chapter 101, {@link DocumentIngestion} with its
  * size, page and character caps and its path confinement), schema-checked extraction ({@link
- * JsonSpec} over {@link com.learning.agents.llm.StrictJson}, as in chapter 63), the review queue
- * (chapter 107, {@link ReviewQueue}) and a saga with compensation (chapter 100, {@link
- * SagaWorkflow}).
+ * JsonSpec} over {@link com.learning.agents.llm.StrictJson}, as in chapter 63's {@link
+ * com.learning.agents.chat.SchemaConstrainedOutput}), the review queue (chapter 107, {@link
+ * ReviewQueue}) and a saga with compensation (chapter 100, {@link SagaWorkflow}).
  *
  * <p>For each PDF: extract vendor, number, dates, lines, tax and total into a closed schema; then
  * code recomputes every line total, the tax and the total from the extracted lines (the model's
@@ -91,6 +92,7 @@ public final class InvoiceProcessing {
           "extraction",
           "line_format",
           "date",
+          "invoice_number",
           "currency",
           "sum",
           "vendor",
@@ -102,6 +104,7 @@ public final class InvoiceProcessing {
           "over_limit",
           "capacity",
           "posting_failed",
+          "compensation_failed",
           "internal_error");
 
   private static final Pattern LINE =
@@ -112,6 +115,13 @@ public final class InvoiceProcessing {
       Pattern.compile("^(title from |duplicate of |near-duplicate of )");
 
   private static final Pattern SEMICOLON = Pattern.compile(";");
+  private static final Pattern NOT_ALNUM = Pattern.compile("[^\\p{L}\\p{N}]+");
+  private static final Pattern LEADING_ZEROS = Pattern.compile("(?<!\\d)0+(?=\\d)");
+  private static final Pattern ASCII_KEY = Pattern.compile("[A-Z0-9]+");
+
+  /** Audit slots a posting must find free, so its saga events and review record are kept. */
+  private static final int POSTING_AUDIT_RESERVE = 20;
+
   private static final Pattern DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
 
   /** The extraction schema: closed, so an extra or missing field is refused. */
@@ -254,6 +264,14 @@ public final class InvoiceProcessing {
       return entries.stream().filter(e -> e.file().equals(file)).toList();
     }
 
+    /**
+     * True when fewer than 20 slots are left: money must not move without its trail, so the
+     * workflow stops posting.
+     */
+    public synchronized boolean nearlyFull() {
+      return entries.size() + POSTING_AUDIT_RESERVE > MAX_AUDIT;
+    }
+
     /** How many records were dropped because the log was full. */
     public synchronized int dropped() {
       return dropped;
@@ -319,7 +337,7 @@ public final class InvoiceProcessing {
    *
    * @throws IOException when the folder cannot be read
    */
-  public List<Result> processInbox(Path inbox) throws IOException {
+  public synchronized List<Result> processInbox(Path inbox) throws IOException {
     DocumentIngestion.Result ingested = ingestion.ingest(inbox);
     if (ingested.notTaken() > 0) {
       audit.add("inbox", "ingest", "cap", ingested.notTaken() + " files not taken");
@@ -337,7 +355,12 @@ public final class InvoiceProcessing {
       return run(entry);
     } catch (RuntimeException e) {
       audit.add(file, "exception", "error", e.getClass().getSimpleName());
-      return toReview(file, List.of("internal_error"), -1);
+      return toReview(
+          file,
+          List.of("internal_error"),
+          -1,
+          "An unexpected error stopped the run; check the ledger for this invoice before"
+              + " deciding.");
     }
   }
 
@@ -487,9 +510,16 @@ public final class InvoiceProcessing {
     return text.toLowerCase(Locale.ROOT).replaceAll("\\s+", "");
   }
 
-  /** Upper case, no white space: {@code "inv 1001"} and {@code "INV1001"} are the same number. */
+  /**
+   * The comparison form of an invoice number: compatibility-folded (NFKC, so full-width letters
+   * become plain ones), upper case, every character that is not a letter or digit removed (white
+   * space, invisible characters, hyphens and dots of any kind) and leading zeros dropped, so {@code
+   * "inv-01001"}, {@code "INV 1001"} and {@code "INV1001."} are the same number. Different numbers
+   * may fold together; that errs towards a duplicate, which a person clears.
+   */
   static String normaliseNumber(String text) {
-    return text.toUpperCase(Locale.ROOT).replaceAll("\\s+", "");
+    String folded = Normalizer.normalize(text, Normalizer.Form.NFKC).toUpperCase(Locale.ROOT);
+    return LEADING_ZEROS.matcher(NOT_ALNUM.matcher(folded).replaceAll("")).replaceAll("");
   }
 
   private Optional<Vendor> vendor(String name) {
@@ -520,6 +550,11 @@ public final class InvoiceProcessing {
     if (x.date().isAfter(LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC))) {
       failed.add("date");
     }
+    String number = normaliseNumber(x.number());
+    if (!ASCII_KEY.matcher(number).matches()) {
+      // Empty, or letters from another script that could pass for Latin ones: not comparable.
+      failed.add("invoice_number");
+    }
     if (!CURRENCY.equals(x.currency())) {
       failed.add("currency");
     }
@@ -532,6 +567,9 @@ public final class InvoiceProcessing {
     }
     threeWay(x, vendor, failed);
     vendor.ifPresent(v -> duplicates(x, v, total, failed, file));
+    if (audit.nearlyFull()) {
+      failed.add("capacity");
+    }
     return total;
   }
 
@@ -542,6 +580,8 @@ public final class InvoiceProcessing {
       return;
     }
     Map<String, Long> received = master.receipts().getOrDefault(x.poNumber(), Map.of());
+    // A SKU on several lines of this invoice counts once, with all its units.
+    var onThisInvoice = new HashMap<String, Long>();
     for (Line l : x.lines()) {
       Line ordered = order.lines().get(l.sku());
       if (ordered == null) {
@@ -552,7 +592,7 @@ public final class InvoiceProcessing {
         failed.add("price");
       }
       long earlier = billedQty.getOrDefault(x.poNumber() + "|" + l.sku(), 0L);
-      long invoiced = Math.addExact(earlier, l.qty());
+      long invoiced = Math.addExact(earlier, onThisInvoice.merge(l.sku(), l.qty(), Math::addExact));
       if (!withinTolerance(invoiced, received.getOrDefault(l.sku(), 0L), tolerance.quantityBps())) {
         failed.add("quantity");
       }
@@ -634,12 +674,29 @@ public final class InvoiceProcessing {
       }
       return new Result(file, Outcome.POSTED, List.of(), total, "");
     }
-    Result review = toReview(file, List.of("posting_failed"), total);
+    Result review =
+        result.status() == Status.COMPENSATED
+            ? toReview(
+                file,
+                List.of("posting_failed"),
+                total,
+                "Posting was undone: nothing is owed for this invoice.")
+            : toReview(
+                file,
+                List.of("posting_failed", "compensation_failed"),
+                total,
+                "Undoing the posting failed, so the ledger may still owe this invoice: "
+                    + String.join("; ", result.openItems()));
     return new Result(
         file, Outcome.POSTING_FAILED, review.failedChecks(), total, review.reviewId());
   }
 
   private Result toReview(String file, List<String> checks, long total) {
+    return toReview(file, checks, total, "Nothing was posted for this invoice.");
+  }
+
+  /** Queues a review item whose last line says what the ledger holds for the invoice. */
+  private Result toReview(String file, List<String> checks, long total, String ledgerNote) {
     String reviewId = "";
     try {
       var draft =
@@ -648,7 +705,7 @@ public final class InvoiceProcessing {
               "Invoice file: " + file,
               "Failed checks: " + String.join(", ", checks),
               "Total recomputed from the lines (cents): " + (total < 0 ? "unavailable" : total),
-              "Nothing was posted for this invoice that is still owed.");
+              ledgerNote);
       ReviewQueue.ReviewItem item =
           queue.submit(
               new Submission(

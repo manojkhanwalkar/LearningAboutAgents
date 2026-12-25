@@ -60,10 +60,16 @@ public final class PayablesLedger {
   private final Map<String, Payment> payments = new LinkedHashMap<>();
   private final List<String> notices = new ArrayList<>();
   private final Set<String> failingInvoices = new HashSet<>();
+  private final Set<String> failingVoids = new HashSet<>();
 
   /** Makes scheduling a payment for this invoice key fail, to show a saga undoing itself. */
   public synchronized void failSchedulingFor(String invoiceKey) {
     failingInvoices.add(invoiceKey);
+  }
+
+  /** Makes voiding a liability for this invoice key fail, to show a compensation that fails. */
+  public synchronized void failVoidFor(String invoiceKey) {
+    failingVoids.add(invoiceKey);
   }
 
   /**
@@ -102,6 +108,9 @@ public final class PayablesLedger {
     Liability l = liabilities.get(id);
     if (l == null) {
       throw new StepException("no such liability");
+    }
+    if (failingVoids.contains(l.invoiceKey())) {
+      throw new StepException("the ledger is closed for corrections");
     }
     liabilities.put(
         id, new Liability(l.id(), l.vendorId(), l.invoiceKey(), l.amountCents(), Status.VOIDED));

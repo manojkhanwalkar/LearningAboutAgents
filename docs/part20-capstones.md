@@ -230,22 +230,28 @@ named.
   recomputed one by even one cent fails `sum`. The recomputed total is what the ledger receives.
 - **Three-way match** (`threeWay`, `withinTolerance`). The invoice must name a purchase order of the same vendor, every
   line's SKU must be on that order, the unit price may be at most 2 percent above the order's, and the quantity,
-  counted together with what earlier posted invoices already billed on that line, may be at most 5 percent above what
-  the goods receipt says arrived. The test is integer arithmetic (`actual * 10000 <= base * (10000 + bps)`), so
+  counted together with what earlier posted invoices already billed on that line (and with the other lines of the same
+  invoice for that SKU, so splitting one SKU over several lines bills it no further), may be at most 5 percent above
+  what the goods receipt says arrived. The test is integer arithmetic (`actual * 10000 <= base * (10000 + bps)`), so
   exactly at the tolerance passes and one cent or one unit over fails. Names of the failed checks are `po`, `po_line`,
   `price` and `quantity`.
-- **Duplicates** (`duplicates`). Two keys: vendor plus invoice number (case folded, white space removed, so
-  `inv-1001 ` equals `INV-1001`), and vendor plus recomputed amount plus date. An invoice that is posted or sent to
+- **Duplicates** (`duplicates`). Two keys: vendor plus invoice number, and vendor plus recomputed amount plus date.
+  The number is compared in a folded form (`normaliseNumber`): NFKC, upper case, every character that is not a letter
+  or digit removed (spaces, invisible characters, hyphens and dots of any kind) and leading zeros dropped, so
+  `inv-01001 `, `INV 1001` and `INV1001.` are one number. A number that folds to nothing, or keeps letters from another
+  script that could pass for Latin ones, fails `invoice_number`. An invoice that is posted or sent to
   review is remembered, so a second copy of one waiting for a person is caught too. An invoice from an unknown vendor
   fails `vendor` and is not matched at all.
 - **Other checks.** The date must not be in the future (the injected clock decides), the currency must be EUR, an
-  invoice over 10,000.00 never posts by itself (`over_limit`), and a full duplicate table is `capacity`.
+  invoice over 10,000.00 never posts by itself (`over_limit`), and a full duplicate table or an audit log with fewer
+  than 20 free records is `capacity`: money does not move without its trail.
 - **Post as a saga** (`SagaWorkflow`, chapter 100). Three steps against `PayablesLedger`: record the liability
   (undo: void it), schedule the payment (undo: cancel it), notify the vendor. Every step carries an idempotency key
   from the saga id, and the saga id is a hash of the vendor and normalised invoice number, so processing the same
   invoice twice replays the first outcome. The ledger also refuses a second open liability for the same invoice under a
   different key. If scheduling fails, the liability is voided, no payment or notice exists and the invoice goes to
-  review as `posting_failed`.
+  review as `posting_failed`. If undoing fails too, the review item adds `compensation_failed` and lists the steps
+  still to undo by hand, instead of saying that nothing is owed.
 - **Audit** (`Audit`). Every step writes a record (file, step, result and a short detail of names, ids and counts) and
   the saga's own transitions are copied in. An unexpected exception becomes an `exception` record and a review item
   (`internal_error`), never a crash of the batch. The log holds at most 2,000 records and counts the ones it dropped.

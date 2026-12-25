@@ -10,6 +10,7 @@ import java.io.IOException;
 import java.nio.file.Path;
 import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.regex.Pattern;
 import org.apache.pdfbox.pdmodel.PDDocument;
@@ -26,7 +27,7 @@ import org.apache.pdfbox.pdmodel.font.Standard14Fonts;
 public final class InvoiceSamples {
 
   /** The invoice key (vendor id and number) whose payment scheduling is made to fail. */
-  public static final String FAILING_INVOICE_KEY = "V-CEDAR|INV-1010";
+  public static final String FAILING_INVOICE_KEY = "V-CEDAR|INV1010";
 
   /**
    * One invoice to write.
@@ -92,7 +93,7 @@ public final class InvoiceSamples {
     long subtotal = InvoiceProcessing.subtotal(lines);
     long tax = InvoiceProcessing.taxOf(subtotal);
     return new Spec(
-        String.format("invoice-%02d.pdf", n),
+        String.format(Locale.ROOT, "invoice-%02d.pdf", n),
         vendor,
         number,
         date,

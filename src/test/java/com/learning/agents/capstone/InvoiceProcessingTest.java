@@ -31,6 +31,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.junit.jupiter.api.BeforeEach;
@@ -282,7 +283,7 @@ class InvoiceProcessingTest {
   void theDuplicateByVendorAndNumberIgnoresCaseAndWhitespace() throws IOException {
     var results = inboxRun(processing());
     assertEquals(List.of("duplicate"), results.get("invoice-06.pdf").failedChecks());
-    assertEquals("INV-1001", InvoiceProcessing.normaliseNumber(" inv- 1001\t"));
+    assertEquals("INV1001", InvoiceProcessing.normaliseNumber(" inv- 1001\t"));
   }
 
   @Test
@@ -374,9 +375,7 @@ class InvoiceProcessingTest {
     assertEquals(4, ledger.notices().size());
     assertEquals(
         1,
-        ledger.liabilities().stream()
-            .filter(l -> l.invoiceKey().equals("V-ACME|INV-1001"))
-            .count());
+        ledger.liabilities().stream().filter(l -> l.invoiceKey().equals("V-ACME|INV1001")).count());
     assertEquals(4, ledger.activePayments().size());
   }
 
@@ -775,6 +774,135 @@ class InvoiceProcessingTest {
     assertEquals("INV-1001", x.get().number());
     assertTrue(failed.isEmpty());
     assertTrue(InvoiceProcessing.parse("[]", failed).isEmpty());
+  }
+
+  private static Spec variant(
+      String file, String printed, String read, String date, Line... lines) {
+    long sub = InvoiceProcessing.subtotal(List.of(lines));
+    long tax = InvoiceProcessing.taxOf(sub);
+    return new Spec(
+        file,
+        "Acme Paper GmbH",
+        printed,
+        date,
+        "PO-100",
+        List.of(lines),
+        tax,
+        sub + tax,
+        "",
+        read,
+        sub + tax);
+  }
+
+  /** Runs the specs through one workflow, each read by its own printed number. */
+  private List<Result> together(Spec... specs) throws IOException {
+    for (Spec s : specs) {
+      InvoiceSamples.writePdf(inbox.resolve(s.file()), s);
+    }
+    Function<String, String> llm =
+        text -> {
+          for (Spec s : specs) {
+            if (Pattern.compile("Invoice No: " + Pattern.quote(s.number()) + "(?!\\w)")
+                .matcher(text)
+                .find()) {
+              return InvoiceSamples.reply(s);
+            }
+          }
+          return "no";
+        };
+    return processing(llm, InvoiceSamples.master()).processInbox(inbox);
+  }
+
+  @Test
+  void numbersThatDifferOnlyInPunctuationZerosWidthOrInvisibleCharactersAreOneDuplicate()
+      throws IOException {
+    String key = InvoiceProcessing.normaliseNumber("INV-7001");
+    for (String look :
+        List.of(
+            "INV7001",
+            "inv 07001",
+            "INV\u20107001", // a Unicode hyphen
+            "INV-7001.",
+            "\uFF29\uFF2E\uFF36-7001", // full-width letters
+            "INV\u00A07001",
+            "INV-\u200B7001")) {
+      assertEquals(key, InvoiceProcessing.normaliseNumber(look), look);
+    }
+    var results =
+        together(
+            variant("a.pdf", "INV-7001", "INV-7001", "2026-02-10", new Line("PAPER-A4", 1, 450)),
+            variant("b.pdf", "INV-7001B", "INV7001", "2026-02-11", new Line("PAPER-A4", 1, 450)));
+    assertEquals(Outcome.POSTED, results.get(0).outcome());
+    assertEquals(List.of("duplicate"), results.get(1).failedChecks());
+    assertEquals(1, ledger.liabilities().size());
+  }
+
+  @Test
+  void numberWithNothingToCompareOrForeignLettersGoesToReview() throws IOException {
+    String cyrillic = "\u0406NV-7001"; // a Cyrillic I
+    var results =
+        together(
+            variant("a.pdf", "INV-1", "--", "2026-02-10", new Line("PAPER-A4", 1, 450)),
+            variant("b.pdf", "INV-2", cyrillic, "2026-02-10", new Line("PAPER-A4", 2, 450)));
+    assertEquals(List.of("invoice_number"), results.get(0).failedChecks());
+    assertEquals(List.of("invoice_number"), results.get(1).failedChecks());
+    assertTrue(ledger.liabilities().isEmpty());
+  }
+
+  @Test
+  void skuSplitAcrossLinesIsCountedOnceAgainstTheReceipt() throws IOException {
+    var results =
+        together(
+            variant(
+                "a.pdf",
+                "INV-8001",
+                "INV-8001",
+                "2026-02-10",
+                new Line("PAPER-A4", 60, 450),
+                new Line("PAPER-A4", 60, 450)));
+    assertEquals(List.of("quantity"), results.get(0).failedChecks(), "120 billed, 100 received");
+    assertTrue(ledger.liabilities().isEmpty());
+  }
+
+  @Test
+  void failedCompensationIsNamedAndTheReviewSaysTheLiabilityMayBeOpen() throws IOException {
+    String invoiceKey = "V-ACME|" + InvoiceProcessing.normaliseNumber("INV-1001");
+    ledger.failSchedulingFor(invoiceKey);
+    ledger.failVoidFor(invoiceKey);
+    var r = one(spec(1));
+    assertEquals(Outcome.POSTING_FAILED, r.outcome());
+    assertEquals(List.of("posting_failed", "compensation_failed"), r.failedChecks());
+    assertEquals(21_600, ledger.openLiabilityCents(), "the void failed, so it is still owed");
+    String draft = queue.pending().get(0).draft();
+    assertFalse(draft.contains("Nothing was posted"), draft);
+    assertTrue(draft.contains("record_liability"), draft);
+  }
+
+  @Test
+  void anUnexpectedErrorDoesNotTellTheReviewerNothingIsOwed() throws IOException {
+    var master = InvoiceSamples.master();
+    var broken = new LinkedHashMap<String, Order>();
+    broken.put("PO-100", new Order("V-ACME", null));
+    var p =
+        processing(
+            InvoiceSamples.placeholder(), new Master(master.vendors(), broken, master.receipts()));
+    InvoiceSamples.writePdf(inbox.resolve("invoice-01.pdf"), spec(1));
+    p.processInbox(inbox);
+    assertFalse(queue.pending().get(0).draft().contains("Nothing was posted"));
+  }
+
+  @Test
+  void nothingPostsOnceTheAuditLogIsFull() throws IOException {
+    var p = processing();
+    for (int i = 0; i < InvoiceProcessing.MAX_AUDIT; i++) {
+      p.audit().add("filler", "step", "ok", "");
+    }
+    InvoiceSamples.writePdf(inbox.resolve("invoice-01.pdf"), spec(1));
+    var r = p.processInbox(inbox).get(0);
+    assertEquals(Outcome.REVIEW, r.outcome());
+    assertEquals(List.of("capacity"), r.failedChecks());
+    assertTrue(ledger.liabilities().isEmpty());
+    assertTrue(p.audit().dropped() > 0);
   }
 
   @Test
