@@ -509,7 +509,7 @@ public final class VerificationLoop {
   static String row(RunReport r) {
     return String.format(
         Locale.ROOT,
-        "%-16s %-12s %-14s %-14s %-9s %s",
+        "%-16s %-13s %-14s %-14s %-9s %s",
         r.name(),
         stopLabel(r.loop().stop()),
         ratio(r.visible()),
@@ -565,7 +565,7 @@ public final class VerificationLoop {
     System.out.println(
         String.format(
             Locale.ROOT,
-            "%-16s %-12s %-14s %-14s %-9s %s",
+            "%-16s %-13s %-14s %-14s %-9s %s",
             "run",
             "stop",
             "visible",

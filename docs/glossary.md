@@ -183,3 +183,10 @@
 | **Path boundary** | The one place that resolves every model-supplied path against a root and refuses `..`, paths elsewhere and symbolic links, so no tool can leave the workspace |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
 | **Placeholder / fake LLM** | A scripted function returning canned replies, used to run and test samples without a model |
+| **Verification loop** | Requiring evidence before an agent may finish: a stop check refuses `FINAL:` unless the tests ran after the last edit and passed, the tests are out of the agent's write reach, hidden tests and a separate reviewer check the result, and the verdict is computed by code, never read from the agent's claim |
+| **Stop check** | A stop-point hook that blocks a finish and says what is missing (no test run, a stale run, a failing run); it blocks at most twice a run and once per condition, then the run ends UNVERIFIED |
+| **Hidden tests** | Tests kept in the harness, not the workspace, that run once after the agent finished; only pass counts are reported, not even the failing case's name, because a name is a hint an agent could hard-code |
+| **Overfitting to the tests** | A fix that passes the visible tests by listing their inputs instead of computing the answer; hidden tests with other inputs catch it |
+| **Test evidence freshness** | Whether the last passing test run came after the last change to the workspace, decided by a version counter that only journalled changes move (a refused write does not) |
+| **Reviewer agent** | A separate model call that reads the task and the final diff, not the author's reasoning, and replies with exactly one `APPROVE:` or `CHANGES:` line; anything else is read as `CHANGES` |
+| **UNVERIFIED** | The label for a run whose finish the stop check still objected to when its block limit released it; it is never approved |
