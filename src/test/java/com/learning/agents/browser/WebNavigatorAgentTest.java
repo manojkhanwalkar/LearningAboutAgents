@@ -368,6 +368,32 @@ class WebNavigatorAgentTest {
   }
 
   @Test
+  void commitFlagAloneNeedsApprovalWhateverTheButtonIsCalled() {
+    approve = false;
+    driver.elementsHook =
+        e -> {
+          var out = new ArrayList<>(e);
+          out.add(new PageElement("z1", "button", "Finish", "", true, true, List.of()));
+          return out;
+        };
+    var result =
+        agent(script(p -> "ACTION: click " + ref(p, "button \"Finish\""))).run("t", "/login");
+    assertTrue(result.history().get(0).contains("denied"), result.history().get(0));
+    assertEquals(1, approvals.size());
+  }
+
+  @Test
+  void waitForNeverMatchesTheValueOfPasswordField() {
+    var result =
+        agent(
+                script(
+                    typePassword(),
+                    reply("ACTION: wait_for \"" + FakeSite.PASSWORD.substring(0, 6) + "\"")))
+            .run("t", "/login");
+    assertTrue(result.history().get(1).contains("timed out"), result.history().get(1));
+  }
+
+  @Test
   void clickingNonControlsAndBadSelectsIsRefused() {
     var result =
         runLogin(
