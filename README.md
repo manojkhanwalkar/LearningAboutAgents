@@ -186,6 +186,7 @@ from [Part 16](docs/part16-harness-engineering.md).
 | `harness.SandboxedWorkspace` | **Sandboxed workspace**: file tools jailed to a root (paths, .. and symbolic links), protected zones, size limits, atomic writes and a change journal with rewind. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.SandboxedWorkspace` |
 | `harness.SteeringHarness` | **Steering and interrupts**: user messages folded into a running agent, cancellation of an in-flight tool, and pause and resume with the state kept. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.SteeringHarness` |
 | `harness.TodoPlanningHarness` | **Todo planning**: a todo tool with status rules, re-shown at the end of every prompt, with reminders when the plan goes stale; compared with no plan on a 10-step task. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.TodoPlanningHarness` |
+| `harness.VerificationLoop` | **Verification loops**: finishing requires passing tests after the last edit, tests the agent cannot change, hidden tests against overfitting, and a separate reviewer of the diff. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.VerificationLoop` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
