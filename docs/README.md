@@ -27,7 +27,7 @@ that implements it, so read it next to the code and run the sample as you go.
    13. **[Agentic RAG](part13-agentic-rag.md)**: the model decides when and how to retrieve: retrieval as a tool, adaptive RAG that routes each question and escalates, Self-RAG that critiques each step, and a research agent that plans, searches in parallel and has every citation checked in code.
    14. **[Swarms](part14-swarms.md)**: agents that coordinate without a lead agent: a shared blackboard where the best bid writes, a contract net where agents bid a price and a scoring rule awards each task, a work queue where identical agents pull tickets with leases, retries, a dead-letter list and idempotent results, a Delphi crowd that estimates in rounds until it herds, and the guards (ping-pong, cycle, ownership and budget) that stop a swarm failing, with limits because nobody else stops the swarm.
    15. **[Further topics](part15-further-topics.md)**: ten independent chapters that each take one idea further: constrained decoding, parallel tool planning, tree search over actions (LATS), episodic and procedural memory, automatic prompt optimization, automated red teaming, uncertainty and abstention, negotiation with private information, distillation, and long-running event-driven agents. Each runs on scripted replies, so its numbers show how the measurement works, not what a real model does.
-   16. **[Harness engineering](part16-harness-engineering.md)**: the code around a model that makes it an agent, built as a small framework-free harness. Chapters 73 to 79 cover the loop, prompt assembly, tool design, tool results, error recovery, lifecycle hooks and permissions; 80 to 86 the sandbox, steering, todo planning, verification, multi-session work, configured subagents and spec-driven work; 87 to 89 how to evaluate a harness: environments with end-state graders, a benchmark with confidence intervals, and a trace debugger. Every chapter says what its scripted run proves (the wiring) and what it does not (the behaviour of real models).
+   16. **[Harness engineering](part16-harness-engineering.md)**: the code around a model that makes it an agent, built as a small framework-free harness. Chapters 73 to 79 cover the loop, prompt assembly, tool design, tool results, error recovery, lifecycle hooks and permissions; 80 to 86 the sandbox, steering, todo planning, verification, multi-session work, configured subagents and spec-driven work; 87 to 90 how to evaluate and improve a harness: environments with end-state graders, a benchmark with confidence intervals, a trace debugger and a self-improving harness whose edits must hold up on held-out tasks. Every chapter says what its scripted run proves (the wiring) and what it does not (the behaviour of real models).
 
 Keep the **[glossary](glossary.md)** open as you read.
 
@@ -56,8 +56,8 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 - **Building an autonomous agent with tools**: Part 1, then chapter 13, then [Part 8](part8-safety.md), chapter 9
   ([Part 3](part3-workflows.md)), chapter 25 ([Part 7](part7-tools-and-agents.md)), chapter 18
   ([Part 4](part4-reasoning.md)) and chapter 31 ([Part 10](part10-production.md)).
-- **Harness engineering, a shorter path**: chapters 73, 75, 76, 78, 80, 83, 85, 87, 88 and 89 of [Part 16](part16-harness-engineering.md)
-  (chapters 90 and later are added as their samples are built; until then read 73 to 89 in order).
+- **Harness engineering, a shorter path**: chapters 73, 75, 76, 78, 80, 83, 85, 87, 88, 89 and 90 of [Part 16](part16-harness-engineering.md)
+  (chapters 91 and later are added as their samples are built; until then read 73 to 90 in order).
 - **Long-running agents**: [Part 6](part6-context-engineering.md), then chapters 23 and 43
   ([Part 9](part9-langgraph.md)).
 
@@ -154,3 +154,4 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 87 | [Agent environments](part16-harness-engineering.md#87-agent-environments--harnessevalagentenvironment) | `harness.eval.AgentEnvironment` | Part 16 |
 | 88 | [Harness benchmark](part16-harness-engineering.md#88-harness-benchmark--harnessevalharnessbench) | `harness.eval.HarnessBench` | Part 16 |
 | 89 | [Trace debugger](part16-harness-engineering.md#89-trace-debugger--harnessevaltracedebugger) | `harness.eval.TraceDebugger` | Part 16 |
+| 90 | [Self-improving harness](part16-harness-engineering.md#90-self-improving-harness--harnessevalselfimprovingharness) | `harness.eval.SelfImprovingHarness` | Part 16 |
