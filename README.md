@@ -224,11 +224,12 @@ waiting, and the model is used only where language is needed. Read them in
 **Ingestion**
 
 Getting real files into an index without garbage: type detection, structure kept, noise removed and a report of what
-could not be handled. Read them in [Part 18](docs/part18-processes-and-documents.md).
+could not be handled, then an index kept true to its source. Read them in [Part 18](docs/part18-processes-and-documents.md).
 
 | Example | Concept | Run |
 |---|---|---|
 | `ingest.DocumentIngestion` | **Ingesting real documents**: type detection, PDF text with page headers and tables handled, scans flagged for OCR, email threads cleaned, metadata kept and an ingestion report. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ingest.DocumentIngestion` |
+| `ingest.IncrementalIndexer` | **Keeping an index fresh**: chunk-level change detection, deletes and renames, a consistency check against the source and a stale-answer demonstration. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ingest.IncrementalIndexer` |
 
 **Working with people**
 
