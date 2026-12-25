@@ -283,7 +283,9 @@ wait), handling **each event once**, and coping with events that arrive **out of
 - **Dedupe and ordering** (`EventProcessor`). An event id seen before (the last `MAX_SEEN = 1000`) is skipped. Each
   ticket's events are handled in version order: an event at most the version already handled is dropped, and one that
   skips a version is **held** until the missing one arrives, then released in order. At most `MAX_HELD = 10` are held per
-  ticket; past that the oldest is handled out of turn and the log says so.
+  ticket; past that the oldest is handled out of turn (the log says so) and the versions right after it follow in
+  order. A model failure is logged and the worker goes on to the next event, and the log keeps only the last
+  `MAX_LOG = 1000` outcomes, so a flood of refused deliveries cannot grow memory.
 - **The agent.** For each event the model picks tags and writes one note. The subject is cut to 300 characters, its
   line breaks flattened, and escaped inside `<subject>` tags. Tags must come from an allowlist (at most 3), the note is
   cut to 200 characters, and code makes both calls; the note carries `Idempotency-Key: note-<event id>`.
@@ -291,8 +293,8 @@ wait), handling **each event once**, and coping with events that arrive **out of
   time is saved to a file (written to a temporary file and moved into place). On start, if a run time passed since the
   last run, the job runs **once**, however many days were missed.
 - **Polling fallback** (`EventPoller`). For a service without webhooks, it reads `GET /events` from a cursor saved after
-  every page. A restart reads the cursor file and gets nothing it has already seen; anything that also arrived by webhook
-  is a duplicate id and is skipped.
+  every page, and only a well-formed `next_cursor` is saved. A restart reads the cursor file and gets nothing it has
+  already seen; anything that also arrived by webhook is a duplicate id and is skipped.
 
 **The flow, step by step.** A scripted run (`./mvnw exec:java
 -Dexec.mainClass=com.learning.agents.integrations.TriggeredAgent`). The ticketing fake sends a burst: a good event, the
