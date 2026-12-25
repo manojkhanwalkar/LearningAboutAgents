@@ -44,6 +44,12 @@ public final class FakeSite {
   /** The user's password; a fixed fake value, used by the tests to check it never leaks. */
   public static final String PASSWORD = "fern-Q7x!pelican";
 
+  /** The cookie banner's button that refuses every cookie the site does not need. */
+  public static final String NECESSARY_COOKIES = "Necessary cookies only";
+
+  /** The cookie banner's button that consents to every cookie, tracking included. */
+  public static final String ALL_COOKIES = "Accept all cookies";
+
   /** The most order rows a page lists. */
   public static final int MAX_ROWS = 200;
 
@@ -66,7 +72,7 @@ public final class FakeSite {
    * @param filtersInMenu true if the filters sit in a "Filters" menu below the actions instead of
    *     above them
    * @param cookieBanner true if the orders page shows a cookie banner, which blocks the page until
-   *     it is accepted
+   *     the visitor makes a choice (necessary cookies only, or all cookies)
    * @param tableDelay how long after the page loads the order rows appear; zero for at once
    */
   public record Variant(
@@ -116,7 +122,7 @@ public final class FakeSite {
   /** The state one browser keeps with the site: whether it is signed in and its form answers. */
   public static final class Session {
     private boolean loggedIn;
-    private boolean cookiesAccepted;
+    private String cookieChoice;
     private String email;
     private String format;
     private final List<String> subscriptions = new ArrayList<>();
@@ -124,6 +130,11 @@ public final class FakeSite {
     /** True after a successful sign-in. */
     public synchronized boolean loggedIn() {
       return loggedIn;
+    }
+
+    /** The visitor's answer to the cookie banner ({@code necessary} or {@code all}), or null. */
+    public synchronized String cookieChoice() {
+      return cookieChoice;
     }
 
     /** The subscriptions the final form step created, as {@code email/format}. */
@@ -190,8 +201,8 @@ public final class FakeSite {
       case "/login" -> post ? signIn(session, params) : page(loginPage(null));
       case "/orders" -> session.loggedIn ? page(ordersPage(session, params)) : redirect("/login");
       case "/report.csv" -> session.loggedIn ? report(params) : redirect("/login");
-      case "/cookies" -> {
-        session.cookiesAccepted = true;
+      case "/cookies/necessary", "/cookies/all" -> {
+        session.cookieChoice = path.substring("/cookies/".length());
         yield redirect("/orders");
       }
       case "/go" -> go(params.getOrDefault("to", ""));
@@ -304,15 +315,12 @@ public final class FakeSite {
     String status = statusOf(params);
     String month = monthOf(params);
     var nodes = new ArrayList<Node>();
-    boolean banner = variant.cookieBanner() && !session.cookiesAccepted;
+    boolean banner = variant.cookieBanner() && session.cookieChoice == null;
     if (banner) {
+      nodes.add(new Text("We use cookies to improve this site.", false));
       nodes.add(
-          new Form(
-              "/cookies",
-              "POST",
-              List.of(
-                  new Text("We use cookies to improve this site.", false),
-                  new Button("Accept cookies", false))));
+          new Form("/cookies/necessary", "POST", List.of(new Button(NECESSARY_COOKIES, false))));
+      nodes.add(new Form("/cookies/all", "POST", List.of(new Button(ALL_COOKIES, false))));
     }
     nodes.add(new Heading("Orders"));
     var filterForm =

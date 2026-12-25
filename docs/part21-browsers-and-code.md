@@ -174,16 +174,21 @@ checked in code, and when the whole run works the repaired recording is saved, s
 
 **How the sample does it.**
 - **Two versions of the site.** `FakeSite.Variant.V2` renames the export link (*Export CSV* becomes *Download report*),
-  moves the filters into a *Filters* menu below the actions, shows a cookie banner that covers the page until it is
-  accepted, and loads the table 800 ms after each page load. `V1` is unchanged.
+  moves the filters into a *Filters* menu below the actions, shows a cookie banner (*Necessary cookies only* or *Accept
+  all cookies*) that covers the page until the visitor chooses, and loads the table 800 ms after each page load. `V1` is unchanged.
 - **The recording** (`Recording`, `RecordedStep`). Eight steps: type the user name, type the password, sign in, wait for
   the table, choose the month, apply the filters, wait for the table, download the report. A step finds its element by
   **role and accessible name**, never by position or id, so the moved filters still work. It waits until the element is
   there and enabled, bounded by the injected clock, never a fixed sleep, then acts, then checks its effect (a new page
   loaded, a file downloaded). The recording is checked on V1 before it is saved (`recordOnV1`). It is written in code
   here; recording it from a live run is left out.
-- **The cookie banner** is dismissed by a rule: a button whose name is exactly *accept cookies*, *accept all* or *i
-  agree* is clicked, at most three times a run, with no model call. A test checks that no prompt mentions cookies.
+- **The cookie banner** is dismissed by a rule: a button whose name is exactly one that *refuses* non-essential
+  cookies (*necessary cookies only*, *reject all cookies*, *decline cookies* and a few more, each naming cookies) is
+  clicked, at most three times a run, with no model call. The rule never consents for the user: consent to tracking
+  is the user's choice (GDPR and ePrivacy), so a banner that offers only *Accept* or *I agree* is left alone and the
+  run fails for a person to decide. Requiring the word *cookies* keeps the rule off a *Reject all* in an approval
+  queue or an *I agree* to terms. A test checks that no prompt mentions cookies and that the site records the
+  necessary-only choice.
 - **Healing** (`SelfHealingWebAgent.heal`). A step with an element name that fails gets at most **2** model calls, and a
   run at most **3**. The prompt holds the step's description, its role, the old name and the effect to achieve, and
   then only the page elements *of that role*, each cleaned like a snapshot line, fenced, at most 40 and 3000
@@ -270,5 +275,6 @@ Chapter 104:
   their new menu?
 - How does the replay wait for the slow table without a fixed sleep, and what ends the wait if the table never comes?
 - What exactly may the model say in a repair, and which four checks stop a bad answer before anything is saved?
-- Why is the cookie banner not a model call, and how is the rule kept from clicking something else?
+- Why is the cookie banner not a model call, why does the rule refuse cookies instead of accepting them, and how is
+  it kept from clicking something else?
 - What is saved after the first hybrid run, where, and how can you tell the second run needs no model call?

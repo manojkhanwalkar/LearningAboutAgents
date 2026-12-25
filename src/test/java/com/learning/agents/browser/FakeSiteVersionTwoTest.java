@@ -2,6 +2,7 @@ package com.learning.agents.browser;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -38,7 +39,7 @@ class FakeSiteVersionTwoTest {
     List<String> names = driver.elements().stream().map(PageElement::name).toList();
     assertTrue(names.indexOf("Download report") < names.indexOf("Month"));
     assertTrue(names.contains("Filters"));
-    assertTrue(names.contains("Accept cookies"));
+    assertTrue(names.contains(FakeSite.NECESSARY_COOKIES));
   }
 
   @Test
@@ -46,18 +47,30 @@ class FakeSiteVersionTwoTest {
     signIn();
     String blocked = find("link", "Download report").id();
     assertThrows(BrowserException.class, () -> driver.click(blocked));
-    driver.click(find("button", "Accept cookies").id());
-    assertTrue(driver.elements().stream().noneMatch(e -> e.name().equals("Accept cookies")));
+    driver.click(find("button", FakeSite.NECESSARY_COOKIES).id());
+    assertEquals("necessary", driver.session().cookieChoice());
+    assertTrue(
+        driver.elements().stream().noneMatch(e -> e.name().equals(FakeSite.NECESSARY_COOKIES)));
     driver.click(find("link", "Subscribe to this report").id());
     assertTrue(driver.url().contains("/subscribe/1"));
     driver.navigate(FakeBrowserDriver.BASE + "/orders");
-    assertTrue(driver.elements().stream().noneMatch(e -> e.name().equals("Accept cookies")));
+    assertTrue(
+        driver.elements().stream().noneMatch(e -> e.name().equals(FakeSite.NECESSARY_COOKIES)));
+  }
+
+  @Test
+  void theBannerOffersBothChoicesAndRecordsWhichOneWasMade() {
+    signIn();
+    assertNull(driver.session().cookieChoice());
+    driver.click(find("button", FakeSite.ALL_COOKIES).id());
+    assertEquals("all", driver.session().cookieChoice());
+    assertTrue(driver.elements().stream().noneMatch(e -> e.name().equals(FakeSite.ALL_COOKIES)));
   }
 
   @Test
   void theTableAppearsOnlyAfterTheDelayOnTheInjectedClock() {
     signIn();
-    driver.click(find("button", "Accept cookies").id());
+    driver.click(find("button", FakeSite.NECESSARY_COOKIES).id());
     assertTrue(driver.elements().stream().noneMatch(e -> e.role().equals("row")));
     assertTrue(driver.elements().stream().anyMatch(e -> e.name().equals("Loading orders...")));
     clock.advance(Duration.ofMillis(799));
@@ -76,7 +89,7 @@ class FakeSiteVersionTwoTest {
     v1.click("e4");
     List<String> names = v1.elements().stream().map(PageElement::name).toList();
     assertTrue(names.contains("Export CSV"));
-    assertFalse(names.contains("Accept cookies"));
+    assertFalse(names.contains(FakeSite.NECESSARY_COOKIES));
     assertFalse(names.contains("Filters"));
     assertTrue(v1.elements().stream().anyMatch(e -> e.role().equals("row")));
     assertTrue(names.indexOf("Month") < names.indexOf("Export CSV"));

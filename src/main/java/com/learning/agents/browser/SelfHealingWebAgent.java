@@ -36,8 +36,10 @@ import java.util.regex.Pattern;
  *   <li>A recorded step finds its element by role and accessible name, waits until that element is
  *       present and enabled (bounded by the injected clock, never a fixed sleep), then acts and
  *       checks the effect (a new page, a download).
- *   <li>A cookie banner is dismissed by a fixed rule (a button with one of three exact names), with
- *       no model call.
+ *   <li>A cookie banner is dismissed by a fixed rule, with no model call: only a button whose exact
+ *       name refuses non-essential cookies ({@code Necessary cookies only}, {@code Reject all
+ *       cookies}, ...) is clicked. The rule never consents for the user: a banner that offers only
+ *       "Accept" is left alone and the step fails, for a person to decide.
  *   <li>Only a failed step that has an element name is repaired, with at most {@link
  *       Limits#healPerStep()} model calls for the step and {@link Limits#healPerRun()} for the run.
  *       The model only names a reference ({@code REF: 12}); the reference must be in the current
@@ -61,8 +63,20 @@ public final class SelfHealingWebAgent {
 
   private static final int MAX_CANDIDATES = 40;
   private static final int MAX_BANNERS = 3;
+
+  /**
+   * The cookie banner buttons the rule may click: each refuses non-essential cookies and names
+   * cookies, so a "Reject all" of an approval queue or an "I agree" to terms is never clicked.
+   */
   private static final Set<String> BANNER_BUTTONS =
-      Set.of("accept cookies", "accept all", "i agree");
+      Set.of(
+          "necessary cookies only",
+          "only necessary cookies",
+          "reject all cookies",
+          "reject non-essential cookies",
+          "reject cookies",
+          "decline cookies");
+
   private static final Pattern SUBMIT_NAME =
       Pattern.compile("(?i)\\b(submit|confirm|pay|purchase|delete|place order|subscribe)\\b");
   private static final String TASK =
@@ -449,7 +463,10 @@ public final class SelfHealingWebAgent {
         || PageText.clean(e.name(), SnapshotBuilder.MAX_NAME_CHARS).equalsIgnoreCase(step.name());
   }
 
-  /** The cookie rule: a button with an exact, known name is clicked; the model is not asked. */
+  /**
+   * The cookie rule: a button with an exact name that refuses non-essential cookies is clicked; the
+   * model is not asked, and consent is never given on the user's behalf.
+   */
   private void dismissBanner(Run run) {
     if (run.banners >= MAX_BANNERS) {
       return;
@@ -684,8 +701,8 @@ public final class SelfHealingWebAgent {
             p -> head(p).contains("best-selling product by units"),
             SelfHealingWebAgent::finalAnswer)
         .when(
-            p -> page(p).contains("button \"Accept cookies\""),
-            p -> "ACTION: click " + ref(page(p), "button \"Accept cookies\""))
+            p -> page(p).contains("button \"" + FakeSite.NECESSARY_COOKIES + "\""),
+            p -> "ACTION: click " + ref(page(p), "button \"" + FakeSite.NECESSARY_COOKIES + "\""))
         .when(p -> page(p).contains("button \"Sign in\""), SelfHealingWebAgent::loginStep)
         .when(p -> page(p).contains("Loading orders"), p -> "ACTION: wait_for \"ORD-\"")
         .when(

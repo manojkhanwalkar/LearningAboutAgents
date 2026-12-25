@@ -3,6 +3,7 @@ package com.learning.agents.browser;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
@@ -176,13 +177,46 @@ class SelfHealingWebAgentTest {
             d.elementsHook =
                 e -> {
                   var out = new ArrayList<>(e);
-                  out.add(PageElement.of("ghost", "button", "Accept all"));
-                  out.add(PageElement.of("ghost2", "button", "Accept all and track me"));
+                  out.add(PageElement.of("ghost", "button", "Reject all cookies"));
+                  out.add(PageElement.of("ghost2", "button", "Reject all cookies and sign out"));
                   return out;
                 };
     RunResult r = agent().scriptAlone(stored(), opener());
     assertEquals(3, r.banners());
     assertEquals(0, r.llmCalls());
+  }
+
+  @Test
+  void theCookieRuleRefusesNonEssentialCookiesAndNeverConsents() throws Exception {
+    agent().recordOnV1(opener(), KEY);
+    RunResult r = agent().scriptAlone(stored(), opener());
+    assertEquals(1, r.banners());
+    var session = ((FakeBrowserDriver) lastDriver().inner).session();
+    assertEquals("necessary", session.cookieChoice());
+  }
+
+  @Test
+  void bannerThatOffersOnlyConsentIsLeftForPersonToDecide() throws Exception {
+    agent().recordOnV1(opener(), KEY);
+    // hide the refusing button: what is left are consent buttons the rule must not click
+    tweak =
+        d ->
+            d.elementsHook =
+                e -> {
+                  var out = new ArrayList<PageElement>();
+                  for (PageElement x : e) {
+                    if (!x.name().equals(FakeSite.NECESSARY_COOKIES)) {
+                      out.add(x);
+                    }
+                  }
+                  out.add(PageElement.of("agree", "button", "I agree"));
+                  out.add(PageElement.of("all", "button", "Accept all"));
+                  return out;
+                };
+    RunResult r = agent().scriptAlone(stored(), opener());
+    assertEquals(0, r.banners());
+    assertFalse(r.success());
+    assertNull(((FakeBrowserDriver) lastDriver().inner).session().cookieChoice());
   }
 
   // ---- the hybrid ----
@@ -609,7 +643,7 @@ class SelfHealingWebAgentTest {
     assertTrue(alone.llmCalls() >= 10, "calls: " + alone.llmCalls());
     assertTrue(alone.llmCalls() > 5 * hybrid.llmCalls());
     assertEquals(hybrid.bestSeller(), alone.bestSeller());
-    assertTrue(alone.log().stream().anyMatch(l -> l.contains("Accept cookies")));
+    assertTrue(alone.log().stream().anyMatch(l -> l.contains(FakeSite.NECESSARY_COOKIES)));
   }
 
   @Test

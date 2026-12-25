@@ -58,8 +58,9 @@ public final class FakePage {
    * Creates a page with two behaviours a real site has.
    *
    * @param rowDelay how long after loading the table rows appear; zero for at once
-   * @param overlayAction the action of the one form that is usable while an overlay (a cookie
-   *     banner) covers the page, or null for no overlay
+   * @param overlayAction the path under which the forms that stay usable while an overlay (a cookie
+   *     banner) covers the page sit ({@code /cookies} for {@code /cookies/all}), or null for no
+   *     overlay
    */
   public FakePage(String title, List<Node> nodes, Duration rowDelay, String overlayAction) {
     this.rowDelay = rowDelay;
@@ -84,7 +85,7 @@ public final class FakePage {
     return rowDelay;
   }
 
-  /** The action of the form that works while an overlay covers the page, or null. */
+  /** The path of the forms that work while an overlay covers the page, or null. */
   public String overlayAction() {
     return overlayAction;
   }

@@ -108,7 +108,8 @@ public final class FakeBrowserDriver implements BrowserDriver {
   public void click(String id) {
     FakePage.Entry entry = page.entry(id);
     String overlay = page.overlayAction();
-    if (overlay != null && (entry.form() == null || !overlay.equals(entry.form().action()))) {
+    if (overlay != null
+        && (entry.form() == null || !entry.form().action().startsWith(overlay + "/"))) {
       throw new BrowserException("an overlay covers the page");
     }
     switch (entry.node()) {
