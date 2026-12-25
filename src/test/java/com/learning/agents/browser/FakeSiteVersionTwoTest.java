@@ -47,6 +47,8 @@ class FakeSiteVersionTwoTest {
     signIn();
     String blocked = find("link", "Download report").id();
     assertThrows(BrowserException.class, () -> driver.click(blocked));
+    String filters = find("button", "Apply filters").id();
+    assertThrows(BrowserException.class, () -> driver.click(filters));
     driver.click(find("button", FakeSite.NECESSARY_COOKIES).id());
     assertEquals("necessary", driver.session().cookieChoice());
     assertTrue(

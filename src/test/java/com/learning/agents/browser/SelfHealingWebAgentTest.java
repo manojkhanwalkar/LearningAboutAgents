@@ -217,6 +217,22 @@ class SelfHealingWebAgentTest {
   }
 
   @Test
+  void cookieRuleNeverClicksCommitButton() throws Exception {
+    tweak =
+        d ->
+            d.elementsHook =
+                e -> {
+                  var out = new ArrayList<>(e);
+                  out.add(
+                      new PageElement(
+                          "c1", "button", "Reject all cookies", "", true, true, List.of()));
+                  return out;
+                };
+    RunResult r = agent().recordOnV1(opener(), KEY);
+    assertEquals(0, r.banners());
+  }
+
+  @Test
   void bannerThatOffersOnlyConsentIsLeftForPersonToDecide() throws Exception {
     agent().recordOnV1(opener(), KEY);
     // hide the refusing button: what is left are consent buttons the rule must not click
