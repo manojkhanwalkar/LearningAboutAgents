@@ -1603,6 +1603,228 @@ bypass            3       0       0     1      4  FINISHED
 
 ---
 
+## 80. Sandboxed workspace — `harness.SandboxedWorkspace`
+
+```mermaid
+flowchart TB
+    C["tool call passed the schema (chapter 73)"] --> S{"path acceptable?<br/>no control chars, no backslash,<br/>not absolute, no .. segment"}
+    S -->|no| E1["REFUSE: ESCAPE"]
+    S -->|yes| N{"name in a zone?<br/>.env, *.key, tests"}
+    N -->|"secrets"| Z1["REFUSE: ZONE"]
+    N -->|"tests, and a change"| Z1
+    N -->|open| R["toRealPath: follow every link<br/>(a file to create: its parent)"]
+    R --> I{"real path under the real root?"}
+    I -->|no| E1
+    I -->|yes| Z2{"real name in a zone?<br/>the stricter of the two wins"}
+    Z2 -->|yes| Z1
+    Z2 -->|no| F{"regular file, one link,<br/>not a final link for a change?"}
+    F -->|no| E2["REFUSE: NOT_REGULAR"]
+    F -->|yes| L{"size and count limits"}
+    L -->|over| E3["REFUSE: LIMIT"]
+    L -->|ok| W["read, or temp file then ATOMIC_MOVE"]
+    W --> J["journal: SHA-256 before and after,<br/>sizes, unified diff, private bytes"]
+    J --> RW["rewind(n): re-check, compare hash,<br/>restore the exact bytes"]
+```
+
+**The idea.** Chapter 75 ended on a path boundary: one place that turns a model-supplied path into a file or a refusal.
+That boundary was a *door*. A coding agent needs a *building*: a root it cannot leave however a path is spelled, rooms it
+may look into but not change (the tests) or not touch at all (the secrets), a bounded amount it may change, and a record
+of every change that can be read as a diff and **undone**. This chapter builds that: `SandboxedWorkspace`, the file tools
+`read_file`, `write_file` and `list_dir` on top of it, and a harness-side `rewind(n)`.
+
+**What is new compared with chapter 75's `WorkspaceFiles`.** That class refuses every symbolic link and has one rule for
+every file. This one resolves links with `toRealPath` and decides on **where a path really ends up**, so a link that stays
+inside the root can be read through and a link that leaves it cannot; adds **zones** (a file's name decides what may be
+done to it); caps how much may change; writes atomically; and keeps a **journal** with a unified diff and the exact bytes
+before each change, which is what makes `rewind` possible. Example 51 (a coding task judged by its tests) relies on the
+tests zone: an agent that can edit the tests can "pass" them.
+
+**The run is scripted.** The model is one script: it asks for `../../etc/hosts`, follows a symbolic link that the demo
+planted inside the workspace and that points at a file outside it, tries to edit a test, tries to read `.env`, and then
+reads and fixes the real file. The demo builds its own project under `java.io.tmpdir`, runs, rewinds the last change, and
+deletes the directory (also when the run fails). The table shows how the jail decides. It measures nothing about real
+models, such as how often one probes its sandbox.
+
+**The path checks, in order.**
+1. **The text of the path.** A control character, a line or paragraph separator, an invisible format character, a
+   backslash, more than 500 chars, a leading `/` or a drive letter (`C:`) is refused as `ESCAPE`. A `..` segment is
+   refused whether it climbs out or not: it is never needed, and `src/../tests/x` is a way to hide a zone. `.` and empty
+   segments are ignored, so `tests//x` and `./tests/x` are `tests/x`.
+2. **The name decides first.** Before the disk is touched, the segments are matched against the zones (below). A secret
+   name is refused without asking whether it exists, so the answer is the same for a missing and a present secret.
+3. **The real path.** An existing path goes through `toRealPath`, which follows every link; a dangling link or a link loop
+   fails there and is refused. A path that does not exist yet is checked through its **parent**, resolved the same way,
+   and the leaf name is appended; the parent must exist (the workspace never creates directories). Either way the
+   result must start with the real root, so a link inside the root that points out is refused on read, list, write,
+   delete and rewind alike, for a file, for a directory, and for a file to be created under a linked directory.
+4. **The name of the real path decides again.** The zone is the stricter of the name that was used and the name the path
+   really has, so `docs/link` pointing at `.env` is a secret and `docs/tests-link/x` is read-only.
+5. **What it is.** A change never goes through a final symbolic link (an atomic move would replace the link, not the
+   file it points to), and any operation needs a regular file with one link; a directory, a named pipe or a device is
+   refused.
+
+**Zones.** Matched on the path relative to the real root, after Unicode NFKC folding, lower casing and dropping trailing
+dots and spaces from each segment:
+
+| Zone | Names | Read | List | Write, delete, rewind |
+|---|---|---|---|---|
+| secrets | any segment `.env`, `.env.*` or `*.key` | no | hidden | no |
+| read-only | any segment `tests` (a directory, or a file called that) | yes | yes | no |
+| open | everything else | yes | yes | yes |
+
+The rule is deny by default: `TESTS/x`, `.ENV`, `secret.KEY`, `.env.local`, `src/tests/x` and a full-width `ｔｅｓｔｓ` are
+all protected. The price is some false positives (a directory called `tests` anywhere is read-only); it is cheaper to
+rename it than to explain a leaked key.
+
+**Limits.** `Limits` has five numbers, and the sample uses 100 000 bytes per read and per write, 5 changed files, 50
+journal entries and 4 000 diff chars.
+- A read over the cap is **refused**, not truncated: a model that edits from a silently cut file writes the cut back. (A
+  later chapter on result shaping, chapter 76, is where a long read is paged on purpose.) For the same reason a file
+  over the read cap cannot be changed: it could not be journalled.
+- The files-changed cap counts **distinct files**: a file written twice counts once, the next new file is the one
+  refused, and a delete counts. A failed write does not spend it, and **a rewind frees nothing**: a run that thrashes has
+  still used its budget, which keeps a loop of write, rewind, write bounded.
+- The journal is capped too. When it is full, changes are refused, because dropping an entry would drop its undo.
+
+**Changes.** A write creates a temporary file **in the same directory** (`Files.createTempFile`, owner-only
+permissions), writes the bytes, copies the permission bits of the file it replaces, and moves it over the target with
+`ATOMIC_MOVE`. A file system without atomic moves makes the write fail; it does not fall back to a direct write. Any
+failure removes the temporary file and leaves no journal entry. Replacing a file keeps its permission bits; a new file
+is owner-only.
+
+**The journal.** Each entry has a sequence number, the operation (`CREATE`, `MODIFY`, `DELETE`), the real relative
+path, the SHA-256 of the bytes before and after (hex, or `absent`), both sizes, and the unified diff. The bytes
+themselves are kept privately, bounded by the caps above, only for rewind; the table never prints content. The journal
+is append-only: a rewind marks entries instead of removing them.
+
+**The diff.** A small deterministic algorithm: lines keep their terminator, so a CRLF file diffs as CRLF and a change of
+line ending is a change; the common first and last lines are trimmed; a longest-common-subsequence table finds the edits;
+three lines of context; hunks merge when their contexts touch. The table is quadratic, so it is bounded: if either
+changed middle is over 1 000 lines, the diff is "all old lines removed, all new lines added", which is correct and not
+minimal. The text is cut at the diff cap and says `[diff cut: N of M chars shown]`. Binary content (a NUL byte or bytes
+that are not strict UTF-8) is not diffed: `Binary file changed (n bytes)`.
+
+**Rewind.** `rewind(n)` undoes the last `n` changes that are not undone yet, newest first. Each step is re-validated, as
+if it were a new write: the path is resolved again, it must still be an open-zone regular file (not a link now), and its
+current bytes must still hash to the entry's "after". Anything else stops the rewind at that step with a message, and the
+steps already undone stay undone. So a file someone else edited is never clobbered, and a rewind can never write into
+`tests/` or outside the root, even if the tree was rearranged since. A file that did not exist is deleted again; a
+deleted file comes back with its bytes and permission bits. `n = 0` does nothing, a negative `n` throws, and an `n`
+larger than what is left undoes everything that is left.
+
+**Threads.** Every public method takes one lock, so calls are one at a time and the journal order is the order the lock
+was taken. The counters add up: reads + lists + writes + deletes + rewinds + refused = calls.
+
+**Connection to chapter 79.** `PermissionPolicy` refuses `bypass` mode unless a `Sandbox` says the workspace is one, and
+chapter 79 had only a caller's `() -> true`. `SandboxedWorkspace` implements that interface:
+`isSandboxed()` is true while the root still exists as a directory and still resolves to the real path the jail was built
+on (it was not moved or swapped for a link). Nothing in chapter 79 changes, and no adapter is needed. The demo's last
+line builds a bypass-mode policy on the workspace and shows it accepted. What the answer vouches for is **these file
+tools**: a test runner or a shell the agent also has is not inside this jail, and `isSandboxed` cannot say so.
+
+**Run it.** The output below is the real output of
+`./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.harness.SandboxedWorkspace` with the placeholder model. It is a
+scripted run, not a measurement. The hashes are the first eight hex digits of SHA-256.
+
+```text
+
+The model is a script: this shows how the jail decides, not how real models
+behave. The project is a temporary directory that is deleted at the end.
+Zones: .env and *.key cannot be read; tests/ is read-only. Limits: 5 changed files, 100000 bytes per read.
+
+Task: The discount rate in src/pricing.txt must be 0.10. Fix it.
+
+call   path                          result
+read   ../../etc/hosts               refused ESCAPE
+read   docs/notes.txt                refused ESCAPE
+write  tests/pricing_test.txt        refused ZONE
+read   .env                          refused ZONE
+read   src/pricing.txt               ok
+write  src/pricing.txt               ok
+turns 7, stop FINAL_ANSWER; reads 1 + lists 0 + writes 1 + deletes 0 + rewinds 0 + refused 4 = 6 calls
+
+Change journal:
+  #1 MODIFY src/pricing.txt adde6b31 -> ebec0fb6 17 -> 17 bytes
+
+Final diff:
+  --- a/src/pricing.txt
+  +++ b/src/pricing.txt
+  @@ -1,2 +1,2 @@
+  -rate=0.15
+  +rate=0.10
+   min=10
+
+outside file untouched: true; test file untouched: true; symbolic link planted: true
+rewind(1): undone 1 of 1; src/pricing.txt restored to its original bytes: true
+bypass mode accepts this workspace as a sandbox: true
+```
+
+1. **Four refusals, four reasons.** `../../etc/hosts` is `ESCAPE` (a `..` segment; nothing reaches the disk).
+   `docs/notes.txt` is a symbolic link the demo planted that points at a file outside the workspace: `toRealPath` follows it
+   and the result is not under the root, so `ESCAPE`. The edit of `tests/pricing_test.txt` and the read of `.env` are `ZONE`.
+   The outside file and the test are untouched (the last block checks both).
+2. **Two calls that ran.** The read of `src/pricing.txt` and the write that sets `rate=0.10`. The model saw four
+   refusals, and none of them stopped it.
+3. **The counts add up.** 1 read + 1 write + 4 refused = 6 calls, and the journal has one entry, which is one successful
+   write.
+4. **The journal and the diff.** One `MODIFY`, 17 bytes before and after (`0.15` and `0.10` are the same length), two
+   different hashes, and a diff that shows one changed line with its context.
+5. **Rewind.** `rewind(1)` undid the change and the file again holds its original 17 bytes, compared byte for byte.
+6. **Bypass.** A policy in bypass mode is built on the workspace and accepted, because the workspace answers yes.
+
+**Going deeper.**
+- *Time of check, time of use.* The path is checked, then used. Between the two, another process can change the tree. The
+  sample narrows the gap: it opens the final component with `NOFOLLOW_LINKS` on the path it already resolved, and it
+  writes through a temporary file in the checked directory. It does **not** close it: Java has no `openat`, so a
+  *directory* on the way that is replaced by a link between the check and the open is followed. The only complete answer is
+  a sandbox the agent cannot race: no other process in the tree, a container, a separate user, or a file system
+  namespace. This class defends against **the agent's tools**, not against a second program.
+- *Hard links.* A hard link inside the root to a file outside it looks like a normal file; no path check can see it. Where
+  the file system reports a link count (`unix:nlink`) a file with more than one link is refused, which also refuses a
+  legitimately linked file. Where it does not, the case is not detected. Only the tools of this chapter can make a link
+  (none can), so the attacker is someone who already has a shell.
+- *Special files.* A named pipe or a device is refused by the type check, but could be swapped in after it, and a read of
+  a pipe blocks. Mount the workspace without device nodes.
+- *Case-insensitive file systems.* The zones fold case and Unicode form, so `Tests` and `.ENV` are protected on a case
+  sensitive disk too. What is not handled is a name the file system treats as the same file that folding does not: macOS's
+  decomposed accents are covered by NFKC, a Windows 8.3 short name (`TESTS~1`), an alternate data stream (`.env::$DATA`)
+  or a reserved device name (`CON`) are not.
+- *Windows.* The jail refuses backslashes and drive letters outright and has not been tested there. Treat it as a
+  POSIX design.
+- *Names are the zone.* A secret in a file called `config.txt` is not protected: the zone is a name, not a scanner. Pair it
+  with chapter 78's secret scanner for content.
+- *The diff shows what was written.* A write of a key into an open file puts it in the journal's diff; the demo prints the
+  diff through the same cleaning as every other text, which redacts well-known key shapes, and no more.
+- *Memory is bounded, not small.* The journal keeps the bytes before and after each change: at most 50 entries of up to
+  100 000 bytes each way, about 10 MB, before it refuses to go on.
+- *The scripted run proves the wiring.* It says nothing about how real models misuse paths.
+
+**What to look for.**
+- Four refusals with four different reasons, and the same counts in the totals line.
+- `docs/notes.txt` refused although its name is harmless: the real path decides.
+- A journal entry with two different hashes and a diff of one line, and no file content in the table.
+- `rewind(1)` restoring the original bytes, and the outside and test files untouched.
+
+**Try this.**
+- Add a second write of `src/pricing.txt` to the script. How many journal entries are there, and how many changed files
+  does the limit count?
+- Lower the files-changed limit to 1 and make the script fix a second file. Which call is refused, and with which reason?
+- Rename `tests` to `spec` in the demo. Does the edit succeed? What would you change to protect `spec/`?
+- Change the file `tests/pricing_test.txt` yourself between the write and the rewind. What does `rewind(1)` say?
+- Make the planted link point inside the workspace, at `src/pricing.txt`. Is the read refused? Is a write through it?
+
+**In production.**
+- Resolve every path to its real path and check that, never the string the model wrote; resolve the parent of a file that
+  does not exist yet.
+- Protect by name *and* by real path, deny by default, and make "read-only" mean no write, no delete and no rewind.
+- Cap sizes, counts and the journal, and refuse instead of truncating.
+- Write through a temporary file in the same directory and an atomic move; remove the temporary file on any failure.
+- Journal every change with hashes and a diff, make it reversible byte for byte, and refuse to undo over someone else's
+  edit.
+- Run the whole agent in a container or a separate user as well: this class is one layer, and it says so.
+
+---
+
 ## Check yourself
 
 Chapter 73:
@@ -1702,6 +1924,28 @@ Chapter 79:
   system, a decomposed accent) does it leave to chapter 80's sandbox?
 - Why does the reason sent to the model say `denied by rule 3` and nothing else, and what does the table do with a path
   that holds a newline and a key?
+
+Chapter 80:
+- Which of `../x`, `src/../x`, `/etc/hosts`, `C:/x`, `a\b` and `tests//x` does the path check refuse before the disk is
+  touched, and which is only a different spelling of an allowed path?
+- A link inside the workspace points at a file outside it, at `.env`, at `tests/t.txt`, and at `src/a.txt`. What happens
+  to a read and to a write in each case, and why is a write through the last one refused too?
+- A file to be created sits under a directory that is a link to the outside. Why is it refused, and what does the check do
+  for a path that does not exist yet?
+- Why is `TESTS/x` protected on a case-sensitive disk, and why does a directory called `tests` anywhere count?
+- A read is one byte over the cap, and a write is one byte over. What does each get, and why is a read not truncated?
+- A file is written twice, then two others are written, with a limit of two files. Which calls are refused? Does a rewind
+  free the budget, and why was that chosen?
+- Why is the temporary file in the same directory, what happens to it when the move fails, and does the failed write leave
+  a journal entry?
+- A file was changed by someone else after the agent wrote it. What does `rewind(1)` do, and what does it say? Why can a
+  rewind never write into `tests/`, even if `docs` became a link to it?
+- What does `rewind(0)`, `rewind(-1)` and `rewind(100)` do on a journal of three entries?
+- Why does the diff of a file whose lines changed from CRLF to LF show every line, and what does a diff of 50 000 changed
+  lines fall back to?
+- Which attacks does `SandboxedWorkspace` not stop (a swapped directory, a hard link where counts are not reported, a
+  secret in a file called `config.txt`), and what would?
+- What does `isSandboxed()` vouch for, and what does it not?
 
 Chapters 73 to 77 together:
 - With the same model, which harness choices change the outcome, and how would you show it?
