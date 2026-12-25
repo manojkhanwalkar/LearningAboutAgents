@@ -8,8 +8,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.learning.agents.fakes.FakeServices;
 import com.learning.agents.fakes.ManualClock;
 import com.learning.agents.harness.core.AgentLoop;
+import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -181,6 +185,39 @@ class ResilientApiClientTest {
     assertEquals(1, client.stats().retries());
     client.send("POST", "/charges", CHARGE, "charge-1", Map.of());
     assertEquals(1, fakes.billing().charges().size());
+  }
+
+  @Test
+  void oversizedResponseIsSurfacedWithoutRetry() throws Exception {
+    var big = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    big.createContext(
+        "/",
+        exchange -> {
+          byte[] body =
+              "x".repeat(HttpJson.MAX_RESPONSE_CHARS + 1).getBytes(StandardCharsets.UTF_8);
+          exchange.sendResponseHeaders(200, body.length);
+          exchange.getResponseBody().write(body);
+          exchange.close();
+        });
+    big.start();
+    try {
+      var flooded =
+          new ResilientApiClient(
+              URI.create("http://127.0.0.1:" + big.getAddress().getPort()),
+              new HttpJson(Duration.ofSeconds(5)),
+              "t",
+              waits::add,
+              new Random(1));
+      var e =
+          assertThrows(
+              ResilientApiClient.ToolErrorException.class,
+              () -> flooded.send("GET", "/x", null, null, Map.of()));
+      assertTrue(e.getMessage().contains("more data"), e.getMessage());
+      assertEquals(1, flooded.stats().requests());
+      assertTrue(waits.isEmpty());
+    } finally {
+      big.stop(0);
+    }
   }
 
   @Test

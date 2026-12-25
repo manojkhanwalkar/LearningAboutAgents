@@ -235,7 +235,8 @@ the format changed, with the details in the warning, not in the prompt.
 - *Why a warning and an error.* The error tells the model to stop using this tool now; the warning tells the operator
   the contract changed. Silently mapping `total_due` to `amount_due` would hide the change until it mattered.
 - *Limits.* The jitter source is seeded, so runs repeat. There is one retry layer: the HTTP client below does not
-  retry. A `Retry-After` given as a date is read as one second.
+  retry. A `Retry-After` given as a date is read as one second. `HttpJson` streams each body and stops reading one
+  char past `MAX_RESPONSE_CHARS = 100000`; such an answer is a tool error and is not retried.
 
 **What to look for.** `rate-limit waits 1` and `retries 2` in run 1; one tool call in run 2; the warning naming
 `total_due` in run 3; two `304`s out of three profile reads; one charge made, not two.

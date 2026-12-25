@@ -2,6 +2,8 @@ package com.learning.agents.integrations;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.InputStreamReader;
+import java.io.Reader;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -22,10 +24,22 @@ import java.util.StringJoiner;
 public final class HttpJson {
 
   /**
-   * The largest response body read, in bytes. Reading stops one byte past it and the call fails, so
-   * a server that sends an endless body cannot fill the client's memory.
+   * The largest response body read. The body is streamed and reading stops one char past this, so a
+   * huge or endless body never sits in memory; such a response is a {@link
+   * ResponseTooLargeException}.
    */
-  public static final int MAX_RESPONSE_BYTES = 100_000;
+  public static final int MAX_RESPONSE_CHARS = 100_000;
+
+  /**
+   * A response body over {@link #MAX_RESPONSE_CHARS}: not a network fault, so not worth a retry.
+   */
+  public static final class ResponseTooLargeException extends IOException {
+    private static final long serialVersionUID = 1L;
+
+    ResponseTooLargeException() {
+      super("response body over " + MAX_RESPONSE_CHARS + " chars");
+    }
+  }
 
   /**
    * A response.
@@ -65,8 +79,8 @@ public final class HttpJson {
    * @param body the body, or {@code null} for none
    * @param contentType the body's type, ignored without a body
    * @return the response
-   * @throws IOException on a network error or a timeout ({@link
-   *     java.net.http.HttpTimeoutException})
+   * @throws IOException on a network error, a timeout ({@link java.net.http.HttpTimeoutException})
+   *     or a body over the cap ({@link ResponseTooLargeException})
    * @throws InterruptedException if the calling thread is interrupted
    */
   public Reply send(
@@ -82,18 +96,27 @@ public final class HttpJson {
     }
     HttpResponse<InputStream> response =
         client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
-    byte[] bytes;
-    try (InputStream in = response.body()) {
-      // Closing the stream before its end drops the connection, so the rest is never read.
-      bytes = in.readNBytes(MAX_RESPONSE_BYTES + 1);
-    }
-    if (bytes.length > MAX_RESPONSE_BYTES) {
-      throw new IOException("response body over " + MAX_RESPONSE_BYTES + " bytes");
-    }
     var flat = new HashMap<String, String>();
     response.headers().map().forEach((k, v) -> flat.put(k.toLowerCase(Locale.ROOT), v.get(0)));
-    return new Reply(
-        response.statusCode(), Map.copyOf(flat), new String(bytes, StandardCharsets.UTF_8));
+    String text;
+    // Closing the stream early (over the cap) abandons the rest of the body unread.
+    try (var reader = new InputStreamReader(response.body(), StandardCharsets.UTF_8)) {
+      text = readCapped(reader);
+    }
+    return new Reply(response.statusCode(), Map.copyOf(flat), text);
+  }
+
+  /** Reads at most {@link #MAX_RESPONSE_CHARS} chars, failing as soon as there is one more. */
+  static String readCapped(Reader reader) throws IOException {
+    var text = new StringBuilder();
+    var buffer = new char[8192];
+    for (int n; (n = reader.read(buffer)) != -1; ) {
+      if (text.length() + n > MAX_RESPONSE_CHARS) {
+        throw new ResponseTooLargeException();
+      }
+      text.append(buffer, 0, n);
+    }
+    return text.toString();
   }
 
   /** Encodes {@code fields} as an {@code application/x-www-form-urlencoded} body. */

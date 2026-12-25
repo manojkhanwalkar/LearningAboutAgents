@@ -201,7 +201,7 @@ class OAuthToolAuthTest {
               Duration.ofSeconds(10),
               () ->
                   assertThrows(IOException.class, () -> http.send("GET", uri, Map.of(), null, "")));
-      assertTrue(e.getMessage().contains("over " + HttpJson.MAX_RESPONSE_BYTES), e.getMessage());
+      assertTrue(e.getMessage().contains("over " + HttpJson.MAX_RESPONSE_CHARS), e.getMessage());
     } finally {
       server.stop(0);
     }

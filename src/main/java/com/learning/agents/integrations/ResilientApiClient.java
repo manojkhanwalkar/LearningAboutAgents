@@ -242,6 +242,9 @@ public final class ResilientApiClient {
       }
       try {
         reply = http.send(method, base.resolve(path), headers, body, "application/json");
+      } catch (HttpJson.ResponseTooLargeException e) {
+        // The service answered, so the call ran; asking again would only read the same flood.
+        throw surface("the service answered with more data than the client reads");
       } catch (HttpTimeoutException e) {
         if (!safeToRepeat) {
           throw surface(method + " timed out and is not safe to repeat: it may have happened");
