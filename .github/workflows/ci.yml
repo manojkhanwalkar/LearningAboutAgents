@@ -1,6 +1,12 @@
-# Build, test and coverage gate for every pull request and every push to main.
-# `./mvnw verify` runs the unit tests (no Ollama needed), JaCoCo with a 95% line-coverage gate,
-# spotless:check, Checkstyle (google_checks) and Error Prone; any of them failing fails the job.
+# Build, test and coverage gate.
+# Every push to main runs the whole suite: `./mvnw verify` runs the unit tests (no Ollama needed),
+# JaCoCo with a 95% line-coverage gate, spotless:check, Checkstyle (google_checks) and Error Prone.
+# A pull request compiles everything and runs the style and Error Prone checks, but only the test
+# classes that reach a changed class (directly or through the classes that mention it): see
+# .github/scripts/select_tests.py.
+# The 95% coverage gate needs the whole suite, so it is enforced on main, not on a pull request;
+# a change that drops coverage is therefore found after the merge. Anything outside src/main/java,
+# src/test/java and the harness and traces resources, or an unreadable diff, runs the full suite on the PR too.
 name: CI
 
 on:
@@ -26,6 +32,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Set up JDK 26
         uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
@@ -34,10 +41,51 @@ jobs:
           java-version: "26"
           cache: maven
 
+      - name: Test the test selector
+        run: python3 -I .github/scripts/test_select_tests.py
+
+      # The base and head are commit SHAs; the script prints only [a-z0-9_] package names.
+      - name: Select tests
+        id: select
+        env:
+          EVENT: ${{ github.event_name }}
+          BASE: ${{ github.event.pull_request.base.sha }}
+          HEAD: ${{ github.sha }}
+        run: |
+          if [ "$EVENT" = "pull_request" ]; then
+            python3 -I .github/scripts/select_tests.py "$BASE" "$HEAD" | tee -a "$GITHUB_OUTPUT"
+          else
+            echo "mode=full" | tee -a "$GITHUB_OUTPUT"
+            echo "reason=push to main runs the whole suite and the coverage gate" | tee -a "$GITHUB_OUTPUT"
+          fi
+
       # LLM_BACKEND must stay unset: the samples then use their scripted placeholders, and the
       # tests that run `main` never call a model.
       - name: Build, test, check style and coverage
-        run: ./mvnw -B -ntp verify
+        env:
+          MODE: ${{ steps.select.outputs.mode }}
+          TESTS: ${{ steps.select.outputs.tests }}
+        run: |
+          case "$MODE" in
+            selected)
+              ./mvnw -B -ntp verify -Djacoco.skip=true -Dsurefire.failIfNoSpecifiedTests=false -Dtest="$TESTS" ;;
+            none)
+              ./mvnw -B -ntp verify -Djacoco.skip=true -DskipTests ;;
+            *)
+              ./mvnw -B -ntp verify ;;
+          esac
+
+      - name: Test selection
+        if: always()
+        env:
+          MODE: ${{ steps.select.outputs.mode }}
+          REASON: ${{ steps.select.outputs.reason }}
+        run: |
+          {
+            echo "### Tests run"
+            echo "- Mode: $MODE ($REASON)"
+            if [ "$MODE" != "full" ]; then echo "- The 95% coverage gate is not enforced on this run; main enforces it."; fi
+          } >> "$GITHUB_STEP_SUMMARY"
 
       - name: Coverage summary
         if: always()

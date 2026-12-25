@@ -35,6 +35,16 @@ Library versions are defined once as properties in `pom.xml`. Add LangChain4j an
 ./mvnw exec:java -Dexec.args="your prompt here"
 ```
 
+## CI
+
+Pull requests compile everything and run Spotless, Checkstyle and Error Prone, but run only the test classes that
+reach a class they change: every test that mentions a changed class, directly or through the classes that mention it
+(`.github/scripts/select_tests.py`, tested by `.github/scripts/test_select_tests.py`). Documentation-only changes run
+no tests. A change to `pom.xml`, `.mvn`, the workflow, a shared resource (`corpus`, `skills`, logging config) or any
+non-Java file outside the `harness` and `traces` resources runs the full suite. The 95% JaCoCo gate needs the whole
+suite, so it runs on every push to `main`, not on a pull request: run `./mvnw verify` before you open a pull request
+that adds or removes code, and read the coverage line in the run summary after a merge.
+
 ## Ollama configuration
 
 Read from environment variables in `com.learning.agents.OllamaConfig`:
