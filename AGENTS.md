@@ -75,6 +75,7 @@ src/main/java/com/learning/agents/
   multiagent/                # handoffs (swarm), debate, sub-agents as tools; multiagent/a2a/ agent-to-agent (A2A) client and server
   multiagent/swarm/          # decentralized coordination: blackboard, contract net, work queue, Delphi, and swarm guards
   harness/                   # harness engineering (Part 16): MinimalHarness, the agent loop from scratch
+  harness/eval/              # evaluating harnesses: AgentEnvironment (gym-style environments with seeded tasks and end-state graders)
   harness/core/              # framework-free harness core: Message, Tool, ToolRegistry, AgentLoop, AgentEvent, StopReason,
                              # and the sample workspace (SampleWorkspace, WorkspaceTests); no LangChain4j or LangGraph4j
   ops/                       # evaluation (answers and trajectories), model cascade and retries, observability and budgets,
