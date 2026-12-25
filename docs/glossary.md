@@ -135,6 +135,12 @@
 | **Result shaping** | Bounding and describing what a tool returns before it enters the context: head and tail with a marker, collapsed repeats, paging, a JSON summary, binary by type and size, and explicit empty results; it can hide what the model needed |
 | **Omitted-lines marker** | The line `[... 840 lines omitted; call again with offset=120 ...]` between the head and tail of a cut result; the count is exact and the offset names the first omitted line, so following it reads the omitted region |
 | **Page token** | An opaque handle to a server-side record (tool, query, list fingerprint, next position) that continues a list; it works once and a forged, stale or foreign token is refused |
+| **Failure taxonomy** | A list of the ways a step can fail (unparseable reply, empty reply, unknown tool, invalid arguments, tool exception, timeout, repeated failing call), each with its own handler, retry limit and message to the model |
+| **Idempotent tool** | A tool that is safe to run again with the same arguments even if the first run's outcome is unknown (a read is; "send a receipt" is not unless it takes an idempotency key); the `idempotent` flag is the author's claim and the harness only reads it |
+| **Idempotency key** | A value sent with every attempt of an operation so the other side does the work once however many attempts arrive; the real fix for a write that must be repeatable after a timeout |
+| **Retry budget** | A cap on the retries of a whole run, whatever their kind, checked before each retry; a spent budget means the failure is reported and not retried |
+| **Tool circuit breaker** | A per-tool, per-run guard: the third failure in a row opens it for the rest of the run, the model is told, and a call to the open tool is refused without running; there is no half-open state |
+| **Fault injection** | Wrapping a tool so its first calls fail, time out or succeed on a fixed schedule, which makes a failure repeatable in a test or a drill |
 | **Mistake-proofing** | Making the wrong call harmless or impossible: here a replacement that refuses when its target matches more than once, and says how many times |
 | **Path boundary** | The one place that resolves every model-supplied path against a root and refuses `..`, paths elsewhere and symbolic links, so no tool can leave the workspace |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |

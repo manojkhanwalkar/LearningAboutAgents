@@ -262,6 +262,12 @@ class ToolTest {
   }
 
   @Test
+  void toolIsNotIdempotentUnlessItSaysSo() {
+    assertFalse(new Tool("a", "d", List.of(), Tier.READ, args -> "").idempotent());
+    assertTrue(new Tool("a", "d", List.of(), Tier.READ, args -> "", true).idempotent());
+  }
+
+  @Test
   void registryKeepsOrderAndRefusesDuplicates() {
     Tool a = new Tool("a", "d", List.of(), Tier.READ, args -> "");
     Tool b = new Tool("b", "d", List.of(), Tier.WRITE, args -> "");
