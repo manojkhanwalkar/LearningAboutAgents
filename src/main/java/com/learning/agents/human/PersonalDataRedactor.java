@@ -12,10 +12,14 @@ import java.util.regex.Pattern;
  * case (a stand-in until the privacy chapter builds a full one). It replaces:
  *
  * <ul>
- *   <li>email addresses with {@code [EMAIL]};
+ *   <li>email addresses, including ones with non-ASCII letters, with {@code [EMAIL]};
+ *   <li>IBAN-like account ids (two capital letters, two digits, then 10 to 30 letters or digits,
+ *       compact or in groups of four) with {@code [ACCOUNT]};
  *   <li>card-like digit runs (13 to 19 digits, with spaces or hyphens between) with {@code [CARD]};
  *   <li>phone-like numbers (7 or more digits in groups, an optional country code) with {@code
  *       [PHONE]}; ISO dates such as {@code 2026-03-02} are left alone;
+ *   <li>any other run of 7 or more digits without separators, with an optional {@code +}, with
+ *       {@code [PHONE]} up to 15 digits and {@code [NUMBER]} beyond;
  *   <li>the names of the fictional company's customers and staff ({@link Company#seeded()}), as
  *       full names and as single name parts of four or more letters, whole words, any case, with
  *       {@code [NAME]}.
@@ -29,12 +33,20 @@ import java.util.regex.Pattern;
 public final class PersonalDataRedactor {
 
   private static final Pattern EMAIL =
-      Pattern.compile("[A-Za-z0-9._%+-]{1,64}@[A-Za-z0-9-]{1,63}(?:\\.[A-Za-z0-9-]{1,63}){1,5}");
+      Pattern.compile(
+          "[\\p{L}\\p{N}._%+-]{1,64}@[\\p{L}\\p{N}-]{1,63}(?:\\.[\\p{L}\\p{N}-]{1,63}){1,5}");
+  private static final Pattern IBAN =
+      Pattern.compile(
+          "(?<![\\p{L}\\p{N}])[A-Z]{2}\\d{2}(?:[A-Z0-9]{10,30}|(?: [A-Z0-9]{4}){2,7}(?:"
+              + " [A-Z0-9]{1,4})?)(?![\\p{L}\\p{N}])");
   private static final Pattern CARD = Pattern.compile("(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)");
   private static final Pattern PHONE =
       Pattern.compile(
           "(?<![\\w+])(?:\\+\\d{1,3}[ .-]?)?(?:\\(\\d{2,4}\\)[ .-]?)?\\d{2,4}(?:["
               + " .-]\\d{2,4}){1,4}(?!\\w)");
+  private static final Pattern DIGIT_RUN =
+      Pattern.compile("(?<![\\p{L}\\p{N}+])\\+?\\d{7,}(?![\\p{L}\\p{N}])");
+  private static final int MAX_PHONE_RUN = 15;
   private static final Pattern ISO_DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
   private static final Pattern SPACES = Pattern.compile(" +");
   private static final int MIN_NAME_PART = 4;
@@ -68,11 +80,12 @@ public final class PersonalDataRedactor {
   }
 
   /**
-   * Returns {@code text} with emails, card-like numbers, phone-like numbers and known names
-   * replaced by placeholders.
+   * Returns {@code text} with emails, account ids, card-like numbers, phone-like numbers, long
+   * digit runs and known names replaced by placeholders.
    */
   public String redact(String text) {
     String out = EMAIL.matcher(text).replaceAll("[EMAIL]");
+    out = IBAN.matcher(out).replaceAll("[ACCOUNT]");
     out =
         CARD.matcher(out)
             .replaceAll(
@@ -84,6 +97,10 @@ public final class PersonalDataRedactor {
                 digits(m.group()) >= MIN_PHONE_DIGITS && !ISO_DATE.matcher(m.group()).matches()
                     ? "[PHONE]"
                     : Matcher.quoteReplacement(m.group()));
+    out =
+        DIGIT_RUN
+            .matcher(out)
+            .replaceAll(m -> digits(m.group()) <= MAX_PHONE_RUN ? "[PHONE]" : "[NUMBER]");
     return names.matcher(out).replaceAll("[NAME]");
   }
 

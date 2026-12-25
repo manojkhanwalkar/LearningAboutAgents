@@ -30,6 +30,18 @@ class PersonalDataRedactorTest {
   }
 
   @Test
+  void contiguousPhonesIbansLongNumbersAndNonAsciiEmailsAreReplaced() {
+    assertEquals("call [PHONE] now", redactor.redact("call 4155550132 now"));
+    assertEquals("call [PHONE]", redactor.redact("call +14155550132"));
+    assertEquals("iban [ACCOUNT] x", redactor.redact("iban DE89370400440532013000 x"));
+    assertEquals("iban [ACCOUNT].", redactor.redact("iban GB29 NWBK 6016 1331 9268 19."));
+    assertEquals("acct [NUMBER]", redactor.redact("acct 12345678901234567890"));
+    assertEquals("mail [EMAIL]", redactor.redact("mail josé@exämple.com"));
+    assertEquals(
+        "order 1042, 12.00 EUR, FAQ12 ok", redactor.redact("order 1042, 12.00 EUR, FAQ12 ok"));
+  }
+
+  @Test
   void namesAreReplacedWholeWordAnyCase() {
     assertEquals("Hello [NAME]!", redactor.redact("Hello Avery Lane!"));
     assertEquals("[NAME] said so", redactor.redact("morgan pike said so"));

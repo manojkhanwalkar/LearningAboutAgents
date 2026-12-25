@@ -325,8 +325,9 @@ change. A mistake someone already paid to find then stays fixed.
   rejected by code, the item is counted as unlabelled with its source named, and no case is made from it. A model that
   throws is treated the same way. An item with a valid label but no usable property is counted apart.
 - **Personal data out first.** There is no privacy chapter yet (that comes later), so `PersonalDataRedactor` is a small
-  documented stand-in: emails, phone-like numbers, card-like digit runs and the names of the company's customers and
-  staff become `[EMAIL]`, `[PHONE]`, `[CARD]` and `[NAME]`. It runs before the text reaches the model and again when the
+  documented stand-in: emails, IBAN-like account ids, card-like digit runs, phone-like numbers (with or without
+  separators), other runs of 7 or more digits and the names of the company's customers and staff become `[EMAIL]`,
+  `[ACCOUNT]`, `[CARD]`, `[PHONE]`, `[NUMBER]` and `[NAME]`. It runs before the text reaches the model and again when the
   suite is written, and a property phrase that contains personal data is dropped. Reviewer ids and customer names are
   never stored in a case.
 - **Feedback text is untrusted.** Each field is flattened (control characters become spaces), cut to 1,000 characters,
@@ -380,7 +381,7 @@ the prompt change broke 1 case(s): [C-7]
   the model that proposes them, and the scripted run checks the wiring only: read new cases before you trust them. The
   must-not check is a whole-word match and knows nothing about negation, so "we cannot refund you" fails a case that
   forbids "refund"; phrase properties as "will refund" or "promise a refund". The redactor knows the company's names and
-  three number shapes, so a name it was not given, or a number written out in words, passes through.
+  a few number shapes, so a name it was not given, or a number written out in words, passes through.
 
 **What to look for.** `received 10` splits into `added 8`, `duplicates 1` (`T-2` repeats `T-1`) and `unlabelled 1`
 (`review:R-4`, whose label `WRONG_VIBES` is not on the list), so the counters add up; the saved suite holds no personal
