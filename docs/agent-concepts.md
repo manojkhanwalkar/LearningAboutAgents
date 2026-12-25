@@ -94,3 +94,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 86 | [Spec-driven agent](part16-harness-engineering.md#86-spec-driven-agent--harnessspecdrivenagent) | `harness.SpecDrivenAgent` | Part 16 |
 | 87 | [Agent environments](part16-harness-engineering.md#87-agent-environments--harnessevalagentenvironment) | `harness.eval.AgentEnvironment` | Part 16 |
 | 88 | [Harness benchmark](part16-harness-engineering.md#88-harness-benchmark--harnessevalharnessbench) | `harness.eval.HarnessBench` | Part 16 |
+| 89 | [Trace debugger](part16-harness-engineering.md#89-trace-debugger--harnessevaltracedebugger) | `harness.eval.TraceDebugger` | Part 16 |

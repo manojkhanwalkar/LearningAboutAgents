@@ -215,3 +215,9 @@
 | **Spec-driven agent** | An agent that writes and gets approved a spec (criteria with checks) before it plans and works, and finishes only when every criterion has evidence |
 | **Traceability matrix** | The table criterion, evidence, status that the trace builds from the harness's records; a row is `PASSED`, `FAILED` or `UNPROVEN`, and the run cannot finish while any row is not `PASSED` |
 | **Send-back round** | A rejected spec returned to the specify step with the person's notes; at most 2, then the next rejection ends the run as `REJECTED` |
+| **Trace debugger** | A tool that reads a recorded run like a debugger: it lists the steps, names the first bad one, forks the run from a step with one change and diffs two runs |
+| **First bad step** | The earliest step a rule flags: the first tool error, the first repeated call (same tool and arguments hash) or the first call that leaves the golden trajectory; a suspect to test by forking, not a verdict |
+| **Fork (of a run)** | A new run that replays the recorded model replies and tool results up to step N, replaces one tool result at N and continues with the live model; it never changes the original trace and fails if the replay does not match |
+| **Replay mismatch** | A replayed model call whose rebuilt prompt differs from the recorded one; the fork stops with a fixed message instead of calling the live model |
+| **Golden trajectory** | The list of tools a good run calls, in order, that a trace is compared with; the first step whose tool differs is off it |
+| **Run diff** | Two runs lined up by step number and marked same, changed, only-left or only-right, comparing sizes and outcomes always and text only where both runs recorded it |

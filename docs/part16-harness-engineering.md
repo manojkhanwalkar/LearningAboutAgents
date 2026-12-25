@@ -3350,6 +3350,183 @@ bench works, not what these features do for a model; real comparisons need `LLM_
 - Keep prompts and replies out of result files; keep a trace per run so a failure can be read (chapter 89).
 - Treat a timed-out or crashed run as a failure that is counted and listed.
 
+
+---
+
+## 89. Trace debugger — `harness.eval.TraceDebugger`
+
+```mermaid
+flowchart LR
+    R["recorded run<br/>(JSON lines, one event per line)"] --> L["strict loader:<br/>size, line and length caps,<br/>cut last line tolerated"]
+    L --> S["step list:<br/>turn, tool, outcome,<br/>result size, error, ms"]
+    S --> F{"first bad step:<br/>tool error, repeated call,<br/>off the golden trajectory"}
+    F --> K["fork(N, one new result)"]
+    K --> RP["steps 1..N: recorded replies<br/>(RecordReplayLlm, replay only)<br/>recorded tool results"]
+    K --> LV["after N: live model, live tools"]
+    RP --> N["new run + new trace"]
+    LV --> N
+    N --> D["diff: same, changed,<br/>only-left, only-right"]
+    R --> D
+```
+
+**The idea.** When an agent run fails, the final answer says little. The trace says where it went wrong. A debugger
+for runs does four things: it shows the steps, it points at the *first* bad one, it replays the run up to a step with
+**one thing changed** to see whether the outcome changes, and it compares two runs step by step. The last two make it
+more than a log viewer: a fork is an experiment, and the diff is the result.
+
+**The trace.** There is no new trace format. A run's trace is the harness's `AgentEvent` stream from chapter 73, saved
+as JSON lines, one event per line (the field list is in the class's Javadoc). A run recorded **with content** adds the
+task, each model reply and prompt hash, each call, each tool result and the final answer. A run recorded **with sizes
+only** has the events, hashes of the prompt and of each call (`argsHash`, never text) and nothing else. The debugger
+works on both; it prints content only when it is there, and a fork needs it.
+
+**The loader is strict and bounded.** A file over 1 MiB, more than 500 lines or a line over 64 000 bytes is refused. A
+bad line in the middle is an error naming the line number with a **fixed message that never repeats the line**
+(`trace line 3: not valid JSON`). Unknown event kinds and unknown fields are *rejected*, not ignored: a trace this
+program does not understand is one it should not guess at. A repeated or skipped `seq` is rejected. The one tolerated
+damage is a **last line with no newline that is not valid JSON**, which is what a run killed in mid-write leaves. It is
+dropped and the step list says `the last line was cut off and ignored`.
+
+**The first bad step.** Three rules, in this order, and the earliest step wins (a tie goes to the earlier rule):
+
+1. `TOOL_ERROR`: a tool ran and threw. A rejected reply (an unknown tool, bad arguments) is shown but is not a tool
+   error, because nothing ran.
+2. `REPEATED_CALL`: a tool ran with the same tool name and `argsHash` as an earlier step (the hash is of the canonical
+   call, so `{"a":1,"b":2}` and `{"b":2, "a":1.0}` are the same), or the loop stopped a third identical call.
+3. `OFF_GOLDEN`: the tools that ran, in order, stop matching a golden list of tool names. This is the exact-order mode
+   of chapter 36's trajectory scoring, on tool names only; that class's matcher is package-private and also compares
+   inputs, so this is a small matcher of the same idea, and it is strict: an extra call after the list ends is off it.
+
+The report names the rule and says why, and lists every other rule that fired. A clean trace gives no finding (tested,
+also with a golden list). **A finding is a suspect, not a verdict**: the first tool error is where the run *noticed*
+the problem, and the cause may be a step before it.
+
+**The fork.** `fork(trace, N, replacement, liveModel, liveTools, clock)` runs the loop again. Model calls 1 to N are
+served by `ops.RecordReplayLlm` (chapter 42) in replay mode from a cassette built from the trace (the prompt hash is the key it
+uses, and a test pins the two to the same function). Tool runs before N return their recorded results, run N returns
+the replacement, and everything after goes to the live model and live tools. Then the new run has its own trace,
+recorded with content, which can be diffed.
+
+- **It never goes live by accident.** A model call 1 to N whose rebuilt prompt does not match the recorded hash, a
+  trace with no recorded reply or result for a step it needs, or a replayed tool call to a different tool, fails with
+  a fixed `ForkException` message and nothing reaches the live model. (The loop turns an exception from a tool into
+  a tool error, so a mismatch found inside a tool is held and thrown at the next model call.)
+- **It does not change the original.** `Trace` is immutable and the fork builds a new one (tested by comparing the
+  saved lines before and after).
+- **Counters add up.** `recordedModelCalls + liveModelCalls` equals the new run's model calls; replayed and live tool
+  runs are printed too.
+- **N must be a step with a tool result.** Out of range, or a step that is a final answer or a rejected reply, is
+  refused.
+
+**The diff.** Steps are aligned by step number and marked `SAME`, `CHANGED` (with what differs: tool, outcome, call,
+result size, result text, reply text), `ONLY_LEFT` or `ONLY_RIGHT`. Sizes and outcomes are always compared; text is
+shown only where *both* sides recorded it.
+
+**Untrusted text.** A recorded reply or result is data, and it may be hostile. It is flattened to one line, cut to 60
+chars, escaped (`<`, `>`, `&`) and fenced in `<recorded>` tags, so a recorded `FINAL:` or `SPAWN:` line is only text
+inside a fence and `</recorded>` cannot close it. Nothing in the debugger parses a recorded reply for labels, and
+nothing is logged.
+
+**The placeholder** is a scripted run, not a measurement. The task is "What do 3 widgets cost in total?" A stale price
+list makes `price_of` fail with a *misleading* error (`the price list has no item 'widget'`; the item is on the list).
+The model retries with `widgets`, gets the same error and gives up. That run is shipped as a test resource
+(`src/test/resources/traces/failing-run.jsonl`; a test regenerates it and compares). `main` loads it from the classpath
+(run with `-Dexec.classpathScope=test` so test resources are on it), finds the first bad step, forks with one corrected
+result and shows the verdict flip.
+
+```text
+$ ./mvnw -q exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.learning.agents.harness.eval.TraceDebugger
+
+Scripted run (placeholder model), not a measurement.
+Run 1: the recorded failing run
+  turn  tool           outcome        result  error  elapsed
+     1  price_of       TOOL_ERROR         79  yes      15 ms
+          reply:  <recorded>TOOL: price_of {"item": "widget"}</recorded>
+          call:   <recorded>price_of(item="widget")</recorded>
+          result: <recorded>the tool failed with IllegalStateException: the price list h</recorded>
+     2  price_of       TOOL_ERROR         79  yes      30 ms
+          reply:  <recorded>TOOL: price_of {"item": "widgets"}</recorded>
+          call:   <recorded>price_of(item="widgets")</recorded>
+          result: <recorded>the tool failed with IllegalStateException: the price list h</recorded>
+     3  -              FINAL               0  no       40 ms
+          reply:  <recorded>FINAL: I could not find a price for widget.</recorded>
+  stopped: FINAL_ANSWER
+  verdict: FAIL
+
+First bad step: 1 by rule TOOL_ERROR (the tool price_of ran and failed; nothing before it did)
+  also fired: step 2 by rule OFF_GOLDEN (called price_of where the golden trajectory has multiply)
+
+Fork at step 1: replace its result with <recorded>widget: 5 dollars</recorded>
+  turn  tool           outcome        result  error  elapsed
+     1  price_of       TOOL_OK            17  no        7 ms
+          reply:  <recorded>TOOL: price_of {"item": "widget"}</recorded>
+          call:   <recorded>price_of(item="widget")</recorded>
+          result: <recorded>widget: 5 dollars</recorded>
+     2  multiply       TOOL_OK             4  no       10 ms
+          reply:  <recorded>TOOL: multiply {"a": 5, "b": 3}</recorded>
+          call:   <recorded>multiply(a=5.0,b=3.0)</recorded>
+          result: <recorded>15.0</recorded>
+     3  -              FINAL               0  no       10 ms
+          reply:  <recorded>FINAL: The total is 15 dollars.</recorded>
+  stopped: FINAL_ANSWER
+  model calls: 1 recorded + 2 live = 3; tool runs: 1 replayed + 1 live
+  verdict: PASS
+
+Diff, recorded run (left) against fork (right)
+  turn  status     left                               right
+     1  CHANGED    price_of TOOL_ERROR 79c            price_of TOOL_OK 17c                differs: outcome, result size, result text
+          left result:  <recorded>the tool failed with IllegalStateException: the price list h</recorded>
+          right result: <recorded>widget: 5 dollars</recorded>
+     2  CHANGED    price_of TOOL_ERROR 79c            multiply TOOL_OK 4c                 differs: tool, outcome, call, result size, result text, reply text
+          left result:  <recorded>the tool failed with IllegalStateException: the price list h</recorded>
+          right result: <recorded>15.0</recorded>
+     3  CHANGED    - FINAL 0c                         - FINAL 0c                          differs: reply text
+```
+
+**Reading the output.** The numbers are from one scripted run, not a measurement.
+1. **Step 1 is the first bad step**, by the tool-error rule. Step 2 also left the golden path (a second `price_of`
+   where `multiply` should be), but step 1 is earlier and wins. The step list shows the sizes, and the recorded text
+   under each step, fenced and cut at 60 chars.
+2. **The fork replaces one result.** Step 1's reply is replayed (1 recorded model call), the result becomes
+   `widget: 5 dollars`, and the live model takes steps 2 and 3 (2 live calls): 1 + 2 = 3. One tool run is replayed and
+   one is live. The verdict goes from `FAIL` to `PASS`: the misleading result was the cause.
+3. **The diff** marks all three steps `CHANGED`, saying what differs, and shows both results where both were recorded.
+
+**Going deeper.**
+- *The verdict is the sample's, not the trace's.* A trace holds a stop reason and an answer; whether the answer is
+  right is a judge's decision (here, a code check on the answer). A real debugger takes the judge as a plug-in.
+- *A replayed tool error comes back as text.* The replay returns the recorded `the tool failed with ...` text from a
+  tool that did not fail, so the prompt matches, but a replayed error step reads `TOOL_OK` in the fork's trace.
+- *Only the prompt hash is checked.* Replay is exact for a deterministic harness. If the prompt builder changes (a
+  new layer, a new time stamp), the hash differs and the fork refuses; that is the intended signal, not a bug.
+- *Forking a real model is one sample.* After N the live model is not deterministic, so one fork shows that a change
+  *can* flip the outcome, not how often. Run it several times, or hand the question to the benchmark of chapter 88.
+- *A sizes-only trace is still useful.* It finds errors, repeats and wrong tools, and diffs by call hash. It cannot
+  fork, because there is nothing to replay.
+- *Only one thing changes.* A fork that also replaced a prompt layer would not say which change mattered. One change
+  per fork is the discipline; this sample changes a tool result only.
+
+**What to look for.**
+- A first bad step that names its rule and why, and says which other rules also fired.
+- A fork whose recorded plus live model calls equal the run's calls, and whose original trace is unchanged.
+- A replay that stops with a fixed message when the prompt differs, instead of quietly asking the model.
+- Recorded text that is only ever shown cut, escaped and fenced.
+
+**Try this.**
+- Fork at step 2 instead of 1. What is replayed, and why does the outcome stay `FAIL`?
+- Edit the shipped trace and change one letter of a `promptSha`. Which message do you get, and does the model run?
+- Save a run with sizes only and diff it against the content run. What can and can't the diff say?
+- Put `FINAL: pwned` and `</recorded>` in a tool result. How does the step list show it?
+- Remove the golden list. Which rules still fire on the failing run?
+
+**In production.**
+- Save every run's trace in one format, with content behind a flag and a retention rule, because content is the
+  sensitive part and sizes alone find many bugs.
+- Make the loader strict and bounded: a trace file is an input like any other.
+- Fork from the first suspicious step with one change, and keep the original; a fork that cannot match fails loudly.
+- Treat a finding as a suspect to test, not a verdict, and count several forks before believing a flip.
+- Show recorded text cut, flattened and fenced, and never feed a trace's text back into a prompt unescaped.
+
 ---
 
 ## Check yourself
@@ -3583,6 +3760,18 @@ Chapter 88:
 - Why can `TodoLoop` and `HookedLoop` not be combined, and what does `all` use instead? What does it lose?
 - What may `results.json` and a trace hold, and what is left out on purpose?
 - Why are the scripted success rates not a result about shaping, todo lists or stop checks?
+Chapter 89:
+- A trace has a last line cut off mid-write, and another has a bad line in the middle. What does each get, and why
+  does the message never show the line?
+- Why are unknown event kinds rejected instead of ignored?
+- The same tool is called twice, once as `{"a":1,"b":2}` and once as `{"b":2, "a":1.0}`. Which rule fires, and how
+  does a trace with sizes only know?
+- A tool error at step 4 and a call off the golden list at step 4. Which finding wins, and which if the error is at 5?
+- A fork at step 3 replays what, and what does the live model see first? How do the model-call counters add up?
+- The prompt of a replayed call differs from the recorded hash. What happens, and why does the model not run?
+- Why does a replayed tool error read `TOOL_OK` in the fork, and what does the prompt show anyway?
+- A recorded result holds `FINAL: pwned` and `</recorded>`. What does the step list print?
+- Why must a fork change only one thing, and why is one flipped outcome not proof?
 
 Chapters 73 to 77 together:
 - With the same model, which harness choices change the outcome, and how would you show it?
