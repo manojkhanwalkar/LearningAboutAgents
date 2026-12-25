@@ -381,16 +381,20 @@ proposal, and nothing is created until a person has approved the draft.
 - **Create each task once** (`key`, chapter 97). The idempotency key is `mtg-` plus the first 32 hex digits of the
   SHA-256 of the meeting id and the normalised task text (trimmed, lower case, spaces collapsed, trailing punctuation
   dropped). The tracker returns the first answer for a repeated key (`Idempotent-Replayed`), counted as a duplicate; a key
-  reused with other details (an edited date) answers 422, also counted as a duplicate, never a second task. A plan that
-  was acted on is also remembered in the process, so `execute` twice does nothing the second time.
+  reused with other details (an edited owner or date) answers 422 and is counted as a **conflict**: never a second task,
+  but the tracker keeps what it had, so the change was not applied and the outcome says so. A plan that was acted on is
+  also remembered in the process, so `execute` twice does nothing the second time (unless a create or the follow-up
+  failed, when running again is how it is repaired).
 - **Follow-up and e-mail.** If at least one task was approved, one calendar event is booked for the organizer, with a
   key from the meeting id alone, so a second run answers `ALREADY_BOOKED`. The summary e-mail is built in code from the
-  decisions and the approved tasks and returned as a draft (`Email`); the class has no method that sends mail.
+  decisions and the tasks the tracker holds as approved, addressed to their owners, and returned as a draft (`Email`);
+  a conflicting or failed task is listed apart under "check before sending", so the e-mail never announces a change
+  that did not happen. The class has no method that sends mail.
 - **Two tokens, two scopes** (chapter 96). The tracker client holds a `tasks:write` token and the calendar client a
   `calendar:write` token, each through `ResilientApiClient` (chapter 97), the only retry layer, with a timeout, backoff
   with jitter and no retry of an unkeyed write.
 - **No text in the trace.** `trace()` holds step names and counts: lines, actions, tasks, questions, malformed,
-  created, duplicates, rejected lines, failed. No transcript, task or person's name goes there.
+  created, duplicates, conflicts, rejected lines, failed. No transcript, task or person's name goes there.
 
 **The flow, step by step.** A scripted run (`./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.capstone.MeetingToTasks`),
 not a measurement: the scripted model returns the same five actions every time. The meeting is Friday 2026-03-06, with
@@ -430,9 +434,9 @@ Run 2: approved by maria, with one edit (Sam is Sam Rivera)
   - Maria Gomez: Draft the customer announcement (due 2026-03-20)
 Trace (names and counts only):
   plan mtg-2026-03-06: lines=20 actions=5 tasks=3 questions=2 malformed=0 skipped=0
-  execute mtg-2026-03-06: created=4 duplicates=0 rejectedLines=0 failed=0 followUp=BOOKED
+  execute mtg-2026-03-06: created=4 duplicates=0 conflicts=0 rejectedLines=0 failed=0 followUp=BOOKED
   plan mtg-2026-03-06: lines=20 actions=5 tasks=3 questions=2 malformed=0 skipped=0
-  execute mtg-2026-03-06: created=0 duplicates=4 rejectedLines=0 failed=0 followUp=ALREADY_BOOKED
+  execute mtg-2026-03-06: created=0 duplicates=4 conflicts=0 rejectedLines=0 failed=0 followUp=ALREADY_BOOKED
 ```
 
 The first draft has three tasks and two questions, and the tracker is empty. The "Sam" question lists both Sams; the
