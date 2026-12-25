@@ -133,6 +133,24 @@ src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software
 - Use Java records, text blocks, `var`, and other modern language features where they improve clarity.
 - Logging goes through SLF4J (`slf4j-simple`, configured in `src/main/resources/simplelogger.properties`).
 
+## Fast loop and parallel agents
+
+The scripts are not in this repo. Copy `templates/fast-loop/` from the
+[claude-skills](https://github.com/manojkhanwalkar/claude-skills/tree/master/templates/fast-loop) repo into a scratch
+folder (below, `<fast-loop>`); they need one earlier Maven build in the worktree so a surefire report exists.
+
+- Iterate and run mutation checks without Maven: `<fast-loop>/fast-test.sh <worktree> <TestClass>...` compiles only the
+  files that differ from `HEAD` with `javac` and runs the named JUnit classes in seconds;
+  `<fast-loop>/fast-mutate.py <worktree> <mutants.json> <TestClass>...` applies each mutant and prints
+  `KILLED by <test>` or `SURVIVED`. Commit the code first so the baseline includes it.
+- A coder runs 8 mutation checks on the riskiest rules; a mutant counts as killed only by a named assertion failure.
+  Independent reviewers run the rest.
+- Maven is for the gates only: `./mvnw spotless:apply`, `./mvnw checkstyle:check` (with Error Prone in the compile), the
+  touched tests, and one full `./mvnw verify` per example or batch. CI still runs the full suite and the 95% coverage
+  gate on every pull request.
+- Run independent work in parallel, one git worktree per agent (about 3 agents), and start every Maven call with
+  `<fast-loop>/mvnslot.sh` so at most two builds run at once (a third can be killed for memory).
+
 ## Before finishing a change
 
 1. `./mvnw test` passes.
