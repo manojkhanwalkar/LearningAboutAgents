@@ -157,7 +157,8 @@ class BenchResultsTest {
   void trialCountOutsideTheRangeIsRejected() {
     var configs = List.of(new Config("base", Set.of()));
     assertThrows(
-        IllegalArgumentException.class, () -> new BenchResults(1, 0, List.of(), configs, List.of()));
+        IllegalArgumentException.class,
+        () -> new BenchResults(1, 0, List.of(), configs, List.of()));
     assertThrows(
         IllegalArgumentException.class,
         () -> new BenchResults(1, 65, List.of(), configs, List.of()));

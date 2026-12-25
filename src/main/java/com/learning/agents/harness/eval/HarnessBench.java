@@ -67,10 +67,10 @@ import java.util.regex.Pattern;
  * {@link TodoLoop} (82); {@code VERIFY} runs {@link HookedLoop} with a stop check that refuses a
  * finish while the last change to the environment has not been followed by a read-only tool call,
  * the evidence rule of chapter 83 without its bug-fix-only {@code run_tests} tool and without
- * requiring the check to pass. {@code TodoLoop}
- * and {@code HookedLoop} are separate loops, so with both features the todo list is the real {@link
- * TodoList} behind a plain {@code todo_write} tool inside {@code HookedLoop}, without the loop's
- * rendering after the conversation and its stale reminders.
+ * requiring the check to pass. {@code TodoLoop} and {@code HookedLoop} are separate loops, so with
+ * both features the todo list is the real {@link TodoList} behind a plain {@code todo_write} tool
+ * inside {@code HookedLoop}, without the loop's rendering after the conversation and its stale
+ * reminders.
  *
  * <p><b>Concurrency.</b> Runs go on virtual threads. At most {@code maxCalls} model calls are in
  * flight (a {@link Semaphore}) and at most {@code maxRuns} runs are active; a run that is not done
@@ -78,9 +78,9 @@ import java.util.regex.Pattern;
  * that ignores the interrupt is abandoned, so the bench still ends, but it keeps its thread, its
  * environment and any model-call permit it holds until it returns. An interrupt of the caller
  * cancels the bench: every run not yet finished or started is a failure named {@code interrupted},
- * so the counters still add up, and the flag stays set.
- * Runs share nothing, the placeholder is a pure function of its run, and results are collected in
- * plan order, so a parallel bench gives results equal to a serial one.
+ * so the counters still add up, and the flag stays set. Runs share nothing, the placeholder is a
+ * pure function of its run, and results are collected in plan order, so a parallel bench gives
+ * results equal to a serial one.
  *
  * <p><b>Honest limits.</b> The trials of one task are not independent samples of the world (same
  * task, same model), so the pass@1 interval is narrower than the truth; pass@k and pass^k use the

@@ -280,15 +280,14 @@ class HarnessBenchTest {
     Thread caller = Thread.currentThread();
     var interrupter =
         Thread.ofVirtual()
-            .start(
-                () -> {
-                  try {
-                    started.await();
-                  } catch (InterruptedException e) {
-                    return;
-                  }
-                  caller.interrupt();
-                });
+            .start(() -> {
+              try {
+                started.await();
+              } catch (InterruptedException e) {
+                return;
+              }
+              caller.interrupt();
+            });
 
     BenchResults results;
     try {
@@ -577,8 +576,7 @@ class HarnessBenchTest {
         List.of("TOOL: change {}", "TOOL: todo_write {}", "FINAL: done", "FINAL: done").iterator();
 
     var r =
-        new HookedLoop(
-                p -> replies.next(), registry, HarnessBench.verifyHooks(registry), e -> {})
+        new HookedLoop(p -> replies.next(), registry, HarnessBench.verifyHooks(registry), e -> {})
             .run("task");
 
     assertEquals(1, r.stopBlocks());
