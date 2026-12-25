@@ -283,10 +283,12 @@ class ResilientApiClientTest {
             "not json",
             "{\"rows\":[]}",
             "{\"data\":[1]}",
-            "{\"data\":[{\"id\":\"i1\",\"amount_due\":\"5\",\"status\":\"unpaid\"}]}")) {
+            "{\"data\":[{\"id\":\"i1\",\"amount_due\":\"5\",\"status\":\"unpaid\"}]}",
+            "{\"data\":[{\"id\":\"i1\",\"amount_due\":5.5,\"status\":\"unpaid\"}],"
+                + "\"next_cursor\":null}")) {
       assertThrows(ResilientApiClient.ToolErrorException.class, () -> client.parsePage(bad), bad);
     }
-    assertEquals(4, client.stats().warnings().size());
+    assertEquals(5, client.stats().warnings().size());
   }
 
   @Test
@@ -312,6 +314,33 @@ class ResilientApiClientTest {
     assertEquals(first, client.customerProfile(7));
     assertEquals(2, client.stats().notModified());
     assertEquals(3, client.stats().requests());
+  }
+
+  @Test
+  void notModifiedWithoutCachedCopyIsAnError() throws Exception {
+    var odd = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    odd.createContext(
+        "/",
+        exchange -> {
+          exchange.getResponseHeaders().add("ETag", "\"t\"");
+          exchange.sendResponseHeaders(304, -1);
+          exchange.close();
+        });
+    odd.start();
+    try {
+      var c =
+          new ResilientApiClient(
+              URI.create("http://127.0.0.1:" + odd.getAddress().getPort()),
+              new HttpJson(Duration.ofSeconds(5)),
+              "t",
+              waits::add,
+              new Random(1));
+      var e = assertThrows(ResilientApiClient.ToolErrorException.class, () -> c.customerProfile(7));
+      assertTrue(e.getMessage().contains("304"), e.getMessage());
+      assertEquals(0, c.stats().notModified());
+    } finally {
+      odd.stop(0);
+    }
   }
 
   @Test

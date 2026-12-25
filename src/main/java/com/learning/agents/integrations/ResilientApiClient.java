@@ -391,6 +391,7 @@ public final class ResilientApiClient {
       Object status = map.get("status");
       if (!(id instanceof String i)
           || !(amount instanceof Number a)
+          || a.doubleValue() != Math.rint(a.doubleValue())
           || !(status instanceof String s)) {
         var fields = new TreeSet<String>();
         map.keySet().forEach(k -> fields.add(String.valueOf(k)));
@@ -434,7 +435,11 @@ public final class ResilientApiClient {
             null,
             null,
             cached == null ? Map.of() : Map.of("If-None-Match", cached.etag()));
-    if (reply.status() == 304 && cached != null) {
+    if (reply.status() == 304) {
+      if (cached == null) {
+        // We sent no tag, so there is nothing to reuse; an empty body would be a silent blank.
+        throw surface("the service answered 304 to a call with no cached copy");
+      }
       synchronized (stats) {
         stats.notModified++;
       }
