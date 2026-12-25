@@ -199,6 +199,10 @@ class SagaWorkflowTest {
         result.events().stream().anyMatch(e -> e.startsWith("refused proposal drone-express")),
         result.events().toString());
     assertEquals(0, fakes.warehouse().shipmentStatus().size(), "no booking with a drone");
+    assertEquals(
+        2,
+        result.events().stream().filter(e -> e.startsWith("book_shipping STARTED")).count(),
+        "a refusal at the limit compensates without another attempt");
   }
 
   @Test
@@ -270,6 +274,64 @@ class SagaWorkflowTest {
         new Step("charge_card", List.of(), run, s.get(1).compensate()),
         s.get(2),
         s.get(3));
+  }
+
+  private List<Step> withShipping(SagaWorkflow.Action run) {
+    var s = steps();
+    return List.of(
+        s.get(0),
+        s.get(1),
+        new Step("book_shipping", s.get(2).options(), run, s.get(2).compensate()),
+        s.get(3));
+  }
+
+  @Test
+  void resumeKeepsTheRecoveredOption() {
+    fakes.warehouse().carrierDown("carrier-a", true);
+    var s = steps();
+    var crashed = new AtomicInteger();
+    SagaWorkflow.Action crashAfterB =
+        (option, key) -> {
+          String id = s.get(2).run().apply(option, key);
+          if (option.equals("carrier-b") && crashed.getAndIncrement() == 0) {
+            throw new IllegalStateException("process died after the booking");
+          }
+          return id;
+        };
+    var first = saga(withShipping(crashAfterB), SagaWorkflow.placeholder(), -1);
+    assertThrows(IllegalStateException.class, first::run);
+    fakes.warehouse().carrierDown("carrier-a", false);
+    var resumed = saga(withShipping(crashAfterB), SagaWorkflow.placeholder(), -1).run();
+    assertEquals(Status.COMPLETED, resumed.status());
+    assertEquals(Map.of("shp_1", "booked"), fakes.warehouse().shipmentStatus(), "booked once");
+    assertEquals(1, resumed.recoveries());
+  }
+
+  @Test
+  void resumeCountsEarlierRecoveriesAndKeysCarryTheOption() {
+    for (String c : List.of("carrier-a", "carrier-b", "carrier-c")) {
+      fakes.warehouse().carrierDown(c, true);
+    }
+    var s = steps();
+    var keys = new java.util.ArrayList<String>();
+    var crashed = new AtomicInteger();
+    SagaWorkflow.Action crashOnB =
+        (option, key) -> {
+          keys.add(key);
+          if (option.equals("carrier-b") && crashed.getAndIncrement() == 0) {
+            throw new IllegalStateException("process died");
+          }
+          return s.get(2).run().apply(option, key);
+        };
+    Function<String, String> llm =
+        p -> p.contains("Already tried: [carrier-a]") ? "TRY: carrier-b" : "TRY: carrier-c";
+    assertThrows(IllegalStateException.class, saga(withShipping(crashOnB), llm, -1)::run);
+    var resumed = saga(withShipping(crashOnB), llm, -1).run();
+    assertEquals(Status.COMPENSATED, resumed.status());
+    assertEquals(SagaWorkflow.MAX_RECOVERIES, proposals.get(), "the limit spans both runs");
+    assertEquals(SagaWorkflow.MAX_RECOVERIES, resumed.recoveries());
+    assertTrue(keys.contains("order-1001-book_shipping-carrier-a"), keys.toString());
+    assertTrue(keys.contains("order-1001-book_shipping-carrier-c"), keys.toString());
   }
 
   @Test
