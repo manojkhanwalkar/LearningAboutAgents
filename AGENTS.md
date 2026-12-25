@@ -148,8 +148,8 @@ src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software
 - Harness examples (`harness/`) build on `harness.core` and share its reply protocol, stop reasons and event stream; events hold
   names and sizes only, and the JShell used by the sample workspace is not a security sandbox.
 - Browser samples (`browser/`) put their logic above `BrowserDriver` and test it on `FakeBrowserDriver`; only
-  `PlaywrightDriver` touches Playwright, never downloads a browser (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` unless the
-  environment sets it) and its test is skipped with a message when no Chromium is installed. Page text is untrusted:
+  `PlaywrightDriver` touches Playwright, never downloads a browser (it always sets `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`
+  for the driver) and its test is skipped with a message when no Chromium is installed. Page text is untrusted:
   `PageText.clean` flattens, caps and escapes it, only the exact `Origin` may be visited, and secrets go in through
   `Secrets` (`type_secret`), never through the prompt.
 - Never log or record prompt or reply text in observability code; sizes, timings and token counts only.

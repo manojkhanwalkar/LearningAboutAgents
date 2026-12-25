@@ -31,9 +31,11 @@ import java.util.regex.Pattern;
  * if it is elsewhere, and downloads are saved under one fresh temporary folder. Exceptions are cut
  * to their first line, because Playwright's call log can contain what was typed.
  *
- * <p>{@link #launch} never downloads a browser: it sets {@code PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1}
- * unless the environment already sets that variable. Install Chromium once with {@code mvn
- * exec:java -e -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install chromium"}.
+ * <p>{@link #launch} never downloads a browser: it always sets {@code
+ * PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1} for the Playwright driver, even when the environment sets it
+ * to {@code 0} or {@code false} (which would make Playwright download). Install Chromium once with
+ * {@code mvn exec:java -e -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args="install
+ * chromium"}.
  */
 public final class PlaywrightDriver implements BrowserDriver {
 
@@ -42,11 +44,21 @@ public final class PlaywrightDriver implements BrowserDriver {
   private static final int TIMEOUT_MS = 5_000;
   private static final int MAX_ELEMENTS = 2_000;
 
+  /**
+   * Gives the page a load token if it has none, and returns it. {@link #generation()} and {@link
+   * #SCAN} both use it, so a page's first look does not count as a second load.
+   */
+  private static final String TOKEN =
+      "if (!window.__navToken) { window.__navToken = Math.random().toString(36).slice(2);"
+          + " window.__navNext = 1; }";
+
+  private static final String GENERATION = "() => { " + TOKEN + " return window.__navToken; }";
+
   /** Lists the page's elements and gives each a number in a data attribute. */
   private static final String SCAN =
       """
       (max) => {
-        if (!window.__navToken) { window.__navToken = Math.random().toString(36).slice(2); window.__navNext = 1; }
+        %s
         const items = [];
         for (const el of document.querySelectorAll('h1,h2,h3,a[href],button,input,select,textarea,tbody tr,[role=status]')) {
           if (items.length >= max) break;
@@ -82,7 +94,8 @@ public final class PlaywrightDriver implements BrowserDriver {
         }
         return { token: window.__navToken, items: items };
       }
-      """;
+      """
+          .formatted(TOKEN);
 
   private final Playwright playwright;
   private final Browser browser;
@@ -114,9 +127,7 @@ public final class PlaywrightDriver implements BrowserDriver {
     Playwright pw = null;
     Browser browser = null;
     try {
-      var env = new HashMap<>(System.getenv());
-      env.putIfAbsent(SKIP, "1");
-      pw = Playwright.create(new Playwright.CreateOptions().setEnv(env));
+      pw = Playwright.create(new Playwright.CreateOptions().setEnv(driverEnv(System.getenv())));
       browser = pw.chromium().launch();
       BrowserContext context =
           browser.newContext(new Browser.NewContextOptions().setAcceptDownloads(true));
@@ -142,6 +153,18 @@ public final class PlaywrightDriver implements BrowserDriver {
           "no browser is installed or it could not start; install one with: mvn exec:java -e"
               + " -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args=\"install chromium\"");
     }
+  }
+
+  /** The environment for the Playwright driver: {@code base} with browser downloads always off. */
+  static Map<String, String> driverEnv(Map<String, String> base) {
+    var env = new HashMap<>(base);
+    env.put(SKIP, "1");
+    return env;
+  }
+
+  /** A driver on an existing page, without a browser to close; for tests of this class's logic. */
+  static PlaywrightDriver onPage(Page page, Origin allowed, Path downloadRoot) {
+    return new PlaywrightDriver(null, null, page, allowed, downloadRoot);
   }
 
   private static void closeQuietly(Browser browser, Playwright pw) {
@@ -193,7 +216,7 @@ public final class PlaywrightDriver implements BrowserDriver {
   @Override
   public long generation() {
     return guard(() -> {
-      Object token = page.evaluate("() => window.__navToken || ''");
+      Object token = page.evaluate(GENERATION);
       observe(String.valueOf(token));
       return generation;
     });
@@ -320,5 +343,11 @@ public final class PlaywrightDriver implements BrowserDriver {
   @Override
   public void close() {
     closeQuietly(browser, playwright);
+    try {
+      // Each download is deleted once read, so the folder is empty by now.
+      Files.deleteIfExists(downloadRoot);
+    } catch (IOException e) {
+      // a temporary folder; the system cleans it up eventually
+    }
   }
 }
