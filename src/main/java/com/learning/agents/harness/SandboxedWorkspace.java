@@ -68,11 +68,10 @@ import java.util.function.Function;
  * <p><b>Limits</b> ({@link Limits}): a read over the read cap is <em>refused</em>, never silently
  * truncated; a write over the write cap is refused; a file over the read cap cannot be changed (it
  * could not be journalled), and so the write cap may not be above the read cap; the number of
- * <em>distinct files</em> changed in a workspace's life is
- * capped (a file written twice counts once, the next new file is refused, and a rewind frees
- * nothing: thrashing still spends the budget); the journal holds a bounded number of entries (after
- * that, changes are refused, because dropping an entry would drop its undo); a diff is cut at a
- * character cap and says so.
+ * <em>distinct files</em> changed in a workspace's life is capped (a file written twice counts
+ * once, the next new file is refused, and a rewind frees nothing: thrashing still spends the
+ * budget); the journal holds a bounded number of entries (after that, changes are refused, because
+ * dropping an entry would drop its undo); a diff is cut at a character cap and says so.
  *
  * <p><b>Changes.</b> A write goes to a new temporary file in the same directory (created with
  * owner-only permissions), takes over the permission bits of the file it replaces, and is moved
@@ -875,7 +874,8 @@ public final class SandboxedWorkspace implements Sandbox {
 
   /**
    * Returns the cumulative diff of every file with changes still in force, in the order the files
-   * were first changed: from the bytes before its first live change to the bytes after its last.
+   * were first changed: from the bytes before its first live change to the bytes after its last. A
+   * file that did not exist before and does not exist now is left out.
    */
   public synchronized String finalDiff() {
     var first = new LinkedHashMap<String, Change>();
@@ -888,9 +888,13 @@ public final class SandboxedWorkspace implements Sandbox {
       }
     }
     var out = new StringBuilder();
-    first.forEach((path, c) ->
-        out.append(
-            UnifiedDiff.diff(path, c.before(), last.get(path).after(), limits.maxDiffChars())));
+    first.forEach((path, c) -> {
+      byte[] after = last.get(path).after();
+      // A file created and then deleted again has no net change: it is left out.
+      if (c.before() != null || after != null) {
+        out.append(UnifiedDiff.diff(path, c.before(), after, limits.maxDiffChars()));
+      }
+    });
     return out.toString();
   }
 

@@ -121,11 +121,17 @@ class SandboxedWorkspaceTest {
             "src/a" + Character.toString(0) + ".txt",
             "src/a\n.txt",
             "src/a" + LINE_SEPARATOR + ".txt",
+            "src/a" + Character.toString(0x2029) + ".txt",
+            "src/a" + Character.toString(0x0085) + ".txt",
+            "src/te" + Character.toString(0x200D) + "sts/x",
             "x".repeat(SandboxedWorkspace.MAX_PATH_CHARS + 1))) {
       refused(Reason.ESCAPE, () -> sandbox.read(path));
       refused(Reason.ESCAPE, () -> sandbox.write(path, "x"));
     }
     assertThrows(Refusal.class, () -> sandbox.read(null));
+    // Exactly at the cap the path is looked at: it is merely missing, not refused as an escape.
+    String atCap = "src/" + "x".repeat(SandboxedWorkspace.MAX_PATH_CHARS - 4);
+    refused(Reason.NOT_FOUND, () -> sandbox.read(atCap));
   }
 
   @Test
@@ -437,6 +443,25 @@ class SandboxedWorkspaceTest {
   }
 
   @Test
+  void finalDiffRunsFromTheFirstBeforeToTheLastAfterAndSkipsNetNoChange() {
+    sandbox.write("src/a.txt", "one\nv1\nthree\n");
+    sandbox.write("src/a.txt", "one\nv2\nthree\n");
+    sandbox.write("src/gone.txt", "temporary\n");
+    sandbox.delete("src/gone.txt");
+    assertEquals(
+        """
+        --- a/src/a.txt
+        +++ b/src/a.txt
+        @@ -1,3 +1,3 @@
+         one
+        -two
+        +v2
+         three
+        """,
+        sandbox.finalDiff());
+  }
+
+  @Test
   void createAndDeleteAreJournalledWithAbsentHashes() {
     sandbox.write("src/new.txt", "n\n");
     sandbox.delete("src/a.txt");
@@ -723,6 +748,25 @@ class SandboxedWorkspaceTest {
   }
 
   @Test
+  void rewindRefusesFileSwappedForHardLinkEvenWithMatchingBytes() throws IOException {
+    sandbox.write("src/a.txt", "agent\n");
+    Files.writeString(outside.resolve("same.txt"), "agent\n");
+    Files.delete(ws.resolve("src/a.txt"));
+    try {
+      Files.createLink(ws.resolve("src/a.txt"), outside.resolve("same.txt"));
+      Files.getAttribute(ws.resolve("src/a.txt"), "unix:nlink");
+    } catch (UnsupportedOperationException | IllegalArgumentException | IOException e) {
+      assumeTrue(false, "no hard links or no link counts here");
+    }
+    // The bytes hash to the journal's "after": only the link-count check can stop the rewind.
+    var back = sandbox.rewind(1);
+    assertEquals(0, back.undone());
+    assertTrue(back.stoppedBecause().contains("NOT_REGULAR"), back.stoppedBecause());
+    assertEquals("agent\n", Files.readString(outside.resolve("same.txt")));
+    assertEquals(2, Files.getAttribute(outside.resolve("same.txt"), "unix:nlink"));
+  }
+
+  @Test
   void rewindCleansUpWhenTheRestoreFails() throws IOException {
     var calls = new AtomicInteger();
     var flaky =
@@ -752,6 +796,8 @@ class SandboxedWorkspaceTest {
     Files.writeString(ws.resolve("src/a.txt"), "x".repeat(50));
     var back = small.rewind(1);
     assertEquals(0, back.undone());
+    assertTrue(
+        back.stoppedBecause().contains("changed since it was journalled"), back.stoppedBecause());
     assertEquals("x".repeat(50), Files.readString(ws.resolve("src/a.txt")));
   }
 
@@ -835,6 +881,15 @@ class SandboxedWorkspaceTest {
     assertEquals(SandboxedWorkspace.MAX_LIST_ENTRIES + 1, src.size());
     assertTrue(src.get(src.size() - 1).contains("more entries not shown"));
     refused(Reason.ZONE, () -> sandbox.list(".env"));
+  }
+
+  @Test
+  void listingHidesLinkWhoseNameOrTargetIsSecret() throws IOException {
+    link(ws.resolve("docs/creds.key"), ws.resolve("src/a.txt"));
+    link(ws.resolve("docs/plain.txt"), ws.resolve(".env"));
+    assertEquals(List.of("(3 entries hidden)"), sandbox.list("docs"));
+    refused(Reason.ZONE, () -> sandbox.read("docs/creds.key"));
+    refused(Reason.ZONE, () -> sandbox.read("docs/plain.txt"));
   }
 
   @Test

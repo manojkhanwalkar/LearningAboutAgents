@@ -179,6 +179,19 @@ class UnifiedDiffTest {
   }
 
   @Test
+  void middleOfExactlyTheLimitIsStillMinimal() {
+    var common = new StringBuilder();
+    for (int i = 1; i < UnifiedDiff.MAX_MIDDLE_LINES - 1; i++) {
+      common.append("same").append(i).append('\n');
+    }
+    String before = "first-old\n" + common + "last-old\n";
+    String after = "first-new\n" + common + "last-new\n";
+    String d = diff(before, after);
+    assertEquals(2, d.lines().filter(l -> l.startsWith("@@")).count(), d);
+    assertEquals(2, d.lines().filter(l -> l.startsWith("-") && !l.startsWith("---")).count(), d);
+  }
+
+  @Test
   void smallRewriteUsesTheMinimalEdit() {
     String d = diff("a\nb\nc\nd\n", "a\nc\nd\ne\n");
     assertTrue(d.contains(" a\n-b\n c\n d\n+e\n"), d);
