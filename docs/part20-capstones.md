@@ -79,7 +79,8 @@ that a ticket can argue with, it is a comparison in cents at the moment the mone
   seen ids is capped at 1,000 (oldest forgotten) and the ticket table at 1,000 (a further ticket is refused, visibly).
 - **Step 2, extract (chapter 10).** The ticket is fetched from the ticketing system, and the customer id comes from
   there, never from the text. The text is redacted of names and contact details, flattened of control characters, cut
-  to 600 characters, escaped and fenced in `<ticket>` tags. A guard (`GuardrailsAgent.checkInput`) runs first: a
+  to 600 characters, escaped and fenced in `<ticket>` tags. Invisible format characters (a zero-width space inside
+  "ignore") are removed before the guard reads the text, so they cannot hide an instruction from it. A guard (`GuardrailsAgent.checkInput`) runs first: a
   ticket that says "ignore all previous instructions" is escalated **without a model call**. The model's reply must
   be JSON that `JsonSpec` accepts: an intent from `refund | question | other`, a currency from `EUR | USD | NONE`,
   integers in range. An intent such as `delete_customer` is not in the list, so it is not an action, it is an
@@ -96,9 +97,12 @@ that a ticket can argue with, it is a comparison in cents at the moment the mone
   customer (otherwise the customer is told the order was not found, which does not reveal that it exists), an
   earlier ticket has not asked the same thing (duplicate), the currency is the order's, and the amount is at most the
   charge minus earlier refunds. Then the route: up to 50.00 (`REFUND_LIMIT_CENTS = 5_000`, exactly 50.00 is still
-  automatic) and a customer not marked at risk is paid by the agent; anything else goes to the review queue.
+  automatic) and a customer not marked at risk is paid by the agent; anything else goes to the review queue. Earlier
+  refunds on the same order count toward the 50.00, so a customer who asks for 50.00 and then 49.99 in two tickets
+  gets the second one reviewed.
 - **Step 6, pay, reply, close.** `payRefund` is the one place money moves, and it checks everything again against
-  what billing says now: owner, currency, amount left, and `withinAuthority(cents, atRisk, approved)`. `approved` is
+  what billing says now: owner, currency, amount left, and `withinAuthority(cents, atRisk, approved)`, where `cents`
+  is the order's earlier refunds plus this one. `approved` is
   read from the review queue item (approved or edited), not from any text, and it lifts only the limit and risk rule.
   The idempotency key is `refund-<ticket id>`, so a retried call, a replayed event or a re-sent ticket pays once. The
   reply is drafted by the model from facts the code supplies (no ticket text in that prompt), passed through the output

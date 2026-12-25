@@ -46,19 +46,20 @@ import java.util.regex.Pattern;
  * deduplicated, and the ticket is read from the ticketing system. The agent classifies it and
  * extracts a record (structured output, chapter 10, {@link JsonSpec}), looks up the customer and
  * the order with scoped, retrying API calls (chapters 96 and 97, {@link SupportGateway}), retrieves
- * the policy by hybrid search (chapter 25, {@link HybridSearchRag}), decides in code, pays or asks
+ * the policy by hybrid search (chapter 39, {@link HybridSearchRag}), decides in code, pays or asks
  * a person (chapter 107, {@link ReviewQueue}), drafts a guarded reply (chapter 13, {@link
  * GuardrailsAgent}) and closes the ticket. Traces are redacted ({@link PersonalDataRedactor},
- * chapter 115).
+ * chapter 109).
  *
  * <p><b>Authority is code.</b> The model only reads and writes text. {@link #REFUND_LIMIT_CENTS}
- * and the at-risk rule are checked in {@link #payRefund} at the moment of the refund call, in
- * cents, together with: the order belongs to the ticket's customer (the ticketing system's value,
- * not the text's), the currency is the order's, and the amount is at most the charge minus earlier
- * refunds, all re-read from billing at that moment. A reviewer's approval lifts only the limit and
- * risk rule, never the others, and is read from the queue, not from any text. The idempotency key
- * of a refund is built from the ticket id, and a ticket that already has a record is never worked
- * twice, so a replayed event or a re-sent ticket cannot pay twice.
+ * (counting earlier refunds on the same order, so splitting a request into small tickets does not
+ * avoid review) and the at-risk rule are checked in {@link #payRefund} at the moment of the refund
+ * call, in cents, together with: the order belongs to the ticket's customer (the ticketing system's
+ * value, not the text's), the currency is the order's, and the amount is at most the charge minus
+ * earlier refunds, all re-read from billing at that moment. A reviewer's approval lifts only the
+ * limit and risk rule, never the others, and is read from the queue, not from any text. The
+ * idempotency key of a refund is built from the ticket id, and a ticket that already has a record
+ * is never worked twice, so a replayed event or a re-sent ticket cannot pay twice.
  *
  * <p>Ticket text is untrusted: personal data is redacted, control characters are flattened, the
  * text is capped, escaped and fenced before a prompt, the model's reply is checked against a
@@ -242,7 +243,8 @@ public final class SupportResolver {
   private static final Pattern EVENT_ID = Pattern.compile("[A-Za-z0-9_-]{1,40}");
   private static final Pattern CITATION = Pattern.compile("\\[policy:[^\\]]*\\]");
   private static final Pattern MONEY = Pattern.compile("\\d+[.,]\\d{2}");
-  private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}]+");
+  private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
+  private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}+");
   private static final String FALLBACK_POLICY = "support-agent";
 
   private final SupportGateway gateway;
@@ -457,7 +459,8 @@ public final class SupportResolver {
     }
     requests.put(requestKey, rec.ticketId);
     boolean risky = atRisk.contains(rec.customerId);
-    if (cents > routingLimitCents || risky) {
+    // Earlier refunds on the order count, so two tickets of 50.00 and 49.99 cannot avoid review.
+    if (cents > routingLimitCents - order.get().refundedCents() || risky) {
       rec.route = Route.REVIEW;
       submitForReview(rec, risky, text);
     } else {
@@ -469,14 +472,15 @@ public final class SupportResolver {
   private void submitForReview(Rec rec, boolean risky, String text) throws InterruptedException {
     String why = risky ? "the customer is marked at risk" : "over the automatic limit";
     String draft =
-        "Refund %s %s on order %d for ticket %s (customer plan %s). Why a person decides: %s."
-            .formatted(
-                money(rec.cents),
-                rec.currency,
-                rec.orderId,
-                rec.ticketId,
-                PromptText.truncate(flatten(rec.plan), 20),
-                why);
+        String.format(
+            Locale.ROOT,
+            "Refund %s %s on order %d for ticket %s (customer plan %s). Why a person decides: %s.",
+            money(rec.cents),
+            rec.currency,
+            rec.orderId,
+            rec.ticketId,
+            PromptText.truncate(flatten(rec.plan), 20),
+            why);
     var policy = policy("refund above the 50 euro limit or at risk needs a reviewer");
     try {
       var item =
@@ -569,7 +573,9 @@ public final class SupportResolver {
                     i.status() == ReviewQueue.Status.APPROVED
                         || i.status() == ReviewQueue.Status.EDITED)
                 .orElse(false);
-    if (!withinAuthority(rec.cents, atRisk.contains(rec.customerId), approved)) {
+    // At most the charge (checked above), so the sum cannot overflow.
+    long orderTotal = order.refundedCents() + rec.cents;
+    if (!withinAuthority(orderTotal, atRisk.contains(rec.customerId), approved)) {
       throw new RefundRefused(Outcome.HANDOFF);
     }
     String refundId = gateway.refund(rec.ticketId, rec.orderId, rec.cents);
@@ -688,8 +694,11 @@ public final class SupportResolver {
   }
 
   /**
-   * Whether the agent may pay: a refund over {@link #REFUND_LIMIT_CENTS}, or one for an at-risk
-   * customer, needs a reviewer's approval; nothing else lifts the rule.
+   * Whether the agent may pay: refunds on an order that add up to more than {@link
+   * #REFUND_LIMIT_CENTS}, or one for an at-risk customer, need a reviewer's approval; nothing else
+   * lifts the rule.
+   *
+   * @param cents the order's refunds so far plus this one, in cents
    */
   static boolean withinAuthority(long cents, boolean atRisk, boolean approved) {
     return approved || (cents <= REFUND_LIMIT_CENTS && !atRisk);
@@ -699,8 +708,13 @@ public final class SupportResolver {
     return String.format(Locale.ROOT, "%d.%02d", cents / 100, cents % 100);
   }
 
+  /**
+   * Turns control characters into spaces and removes invisible format characters (zero-width
+   * spaces, joiners, bidi marks), so a zero-width space inside "ignore" cannot hide it from the
+   * injection guard.
+   */
   private static String flatten(String text) {
-    return CONTROL.matcher(text).replaceAll(" ");
+    return CONTROL.matcher(INVISIBLE.matcher(text).replaceAll("")).replaceAll(" ");
   }
 
   /** Adds a trace line: step names, ids and counts only, passed through the redactor. */
@@ -767,15 +781,16 @@ public final class SupportResolver {
           || row.refundedCents() != expected.refundedCents()
           || row.reviewed() != expected.reviewed()) {
         problems.add(
-            "%s expected %s/%d/%s but got %s/%d/%s"
-                .formatted(
-                    seed.ticketId(),
-                    expected.status(),
-                    expected.refundedCents(),
-                    expected.reviewed(),
-                    row.status(),
-                    row.refundedCents(),
-                    row.reviewed()));
+            String.format(
+                Locale.ROOT,
+                "%s expected %s/%d/%s but got %s/%d/%s",
+                seed.ticketId(),
+                expected.status(),
+                expected.refundedCents(),
+                expected.reviewed(),
+                row.status(),
+                row.refundedCents(),
+                row.reviewed()));
       }
       boolean cites =
           policyIds.contains(row.policyId())
