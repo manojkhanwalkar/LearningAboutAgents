@@ -104,6 +104,8 @@ src/main/java/com/learning/agents/
   human/                     # people in the loop: review queues, escalation and handoff, feedback turned into eval cases (from example 75)
   capstone/                  # capstone workflows that combine earlier examples (from example 61): support ticket resolver,
                              # invoice processing (62)
+  browser/                   # browser agents (Part 21): BrowserDriver (Playwright and in-memory fake), FakeSite and FakeSiteServer (the local test site),
+                             # SnapshotBuilder (numbered references), Origin (allowlist), ReportCsv, WebNavigatorAgent (from example 71)
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md
@@ -144,6 +146,11 @@ src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software
   layer: build models with `OllamaConfig.chatModel(name, 0)` when your code retries.
 - Harness examples (`harness/`) build on `harness.core` and share its reply protocol, stop reasons and event stream; events hold
   names and sizes only, and the JShell used by the sample workspace is not a security sandbox.
+- Browser samples (`browser/`) put their logic above `BrowserDriver` and test it on `FakeBrowserDriver`; only
+  `PlaywrightDriver` touches Playwright, never downloads a browser (`PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1` unless the
+  environment sets it) and its test is skipped with a message when no Chromium is installed. Page text is untrusted:
+  `PageText.clean` flattens, caps and escapes it, only the exact `Origin` may be visited, and secrets go in through
+  `Secrets` (`type_secret`), never through the prompt.
 - Never log or record prompt or reply text in observability code; sizes, timings and token counts only.
 - Parse labelled replies (`ANSWER:`, `FINAL:`, `HANDOFF:`) with `llm.Replies`, not a `(?m)^\W*LABEL:` regex, which is
   quadratic on long replies.

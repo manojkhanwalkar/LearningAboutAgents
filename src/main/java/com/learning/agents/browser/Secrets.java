@@ -1,0 +1,60 @@
+package com.learning.agents.browser;
+
+import java.util.LinkedHashMap;
+import java.util.Map;
+import java.util.Optional;
+import java.util.regex.Pattern;
+
+/**
+ * Named secrets the agent types into a page on the model's behalf ({@code type_secret}). The model
+ * only ever sees the name. {@link #scrub} removes any value from text on its way out, so a page
+ * that echoes a password or an error message that includes one cannot leak it into a prompt or a
+ * trace.
+ */
+public final class Secrets {
+
+  private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]{0,31}");
+
+  private final Map<String, String> values;
+
+  /**
+   * Creates the store.
+   *
+   * @param values secret name to value; a name is lower-case letters, digits and underscores
+   * @throws IllegalArgumentException for a bad name or an empty value
+   */
+  public Secrets(Map<String, String> values) {
+    var copy = new LinkedHashMap<String, String>();
+    values.forEach((name, value) -> {
+      if (!NAME.matcher(name).matches() || value.isEmpty()) {
+        throw new IllegalArgumentException("bad secret name or empty value");
+      }
+      copy.put(name, value);
+    });
+    this.values = Map.copyOf(copy);
+  }
+
+  /** The value of a secret, for the agent's {@code type_secret} only. */
+  Optional<String> reveal(String name) {
+    return Optional.ofNullable(values.get(name));
+  }
+
+  /** True if a secret of that name exists. */
+  public boolean has(String name) {
+    return values.containsKey(name);
+  }
+
+  /** Replaces every secret value in {@code text} with {@code [secret]}. */
+  public String scrub(String text) {
+    String out = text;
+    for (String value : values.values()) {
+      out = out.replace(value, "[secret]");
+    }
+    return out;
+  }
+
+  @Override
+  public String toString() {
+    return "Secrets" + values.keySet();
+  }
+}
