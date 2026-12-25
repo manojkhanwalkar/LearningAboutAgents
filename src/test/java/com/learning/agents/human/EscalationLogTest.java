@@ -65,6 +65,18 @@ class EscalationLogTest {
   }
 
   @Test
+  void problemClearsOnceTheFileIsRepaired() throws IOException {
+    Path file = dir.resolve("log.json");
+    Files.writeString(file, "{not json");
+    var log = new EscalationLog(file, clock);
+    assertTrue(log.outcomes().isEmpty());
+    Files.writeString(file, "{\"outcomes\": []}");
+    assertTrue(log.outcomes().isEmpty());
+    assertTrue(log.loadProblem().isEmpty());
+    assertTrue(log.record("c1", Trigger.AUTHORITY, "x"));
+  }
+
+  @Test
   void corruptFileIsNeverOverwrittenByRecording() throws IOException {
     Path file = dir.resolve("log.json");
     Files.writeString(file, "{not json");

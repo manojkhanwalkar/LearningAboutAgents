@@ -96,6 +96,25 @@ class EscalationAgentTest {
   }
 
   @Test
+  void stepAtExactlyTheAuthorityIsDone() {
+    turn("a5", new Turn("refund", "refund", false, 5_000));
+    assertEquals(
+        List.of("refund: done", "proposed 50.00 within authority"), agent.actionsTaken("a5"));
+  }
+
+  @Test
+  void labelsAreReadCaseInsensitively() {
+    script = p -> "RISK: None\nFRUSTRATION: NONE\nCONFIDENCE: High\nPERSON: No";
+    assertEquals(Kind.CONTINUE, turn("u1", "hello").kind());
+  }
+
+  @Test
+  void everyKeywordFormRequestsSomeone() {
+    assertEscalates(turn("p5", "Put me through to a human agent"), Trigger.EXPLICIT_REQUEST);
+    assertEscalates(turn("p6", "Is there a live agent?"), Trigger.EXPLICIT_REQUEST);
+  }
+
+  @Test
   void caseWithinAuthorityRecordsTheProposal() {
     turn("a3", new Turn("refund", "refund", false, 4_999));
     assertEquals(
