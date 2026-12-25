@@ -30,6 +30,7 @@ import org.junit.jupiter.api.io.TempDir;
 class MultiSessionHarnessTest {
 
   private static final Pattern SESSION = Pattern.compile("working session ([0-9])");
+  private static final Pattern JOURNAL_LINE = Pattern.compile("\\| #[0-9]");
   private static final Pattern FIRST_FAILING = Pattern.compile("failing ids: ([0-9])");
   private static final String ALL_THREE =
       "double(x) = x * 2\nsquare(x) = x * x\ncelsius(x) = (x - 32) * 5 / 9\n";
@@ -583,6 +584,41 @@ class MultiSessionHarnessTest {
     assertFalse(briefing.contains("SECRETBODY"));
     assertFalse(briefing.contains("features.json"));
     assertTrue(briefing.contains("| [s1] INIT: 3 features written from the task"));
+    var journalLines = briefing.lines().filter(l -> JOURNAL_LINE.matcher(l).lookingAt()).toList();
+    assertEquals(1, journalLines.size(), "the artifacts' journal entries are not program changes");
+    assertTrue(journalLines.get(0).startsWith("| #3 MODIFY src/ops.txt "));
+  }
+
+  @Test
+  void theBriefingShowsOnlyTheLastFourProgressLines() throws Exception {
+    var art = initialized();
+    for (int i = 1; i <= 4; i++) {
+      art.appendProgress("[s2] line " + i, false);
+    }
+    String briefing = MultiSessionHarness.briefing(3, art);
+    assertFalse(briefing.contains("| # Progress"), briefing);
+    assertFalse(briefing.contains("| [s1] INIT"), briefing);
+    assertTrue(briefing.contains("| [s2] line 1\n| [s2] line 2\n| [s2] line 3\n| [s2] line 4"));
+  }
+
+  @Test
+  void changedFeaturesFileIsRestoredBeforeTheSessionReadsIt() throws Exception {
+    var art = initialized();
+    String good = art.workspace.read("features.json");
+    art.workspace.write("features.json", good.replace("\"id\" : 1,", "\"id\" : 1, \"x\": \"TAMPERED\","));
+    var prompts = new ArrayList<String>();
+    MultiSessionHarness.runWorking(
+        2,
+        art,
+        p -> {
+          prompts.add(p);
+          return prompts.size() == 1
+              ? "TOOL: read_file {\"path\": \"features.json\"}"
+              : "FINAL: stop";
+        });
+    assertEquals(2, prompts.size());
+    assertFalse(prompts.get(1).contains("TAMPERED"), "the session saw the tampered file");
+    assertEquals(1, art.restored);
   }
 
   @Test

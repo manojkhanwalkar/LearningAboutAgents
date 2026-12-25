@@ -8,6 +8,8 @@ import org.junit.jupiter.api.Test;
 
 class ToyProgramTest {
 
+  private static final String ARABIC_INDIC_TWO = Character.toString(0x0662);
+
   private static ToyProgram.Result run(String test, String source) {
     return ToyProgram.run(ToyProgram.parseTest(test).orElseThrow(), source);
   }
@@ -61,6 +63,10 @@ class ToyProgramTest {
         "f(1) failed: arithmetic error",
         run("f 1 = 1", "f(x) = (0 - 536870912) * 536870912 * 32 / -1\n").message(),
         "the smallest long divided by -1 overflows");
+    assertEquals(
+        "f(1) failed: a number is missing or too long",
+        run("f 1 = 2", "f(x) = " + ARABIC_INDIC_TWO + "\n").message(),
+        "only ASCII digits are numbers");
     assertEquals(
         "f(1) failed: unexpected text in the expression", run("f 1 = 1", "f(x) = 1 1\n").message());
     assertEquals(

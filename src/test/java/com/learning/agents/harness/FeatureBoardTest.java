@@ -67,6 +67,18 @@ class FeatureBoardTest {
   }
 
   @Test
+  void failingRunAfterPassingRunClosesTheGate() {
+    var b = board();
+    b.recordRun(1, true);
+    b.recordRun(1, false);
+    assertTrue(
+        assertThrows(Refused.class, () -> b.markPassed(1))
+            .getMessage()
+            .contains("no passing test run"));
+    assertFalse(b.passes(1));
+  }
+
+  @Test
   void featureIsFlippedOnceAndOnlyRealIdsCount() {
     var b = board();
     b.recordRun(1, true);
