@@ -146,6 +146,11 @@ class BenchResultsTest {
 
     assertTrue(e.getMessage().startsWith("results file is not valid"), e.getMessage());
     assertFalse(e.getMessage().contains("SECRET"), e.getMessage());
+
+    Files.writeString(file, text.replace("\"base\"", "SECRETTOKEN"));
+    var parse = assertThrows(IllegalArgumentException.class, () -> BenchResults.read(file));
+    assertTrue(parse.getMessage().contains(" at line "), parse.getMessage());
+    assertFalse(parse.getMessage().contains("SECRET"), parse.getMessage());
   }
 
   @Test
