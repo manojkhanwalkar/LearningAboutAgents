@@ -192,7 +192,25 @@ class TodoPlanningHarnessTest {
     assertTrue(rows.get(1).contains("10/10 (100%)") && rows.get(1).contains("8/10 (80%)"));
     assertTrue(rows.get(2).contains("28") && rows.get(2).contains("11"));
     assertTrue(rows.get(5).contains("1"));
-    assertTrue(rows.get(6).startsWith("reminders sent"));
+    assertEquals("reminders sent          1                 0", rows.get(6));
+    assertEquals("todo writes rejected    1                 0", rows.get(5));
+  }
+
+  @Test
+  void theJudgeChecksTheClassNameTheOldTestFileAndEveryPath() {
+    var files = TodoPlanningHarness.project();
+    files.remove("src/OrderService.java");
+    files.put("src/PurchaseService.java", "// PurchaseService, no class here\n");
+    assertFalse(TodoPlanningHarness.stepsDone(files).get(0));
+    files.put("tests/PurchaseServiceTest.java", "class PurchaseServiceTest {}\n");
+    assertFalse(TodoPlanningHarness.stepsDone(files).get(4));
+    files.remove("tests/OrderServiceTest.java");
+    assertTrue(TodoPlanningHarness.stepsDone(files).get(4));
+    files.replaceAll((p, t) -> t.replace("OrderService", "PurchaseService"));
+    files.put("docs/OrderService-notes.md", "nothing old in the text\n");
+    assertFalse(TodoPlanningHarness.stepsDone(files).get(9));
+    files.remove("docs/OrderService-notes.md");
+    assertTrue(TodoPlanningHarness.stepsDone(files).get(9));
   }
 
   @Test

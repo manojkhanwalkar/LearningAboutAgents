@@ -242,6 +242,50 @@ class TodoLoopTest {
     }
   }
 
+  @Test
+  void duplicateKeysAndTrailingTextAreInvalidArgs() {
+    var cases =
+        List.of(
+            "TOOL: todo_write {\"items\": [], \"items\": [{\"text\": \"a\", \"status\":"
+                + " \"pending\"}]}",
+            "TOOL: todo_write {\"items\": [{\"text\": \"a\", \"status\": \"pending\","
+                + " \"status\": \"in_progress\"}]}",
+            "TOOL: todo_write {\"items\": [{\"text\": \"a\", \"status\": \"pending\"}]} {\"x\": 1}");
+    for (String bad : cases) {
+      var result = run(new Script(bad, FINAL), true, 3, 5);
+      assertEquals(1, result.count(TurnOutcome.INVALID_ARGS), bad);
+      assertTrue(result.list().isEmpty(), bad);
+    }
+  }
+
+  @Test
+  void argumentsOfExactlyTheCapAreReadAndOneMoreCharIsRefused() {
+    String item = "{\"text\": \"a\", \"status\": \"pending\"}]}";
+    String head = "{\"items\": [";
+    String exact = head + " ".repeat(TodoLoop.MAX_TODO_ARGS_CHARS - head.length() - item.length());
+    assertEquals(TodoLoop.MAX_TODO_ARGS_CHARS, (exact + item).length());
+    var ok = run(new Script("TOOL: todo_write " + exact + item, FINAL), true, 3, 5);
+    assertEquals(1, ok.count(TurnOutcome.TODO_CHANGED));
+    var over = run(new Script("TOOL: todo_write " + exact + " " + item, FINAL), true, 3, 5);
+    assertEquals(1, over.count(TurnOutcome.INVALID_ARGS));
+  }
+
+  @Test
+  void theTaskAndTheReplyAreCutToAgentLoopsCaps() {
+    var llm = new Script("FINAL: " + "y".repeat(5_000));
+    var result =
+        new TodoLoop(llm, tools(), new Config(3, 3, true)).run("x".repeat(AgentLoop.MAX_TASK_CHARS * 2));
+    assertTrue(llm.prompts.get(0).contains("<task>" + "x".repeat(AgentLoop.MAX_TASK_CHARS) + "</task>"));
+    assertEquals(TodoLoop.MAX_REPLY_CHARS - "FINAL: ".length(), result.answer().length());
+  }
+
+  @Test
+  void unknownToolMessageListsTheTodoToolWhenItIsOn() {
+    var llm = new Script("TOOL: nope {}", FINAL);
+    run(llm, true, 3, 5);
+    assertTrue(llm.prompts.get(1).contains("the tools are [noop, boom, slow, big, todo_write]"));
+  }
+
   // ---- the loop's own behaviour -------------------------------------------------------------
 
   @Test
