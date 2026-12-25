@@ -308,11 +308,13 @@ public final class SubagentOrchestrator {
         } else {
           turns++;
           String prompt = prompt(history);
-          String reply =
-              PromptText.truncate(String.valueOf(lead.apply(prompt)), SpawnReply.MAX_REPLY_CHARS);
-          tokens += ObservedLlm.estimateTokens(prompt) + ObservedLlm.estimateTokens(reply);
-          history.add(new Message(Role.ASSISTANT, reply));
-          switch (SpawnReply.parse(reply)) {
+          String raw = String.valueOf(lead.apply(prompt));
+          tokens += ObservedLlm.estimateTokens(prompt) + ObservedLlm.estimateTokens(raw);
+          // Parse the whole reply: SpawnReply refuses one over its limit, and cutting it first
+          // could drop a second label. Only the transcript keeps the cut copy.
+          history.add(
+              new Message(Role.ASSISTANT, PromptText.truncate(raw, SpawnReply.MAX_REPLY_CHARS)));
+          switch (SpawnReply.parse(raw)) {
             case SpawnReply.Final f -> {
               answer = f.answer();
               reason = StopReason.FINAL_ANSWER;

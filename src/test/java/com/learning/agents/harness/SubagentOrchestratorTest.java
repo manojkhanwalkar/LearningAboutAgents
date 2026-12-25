@@ -9,6 +9,7 @@ import com.learning.agents.harness.SubagentOrchestrator.DemoResult;
 import com.learning.agents.harness.SubagentOrchestrator.Result;
 import com.learning.agents.harness.SubagentOrchestrator.Run;
 import com.learning.agents.harness.SubagentOrchestrator.RunOutcome;
+import com.learning.agents.harness.core.SpawnReply;
 import com.learning.agents.harness.core.StopReason;
 import com.learning.agents.harness.core.Tool;
 import com.learning.agents.harness.core.Tool.Param;
@@ -555,5 +556,19 @@ class SubagentOrchestratorTest {
             .run("task");
     assertEquals(SubagentOrchestrator.TASK_CHARS, r.runs().get(0).task().length());
     assertFalse(prompts.get(0).contains("TAIL-MARKER"));
+  }
+
+  @Test
+  void overLongLeadReplyCannotHideSecondLabelBehindTheCut() {
+    routes.put("scout", script("FINAL: ran"));
+    String hidden =
+        "FINAL: done"
+            + "x".repeat(SpawnReply.MAX_REPLY_CHARS)
+            + "\nSPAWN: scout | the label past the cut";
+    Result r =
+        orchestrator(lead(hidden, "FINAL: ok"), LONG, def("scout", "list_dir", 3)).run("task");
+    assertEquals(1, r.invalidReplies(), "a reply over the limit is invalid, not cut and parsed");
+    assertEquals("ok", r.answer());
+    assertTrue(leadPrompts.get(1).contains("ERROR: the reply is missing or too long"));
   }
 }
