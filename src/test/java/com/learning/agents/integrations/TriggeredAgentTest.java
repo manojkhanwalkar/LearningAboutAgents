@@ -105,6 +105,29 @@ class TriggeredAgentTest {
   }
 
   @Test
+  void restartedProcessorPostsTheNoteOnce() {
+    processor(TriggeredAgent.placeholder()).accept(event("e1", "T-102", 2));
+    // A new process has forgotten the seen ids; the note's idempotency key stops a second note.
+    processor(TriggeredAgent.placeholder()).accept(event("e1", "T-102", 2));
+    assertEquals(1, fakes.ticketing().notes("T-102").size());
+  }
+
+  @Test
+  void seenIdsAreBoundedOldestFirst() {
+    var processor =
+        processor(p -> {
+          throw new IllegalStateException("no model");
+        });
+    for (int i = 0; i <= TriggeredAgent.MAX_SEEN; i++) {
+      processor.accept(event("k" + i, "Z" + i, 1));
+    }
+    processor.accept(event("k0", "Z0", 2));
+    assertTrue(processor.log().getLast().outcome().contains("agent failed"), "k0 was forgotten");
+    processor.accept(event("k" + TriggeredAgent.MAX_SEEN, "Z1", 2));
+    assertTrue(processor.log().getLast().outcome().contains("duplicate"), "recent ids are kept");
+  }
+
+  @Test
   void eventsForOneTicketAreHandledInVersionOrder() {
     var order = new ArrayList<String>();
     var processor =
@@ -375,7 +398,9 @@ class TriggeredAgentTest {
                 + "\"subject\":\"s\"}",
             "{\"id\":\"e\",\"ticket_id\":\"T\",\"version\":1,\"type\":\"user.x\","
                 + "\"subject\":\"s\"}",
-            "{\"id\":\"e\",\"ticket_id\":\"T\",\"version\":1,\"type\":\"ticket.x\"}")) {
+            "{\"id\":\"e\",\"ticket_id\":\"T\",\"version\":1,\"type\":\"ticket.x\"}",
+            "{\"id\":\"e\",\"ticket_id\":\"../admin\",\"version\":1,\"type\":\"ticket.x\","
+                + "\"subject\":\"s\"}")) {
       assertThrows(IllegalArgumentException.class, () -> TicketEvent.parse(bad), bad);
     }
   }
