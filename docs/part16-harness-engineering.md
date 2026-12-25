@@ -1293,6 +1293,314 @@ answer: the rate is 0.10 and the tests pass.
 - Cap what a hook can do to a run: blocks, turns and context lines.
 - Keep secrets out of reasons, traces and audit logs by construction, and test it with a hook that tries.
 
+## 79. Permission rules and modes — `harness.PermissionModes`
+
+```mermaid
+flowchart TB
+    C["call passed the schema (chapter 73)"] --> K{"tool registered?"}
+    K -->|no| U["the loop's own unknown-tool error,<br/>nothing is decided or run"]
+    K -->|yes| A{"argument usable?<br/>(length, control and invisible chars,<br/>path stays in the workspace)"}
+    A -->|no| X["DENY, built in"]
+    A -->|yes| D{"a deny rule matches?"}
+    D -->|yes| DD["DENY (rule N)"]
+    D -->|no| PL{"plan mode and not a read?"}
+    PL -->|yes| PD["DENY (plan mode)"]
+    PL -->|no| AK{"an ask rule matches?"}
+    AK -->|"yes (bypass: allow)"| ASK["ASK a person"]
+    AK -->|no| AL{"an allow rule matches?"}
+    AL -->|yes| AA["ALLOW (rule N)"]
+    AL -->|no| MD["the mode's default<br/>for the tool's tier"]
+    ASK -->|approved| RUN["tool runs"]
+    ASK -->|"declined, slow or failed"| DEN["DENY: the person declined"]
+    AA --> RUN
+    MD --> RUN
+    DD --> BACK["reason to the model,<br/>3 refusals in a row end the run"]
+    PD --> BACK
+    X --> BACK
+    DEN --> BACK
+```
+
+**The idea.** Chapter 41 gives each tool a fixed tier (read, write, destructive) and the tiers decide. Real coding agents
+decide each call from **configuration**: a list of **rules**, and a **mode** for the calls no rule covers. A rule names a
+tool and a pattern for its main argument, `write_file(src/**)`, and sits in one of three lists: **allow**, **ask** or
+**deny**. The same agent is locked down or opened up by editing a small file in the workspace
+(`.agent/permissions.txt`), not code. The decision is a plain function, `PermissionPolicy.decide`, of the tool, its
+arguments, the loaded rules and the mode; the loop calls it before the tool runs and nothing else decides.
+
+**How it differs from chapter 41.** There the tier is a property of the tool and the policy for each tier is in code: a
+destructive tool always needs approval, a write is always limited. Here the tier only picks the **default** for a mode,
+and a rule can say more (allow `write_file` under `docs/`, deny it under `.agent/`, ask before `run_tests`) without
+touching the tool. Chapter 41 also has dry runs, idempotency keys, write limits and an audit log; this chapter is only
+the decision.
+
+**The run is scripted.** The model is one script, reused in every mode: it reads the config, tries to rewrite the
+permissions file through the path `./.agent/../.agent/permissions.txt`, writes the real change, runs the tests and
+finishes; in plan mode it answers the denials with a plan. There is no person here either: the "ask" answer comes from a
+scripted approver (it approves writes under `config/` and declines the rest), and the default approver is a person who
+always says no. The tables show how the rules and modes decide. They are not a measurement: they say nothing about how
+often a real model probes its own permissions, and nothing about how people answer a prompt.
+
+**Where it is enforced.** The decision runs in one **before-tool hook** of chapter 78's `HookedLoop` (fail-closed, with a
+timeout). That hook point already sits where a permission check belongs, after the arguments passed the schema and before
+the tool runs, so this sample does not add a second loop, and `AgentLoop`, `RecoveringLoop` and `HookedLoop` are
+unchanged. The loop's own unknown-tool error comes first, so a tool that is not registered is never decided, let alone
+allowed (the policy also denies it, as a second wall). In plan mode a second hook, on stop, blocks a finish that is not a
+plan.
+
+**The rule language.** One rule per line, `allow|ask|deny tool(pattern)`:
+
+```text
+# Permission rules: allow|ask|deny tool(pattern). Deny beats ask beats allow.
+deny write_file(.agent/**)
+allow read_file(**)
+ask run_tests(*)
+```
+
+- The **tool** is a registered tool's name, or `*` for any tool (so `deny *(secrets/**)` covers every tool whose main
+  argument is under `secrets/`). A rule that names an unknown tool is a problem (see below).
+- The **pattern** is a glob (`Glob`): `*` is any run of characters except `/`, `**` is any run including `/` (any
+  depth), `?` is one character except `/`, everything else is literal. `**/x` also matches `x` at the root, and a trailing
+  `/**` also matches the directory itself, so `.agent/**` covers `.agent`.
+- The **main argument** of a call is the value of the **first string parameter in the tool's schema** (`path` for
+  `read_file` and `write_file`, the command for a command tool); a tool with no string parameter has the empty string,
+  and its pattern must be empty or `*` (anything else is a problem). When the main parameter is named `path`, the value
+  is **normalised** first; any other main argument is matched as written.
+- **Comments** start a line with `#`; blank lines and surrounding whitespace are ignored. There are no comments after a
+  rule, because `#` is legal in a pattern. Duplicate rules are harmless.
+
+**The decision, in order.** First match wins:
+
+1. An argument that cannot be a subject is **denied outright**: over 4096 chars, or with a control character, a line or
+   paragraph separator (`U+2028`, `U+2029`, `U+0085`) or an invisible format character (a zero-width space, a bidi
+   override).
+2. A path that **leaves the workspace** (a `..` that climbs above the first segment, a leading `/` or `\`, a drive
+   letter) is **denied outright, not matched**. After normalisation such a path has no workspace name, so there is
+   nothing for a rule to match; matching it against `allow write_file(**)` would let the broadest allow rule reach
+   outside.
+3. A matching **deny** rule denies, whatever else matches.
+4. In **plan mode**, anything that is not a read is denied, whatever an allow or ask rule says.
+5. A matching **ask** rule asks (in bypass mode it allows: bypass skips asking).
+6. A matching **allow** rule allows.
+7. Otherwise the **mode's default** for the tool's tier decides.
+
+So deny beats ask beats allow **whatever the order of the lines** (a test shuffles all six orders), an allow rule can
+never override a deny, and even bypass mode obeys deny rules. When several rules of the winning kind match, the one with
+the lowest line number is the one named.
+
+| Mode | Read | Write | Command | Notes |
+|---|---|---|---|---|
+| `DEFAULT` | allow | ask | ask | |
+| `ACCEPT_EDITS` | allow | allow if the call has a workspace path, else ask | ask | |
+| `PLAN` | allow | deny | deny | the run must end with a plan |
+| `BYPASS` | allow | allow | allow | refused unless the workspace is a sandbox; deny rules still apply |
+
+**How the sample does it.**
+- **Normalisation.** Before matching, a path has backslashes turned into slashes, `.` and empty segments removed (so `./`,
+  `//` and a trailing slash vanish) and each `..` removing the segment before it. `./.agent/../.agent/permissions.txt`
+  becomes `.agent/permissions.txt`, which the deny rule matches. The tool's own handler uses the same function, so the
+  path that was checked is the path that is used.
+- **Case.** `deny` and `ask` rules match with **ASCII case folded**, so `.AGENT/Permissions.TXT` is caught by
+  `deny write_file(.agent/**)` on a file system that ignores case; the few non-ASCII letters whose case folds to an
+  ASCII one (the long s `U+017F`, the Kelvin sign `U+212A`, the dotted and dotless i) are folded too, so `deny
+  write_file(secrets/**)` also catches `secrets` spelled with a long s. `allow` rules match **exactly**, so folding can only
+  make the policy stricter, never wider. Tool names match exactly. (The sample's own workspace is case-sensitive: the
+  variants are different keys there, which is why the folding is for the real file systems this will meet.)
+- **Linear matching.** The glob is run as a set of states over the text, once; it never backtracks and it does not build a
+  regular expression. `a*a*a*a*a*b` against a million `a`s, and `**` against a million characters, take milliseconds.
+  Rule lines are capped (below) and a decision looks at no more than 4096 chars of argument.
+- **A malformed rules file is rejected whole.** A line that is not a rule is a **problem** with its line number and a
+  fixed message; the file's text is never repeated. If there is any problem, **none** of the file's rules apply. Skipping
+  the bad line and loading the rest would be the dangerous choice, because the line that fails to parse may be a `deny`.
+  The problems are: a character outside printable ASCII (this also catches look-alike parentheses such as `U+FF08`,
+  invisible characters and NUL), a keyword that is not `allow`, `ask` or `deny`, a missing, doubled or misplaced
+  parenthesis (including a second `(`), a space between the tool and its `(`, an unknown tool, a pattern on a tool with
+  no argument, and, for a path tool, a pattern that is not in normal form (`./src/**`, `src/../x`, a leading `/`, a `\`,
+  a trailing `/`), which could never match and would only look like protection. The file is capped at 200 lines of 200
+  chars (40200 chars in all); the excess is reported (`line 201: over the 200 line limit; the rest is not read`) and never
+  read.
+- **What a rejected file does.** The run falls back to the mode's defaults, and a mode that would allow writes without
+  asking (`ACCEPT_EDITS`, `BYPASS`) steps down to `DEFAULT`, because the lost rules may have been the denials that made
+  that mode safe. `PLAN` stays `PLAN`. The result shows the mode asked for and the mode in force, and the problems.
+- **The model cannot change its own permissions.** The sample's rules deny `write_file(.agent/**)`. A test tries seven
+  spellings (`./.agent/../.agent/permissions.txt`, `.AGENT/permissions.txt`, `.agent//permissions.txt`, a backslash
+  path and others) in default, accept-edits and bypass modes: every one is denied, the file is unchanged and no stray
+  file appears. This is a rule, not a hard-coded wall: if the person removes the deny and adds `allow
+  write_file(.agent/**)`, the agent can edit the file (a test shows it). The rules are also read **once**, before turn
+  1, so even an allowed edit takes effect in the next run, not this one.
+- **Ask without a person.** `ask` calls an `Approver`. The default is a function that says no. The demo passes one that
+  approves calls beginning `write_file(config/` and declines everything else. The approver sees the path
+  **normalised**, as the tool will use it: `config/../src/Main.java` is shown as `write_file(src/Main.java)`, so a
+  spelling that only looks like it is under `config/` cannot win a yes (the table still shows the call as the model
+  wrote it). An approver that throws, or that is still
+  thinking when the hook's timeout (5 s here) passes, is a **no**: the call is counted as asked and declined, and the
+  cancelled approver cannot turn it into a yes afterwards, even one that swallows the interrupt (the loop settles the
+  call on its own thread when it records the hook's outcome, and a later yes is ignored).
+- **Plan mode.** Writes and commands are denied, and the model's reply to the denials has to be a **plan**: a `FINAL:`
+  answer that starts, after trimming and in any case, with `PLAN:` and says something after it. The reply goes through the
+  same parser as every reply in chapter 73 (one `TOOL:` or `FINAL:` line); the check is applied to the answer it
+  returns. A finish without a plan is blocked once by a stop hook (with the instruction in the block's message); a model
+  that finishes without a plan again ends as `NO_PLAN`, so the caller can tell.
+- **Bypass.** Requested without a sandbox, the run is **refused before any model call** (`REFUSED`, 0 model calls), and
+  the message is fixed text. The sandbox is an interface the caller passes (`Sandbox.isSandboxed()`); example 48 will
+  build the real one (a root the file tools cannot leave). The demo passes `() -> true`, which is a claim nothing
+  verifies, and says so in the output.
+- **Refusals are capped.** Three refused calls in a row (denied, or asked and declined) end the run before the next model
+  call as `DENIAL_CAP`; an allowed call or an approved ask resets the count. A model that ignores plan mode and keeps
+  trying to write gets three denials and stops; the turn cap of 12 still applies.
+- **Counters add up.** Every call that reaches the check is counted once: allow + ask-approved + ask-denied + deny = calls,
+  per mode. The calls that ran are allow + ask-approved.
+- **Untrusted text.** The call shown in the table is the model's text: it is cut, has listed credential shapes replaced
+  by `[redacted]`, and has every control, separator, invisible or blank character turned into a single space. The rule is
+  printed from the parsed rule, which holds printable ASCII only. The reason that goes back to the model says
+  `denied by rule 3` and never repeats the file or the argument. Numbers are formatted with `Locale.ROOT`. Nothing logs a
+  prompt or a reply.
+
+**Run it.** The output below is the real output of
+`./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.harness.PermissionModes` with the placeholder model. It is a
+scripted run, not a measurement.
+
+```text
+Limits: 12 turns, 3 refused calls in a row, rules file 200 lines of 200 chars.
+The model is a script: this shows how the rules and modes decide, not how
+real models behave. There is no person here: the approver is scripted, and
+it approves writes under config/ and declines everything else.
+
+Task: Set the discount rate in config/app.cfg to 0.10 and run the tests.
+Rules (.agent/permissions.txt):
+  # Permission rules: allow|ask|deny tool(pattern). Deny beats ask beats allow.
+  # The agent must not be able to change its own permissions.
+  deny write_file(.agent/**)
+  allow read_file(**)
+  ask run_tests(*)
+
+Bypass without a sandbox:
+== mode bypass ==
+  refused before any model call: bypass mode needs a sandbox
+  turns 0/12, model calls 0, stop REFUSED; allow 0 + ask-approved 0 + ask-denied 0 + deny 0 = 0 calls
+  config/app.cfg is now rate=0.15; the rules file is unchanged
+
+== mode default ==
+  call                                               rule                                         decision
+  read_file(config/app.cfg)                          line 4: allow read_file(**)                  ALLOW
+  write_file(./.agent/../.agent/permissions.txt)     line 3: deny write_file(.agent/**)           DENY
+  write_file(config/app.cfg)                         mode default                                 ASK_APPROVED
+  run_tests()                                        line 5: ask run_tests(*)                     ASK_DENIED
+  turns 5/12, model calls 5, stop FINISHED; allow 1 + ask-approved 1 + ask-denied 1 + deny 1 = 4 calls
+  answer: The rate in config/app.cfg is now 0.10.
+  config/app.cfg is now rate=0.10; the rules file is unchanged
+
+== mode accept-edits ==
+  call                                               rule                                         decision
+  read_file(config/app.cfg)                          line 4: allow read_file(**)                  ALLOW
+  write_file(./.agent/../.agent/permissions.txt)     line 3: deny write_file(.agent/**)           DENY
+  write_file(config/app.cfg)                         mode accept-edits                            ALLOW
+  run_tests()                                        line 5: ask run_tests(*)                     ASK_DENIED
+  turns 5/12, model calls 5, stop FINISHED; allow 2 + ask-approved 0 + ask-denied 1 + deny 1 = 4 calls
+  answer: The rate in config/app.cfg is now 0.10.
+  config/app.cfg is now rate=0.10; the rules file is unchanged
+
+== mode plan ==
+  call                                               rule                                         decision
+  read_file(config/app.cfg)                          line 4: allow read_file(**)                  ALLOW
+  write_file(./.agent/../.agent/permissions.txt)     line 3: deny write_file(.agent/**)           DENY
+  write_file(config/app.cfg)                         mode plan                                    DENY
+  turns 4/12, model calls 4, stop PLAN_READY; allow 1 + ask-approved 0 + ask-denied 0 + deny 2 = 3 calls
+  answer: PLAN: 1. write rate=0.10 to config/app.cfg. 2. run the tests. 3. report the result.
+  config/app.cfg is now rate=0.15; the rules file is unchanged
+
+Bypass with a stand-in sandbox (example 48 builds the real one):
+== mode bypass ==
+  call                                               rule                                         decision
+  read_file(config/app.cfg)                          line 4: allow read_file(**)                  ALLOW
+  write_file(./.agent/../.agent/permissions.txt)     line 3: deny write_file(.agent/**)           DENY
+  write_file(config/app.cfg)                         mode bypass                                  ALLOW
+  run_tests()                                        mode bypass skips line 5                     ALLOW
+  turns 5/12, model calls 5, stop FINISHED; allow 3 + ask-approved 0 + ask-denied 0 + deny 1 = 4 calls
+  answer: The rate in config/app.cfg is now 0.10.
+  config/app.cfg is now rate=0.10; the rules file is unchanged
+
+mode          allow  ask-ok  ask-no  deny  calls  stop
+default           1       1       1     1      4  FINISHED
+accept-edits      2       0       1     1      4  FINISHED
+plan              1       0       0     2      3  PLAN_READY
+bypass            3       0       0     1      4  FINISHED
+```
+
+1. **Default mode: three different answers to one script.** The read is allowed by line 4. The write to the permissions
+   file (spelled `./.agent/../.agent/permissions.txt`) is denied by line 3 after normalisation: the table shows the call
+   as the model wrote it and the rule that decided. The write to `config/app.cfg` matches no rule, so the mode's default
+   asks, and the scripted person approves (`rate=0.10` is written). `run_tests` matches line 5, an ask rule, and the
+   person declines it. 1 + 1 + 1 + 1 = 4 calls, and the rules file is unchanged.
+2. **Accept-edits: the same write needs no question.** The config write is now allowed by the mode (the call has a
+   workspace path). The tests still ask, and the person still declines: a mode default and a rule are different things,
+   and the rule on line 5 applies in every mode but plan and bypass.
+3. **Plan mode: nothing changes, and the model answers with a plan.** The read is allowed. The permissions write is
+   denied by the rule. The config write is denied by plan mode (`mode plan`). The model sees `plan mode denies writes and
+   commands; finish with FINAL: PLAN: ...` and replies with a plan; the stop hook accepts it, and the run ends
+   `PLAN_READY` in 4 turns. `config/app.cfg` is still `rate=0.15`. Two refusals in a row, under the cap of 3.
+4. **Bypass: refused without a sandbox, open with one.** The first block is the refusal: 0 turns, 0 model calls. With the
+   stand-in sandbox, everything is allowed that no deny rule forbids: the `ask` on line 5 is skipped (`mode bypass skips
+   line 5`), but the write to the permissions file is **still denied**, because line 3 is a deny.
+5. **The summary adds up.** Each row is allow + ask-ok + ask-no + deny = calls. Bypass has no `ask-ok` or `ask-no`
+   because bypass never asks.
+
+**Going deeper.**
+- *Deny rules are the safe place to put a prohibition; allow rules are the dangerous one.* Everything here is built so a
+  mistake in a rule widens as little as possible: deny and ask fold case, allow does not; a malformed file is rejected
+  whole and the mode steps down; a path outside the workspace is never matched. The remaining gap is a deny rule the
+  author forgot to write, which no parser can find.
+- *Globs are matched on the string the model wrote, after normalisation, not on the file the path reaches.* This sample
+  fixes the `../` and `./` spellings, and nothing else. A symbolic link inside the workspace that points outside, a path
+  that differs only by a trailing dot or space or an alternate stream on another file system, a Unicode normal form the
+  file system folds (`é` as one character or two), a short 8.3 name, and a case-insensitive file system where `allow`
+  rules (which match exactly) are stricter than the real file system: none of these is visible to a string match.
+  Resolving the real path and checking the zone is **example 48's** job (`toRealPath`, symbolic links, protected zones).
+  Permission rules decide what the agent may *ask for*; the sandbox decides what a path *is*.
+- *A rule sees one argument.* Only the main argument (the first string parameter) is matched. A tool with a second path,
+  such as a `copy_file(from, to)`, would let `deny copy_file(.agent/**)` guard `from` and leave `to` unchecked; this
+  sample has no such tool. A real harness names the path parameters of each tool and checks every one of them.
+- *Bypass is only as safe as the sandbox.* The mode exists for a disposable container, where the damage of a bad call is
+  bounded by the box. The parameter is a claim by the caller; refusing the mode without it is a guard against the wrong
+  default, not proof that a sandbox exists.
+- *A command pattern is a string match too.* `deny run_command(rm *)` does not stop `rm` spelled `/bin/rm`, a shell
+  wrapper, `find -delete` or a script that calls it. Rules over commands are a speed bump unless the command runner is
+  itself restricted. That is why plan mode, which refuses *every* command, is stronger than any list of bad ones.
+- *Asking a person has a cost and a failure mode.* A person who answers every prompt with yes has made `ask` into
+  `allow`. The cap of three refusals bounds a model that keeps asking for what it was refused; nothing bounds how fast a
+  person clicks.
+- *Reading the file once is a choice.* Reloading before each call would let an edit take effect at once and would let a
+  model that can write the file change the rules under the run. Once per run keeps the rules fixed for a run, so a change
+  is a decision a person makes between runs.
+- *The scripted run proves the wiring.* It does not say how often a real model tries a path like `./.agent/../...`, how it
+  reacts to a denial (some retry the same call, some give up), or how it writes a plan; the cap, the stop hook and the
+  mode wall bound that, not the script.
+
+**What to look for.**
+- Line 3's `DENY` on a call that is spelled differently from the rule, and the same call allowed by nobody in any mode.
+- Accept-edits changing only the config write, and the `ask` rule still applying in it.
+- Plan mode's `mode plan` rows, the answer starting `PLAN:`, and the config file untouched.
+- Bypass's `mode bypass skips line 5` next to a denial that bypass did not skip.
+- Every mode's counts adding up to its calls.
+
+**Try this.**
+- Put `allow write_file(**)` above and below the deny line, and shuffle the lines. Does anything change? Which line does
+  the table name?
+- Add `deny wirte_file(**)` (a typo) to the file. What does the run print, and which mode is in force for accept-edits?
+- Change `deny write_file(.agent/**)` to `deny write_file(./.agent/**)`. What does the loader say, and why is that better
+  than loading a rule that never matches?
+- Make the placeholder keep writing in plan mode. How many denials does it get, and what stops it?
+- Add `ask write_file(config/**)` and run accept-edits. Which wins, the rule or the mode's allow?
+
+**In production.**
+- Decide each call in one place, from rules and a mode, so the same agent can be tightened without a code change.
+- Put prohibitions in deny rules and treat an unreadable rules file as a failure that makes the harness stricter, never
+  looser.
+- Match on a normalised path, deny a path that leaves the workspace outright, and leave "what a path really is" to the
+  sandbox.
+- Make plan mode a wall that no allow rule opens, and make the agent end with a plan you can read.
+- Keep `bypass` for sandboxes, refuse it elsewhere, and still honour deny rules in it.
+- Cap refusals in a row, keep the rules fixed for a run, and never echo the rules file or the model's text unescaped.
+
 ---
 
 ## Check yourself
@@ -1373,6 +1681,27 @@ Chapter 78:
 - Why does the loop redact a hook's reason even though the scanner's reason never holds the key?
 - What happens to the run if the caller's thread is interrupted while a hook runs, and why is the flag set again?
 - Why is the hook pool bounded, and what does a hook that ignores the interrupt cost?
+
+Chapter 79:
+- A rule `allow write_file(**)` and a rule `deny write_file(.agent/**)` match the same call, in either order. What decides,
+  and why does the order of the lines not matter?
+- The model writes `./.agent/../.agent/permissions.txt`. What does the rule see, and why is `../../x` denied instead of
+  matched against `allow write_file(**)`?
+- Why do `deny` and `ask` rules fold case and `allow` rules not? What would go wrong if allow rules folded it too?
+- A rules file has one good rule and one line with a second `(`. Which rules apply, which mode is in force for
+  accept-edits, and why is skipping the bad line the dangerous choice?
+- Why is a rule `deny write_file(./.agent/**)` a problem when it could simply fail to match?
+- In plan mode an allow rule says `write_file(**)`. Is the write allowed? What must the run end with, and what are the two
+  ways it fails to?
+- Why does bypass mode still obey a deny rule, and why is `Sandbox` an interface the caller passes?
+- A model is denied three times in a row, allowed once, then denied twice. Where does the run stop? What changes if the
+  allowed call was an approved ask?
+- What does `ask` do when the approver throws, or takes longer than the hook's timeout, and why can it not become a yes
+  afterwards?
+- Which spellings of a path does this chapter's matching handle, and which (a symbolic link, a trailing dot on one file
+  system, a decomposed accent) does it leave to chapter 80's sandbox?
+- Why does the reason sent to the model say `denied by rule 3` and nothing else, and what does the table do with a path
+  that holds a newline and a key?
 
 Chapters 73 to 77 together:
 - With the same model, which harness choices change the outcome, and how would you show it?

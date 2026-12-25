@@ -182,6 +182,7 @@ from [Part 16](docs/part16-harness-engineering.md).
 | `harness.ToolResultShaping` | **Shaping tool results**: truncation with offsets, paging, structure summaries, collapsed repeats and explicit empty results, compared with raw results on context size and success. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.ToolResultShaping` |
 | `harness.ErrorRecoveryHarness` | **Error recovery**: a handler per failure type, retries only where safe, a circuit breaker per tool and fault injection to make failures repeatable. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.ErrorRecoveryHarness` |
 | `harness.HooksHarness` | **Lifecycle hooks**: code that runs before and after tools, on prompts and on stop, to deny, modify, add context or block finishing, with ordering, timeouts and fail-open or fail-closed policies. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.HooksHarness` |
+| `harness.PermissionModes` | **Permission rules and modes**: allow, ask and deny rules with argument patterns and precedence, under default, accept-edits, plan-only and bypass modes. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.PermissionModes` |
 
 Running them against your Ollama server, for example on another machine on your network:
 

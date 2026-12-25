@@ -149,6 +149,15 @@
 | **Stop hook** | A hook that runs when the model sends `FINAL:` and can block the finish until something is true (the tests ran after the last change); blocks are capped per run and per condition so a block cannot trap a run |
 | **Secret scanner** | A before-tool hook that denies a call whose arguments match known credential shapes; its reason names the rule and never the text, and it only finds the shapes it lists |
 | **Unchecked finish** | A run that ended with `FINAL:` while a stop hook still objected, released by a block limit; reported as its own stop reason so a caller can treat it as a failure |
+| **Permission rule** | One line of the rules file, `allow`, `ask` or `deny` plus `tool(pattern)`: the pattern is a glob matched against the tool's main argument (the first string parameter in its schema); a tool name of `*` covers every tool |
+| **Allow, ask, deny** | The three answers a permission rule gives: run the call, ask a person first, or refuse it; deny beats ask beats allow whatever the order of the lines, and an allow rule never overrides a deny |
+| **Permission mode** | The session setting that decides calls no rule covers: default (reads allowed, writes and commands ask), accept-edits (workspace file writes allowed too), plan (every write and command denied) and bypass (everything allowed) |
+| **Plan mode** | A mode that denies every write and command, whatever an allow rule says, and requires the run to end with a `PLAN:` answer instead of changes; a finish without one is blocked once |
+| **Bypass mode** | A mode that allows everything except what a deny rule forbids; refused before any model call unless the caller says the workspace is a sandbox (a claim the harness can only check once the sandbox exists) |
+| **Approver** | The function that answers an `ask` in place of a person; the default says no, and an approver that throws or is cancelled by the timeout is a no |
+| **Rejected rules file** | A rules file with any malformed line is dropped whole and reported with line numbers, never partly loaded, because the unreadable line may be a `deny`; the run falls back to the mode's defaults and a mode that would allow writes unasked steps down to default |
+| **Path normalisation** | Turning `./`, `//`, backslashes and `..` into one workspace-relative path before a rule is matched; a path that climbs out of the workspace or starts at a root is denied, not matched |
+| **Denial cap** | The limit of three refused calls in a row (denied, or asked and declined) after which a run ends before the next model call, so a model that ignores its mode cannot loop on denials |
 | **Mistake-proofing** | Making the wrong call harmless or impossible: here a replacement that refuses when its target matches more than once, and says how many times |
 | **Path boundary** | The one place that resolves every model-supplied path against a root and refuses `..`, paths elsewhere and symbolic links, so no tool can leave the workspace |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
