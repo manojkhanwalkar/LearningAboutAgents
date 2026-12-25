@@ -14,6 +14,7 @@ import java.util.Map;
  * <ul>
  *   <li>{@code POST /users} (idempotent): {@code {"name", "email"}}; an email already registered
  *       answers 409 with the existing id
+ *   <li>{@code GET /users}: every account as {@code {"data": [{"id", "name", "email"}]}}
  *   <li>{@code POST /{items}} (idempotent): {@code {"user_id", "title"}}
  *   <li>{@code GET /{items}?user_id=}
  * </ul>
@@ -43,6 +44,7 @@ public final class DirectoryService extends FakeService {
     super(authority, clock);
     this.itemName = itemName;
     route("POST", "/users", scope, true, this::addUser);
+    route("GET", "/users", scope, false, this::listUsers);
     route("POST", "/" + itemName, scope, true, this::addItem);
     route("GET", "/" + itemName, scope, false, this::listItems);
   }
@@ -104,6 +106,18 @@ public final class DirectoryService extends FakeService {
     var item = new Item(itemName.charAt(0) + Integer.toString(items.size() + 1), userId, title);
     items.add(item);
     return Response.json(201, Map.of("id", item.id()));
+  }
+
+  private synchronized Response listUsers(Request request) {
+    var rows = new ArrayList<Map<String, Object>>();
+    for (User u : users) {
+      var row = new LinkedHashMap<String, Object>();
+      row.put("id", u.id());
+      row.put("name", u.name());
+      row.put("email", u.email());
+      rows.add(row);
+    }
+    return Response.json(200, Map.of("data", rows));
   }
 
   private synchronized Response listItems(Request request) {

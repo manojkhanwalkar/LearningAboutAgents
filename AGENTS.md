@@ -103,7 +103,7 @@ src/main/java/com/learning/agents/
                              # incremental indexing with a manifest and consistency check (from example 69)
   human/                     # people in the loop: review queues, escalation and handoff, feedback turned into eval cases (from example 75)
   capstone/                  # capstone workflows that combine earlier examples (from example 61): support ticket resolver,
-                             # invoice processing (62)
+                             # invoice processing (62), meeting notes to tasks (63)
   browser/                   # browser agents (Part 21): BrowserDriver (Playwright and in-memory fake), FakeSite and FakeSiteServer (the local test site),
                              # SnapshotBuilder (numbered references), Origin (allowlist), ReportCsv, WebNavigatorAgent (from example 71)
 src/test/java/...            # tests mirror main packages

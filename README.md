@@ -252,6 +252,7 @@ rather than on its wording. Read them in [Part 20](docs/part20-capstones.md).
 |---|---|---|
 | `capstone.SupportResolver` | **Support ticket resolver**: webhook to resolution with customer and order lookups, cited policy, refunds within authority, review above it, guarded replies and end-state grading over 20 tickets. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.capstone.SupportResolver` |
 | `capstone.InvoiceProcessing` | **Invoice processing**: PDF extraction checked by code (sums, three-way match, duplicates), exceptions to people, and posting as a saga that undoes itself on failure. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.capstone.InvoiceProcessing` |
+| `capstone.MeetingToTasks` | **Meeting notes to tasks**: action items with owners resolved to real users, due phrases turned into dates by code, approval before anything is created, and idempotent task creation. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.capstone.MeetingToTasks` |
 
 **Browser agents**
 
