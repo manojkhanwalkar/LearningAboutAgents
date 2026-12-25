@@ -196,7 +196,9 @@ retries a refund after a timeout may refund twice.
   tool returned before it goes into a URL.
 - **Tolerant parsing** (`parsePage`). Unknown fields are ignored. A missing or renamed required field (`id`,
   `amount_due`, `status`) is a tool error ("the billing response format changed") plus a warning that lists the fields it
-  did see, never a crash and never a silent zero.
+  did see, never a crash and never a silent zero. The page's `next_cursor` is required too (null on the last page): a
+  missing one would read as the last page, and fetch-all would call a partial total complete. A cursor the server
+  sends must have the same shape, since it is shown to the model.
 - **Conditional requests** (`customerProfile`). The profile is fetched with `If-None-Match`; a `304` reuses the cached
   body and counts a saved transfer. The cache keeps at most 100 entries.
 - **No real sleeping.** Waits go through an injected sleeper, a clock advance in tests and in `main`, so a 2-second

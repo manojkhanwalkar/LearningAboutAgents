@@ -367,8 +367,9 @@ public final class ResilientApiClient {
   }
 
   /**
-   * Reads an invoice page leniently: unknown fields are ignored, a missing required field is a tool
-   * error plus a warning naming what changed.
+   * Reads an invoice page leniently: unknown fields are ignored, a missing required field (an
+   * invoice's {@code id}, {@code amount_due} or {@code status}, or the page's {@code next_cursor},
+   * null on the last page) is a tool error plus a warning naming what changed.
    */
   Page parsePage(String body) {
     Map<String, Object> page;
@@ -397,8 +398,19 @@ public final class ResilientApiClient {
       }
       invoices.add(new Invoice(i, a.longValue(), s));
     }
+    // A missing or garbled cursor must not read as "last page": fetch-all would report a partial
+    // total as complete. A server cursor also reaches the model, so it must have our shape.
+    if (!page.containsKey("next_cursor")) {
+      throw formatChanged("the invoice page has no next_cursor", page.keySet());
+    }
     Object next = page.get("next_cursor");
-    return new Page(invoices, next instanceof String c ? c : null);
+    if (next == null) {
+      return new Page(invoices, null);
+    }
+    if (!(next instanceof String c) || !CURSOR.matcher(c).matches()) {
+      throw formatChanged("the invoice page's next_cursor is not a cursor", Set.of());
+    }
+    return new Page(invoices, c);
   }
 
   private ToolErrorException formatChanged(String what, Set<String> fields) {
