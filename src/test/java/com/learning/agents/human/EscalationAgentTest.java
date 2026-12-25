@@ -87,6 +87,15 @@ class EscalationAgentTest {
   }
 
   @Test
+  void stepOverAuthorityIsHeldNotReportedDoneEvenWhenAnotherTriggerFires() {
+    script = p -> labels("legal", "none", "high", "no");
+    Decision d = turn("a4", new Turn("refund or my lawyer", "refund", false, 5_001));
+    assertEscalates(d, Trigger.LEGAL_OR_SAFETY);
+    assertEquals(
+        List.of("refund: held (over authority)", "stopped: legal_or_safety"), d.handoff().tried());
+  }
+
+  @Test
   void caseWithinAuthorityRecordsTheProposal() {
     turn("a3", new Turn("refund", "refund", false, 4_999));
     assertEquals(
@@ -209,7 +218,7 @@ class EscalationAgentTest {
     assertTrue(h.summary().contains(h.customer().name()));
     assertTrue(h.summary().contains("order 1042"));
     assertTrue(h.summary().contains("Broken order"));
-    assertEquals(List.of("refund: done", "stopped: authority"), h.tried());
+    assertEquals(List.of("refund: held (over authority)", "stopped: authority"), h.tried());
     assertTrue(h.stoppedBecause().contains("990.00"));
     assertTrue(h.stoppedBecause().contains("50.00"));
     assertFalse(h.suggestedNextStep().isBlank());
@@ -404,6 +413,7 @@ class EscalationAgentTest {
     String text = out.toString(StandardCharsets.UTF_8);
     assertTrue(text.contains("8 of 8 conversations went as expected"), text);
     assertTrue(text.contains("trigger=AUTHORITY"));
+    assertTrue(text.contains("tried: [refund: held (over authority), stopped: authority]"), text);
     assertTrue(text.contains("trigger=LEGAL_OR_SAFETY"));
     assertTrue(text.contains("trigger=EXPLICIT_REQUEST"));
     assertTrue(text.contains("trigger=REPEATED_FAILURE"));

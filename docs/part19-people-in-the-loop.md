@@ -185,7 +185,8 @@ and when, with no word about the outcome. After the handoff the agent does nothi
 
 **How the sample does it.**
 - **Triggers in code where possible.** The amount the agent is about to act on is compared with its authority in
-  integer cents, strictly greater (50.00 exactly is allowed, 50.01 is not). A request for a person is a keyword rule
+  integer cents, strictly greater (50.00 exactly is allowed, 50.01 is not), and a step with an amount over it is
+  recorded as held, never as done, so the person does not think the refund went out. A request for a person is a keyword rule
   (`speak to a manager`, `real person`, `human agent`) or the strict label `PERSON: yes`. The same step failing twice
   in a row (a success resets the count) is counted by the code. The model only supplies four labels, one call per turn:
   `RISK` (none, legal, safety), `FRUSTRATION` (none, mild, high), `CONFIDENCE` (high, medium, low) and `PERSON`.
@@ -207,7 +208,9 @@ and when, with no word about the outcome. After the handoff the agent does nothi
   (`refusedCount`, `refusedTotal`). Resolving the case later does not unlock it.
 - **The outcome is recorded** by `EscalationLog` for chapter 109: case id, trigger, resolution text and date, in the
   JSON file named by `ESCALATION_FILE` (default `target/escalations.json`). It is written atomically, loaded with a
-  size cap, tolerated when corrupt (`loadProblem()` says why), and recording a case twice keeps the first outcome.
+  size cap, read as empty when corrupt or oversized (`loadProblem()` says why) but never overwritten (recording into
+  it fails), a record that would take the file over the cap is refused, and recording a case twice keeps the first
+  outcome.
 
 **Run it** (scripted labels and conversations, not a measurement; no Ollama is needed; the output below leaves out the
 customer, order and next-step lines of each package):
@@ -219,7 +222,7 @@ customer, order and next-step lines of each package):
 ```text
 [authority] decision=ESCALATED trigger=AUTHORITY
   summary: Gray Holloway (customer 7, team plan) wrote 1 message(s) about order 1042 (95.00 USD, FS-SYNC). The agent stopped because the amount 120.00 USD is over the agent's authority of 50.00 USD. The last message began: "Please refund my broken order.".
-  tried: [refund: done, stopped: authority]
+  tried: [refund: held (over authority), stopped: authority]
   stopped because: the amount 120.00 USD is over the agent's authority of 50.00 USD
   message to customer: A member of our team will take over your case and get in touch by 2026-03-02 11:00 UTC (within 2 hours). They will have a summary of what you told us, so you will not need to repeat it. We cannot say yet what the outcome will be.
   later turn: REFUSED

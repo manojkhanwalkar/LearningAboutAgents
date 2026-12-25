@@ -83,7 +83,8 @@ public final class EscalationAgent {
    * @param text what the customer wrote (untrusted)
    * @param step the step the agent tried this turn, or empty for none
    * @param failed whether that step failed
-   * @param amountCents the amount the agent is about to act on (a refund, say), or 0
+   * @param amountCents the amount the agent is about to act on (a refund, say), or 0; a step whose
+   *     amount is over the authority is recorded as held, not done
    */
   public record Turn(String text, String step, boolean failed, long amountCents) {}
 
@@ -293,7 +294,12 @@ public final class EscalationAgent {
       } else {
         c.failures.remove(step);
       }
-      c.tried.add(step + (turn.failed() ? ": failed" : ": done"));
+      // A step whose amount is over the authority is held for the person, never reported done.
+      String result =
+          turn.failed()
+              ? ": failed"
+              : turn.amountCents() > authorityCents ? ": held (over authority)" : ": done";
+      c.tried.add(step + result);
     }
     if (!labels.risk().equals("none")) {
       return escalate(
