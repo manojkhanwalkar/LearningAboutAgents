@@ -238,3 +238,15 @@
 | **Hybrid workflow** | A process whose steps are typed as code, LLM, human or wait; the engine owns state, deadlines and waiting, and the model is used only where language is needed |
 | **Saga** | A long process across several systems where each step has a compensating action; on failure the compensations of the finished steps run in reverse, since no transaction spans the systems |
 | **Compensating action** | The action that undoes a step's effect in another system (release a reservation, refund a charge); it is a new action, must be safe to repeat, and may itself fail |
+| **OCR** | Optical character recognition: reading the text in an image of a page, as a scanned PDF has no text layer to extract; a program such as Tesseract does it |
+| **Near-duplicate** | A document that is almost the same as another (one word changed); found by comparing word shingles, so the copy is not indexed twice |
+| **Shingle** | A window of a few consecutive words (here three); the share of shingles two texts have in common measures how alike they are |
+| **Review queue** | A persisted queue of agent drafts that a person approves, edits, rejects or sends back; each item carries its sources, confidence, risk and the consequence of approval, and each decision records the reviewer and time |
+| **Edit diff** | The changed lines between an agent's draft and the text a reviewer approved, stored with the decision; it shows where the agent falls short |
+| **Stale version** | The version of an item a reviewer saw is older than the current one; the action is refused so nobody approves text they did not read |
+| **Handoff package** | What an agent gives the person who takes over a case: a summary, the customer's and order's facts, what was tried, why it stopped and a suggested next step, so the customer is not asked again |
+| **Escalation trigger** | A rule that makes an agent stop and hand a case to a person: an amount over its authority, a risk label, a request for a person, low confidence, a step failing twice or frustration over two turns; checked in code where it can be |
+| **Property-based eval case** | A test case made from a piece of feedback: an input plus properties a good answer must have (phrases it must contain and must not contain, whole words, any case) instead of one exact answer; it is run on every prompt or model change |
+| **Failure kind** | One of a fixed list of ways an answer went wrong (wrong fact, wrong tone, missed policy, wrong action, too long); a model proposes it and code accepts it only if it is exactly on the list |
+| **Content hash** | A fingerprint (here SHA-256 of the normalized text) of a document or chunk: equal hashes mean equal content, so unchanged text is never embedded again and a renamed file is recognised by its hash |
+| **Tombstone** | A record kept for a deleted item (here its hash, when it went and the new name if it was a rename) so the index remembers it existed; its chunks are gone |

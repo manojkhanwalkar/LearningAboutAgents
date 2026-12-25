@@ -33,26 +33,30 @@ public class EvalHarness {
    * One golden example: the question, a reference answer for the judge, and facts the answer must
    * contain.
    */
-  record Case(String id, String question, String reference, List<String> mustContain) {}
+  public record Case(String id, String question, String reference, List<String> mustContain) {}
 
   /** How one answer scored. {@code judge} is empty when the judge's reply could not be read. */
-  record Result(Case example, String answer, boolean codePass, Optional<Boolean> judge) {
-    boolean disagree() {
+  public record Result(Case example, String answer, boolean codePass, Optional<Boolean> judge) {
+    /** True when the judge read a verdict that differs from the code check. */
+    public boolean disagree() {
       return judge.isPresent() && judge.get() != codePass;
     }
   }
 
   /** All results for one candidate, plus the summary numbers. */
-  record Report(String candidate, List<Result> results) {
-    long codePasses() {
+  public record Report(String candidate, List<Result> results) {
+    /** Answers that passed the code check. */
+    public long codePasses() {
       return results.stream().filter(Result::codePass).count();
     }
 
-    long judgePasses() {
+    /** Answers the judge passed. */
+    public long judgePasses() {
       return results.stream().filter(r -> r.judge().orElse(false)).count();
     }
 
-    long disagreements() {
+    /** Answers where judge and code check disagree. */
+    public long disagreements() {
       return results.stream().filter(Result::disagree).count();
     }
   }
@@ -82,7 +86,8 @@ public class EvalHarness {
 
   private final Function<String, String> judge;
 
-  EvalHarness(Function<String, String> judge) {
+  /** Creates a harness whose judge is {@code judge}. */
+  public EvalHarness(Function<String, String> judge) {
     this.judge = judge;
   }
 
@@ -90,7 +95,7 @@ public class EvalHarness {
    * Runs every case through {@code agent}, then scores each answer with the code check and the
    * judge.
    */
-  Report evaluate(String candidate, Function<String, String> agent, List<Case> dataset) {
+  public Report evaluate(String candidate, Function<String, String> agent, List<Case> dataset) {
     List<Result> results = new ArrayList<>();
     for (Case example : dataset) {
       String answer = agent.apply(example.question()).strip();
@@ -105,7 +110,7 @@ public class EvalHarness {
    * True if the answer contains every required fact as whole words, ignoring case, so "12" doesn't
    * match "120" and "yes" doesn't match "eyes".
    */
-  static boolean codeCheck(String answer, List<String> mustContain) {
+  public static boolean codeCheck(String answer, List<String> mustContain) {
     return mustContain.stream()
         .allMatch(fact ->
             Pattern.compile(

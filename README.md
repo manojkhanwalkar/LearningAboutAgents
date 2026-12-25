@@ -221,6 +221,28 @@ waiting, and the model is used only where language is needed. Read them in
 | `workflow.HybridWorkflow` | **Hybrid workflow**: an onboarding process where code owns state, deadlines and waiting, the LLM drafts and answers, people review, and the process survives restarts. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.workflow.HybridWorkflow` |
 | `workflow.SagaWorkflow` | **Sagas and compensation**: steps paired with compensating actions run in reverse on failure, a persisted saga log, bounded recovery by the agent, and escalation when compensation itself fails. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.workflow.SagaWorkflow` |
 
+**Ingestion**
+
+Getting real files into an index without garbage: type detection, structure kept, noise removed and a report of what
+could not be handled, then an index kept true to its source. Read them in [Part 18](docs/part18-processes-and-documents.md).
+
+| Example | Concept | Run |
+|---|---|---|
+| `ingest.DocumentIngestion` | **Ingesting real documents**: type detection, PDF text with page headers and tables handled, scans flagged for OCR, email threads cleaned, metadata kept and an ingestion report. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ingest.DocumentIngestion` |
+| `ingest.IncrementalIndexer` | **Keeping an index fresh**: chunk-level change detection, deletes and renames, a consistency check against the source and a stale-answer demonstration. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ingest.IncrementalIndexer` |
+
+**Working with people**
+
+Agents that hand work to people and learn from what the people decide: queues of drafts with sources, confidence
+and consequences, escalation with a handoff package, and corrections turned into eval cases. Read them in
+[Part 19](docs/part19-people-in-the-loop.md).
+
+| Example | Concept | Run |
+|---|---|---|
+| `human.ReviewQueue` | **Review queues**: drafts with sources, confidence and consequences; approve, edit, reject or request changes; edit diffs recorded; batch approval only for low-risk items; queue metrics. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.human.ReviewQueue` |
+| `human.EscalationAgent` | **Escalation and handoff**: triggers for authority, risk, explicit requests, low confidence, repeated failure and frustration; a handoff summary for the person and an honest message to the customer. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.human.EscalationAgent` |
+| `human.FeedbackToEvals` | **Feedback into evals**: edits, rejections, escalations and thumbs labelled by failure kind and turned into property-based eval cases that catch regressions. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.human.FeedbackToEvals` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
@@ -247,6 +269,8 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `REDTEAM_FILE` | `target/redteam-regressions.txt`, rewritten each run with the escaped successful attacks (`RedTeamHarness`; you choose the path) |
 | `DISTILL_DIR` | `target/distill`; `dataset.jsonl` in it is replaced by each run that keeps a trace (`DistillationDataset`; you choose the path) |
 | `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` | `OLLAMA_MODEL` (`DistillationDataset` roles, with `LLM_BACKEND=ollama`) |
+| `REVIEW_QUEUE_FILE` | `target/review-queue.json`, kept between runs; an unreadable file is moved to `<file>.corrupt` (`ReviewQueue` on a terminal; a scripted run uses a temporary file; you choose the path) |
+| `ESCALATION_FILE` | `target/escalations.json`, the people's resolutions of escalated cases, written atomically and read by example 77 (`human.EscalationAgent`; you choose the path) |
 
 ```bash
 OLLAMA_MODEL=qwen3 ./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.ToolCallingAgent
