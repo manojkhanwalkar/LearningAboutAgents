@@ -85,6 +85,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `reasoning.TreeOfThoughtsAgent` | **Tree of Thoughts**: beam search on the Game of 24; the model proposes and rates steps, code verifies the arithmetic | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.reasoning.TreeOfThoughtsAgent` |
 | `reasoning.LlmCompilerGraph` | **Parallel tool planning**: the planner writes a dependency graph of tool calls, independent calls run in parallel and dependent ones wait; compared with a sequential ReAct run. The placeholder's numbers and latencies are simulated, not measured. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.reasoning.LlmCompilerGraph` |
 | `reasoning.LatsAgent` | **Tree search over actions**: Monte Carlo tree search over proposed steps with model-scored nodes, code-verified arithmetic and reflection on failed branches, compared with Tree of Thoughts. The placeholder's values are scripted, not measured. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.reasoning.LatsAgent` |
+| `reasoning.ThinkingBudget` | **Thinking budgets**: direct answers against reasoning first, a think tool between tool calls and capped budgets, with accuracy and tokens for each, and old thinking dropped from the context. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.reasoning.ThinkingBudget` |
 
 **LangGraph4j features**
 

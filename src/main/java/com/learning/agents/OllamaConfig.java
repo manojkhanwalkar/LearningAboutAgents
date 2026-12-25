@@ -109,6 +109,25 @@ public final class OllamaConfig {
   }
 
   /**
+   * A chat model with Ollama's native thinking mode on: the model reasons first and the server
+   * returns that reasoning separately from the answer ({@code think} and {@code returnThinking}).
+   * The model is named by {@code THINKING_MODEL}, or {@link #modelName()} when it is unset; it must
+   * be one that supports thinking (for example {@code qwen3}), or the server rejects the call.
+   */
+  public static OllamaChatModel thinkingModel() {
+    return OllamaChatModel.builder()
+        .baseUrl(baseUrl())
+        .modelName(modelName("THINKING_MODEL"))
+        .think(true)
+        .returnThinking(true)
+        .temperature(0.2)
+        .httpClientBuilder(http(CHAT_TIMEOUT))
+        .logRequests(false)
+        .logResponses(false)
+        .build();
+  }
+
+  /**
    * A chat model whose generation is constrained to {@code schema} (Ollama's structured outputs,
    * through {@code responseFormat}). It has the same settings as {@link #chatModel(String)}. The
    * schema classes carry types, enums, {@code required} and {@code additionalProperties}, not
