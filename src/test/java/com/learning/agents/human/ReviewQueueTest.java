@@ -303,6 +303,65 @@ class ReviewQueueTest {
   }
 
   @Test
+  void savedQueueAlwaysReloads() {
+    String wide = "€".repeat(ReviewQueue.MAX_TEXT_CHARS);
+    ReviewException full = null;
+    for (int i = 0; i < ReviewQueue.MAX_ITEMS && full == null; i++) {
+      try {
+        queue.submit(new Submission("k", wide, List.of("s"), 0.5, "c", 1, 0.1, clock.instant()));
+      } catch (ReviewException e) {
+        full = e;
+      }
+    }
+    assertEquals(Reason.TOO_LARGE, full == null ? null : full.reason());
+    var again = new ReviewQueue(file, clock, reviser);
+    assertEquals("", again.loadReport());
+    assertEquals(queue.pending().size(), again.pending().size());
+  }
+
+  @Test
+  void secondCorruptFileDoesNotOverwriteFirst() throws IOException {
+    Files.writeString(file, "{first");
+    new ReviewQueue(file, clock, reviser);
+    Files.writeString(file, "{second");
+    var q = new ReviewQueue(file, clock, reviser);
+    assertEquals("{first", Files.readString(dir.resolve("q.json.corrupt")));
+    assertEquals("{second", Files.readString(dir.resolve("q.json.corrupt.1")));
+    assertTrue(q.loadReport().contains("q.json.corrupt.1"));
+  }
+
+  @Test
+  void loadedItemsAreFullyValidated() throws IOException {
+    queue.submit(sub("k", 0.1, 1, 5));
+    String good = Files.readString(file);
+    for (String bad :
+        List.of(
+            good.replace("\"nextId\":2", "\"nextId\":1"),
+            good.replace("\"risk\":0.1", "\"risk\":-1.0"),
+            good.replace("\"confidence\":0.9", "\"confidence\":7.0"),
+            good.replace("\"priority\":1", "\"priority\":9"),
+            good.replace("\"PENDING\"", "null"),
+            good.replace("\"R-1\"", "\"X\""))) {
+      assertTrue(!bad.equals(good), bad);
+      Files.writeString(file, bad);
+      var q = new ReviewQueue(file, clock, reviser);
+      assertFalse(q.loadReport().isEmpty(), bad);
+      assertTrue(q.pending().isEmpty(), bad);
+    }
+  }
+
+  @Test
+  void textThatIsBlankAfterCleaningIsRefused() {
+    ReviewItem item = queue.submit(sub("k", 0.1, 1, 1));
+    assertEquals(
+        Reason.INVALID, refused(() -> queue.reject(item.id(), 1, "m", "\u0001\u0002")).reason());
+    assertEquals(
+        Reason.INVALID,
+        refused(() -> queue.editAndApprove(item.id(), 1, "m", "\u0001\u0002")).reason());
+    assertEquals(Status.PENDING, queue.item(item.id()).orElseThrow().status());
+  }
+
+  @Test
   void sizeCapsAreRefused() {
     var big = "x".repeat(ReviewQueue.MAX_TEXT_CHARS + 1);
     assertEquals(

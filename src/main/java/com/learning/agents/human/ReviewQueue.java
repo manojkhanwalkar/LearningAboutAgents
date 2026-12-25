@@ -15,6 +15,7 @@ import java.io.StringReader;
 import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Clock;
@@ -85,6 +86,7 @@ public final class ReviewQueue {
   public static final String FILE_ENV = "REVIEW_QUEUE_FILE";
 
   private static final Pattern KIND = Pattern.compile("[a-z_]{1,40}");
+  private static final Pattern ID = Pattern.compile("R-[1-9][0-9]{0,8}");
   private static final Pattern REVIEWER = Pattern.compile("[A-Za-z0-9._-]{1,40}");
   private static final ObjectMapper MAPPER =
       new ObjectMapper().configure(DeserializationFeature.FAIL_ON_NULL_FOR_PRIMITIVES, true);
@@ -284,6 +286,9 @@ public final class ReviewQueue {
       throw refuse(Reason.INVALID, "priority 1..3 and a deadline are required");
     }
     String draft = text(s.draft(), "draft");
+    if (items.containsKey("R-" + nextId)) {
+      throw refuse(Reason.INVALID, "id R-" + nextId + " is already used");
+    }
     var item =
         new ReviewItem(
             "R-" + nextId,
@@ -568,6 +573,9 @@ public final class ReviewQueue {
       throw refuse(Reason.INVALID, what + " is required");
     }
     String clean = value.replaceAll("[\\p{Cc}&&[^\n\t]]", "");
+    if (clean.isBlank()) {
+      throw refuse(Reason.INVALID, what + " is required");
+    }
     if (clean.length() > MAX_TEXT_CHARS || clean.lines().count() > MAX_LINES) {
       throw refuse(
           Reason.TOO_LARGE,
@@ -581,6 +589,9 @@ public final class ReviewQueue {
       throw refuse(Reason.INVALID, what + " is required");
     }
     String flat = value.replaceAll("\\p{Cc}+", " ").strip();
+    if (flat.isEmpty()) {
+      throw refuse(Reason.INVALID, what + " is required");
+    }
     if (flat.length() > max) {
       throw refuse(Reason.TOO_LARGE, what + " is over " + max + " chars");
     }
@@ -602,9 +613,14 @@ public final class ReviewQueue {
   private void save(Map<String, ReviewItem> state, int newNextId) throws IOException {
     Path dir = file.toAbsolutePath().getParent();
     Files.createDirectories(dir);
+    byte[] bytes = MAPPER.writeValueAsBytes(new Root(newNextId, List.copyOf(state.values())));
+    if (bytes.length > MAX_FILE_BYTES) {
+      // A file over the load cap would be moved aside as corrupt on the next start.
+      throw refuse(Reason.TOO_LARGE, "the queue file would be over " + MAX_FILE_BYTES + " bytes");
+    }
     Path tmp = Files.createTempFile(dir, "review-queue", ".tmp");
     try {
-      Files.write(tmp, MAPPER.writeValueAsBytes(new Root(newNextId, List.copyOf(state.values()))));
+      Files.write(tmp, bytes);
       Files.move(tmp, file, StandardCopyOption.ATOMIC_MOVE);
     } finally {
       Files.deleteIfExists(tmp);
@@ -638,8 +654,11 @@ public final class ReviewQueue {
 
   private void quarantine(Exception cause) {
     Path aside = file.resolveSibling(file.getFileName() + ".corrupt");
+    for (int n = 1; Files.exists(aside, LinkOption.NOFOLLOW_LINKS); n++) {
+      aside = file.resolveSibling(file.getFileName() + ".corrupt." + n);
+    }
     try {
-      Files.move(file, aside, StandardCopyOption.REPLACE_EXISTING);
+      Files.move(file, aside);
       loadReport =
           "the queue file could not be read ("
               + cause.getClass().getSimpleName()
@@ -659,7 +678,17 @@ public final class ReviewQueue {
     for (ReviewItem i : root.items()) {
       boolean pending = i.status() == Status.PENDING;
       boolean ok =
-          ids.add(i.id())
+          i.id() != null
+              && ID.matcher(i.id()).matches()
+              && Long.parseLong(i.id().substring(2)) < root.nextId()
+              && ids.add(i.id())
+              && i.status() != null
+              && i.risk() >= 0
+              && i.risk() <= 1
+              && i.confidence() >= 0
+              && i.confidence() <= 1
+              && i.priority() >= 1
+              && i.priority() <= 3
               && i.kind() != null
               && KIND.matcher(i.kind()).matches()
               && i.draft() != null

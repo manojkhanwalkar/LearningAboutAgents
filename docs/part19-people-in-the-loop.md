@@ -57,8 +57,10 @@ The changes are the useful part: an edit shows where the agent falls short.
 - **Order.** Overdue items first, then priority, then deadline, then age, from an injected `Clock`.
 - **Persistence.** One JSON file (`REVIEW_QUEUE_FILE`, default `target/review-queue.json`) written to a temp file and
   moved into place atomically, saved *before* the change becomes visible, so a failed write leaves the queue as it was.
-  Load reads at most 1 MiB. A file that is too large, does not parse or breaks a cap (item count, draft size, revision
-  count, a decision on a pending item) is **moved aside** to `<file>.corrupt` and the queue starts empty, with a report.
+  Load reads at most 1 MiB, and a change whose file would be larger is refused (`TOO_LARGE`), so the queue never writes
+  a file it cannot read back. A file that is too large, does not parse or breaks a rule (item count, draft size, revision
+  count, risk, confidence or priority out of range, an id at or above `nextId`, a decision on a pending item) is
+  **moved aside** to `<file>.corrupt` (`.corrupt.1` and so on if that exists) and the queue starts empty, with a report.
   The alternative, refusing to start, would make one bad byte stop all review; moving the file aside keeps the evidence
   and never overwrites it.
 - **Caps.** 200 items, 4,000 characters and 100 lines per draft or edit, 500 per note, reason, consequence or source, 10
