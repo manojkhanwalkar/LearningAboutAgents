@@ -57,7 +57,7 @@ class FeedbackToEvalsTest {
   }
 
   @Test
-  void anUnlabelledItemIsCountedAndNotTurnedIntoACase() throws IOException {
+  void unlabelledItemIsCountedAndNotTurnedIntoCase() throws IOException {
     var llm =
         ScriptedLlm.create()
             .when("Item id: a", reply("WRONG_VIBES", "x", "none"))
@@ -80,13 +80,13 @@ class FeedbackToEvalsTest {
   }
 
   @Test
-  void aNullReplyIsUnlabelled() throws IOException {
+  void nullReplyIsUnlabelled() throws IOException {
     var in = pipeline(prompt -> null).intake(List.of(fb("a", "i")));
     assertEquals(1, in.unlabelled());
   }
 
   @Test
-  void aValidLabelWithoutPropertiesIsCountedSeparately() throws IOException {
+  void validLabelWithoutPropertiesIsCountedSeparately() throws IOException {
     var in = pipeline(prompt -> reply("WRONG_TONE", "none", "none")).intake(List.of(fb("a", "i")));
     assertEquals(1, in.noProperties());
     assertEquals(0, in.added());
@@ -168,13 +168,14 @@ class FeedbackToEvalsTest {
   }
 
   @Test
-  void aSavedFileNeverHoldsPersonalDataEvenIfACaseDoes() throws IOException {
+  void savedFileNeverHoldsPersonalDataEvenIfCaseDoes() throws IOException {
     Path suite = dir.resolve("suite");
     Files.createDirectories(suite);
     Files.writeString(
         suite.resolve(FeedbackToEvals.FILE_NAME),
         "{\"cases\":[{\"id\":\"C-1\",\"kind\":\"WRONG_FACT\",\"input\":\"mail a@b.co\","
-            + "\"mustContain\":[\"x\"],\"mustNotContain\":[],\"source\":\"s\",\"date\":\"2026-03-02\"}]}");
+            + "\"mustContain\":[\"x\"],\"mustNotContain\":[],\"source\":\"s\","
+            + "\"date\":\"2026-03-02\"}]}");
     var again = pipeline(prompt -> reply("WRONG_FACT", "y", "none"));
     again.intake(List.of(fb("t", "something else entirely")));
     assertFalse(Files.readString(suite.resolve(FeedbackToEvals.FILE_NAME)).contains("a@b.co"));
@@ -267,7 +268,7 @@ class FeedbackToEvalsTest {
   }
 
   @Test
-  void aPairAtThreeQuartersSimilarityIsADuplicateAndAtHalfIsNot() throws IOException {
+  void pairAtThreeQuartersSimilarityIsDuplicateAndAtHalfIsNot() throws IOException {
     var p = pipeline(prompt -> reply("WRONG_FACT", "Friday", "none"));
     var in =
         p.intake(List.of(fb("a", "aa bb cc dd"), fb("b", "aa bb cc ee"), fb("c", "xx yy zz ww")));
@@ -281,7 +282,11 @@ class FeedbackToEvalsTest {
     var base = new EvalCase("C-1", FailureKind.WRONG_FACT, "aa bb cc dd", same, "s", DAY);
     var half = new EvalCase("C-2", FailureKind.WRONG_FACT, "aa bb cc ee", same, "s", DAY);
     var none = new EvalCase("C-3", FailureKind.WRONG_FACT, "xx yy zz ww", same, "s", DAY);
+    assertEquals(1.0, FeedbackToEvals.similarity(base, base), 1e-9);
+    assertEquals(0.75, FeedbackToEvals.similarity(base, half), 1e-9);
+    assertEquals(0.5, FeedbackToEvals.similarity(base, none), 1e-9);
     var otherKind = new EvalCase("C-4", FailureKind.TOO_LONG, "aa bb cc dd", same, "s", DAY);
+    assertEquals(0.0, FeedbackToEvals.similarity(base, otherKind), 1e-9);
     var otherProps =
         new EvalCase(
             "C-5",
@@ -290,17 +295,13 @@ class FeedbackToEvalsTest {
             new Properties(List.of("Monday"), List.of()),
             "s",
             DAY);
-    assertEquals(1.0, FeedbackToEvals.similarity(base, base), 1e-9);
-    assertEquals(0.75, FeedbackToEvals.similarity(base, half), 1e-9);
-    assertEquals(0.5, FeedbackToEvals.similarity(base, none), 1e-9);
-    assertEquals(0.0, FeedbackToEvals.similarity(base, otherKind), 1e-9);
     assertEquals(0.5, FeedbackToEvals.similarity(base, otherProps), 1e-9);
     assertTrue(FeedbackToEvals.similarity(base, half) >= FeedbackToEvals.DUPLICATE_THRESHOLD);
     assertTrue(FeedbackToEvals.similarity(base, none) < FeedbackToEvals.DUPLICATE_THRESHOLD);
   }
 
   @Test
-  void aOneWordInputAndEmptyPropertiesStillCompare() throws IOException {
+  void oneWordInputAndEmptyPropertiesStillCompare() throws IOException {
     var p = pipeline(prompt -> reply("WRONG_FACT", "x", "none"));
     var in = p.intake(List.of(fb("a", "Thanks"), fb("b", "Thanks"), fb("c", "Cheers")));
     assertEquals(1, in.duplicates());
@@ -366,7 +367,7 @@ class FeedbackToEvalsTest {
   // ---- persistence ----
 
   @Test
-  void aCorruptOrOversizedFileIsMovedAsideAndReported() throws IOException {
+  void corruptOrOversizedFileIsMovedAsideAndReported() throws IOException {
     Path suite = dir.resolve("suite");
     Files.createDirectories(suite);
     Path file = suite.resolve(FeedbackToEvals.FILE_NAME);
@@ -384,7 +385,7 @@ class FeedbackToEvalsTest {
   }
 
   @Test
-  void aSymlinkedSuiteFileIsRefused() throws IOException {
+  void symlinkedSuiteFileIsRefused() throws IOException {
     Path suite = dir.resolve("suite");
     Files.createDirectories(suite);
     Path outside = Files.writeString(dir.resolve("outside.json"), "{\"cases\":[]}");
@@ -412,7 +413,8 @@ class FeedbackToEvalsTest {
     String longPhrase = "p".repeat(80);
     Files.writeString(
         suite.resolve(FeedbackToEvals.FILE_NAME),
-        "{\"cases\":[7,{\"id\":\"C-1\",\"kind\":\"TOO_LONG\",\"input\":\"q\",\"mustContain\":[\"a\",\"b\",\"c\",\"d\",\""
+        "{\"cases\":[7,{\"id\":\"C-1\",\"kind\":\"TOO_LONG\",\"input\":\"q\","
+            + "\"mustContain\":[\"a\",\"b\",\"c\",\"d\",\""
             + longPhrase
             + "\"],\"mustNotContain\":\"x\",\"source\":\"s\",\"date\":\"2026-03-02\"}]}");
     var c = pipeline(prompt -> "").cases();
@@ -470,7 +472,7 @@ class FeedbackToEvalsTest {
   }
 
   @Test
-  void aRegressionIsReportedExplicitly() {
+  void regressionIsReportedExplicitly() {
     var p = pipeline(prompt -> "");
     var cmp = p.compare(twoCases(), model(), "(v1)", "(v2)", prompt -> "PASS: ok");
     assertEquals(2, cmp.passBefore());
@@ -486,7 +488,7 @@ class FeedbackToEvalsTest {
   }
 
   @Test
-  void aFailingOrUnreadableJudgeFailsTheCase() {
+  void failingOrUnreadableJudgeFailsTheCase() {
     var p = pipeline(prompt -> "");
     var failing = p.compare(twoCases(), model(), "(v1)", "(v1)", prompt -> "FAIL: no");
     assertEquals(0, failing.passBefore());

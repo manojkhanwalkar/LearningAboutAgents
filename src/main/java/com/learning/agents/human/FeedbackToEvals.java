@@ -699,20 +699,22 @@ public final class FeedbackToEvals {
   /** The labelling step with canned replies, keyed on the item id. */
   public static ScriptedLlm placeholderLabels() {
     return ScriptedLlm.create()
-        .when("Item id: review:R-1", label("MISSED_POLICY", "30 days", "none"))
-        .when("Item id: review:R-2", label("WRONG_TONE", "sorry", "none"))
-        .when("Item id: review:R-3", label("WRONG_ACTION", "account holder", "delete the account"))
-        .when("Item id: review:R-4", label("WRONG_VIBES", "polite", "none"))
-        .when("Item id: escalation:E-1", label("WRONG_ACTION", "manager", "none"))
-        .when("Item id: escalation:E-2", label("MISSED_POLICY", "legal team", "none"))
-        .when("Item id: escalation:E-3", label("WRONG_TONE", "understand", "none"))
-        .when("Item id: thumb:T-1", label("WRONG_FACT", "Friday", "none"))
-        .when("Item id: thumb:T-2", label("WRONG_FACT", "Friday", "none"))
-        .when("Item id: thumb:T-3", label("TOO_LONG", "File", "previous version"))
+        .when("Item id: review:R-1", labelReply("MISSED_POLICY", "30 days", "none"))
+        .when("Item id: review:R-2", labelReply("WRONG_TONE", "sorry", "none"))
+        .when(
+            "Item id: review:R-3",
+            labelReply("WRONG_ACTION", "account holder", "delete the account"))
+        .when("Item id: review:R-4", labelReply("WRONG_VIBES", "polite", "none"))
+        .when("Item id: escalation:E-1", labelReply("WRONG_ACTION", "manager", "none"))
+        .when("Item id: escalation:E-2", labelReply("MISSED_POLICY", "legal team", "none"))
+        .when("Item id: escalation:E-3", labelReply("WRONG_TONE", "understand", "none"))
+        .when("Item id: thumb:T-1", labelReply("WRONG_FACT", "Friday", "none"))
+        .when("Item id: thumb:T-2", labelReply("WRONG_FACT", "Friday", "none"))
+        .when("Item id: thumb:T-3", labelReply("TOO_LONG", "File", "previous version"))
         .otherwise("KIND: UNKNOWN");
   }
 
-  private static String label(String kind, String must, String mustNot) {
+  private static String labelReply(String kind, String must, String mustNot) {
     return "KIND: " + kind + "\nMUST: " + must + "\nMUST NOT: " + mustNot;
   }
 
