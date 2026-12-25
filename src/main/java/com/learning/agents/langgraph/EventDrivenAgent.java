@@ -765,12 +765,18 @@ public class EventDrivenAgent {
   /**
    * Starts a new run from an empty world; a crash propagates to the caller.
    *
-   * @throws IllegalStateException if the graph returned no state, which LangGraph4j does when the
-   *     calling thread is already interrupted; the interrupt flag is left set
+   * @throws IllegalStateException if the calling thread is already interrupted when {@code start}
+   *     is called (LangGraph4j then returns no state); the interrupt flag is left set. A thread
+   *     interrupted after the call began, before it saw any state, gets an empty world ended as
+   *     interrupted.
    */
   static World start(Env env, FileSystemSaver saver) throws Exception {
     var bound = env.onCurrentThread();
-    return run(bound, build(bound, saver), GraphInput.args(Map.of(EventState.WORLD, new World())));
+    return run(
+        bound,
+        build(bound, saver),
+        GraphInput.args(Map.of(EventState.WORLD, new World())),
+        !bound.caller().isInterrupted());
   }
 
   /**
@@ -779,7 +785,7 @@ public class EventDrivenAgent {
    */
   static World resume(Env env, FileSystemSaver saver) throws Exception {
     var bound = env.onCurrentThread();
-    return run(bound, build(bound, saver), GraphInput.resume());
+    return run(bound, build(bound, saver), GraphInput.resume(), false);
   }
 
   /**
@@ -792,16 +798,20 @@ public class EventDrivenAgent {
    * caller stops waiting, and every node that calls the model or writes an effect checks that
    * first: after the interrupt, no model call and no effect starts.
    */
-  private static World run(Env env, CompiledGraph<EventState> graph, GraphInput input) {
+  private static World run(
+      Env env, CompiledGraph<EventState> graph, GraphInput input, boolean emptyIfInterrupted) {
     World w;
     try {
-      w =
-          graph
-              .invoke(input, config())
-              .orElseThrow(() ->
-                  new IllegalStateException(
-                      "the graph returned no state (was the thread already interrupted?)"))
-              .world();
+      var state = graph.invoke(input, config());
+      if (state.isPresent()) {
+        w = state.get().world();
+      } else if (emptyIfInterrupted && env.caller().isInterrupted()) {
+        // Interrupted before the caller read any step: nothing ran that the caller saw.
+        w = new World();
+      } else {
+        throw new IllegalStateException(
+            "the graph returned no state (was the thread already interrupted?)");
+      }
     } finally {
       env.closed().set(true);
     }

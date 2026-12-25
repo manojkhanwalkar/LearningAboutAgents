@@ -38,6 +38,9 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
+import java.util.concurrent.CopyOnWriteArrayList;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.BooleanSupplier;
 import java.util.function.Function;
@@ -569,32 +572,45 @@ class EventDrivenAgentTest {
   @Test
   void interruptOfTheCallerMidRunEndsItAndLeavesNoPoolThreadFlagged() throws Exception {
     Thread caller = Thread.currentThread();
-    var nodeThreads = new ArrayList<Thread>();
-    var source =
-        List.of(delivery(1, "a", 10, "x"), delivery(1, "b", 20, "x"), delivery(1, "c", 30, "x"));
+    var nodeThreads = new CopyOnWriteArrayList<Thread>();
+    var startReturned = new CountDownLatch(1);
+    var modelCallEnded = new CountDownLatch(1);
     Function<String, String> llm =
         prompt -> {
           nodeThreads.add(Thread.currentThread());
           caller.interrupt();
+          try {
+            // Hold the model call until start has returned, so the interrupt lands at a known
+            // point and the run is closed before any later step can start.
+            startReturned.await(10, TimeUnit.SECONDS);
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          } finally {
+            modelCallEnded.countDown();
+          }
           return "ACTION: reply";
         };
+    var source =
+        List.of(delivery(1, "a", 10, "x"), delivery(1, "b", 20, "x"), delivery(1, "c", 30, "x"));
     var sink = new EffectSink();
     try {
       var w = EventDrivenAgent.start(env(llm, source, Limits.DEFAULT, sink, () -> false), null);
 
       assertTrue(caller.isInterrupted(), "the caller's flag is left set");
-      assertTrue(sink.keys().isEmpty(), "no effect starts after the interrupt");
+      Thread.interrupted();
       assertEquals(EventDrivenAgent.INTERRUPTED, w.endReason());
       assertTrue(w.done());
-      assertEquals(1, nodeThreads.size(), "the model was called once, then the run stopped");
-      assertTrue(w.llmCalls() <= 1, "the returned state may predate the call's own node");
       assertEquals(0, w.count(PROCESSED));
-      assertTrue(w.count(ABANDONED) >= 1, "the event in hand is abandoned");
       assertBalanced(w);
+      startReturned.countDown();
+      assertTrue(modelCallEnded.await(10, TimeUnit.SECONDS), "the model call ended");
+      assertTrue(sink.keys().isEmpty(), "no effect starts after the interrupt");
+      assertEquals(1, nodeThreads.size(), "the model was called once, then the run stopped");
       for (Thread t : nodeThreads) {
         assertTrue(t == caller || !t.isInterrupted(), "no pool thread is left interrupted");
       }
     } finally {
+      startReturned.countDown();
       Thread.interrupted();
     }
   }

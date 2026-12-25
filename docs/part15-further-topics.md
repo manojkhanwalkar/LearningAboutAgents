@@ -1378,7 +1378,8 @@ forward to the next event.
   counts what it held as abandoned and leaves the flag set. LangGraph4j would go on running steps on the pool after
   that, so the run is marked closed when `start` returns, and `wait`, `classify` and `act` check it before any step,
   model call or effect. A thread that is already interrupted when `start` is called gets no run at all: LangGraph4j
-  returns no state and `start` throws `IllegalStateException`. The step that would pass `MAX_STEPS` is not counted,
+  returns no state and `start` throws `IllegalStateException`. A thread interrupted just after `start` began, before it read
+  any step, gets an empty world ended `interrupted`. The step that would pass `MAX_STEPS` is not counted,
   so a capped run reports `steps 400 (cap 400)`. The idle path, a queue and a source that are empty, makes no
   model call. Whatever is queued when the run stops is **abandoned**: dropped and counted, not drained.
 - **The counters add up.** Every received event ends in exactly one of processed, deduped, dropped-full, late, rejected,
