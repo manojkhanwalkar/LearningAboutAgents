@@ -1922,7 +1922,8 @@ loop then replaces its one-thread pool, so a timed-out tool that ignores the int
 (it leaks its thread instead, at most one per turn).
 
 **The caller's own interrupt flag.** If the thread that runs the loop is interrupted (`Thread.interrupt`), the run stops
-`INTERRUPTED` too, and the flag is left **set**, as chapter 73 does. The token and the loop read the *caller's* flag
+`INTERRUPTED` too, a tool in flight gets the same grace period (so a tool that honours the token is counted cancelled,
+not abandoned), and the flag is left **set**, as chapter 73 does. The token and the loop read the *caller's* flag
 through the thread object recorded when the run began, never `Thread.currentThread()`, because a tool asks from the pool
 thread, whose flag says nothing about the person. Chapter 72 found the same bug in the event-driven agent: a flag read
 on a pool worker is the wrong thread's flag.

@@ -59,7 +59,8 @@ import java.util.function.LongSupplier;
  * shutdownNow}'s interrupt ends only if the tool honours interrupts). The model call is not
  * cancellable: an interrupt that arrives during it is acted on when the call returns, and the reply
  * is kept but not acted on. If the <em>caller</em> thread is interrupted ({@link
- * Thread#interrupt}), the run stops the same way, and the caller's flag is left set.
+ * Thread#interrupt}), the run stops the same way (a tool in flight gets the same grace period), and
+ * the caller's flag is left set.
  *
  * <p><b>Pause and resume.</b> A pause takes effect between turns. The loop thread blocks, with all
  * its state (transcript, counters, turn number) in memory, until {@link Steering#resume}, an
@@ -544,49 +545,60 @@ public final class SteeringLoop {
       return Optional.empty();
     }
 
-    /** Submits the tool and waits for it, watching the steering and the clock. */
+    /**
+     * Submits the tool and waits for it, watching the steering and the clock. An interrupt of the
+     * caller thread is handled like {@link Steering#interrupt()}: the tool gets its grace period,
+     * and the caller's flag is set again before this returns.
+     */
     private ToolEnd runTool(SteerTool tool, Map<String, Object> args) {
       Future<SteerTool.ToolOutput> future =
           pool.submit(() -> tool.handler().run(args, steering.token()));
       long started = config.clockMs().getAsLong();
       long cancelSeen = -1;
       long pollMs = config.pollInterval().toMillis();
-      while (true) {
-        try {
-          SteerTool.ToolOutput out = future.get(pollMs, TimeUnit.MILLISECONDS);
-          return out == null ? new Failed("NullPointerException") : new Done(out);
-        } catch (TimeoutException e) {
-          // not finished: look at the clock and the steering below
-        } catch (ExecutionException e) {
-          return new Failed(e.getCause().getClass().getSimpleName());
-        } catch (CancellationException e) {
-          return new Failed("CancellationException");
-        } catch (InterruptedException e) {
-          // The caller's own flag: leave it set, tell the steering, and stop waiting.
-          Thread.currentThread().interrupt();
-          steering.callerInterrupted();
-          future.cancel(true);
-          return new Stopped(true);
-        }
-        long now = config.clockMs().getAsLong();
-        if (steering.isInterrupted()) {
-          if (cancelSeen < 0) {
-            cancelSeen = now;
-          } else if (now - cancelSeen >= config.cancelGrace().toMillis()) {
-            future.cancel(true);
-            return new Stopped(true);
+      boolean callerFlag = false;
+      try {
+        while (true) {
+          try {
+            SteerTool.ToolOutput out = future.get(pollMs, TimeUnit.MILLISECONDS);
+            return out == null ? new Failed("NullPointerException") : new Done(out);
+          } catch (TimeoutException e) {
+            // not finished: look at the clock and the steering below
+          } catch (ExecutionException e) {
+            return new Failed(e.getCause().getClass().getSimpleName());
+          } catch (CancellationException e) {
+            return new Failed("CancellationException");
+          } catch (InterruptedException e) {
+            // The caller's own flag, cleared by the wait: tell the steering and go on waiting with
+            // the grace period, like interrupt(); the finally sets the flag again.
+            callerFlag = true;
+            steering.callerInterrupted();
           }
-        } else if (now - started >= config.toolTimeout().toMillis()) {
-          future.cancel(true);
-          replacePool();
-          return new TimedOut();
+          long now = config.clockMs().getAsLong();
+          if (steering.isInterrupted()) {
+            if (cancelSeen < 0) {
+              cancelSeen = now;
+            } else if (now - cancelSeen >= config.cancelGrace().toMillis()) {
+              future.cancel(true);
+              return new Stopped(true);
+            }
+          } else if (now - started >= config.toolTimeout().toMillis()) {
+            future.cancel(true);
+            replacePool();
+            return new TimedOut();
+          }
+        }
+      } finally {
+        if (callerFlag) {
+          Thread.currentThread().interrupt();
         }
       }
     }
 
     /**
-     * A timed-out tool that ignores interrupts still holds the pool's one thread; later tools of the
-     * run get a fresh pool instead of queueing behind it. At most one thread per turn is left behind.
+     * A timed-out tool that ignores interrupts still holds the pool's one thread; later tools of
+     * the run get a fresh pool instead of queueing behind it. At most one thread per turn is left
+     * behind.
      */
     private void replacePool() {
       pool.shutdownNow();

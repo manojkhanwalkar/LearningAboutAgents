@@ -514,9 +514,15 @@ class SteeringLoopTest {
                 .run("t", steering));
     assertTrue(started.await(WAIT_SECONDS, TimeUnit.SECONDS));
     running.thread.interrupt();
+    // Each tick lets the tool look at its token again; it stops once the loop has seen the flag.
+    awaitTrue(() -> {
+      ticks.release();
+      return running.result.isDone();
+    });
     Result r = running.get();
     assertEquals(Stop.INTERRUPTED, r.stop());
     assertEquals(1, r.cancelledTools());
+    assertEquals(0, r.abandonedTools());
     assertTrue(running.flagAfter, "the caller's interrupt flag must stay set");
     assertTrue(steering.isInterrupted());
   }
@@ -1135,6 +1141,37 @@ class SteeringLoopTest {
   }
 
   @Test
+  void callerInterruptGivesCooperativeToolItsGraceAndCountsItCancelled() throws Exception {
+    var steering = new Steering();
+    var started = new CountDownLatch(1);
+    var polite =
+        SteerTool.of(
+            "slow",
+            "waits on the token only",
+            List.of(),
+            Tool.Tier.READ,
+            (a, token) -> {
+              started.countDown();
+              while (!token.awaitCancelled(WAIT_SECONDS * 1_000)) {
+                // keep waiting
+              }
+              return ToolOutput.cancelled("stopped");
+            });
+    var running =
+        new Running(() ->
+            loop(script(new ArrayList<>(), CALL_SLOW), List.of(polite), new Clock(), e -> {})
+                .run("t", steering));
+    assertTrue(started.await(WAIT_SECONDS, TimeUnit.SECONDS));
+    running.thread.interrupt();
+    Result r = running.get();
+    assertEquals(Stop.INTERRUPTED, r.stop());
+    assertEquals(1, r.cancelledTools());
+    assertEquals(0, r.abandonedTools(), "the tool honoured the token, so it was not abandoned");
+    assertEquals(1, r.outcomes().get(Outcome.TOOL_CANCELLED));
+    assertTrue(running.flagAfter, "the caller's interrupt flag must stay set");
+  }
+
+  @Test
   void theGracePeriodEndsExactlyAtItsLimitOnTheClock() throws Exception {
     var steering = new Steering();
     var started = new CountDownLatch(1);
@@ -1215,7 +1252,8 @@ class SteeringLoopTest {
     var l = loop(script(new ArrayList<>(), "no label"), List.of(fast()), new Clock(), e -> {});
     Result spent = l.run("t", new Steering());
     assertEquals(Stop.MAX_TURNS, spent.stop());
-    assertThrows(IllegalArgumentException.class, () -> l.continueRun(spent, "more", new Steering()));
+    assertThrows(
+        IllegalArgumentException.class, () -> l.continueRun(spent, "more", new Steering()));
   }
 
   @Test
