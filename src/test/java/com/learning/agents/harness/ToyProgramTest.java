@@ -58,6 +58,10 @@ class ToyProgramTest {
         "f(1) failed: arithmetic error",
         run("f 1 = 1", "f(x) = 999999999 * 999999999 * 999999999 * x\n").message());
     assertEquals(
+        "f(1) failed: arithmetic error",
+        run("f 1 = 1", "f(x) = (0 - 536870912) * 536870912 * 32 / -1\n").message(),
+        "the smallest long divided by -1 overflows");
+    assertEquals(
         "f(1) failed: unexpected text in the expression", run("f 1 = 1", "f(x) = 1 1\n").message());
     assertEquals(
         "f(1) failed: a closing parenthesis is missing", run("f 1 = 1", "f(x) = (1\n").message());

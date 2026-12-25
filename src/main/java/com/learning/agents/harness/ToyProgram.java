@@ -148,7 +148,7 @@ final class ToyProgram {
         if (accept('*')) {
           value = Math.multiplyExact(value, factor());
         } else if (accept('/')) {
-          value = value / factor();
+          value = Math.divideExact(value, factor());
         } else {
           return value;
         }
