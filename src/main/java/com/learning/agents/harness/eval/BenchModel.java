@@ -36,11 +36,14 @@ final class BenchModel implements Function<String, String> {
 
   private static final Pattern RESULT = Pattern.compile("<result>(.*?)</result>", Pattern.DOTALL);
 
+  /** The read-only check call after a blocked finish; support-desk's needs the task's customer. */
   private static final Map<String, String> CHECK_TOOL =
       Map.of(
-          "bug-fix", "run_visible_tests",
-          "support-desk", "list_charges",
-          "scheduling", "show_calendar");
+          "bug-fix", "run_visible_tests {}",
+          "support-desk", "list_charges {\"customer\": %s}",
+          "scheduling", "show_calendar {}");
+
+  private static final Pattern TASK_CUSTOMER = Pattern.compile("customer (\\d+)");
 
   private final Function<String, String> script;
   private final String environment;
@@ -95,7 +98,9 @@ final class BenchModel implements Function<String, String> {
     int blocked = indexOfBlock(results);
     if (blocked >= 0) {
       if (blocked == results.size() - 1) {
-        return "TOOL: " + CHECK_TOOL.get(environment) + " {}";
+        var customer = TASK_CUSTOMER.matcher(prompt);
+        String arg = customer.find() ? customer.group(1) : "0";
+        return "TOOL: " + CHECK_TOOL.get(environment).replace("%s", arg);
       }
       hidden.add(blocked);
       hidden.add(blocked + 1);

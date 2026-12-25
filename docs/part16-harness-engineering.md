@@ -3295,8 +3295,8 @@ config    pass@1           pass@4           pass^4            turns  tokens erro
 base      24/48 (50%)      11/12 (92%)      1/12 (8%)           3.7   58830      0    0.1177
 +shaping  25/48 (52%)      11/12 (92%)      1/12 (8%)           3.8   59726      0    0.1195
 +todo     25/48 (52%)      11/12 (92%)      1/12 (8%)           4.8  106774      0    0.2135
-+verify   28/48 (58%)      12/12 (100%)     1/12 (8%)           4.9   89219      0    0.1784
-all       44/48 (92%)      12/12 (100%)     9/12 (75%)          7.4  156923      0    0.3138
++verify   28/48 (58%)      12/12 (100%)     1/12 (8%)           4.9   89201      0    0.1784
+all       44/48 (92%)      12/12 (100%)     9/12 (75%)          7.4  156890      0    0.3138
 pass@1 counts trials, pass@k and pass^k count tasks; est. $ is chars/4 tokens at $0.002 per 1k tokens (assumed)
 
 Against base (pass@1, 95% Wilson interval):

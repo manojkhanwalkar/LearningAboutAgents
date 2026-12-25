@@ -113,6 +113,19 @@ class HarnessBenchTest {
   }
 
   @Test
+  void blockedFinishIsFollowedByValidCheckSoNoRunIsReleasedUnchecked() {
+    var results = scripted(4, 16).results();
+
+    for (String config : List.of("+verify", "all")) {
+      for (RunResult r : results.runs()) {
+        if (r.config().equals(config)) {
+          assertEquals("FINAL_ANSWER", r.stop(), config + " " + r.task() + " trial " + r.trial());
+        }
+      }
+    }
+  }
+
+  @Test
   void theDrawIsFixedPerRunAndTheRateIsCapped() {
     assertEquals(BenchModel.draw("bug-fix", 11, 2), BenchModel.draw("bug-fix", 11, 2), 0.0);
     assertTrue(BenchModel.draw("bug-fix", 11, 2) != BenchModel.draw("bug-fix", 11, 3));
