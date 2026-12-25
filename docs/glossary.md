@@ -182,6 +182,10 @@
 | **Progress file** | `progress.md`: an append-only, size-capped list of one-line entries; the model adds short notes and code adds the status lines (PASSED, IN PROGRESS, BLOCKED, REGRESSION) |
 | **In-progress note** | The line code appends when a session's turn budget ends without a pass: the feature, the edits kept and the last test result, so the next session knows where the work stands even if the model wrote nothing |
 | **Artifact handoff** | Carrying work between sessions through files (feature list, progress, journal) that code can check, instead of the model's memory or its own notes |
+| **Agent environment** | A task, a state the agent changes through tools and a grader that checks the resulting state: `reset(seed)` starts an episode, `step(action)` gives an observation and a done flag, `grade()` gives a score from 0 to 1 with per-check results |
+| **Episode** | One run of an agent in an environment, from `reset` to `grade`, on a fresh copy of the state so nothing leaks to the next episode |
+| **End-state grader** | A grader that reads the final state (a file, the refund records, a calendar) and never the agent's claim that it is done; an untouched state scores 0 |
+| **Seeded task** | A task whose names, numbers and duplicated records come from a seed: the same seed gives the same task byte for byte, other seeds give other versions of it |
 | **Approver** | The function that answers an `ask` in place of a person; the default says no, and an approver that throws or is cancelled by the timeout is a no |
 | **Rejected rules file** | A rules file with any malformed line is dropped whole and reported with line numbers, never partly loaded, because the unreadable line may be a `deny`; the run falls back to the mode's defaults and a mode that would allow writes unasked steps down to default |
 | **Path normalisation** | Turning `./`, `//`, backslashes and `..` into one workspace-relative path before a rule is matched; a path that climbs out of the workspace or starts at a root is denied, not matched |
