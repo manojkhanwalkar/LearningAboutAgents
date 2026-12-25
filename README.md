@@ -210,6 +210,16 @@ would work against a real service by changing a base URL and credentials. Read t
 | `integrations.ResilientApiClient` | **Real API behaviour**: rate limits, retries with backoff, pagination for the model or by the tool, idempotency keys, tolerant parsing of changed responses and conditional requests. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.integrations.ResilientApiClient` |
 | `integrations.TriggeredAgent` | **Webhooks and schedules**: signed webhooks with replay protection, quick acknowledgement and a work queue, deduplication and ordering, scheduled runs with catch-up, and polling with a saved cursor. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.integrations.TriggeredAgent` |
 
+**Workflows**
+
+Business processes that run for days against the fake services: the workflow engine owns state, deadlines and
+waiting, and the model is used only where language is needed. Read them in
+[Part 18](docs/part18-processes-and-documents.md).
+
+| Example | Concept | Run |
+|---|---|---|
+| `workflow.HybridWorkflow` | **Hybrid workflow**: an onboarding process where code owns state, deadlines and waiting, the LLM drafts and answers, people review, and the process survives restarts. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.workflow.HybridWorkflow` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
