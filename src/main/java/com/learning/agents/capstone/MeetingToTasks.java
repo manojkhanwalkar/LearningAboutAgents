@@ -224,7 +224,9 @@ public final class MeetingToTasks {
    * The result of acting on an approval.
    *
    * @param created tasks this run created
-   * @param duplicates approved tasks the tracker already had
+   * @param duplicates approved tasks the tracker already had, with the same details
+   * @param conflicts approved tasks the tracker already had with other details (an edited owner or
+   *     date, answered 422): the tracker keeps what it had, the change was not applied
    * @param rejectedLines approved-text {@code TASK:} lines that failed the checks, plus lines over
    *     the cap
    * @param failed tasks whose call failed (safe to run again)
@@ -233,6 +235,7 @@ public final class MeetingToTasks {
       Result result,
       int created,
       int duplicates,
+      int conflicts,
       int rejectedLines,
       int failed,
       FollowUp followUp,
@@ -321,6 +324,9 @@ public final class MeetingToTasks {
     }
     if (skipped > 0) {
       lines.add("NOTE: " + skipped + " actions were left out (duplicates or too many)");
+    }
+    if (shown.cut()) {
+      lines.add("NOTE: the transcript was cut to fit; later actions may be missing");
     }
     String draft = String.join("\n", lines);
     ReviewQueue.ReviewItem item =
@@ -508,11 +514,13 @@ public final class MeetingToTasks {
             .orElseThrow(() -> new IllegalArgumentException("unknown review item"));
     if (item.status() == Status.PENDING || item.status() == Status.REJECTED) {
       trace.add("execute " + plan.meeting().id() + ": not approved (" + item.status() + ")");
-      return new Outcome(Result.NOT_APPROVED, 0, 0, 0, 0, FollowUp.SKIPPED, Optional.empty());
+      return new Outcome(
+          Result.NOT_APPROVED, 0, 0, 0, 0, 0, FollowUp.SKIPPED, Optional.empty());
     }
     if (executed.contains(plan.reviewId())) {
       trace.add("execute " + plan.meeting().id() + ": already run");
-      return new Outcome(Result.ALREADY_RUN, 0, 0, 0, 0, FollowUp.SKIPPED, Optional.empty());
+      return new Outcome(
+          Result.ALREADY_RUN, 0, 0, 0, 0, 0, FollowUp.SKIPPED, Optional.empty());
     }
     String approved = item.decision().finalText();
     int rejected = 0;
@@ -532,7 +540,10 @@ public final class MeetingToTasks {
     }
     int created = 0;
     int duplicates = 0;
+    int conflicts = 0;
     int failed = 0;
+    var inTracker = new ArrayList<Task>();
+    var notApplied = new LinkedHashMap<Task, String>();
     for (var entry : tasks.entrySet()) {
       Task t = entry.getValue();
       String body =
@@ -545,18 +556,22 @@ public final class MeetingToTasks {
         } else {
           created++;
         }
+        inTracker.add(t);
       } catch (ToolErrorException e) {
-        // 422: the key was used before with other details, so this task already exists.
+        // 422: the key was used before with other details. The task exists, but not as approved
+        // here: the tracker keeps the earlier owner and date, so this is reported, not hidden.
         if (e.getMessage().contains("(422)")) {
-          duplicates++;
+          conflicts++;
+          notApplied.put(t, "the tracker already has this task with other details");
         } else {
           failed++;
+          notApplied.put(t, "not created, run again");
         }
       }
     }
     FollowUp followUp = tasks.isEmpty() ? FollowUp.SKIPPED : followUp(plan.meeting());
-    Email email = email(plan, tasks.values());
-    if (failed == 0) {
+    Email email = email(plan, inTracker, notApplied);
+    if (failed == 0 && followUp != FollowUp.FAILED) {
       executed.add(plan.reviewId());
     }
     trace.add(
@@ -566,6 +581,8 @@ public final class MeetingToTasks {
             + created
             + " duplicates="
             + duplicates
+            + " conflicts="
+            + conflicts
             + " rejectedLines="
             + rejected
             + " failed="
@@ -573,7 +590,14 @@ public final class MeetingToTasks {
             + " followUp="
             + followUp);
     return new Outcome(
-        Result.DONE, created, duplicates, rejected, failed, followUp, Optional.of(email));
+        Result.DONE,
+        created,
+        duplicates,
+        conflicts,
+        rejected,
+        failed,
+        followUp,
+        Optional.of(email));
   }
 
   /** One {@code TASK:} body: {@code ownerId | title | yyyy-MM-dd}, strictly, or null. */
@@ -627,7 +651,11 @@ public final class MeetingToTasks {
     }
   }
 
-  private static Email email(Plan plan, Collection<Task> tasks) {
+  /**
+   * The summary draft. Only tasks the tracker holds as approved are listed as tasks and addressed;
+   * the others are listed apart, so whoever sends it does not announce a change that did not happen.
+   */
+  private static Email email(Plan plan, Collection<Task> tasks, Map<Task, String> notApplied) {
     var body = new ArrayList<String>();
     body.add("Summary of " + plan.meeting().title() + " on " + plan.meeting().date());
     body.add("");
@@ -639,6 +667,14 @@ public final class MeetingToTasks {
     for (Task t : tasks) {
       to.add(t.owner().email());
       body.add("- " + t.owner().name() + ": " + t.title() + " (due " + t.due() + ")");
+    }
+    if (!notApplied.isEmpty()) {
+      body.add("");
+      body.add("Not in the tracker as written (check before sending):");
+      notApplied.forEach(
+          (t, why) ->
+              body.add(
+                  "- " + t.owner().name() + ": " + t.title() + " (due " + t.due() + "): " + why));
     }
     return new Email(
         List.copyOf(to), "Meeting summary: " + plan.meeting().title(), String.join("\n", body));

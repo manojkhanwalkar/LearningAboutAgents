@@ -371,8 +371,42 @@ class MeetingToTasksTest {
     approveEdited(p2, "TASK: u1 | Send the revised budget to finance | 2026-03-20");
     Outcome out = second.execute(p2);
     assertEquals(0, out.created());
-    assertEquals(1, out.duplicates());
+    assertEquals(0, out.duplicates());
+    assertEquals(1, out.conflicts(), "an edited owner or date is reported, not hidden");
     assertEquals(3, fakes.taskTracker().items().size());
+    String body = out.email().orElseThrow().body();
+    assertFalse(
+        body.contains("- Maria Gomez: Send the revised budget to finance (due 2026-03-20)\n"),
+        "the email does not announce a change the tracker did not make");
+    assertTrue(
+        body.contains("check before sending")
+            && body.contains("the tracker already has this task with other details"));
+    assertTrue(out.email().orElseThrow().to().isEmpty());
+  }
+
+  @Test
+  void aCutTranscriptIsNotedInTheDraft() throws Exception {
+    var lines = new ArrayList<String>();
+    for (int i = 0; i < MeetingToTasks.MAX_LINES + 1; i++) {
+      lines.add("A: b");
+    }
+    var flow = flow(p -> "");
+    assertTrue(flow.plan(meeting(lines)).draft().contains("NOTE: the transcript was cut"));
+    assertFalse(flow.plan(meeting(List.of("a: b"))).draft().contains("cut"));
+  }
+
+  @Test
+  void aFailedFollowUpIsTriedAgainOnTheNextRun() throws Exception {
+    var flow = sampleFlow();
+    Plan plan = flow.plan(MeetingToTasks.sampleMeeting());
+    approve(plan);
+    fakes.calendar().faults().unavailable("/events", ResilientApiClient.MAX_ATTEMPTS);
+    assertEquals(FollowUp.FAILED, flow.execute(plan).followUp());
+    Outcome again = flow.execute(plan);
+    assertEquals(Result.DONE, again.result());
+    assertEquals(FollowUp.BOOKED, again.followUp());
+    assertEquals(3, again.duplicates());
+    assertEquals(1, fakes.calendar().items().size());
   }
 
   @Test
@@ -404,6 +438,9 @@ class MeetingToTasksTest {
     Outcome first = flow.execute(plan);
     assertEquals(1, first.failed());
     assertEquals(2, first.created());
+    String body = first.email().orElseThrow().body();
+    assertEquals(1, body.split("not created, run again", -1).length - 1);
+    assertEquals(2, first.email().orElseThrow().to().size(), "only owners of tasks that exist");
     Outcome second = flow.execute(plan);
     assertEquals(Result.DONE, second.result());
     assertEquals(0, second.failed());
