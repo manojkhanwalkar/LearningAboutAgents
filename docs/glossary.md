@@ -169,6 +169,12 @@
 | **Injected clock** | A time source passed in as a parameter (here a counter the sample or test moves), so timeouts, grace periods and a scripted user's timeline run without sleeping and give the same result every time |
 | **Caller thread** | The thread that runs the loop and calls the model; its own interrupt flag stops the run and is left set, and tools on pool threads read it through the stored thread object, not through `Thread.currentThread()` |
 | **Abandoned tool** | A tool that ignored the cancellation token past the grace period: its future is cancelled, the run ends, and it is counted separately because its thread may keep running |
+| **Todo list** | A list of items, each with text and a status, that the model writes through `todo_write` and the harness keeps, polices and shows again after the conversation in every prompt; it is a view of what the model says it is doing, not a verification |
+| **in_progress** | The todo status of the one item being worked on (at most one at a time; none is allowed); an item must be `in_progress` before it can be `done` |
+| **Stale list** | A todo list that has not changed for a number of turns (`STALE_TURNS = 3`); a refused write, a write that changes nothing and a turn with no write all leave it stale |
+| **Stale reminder** | One line the harness adds after the list when the stale counter is a positive multiple of the threshold; added by the prompt builder, so no model text can add or suppress it |
+| **Final item** | A `done` todo item: its text and status can no longer change, so it cannot be reopened or edited, and no item can be removed |
+| **Code judge** | A check written as code that reads the real state (here the project's files) to say whether a step is done, instead of trusting the model's claim or its todo list |
 | **Approver** | The function that answers an `ask` in place of a person; the default says no, and an approver that throws or is cancelled by the timeout is a no |
 | **Rejected rules file** | A rules file with any malformed line is dropped whole and reported with line numbers, never partly loaded, because the unreadable line may be a `deny`; the run falls back to the mode's defaults and a mode that would allow writes unasked steps down to default |
 | **Path normalisation** | Turning `./`, `//`, backslashes and `..` into one workspace-relative path before a rule is matched; a path that climbs out of the workspace or starts at a root is denied, not matched |

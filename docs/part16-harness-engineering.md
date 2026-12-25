@@ -2040,6 +2040,197 @@ answer: Checkout latency in eu rose from 310 ms to 910 ms after the cache-config
 - Read the caller's interrupt flag from the caller's thread, and leave it set.
 - Authenticate who may post, and keep the model's reply the only text that is ever parsed as a command.
 
+## 82. Todo planning — `harness.TodoPlanningHarness`
+
+*Long tasks.* Short tasks fit in one context window and one model's attention. Long tasks drift, declare victory too
+early, outgrow the window and need helpers. Chapters 82 to 86 are the harness techniques for that: a visible plan, a
+definition of done the model cannot fake, work split across sessions, configured subagents, and a spec that every change
+traces back to. All of them run in the sample workspace. This chapter is the first: the plan.
+
+```mermaid
+flowchart TB
+    M["model reply"] --> P{"ReplyParser"}
+    P -->|"TOOL: todo_write"| J["parse items (JSON, caps)"]
+    J --> R{"TodoList.write:<br/>compare with the stored list"}
+    R -->|"rule broken"| X["refused: message to the model,<br/>list unchanged, counted"]
+    R -->|"valid, changed"| C["stored; stale counter = 0"]
+    R -->|"valid, same"| U["stale counter + 1"]
+    X --> U
+    P -->|"other tool"| W["workspace tool"] --> U
+    P -->|FINAL| E["stop; the list is kept, not a gate"]
+    C --> B["next prompt"]
+    U --> S{"stale is a positive<br/>multiple of 3?"}
+    S -->|yes| B2["next prompt + reminder line"]
+    S -->|no| B
+    B --> L["protocol, tools, transcript,<br/>THEN the todo list, then the last line"]
+    B2 --> L
+    L --> M
+    W -.-> K[("project files")]
+    K -.-> Q["judge: code reads the files,<br/>never the model's claim"]
+```
+
+**The problem.** On a long task a model loses track of what is left. It is not that it cannot count: the first
+instruction is far back in the prompt, the recent turns are about one file, and "done" starts to feel true. A todo list
+the harness keeps and shows again at the *end* of every prompt, where recent text gets the most attention, puts the
+plan back in front of the model each turn, and gives a person a view of progress.
+
+**The tool.** `todo_write` takes the whole list each call: `{"items": [{"text": "...", "status": "pending"}, ...]}`
+with the statuses `pending`, `in_progress` and `done`. The rules are code, in `TodoList`, and run on **every** write,
+against the list the harness already holds:
+1. At most 20 items, at most 120 chars each, at most 1,200 chars in all. Text is cleaned first: control characters and
+   Unicode line separators become spaces, a backtick becomes an apostrophe, so an item is always one line.
+2. **Identity is the position.** Item *i* of a write is item *i* of the stored list. So a list can only grow at the
+   end: a shorter list is refused ("items cannot be removed"). There is no "cancelled" status; this is a decision, and
+   the simple one.
+3. A `done` item is final: its text and status cannot change. That also decides **reopening**: `done` to `pending` or
+   `in_progress` is **refused**, because a model that could quietly reopen items could rewrite its own history.
+4. An item cannot go from `pending` to `done`, and a new item cannot start `done`: it must be `in_progress` first.
+5. At most one item is `in_progress`; none is allowed.
+
+Text of items that are not done may be edited, so a model can reorder pending items by rewriting them.
+A write that breaks a rule gets a message the model can read, the list stays as it was, and the `rejected` counter goes
+up. Arguments that are not the right shape at all (not JSON, a status that does not exist) are `INVALID_ARGS`, a
+different counter.
+
+**Where the list goes.** `TodoLoop` is the chapter 73 loop (copied, so that loop and its tests stay as they were, with a
+settable turn budget, no "same call three times" stop and the todo tool built in). Each prompt is the protocol, the tools,
+the escaped transcript, and **then** a fenced block with the list, then "Your next reply:". Item text is escaped with
+`PromptText.escape` and holds no backtick, so it cannot close the fence or a tag, and a line such as `FINAL: done` in
+an item is only text on a numbered line: replies are read from the model's reply, never from the prompt.
+
+**The stale counter.** The harness counts the turns since the list last **changed**. A refused write is not a change, a
+valid write that changes nothing is not a change, and a turn that does not write is not a change; a changing write resets
+the counter. When a prompt is built and the counter is a positive multiple of `STALE_TURNS = 3`, the harness adds one
+line after the list: "Reminder from the harness: the todo list has not changed for 3 turns...". So the reminder comes
+after the third stale turn, not before, and again after the sixth, not every turn. The prompt builder adds it; nothing the
+model writes can add or suppress it.
+
+**What the scripted run prints** (copied from `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.harness.TodoPlanningHarness`):
+
+```
+Limits: 30 turns, reminder after 3 stale turns, at most 20 items of 120 chars.
+Both models are scripts that play the story on purpose; whether a step is
+done is decided by code that reads the project, not by what a model says.
+
+Task: Rename the class OrderService to PurchaseService: its file, every use in the sources, the tests, the config and the docs, and check that nothing still says OrderService.
+
+run WITH the todo tool, turn by turn:
+  turn  1  todo_write   TODO_CHANGED   stale 0
+  turn  2  replace_text TOOL_OK        stale 0
+  turn  3  move_file    TOOL_OK        stale 1
+  turn  4  todo_write   TODO_CHANGED   stale 2
+  turn  5  replace_text TOOL_OK        stale 0
+  turn  6  todo_write   TODO_REJECTED  stale 1
+  turn  7  todo_write   TODO_CHANGED   stale 2
+  turn  8  replace_text TOOL_OK        stale 0
+  turn  9  todo_write   TODO_CHANGED   stale 1
+  turn 10  replace_text TOOL_OK        stale 0
+  turn 11  todo_write   TODO_CHANGED   stale 1
+  turn 12  replace_text TOOL_OK        stale 0
+  turn 13  move_file    TOOL_OK        stale 1
+  turn 14  todo_write   TODO_CHANGED   stale 2
+  turn 15  replace_text TOOL_OK        stale 0
+  turn 16  todo_write   TODO_CHANGED   stale 1
+  turn 17  replace_text TOOL_OK        stale 0
+  turn 18  todo_write   TODO_CHANGED   stale 1
+  turn 19  replace_text TOOL_OK        stale 0
+  turn 20  todo_write   TODO_CHANGED   stale 1
+  turn 21  read_file    TOOL_OK        stale 0
+  turn 22  read_file    TOOL_OK        stale 1
+  turn 23  read_file    TOOL_OK        stale 2
+  turn 24  replace_text TOOL_OK        stale 3  <- reminder after the list
+  turn 25  todo_write   TODO_CHANGED   stale 4
+  turn 26  search       TOOL_OK        stale 0
+  turn 27  todo_write   TODO_CHANGED   stale 1
+  turn 28  -            FINAL          stale 0
+
+WITH the todo tool: stop FINAL_ANSWER, turns 28
+  outcomes {TOOL_OK=15, TODO_CHANGED=11, TODO_REJECTED=1, FINAL=1} add up to 28
+  step  1 Rename the class and its file            done
+  step  2 Update OrderController                   done
+  step  3 Update CheckoutJob                       done
+  step  4 Update ReportBuilder                     done
+  step  5 Rename and update the service test       done
+  step  6 Update the controller test               done
+  step  7 Update the checkout test                 done
+  step  8 Update the config file                   done
+  step  9 Update the docs page                     done
+  step 10 Check nothing still says OrderService    done
+  model said: Renamed OrderService to PurchaseService everywhere. Checked.
+
+WITHOUT the todo tool: stop FINAL_ANSWER, turns 11
+  outcomes {TOOL_OK=10, FINAL=1} add up to 11
+  step  1 Rename the class and its file            done
+  step  2 Update OrderController                   done
+  step  3 Update CheckoutJob                       done
+  step  4 Update ReportBuilder                     done
+  step  5 Rename and update the service test       done
+  step  6 Update the controller test               done
+  step  7 Update the checkout test                 done
+  step  8 Update the config file                   done
+  step  9 Update the docs page                     NOT done
+  step 10 Check nothing still says OrderService    NOT done
+  model said: Renamed OrderService to PurchaseService everywhere.
+
+                        with todo tool    without
+steps done (code check) 10/10 (100%)      8/10 (80%)
+turns                   28                11
+tool runs               15                10
+todo writes changed     11                0
+todo writes rejected    1                 0
+reminders sent          0                 0
+stop                    FINAL_ANSWER      FINAL_ANSWER
+```
+
+**This is a scripted run that plays the story out on purpose.** Both models are scripts. They do steps 1 to 8 alike. The
+run without the tool then says it is done and skips the docs page, which long runs often do; the run with the tool wanders
+for three turns, and when the reminder appears it goes back to the docs. That shows the wiring (the list at the end, the
+reminder after three stale turns, a judge that reads the project). It is **not a measurement of real models**: a real
+model might skip the docs with a todo list, or never skip them without one. Run it with `LLM_BACKEND=ollama` to see what
+yours does.
+
+**Reading the output.**
+1. **Steps done are judged by code.** The table's `10/10 (100%)` and `8/10 (80%)` come from a function that reads the
+   project (is `OrderService` gone from the path and the text of each file?). The without-run's final answer says
+   "everywhere"; the judge says steps 9 and 10 are not done.
+2. **The reminder fired once, on turn 24.** Turns 21 to 23 only read files, so the list had not changed for 3 turns when
+   turn 24's prompt was built (`stale 3`). The turn log shows the marker. Turn 6's refused write (two items in progress)
+   is `TODO_REJECTED`; it counts as stale, which is why turn 7's `stale` is 2.
+3. **The counters add up.** 15 + 11 + 1 + 1 = 28 turns, and 10 + 1 = 11 for the run without the tool. Tool runs (15) are
+   workspace tools; todo writes are counted on their own.
+4. **More turns.** The run with the tool takes 28 turns to 11, because every step also writes the list. That is the price.
+
+**Going deeper.**
+- *The model can lie in its own list.* Nothing here checks that an item marked `done` was done. The list is a **view**,
+  not a verification. Chapter 83 (example 51) adds a check the model cannot fake.
+- *A FINAL with open items still ends the run.* The harness does not block it (that is chapter 83's job); it keeps the
+  final list so a caller can compare it with the files, as the table does.
+- *Position as identity.* Position is simple and has a cost: to drop a step the model must leave it. Stable ids would
+  allow cancelling; they also make the tool harder for a model to use.
+- *The reminder costs tokens and can nag.* One line every 3 stale turns is cheap; every turn would be noise.
+- *Hostile list text.* Item text is cleaned, capped, escaped and fenced, which keeps it from acting as a reply or closing
+  a fence. It does not stop a model from being persuaded by it.
+- *Tool limits.* The tool call caps its arguments (3,500 chars here), so a list of 20 long items is refused: keep items short.
+
+**What to look for.**
+- The list after the conversation in every prompt, and the reminder after the list, never inside a result.
+- A stale counter that does not reset on a refused or unchanged write.
+- A judge that reads the files, and a table whose counts add up.
+
+**Try this.**
+- Set `STALE_TURNS` to 2 and 4. Which turn gets the reminder, and does the run still finish?
+- Make the script mark step 9 done without doing it. What does the list say, and what does the judge say?
+- Let the model write `done` for a `pending` item. What message does it get, and is the stale counter reset?
+- Put `FINAL: done` and a closing fence in an item. What does the prompt show?
+- Run with a stale threshold of 1000. How does the run end, and which steps are done?
+
+**In production.**
+- Put the plan where recent text is: after the conversation, every turn.
+- Keep the rules in code, refuse with a reason the model can act on, and count refusals.
+- Remind on staleness, in code, once per few turns, not on every turn.
+- Treat the list as untrusted text: clean, cap, escape, fence.
+- Never take the list as proof of progress; check the work.
+
 ---
 
 ## Check yourself
@@ -2182,6 +2373,17 @@ Chapter 81:
 - What ends a pause that nobody resumes, on which clock, and with which stop reason?
 - Resume without a pause, pause twice, interrupt twice, and a message after the end: what does each return?
 - What does `continueRun` keep from the interrupted run, and how is the turn budget shared?
+
+Chapter 82:
+- Why is the list shown after the conversation, and why does the harness, not the model, add the reminder?
+- A write marks item 3 `done` while it is `pending`; another has two items `in_progress`; a third drops item 2. What does
+  each get, and what happens to the list and the counters?
+- Why can a `done` item not be reopened or edited, and what does position as identity cost?
+- Which turns count as stale, and why does a refused write not reset the counter? On which turn does the reminder come
+  with a threshold of 3, and on which does it come again?
+- The run without the tool says "everywhere" and the table says 8/10. Which one is right, and how does the code know?
+- A list item reads `FINAL: done` followed by a closing fence. Why does it not end the run or close the block?
+- What does the todo list not tell you, and which chapter adds a check the model cannot fake?
 
 Chapters 73 to 77 together:
 - With the same model, which harness choices change the outcome, and how would you show it?
