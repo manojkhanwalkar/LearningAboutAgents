@@ -197,6 +197,17 @@ from [Part 16](docs/part16-harness-engineering.md).
 | `harness.eval.TraceDebugger` | **Trace debugger**: step through a recorded run, find the first bad step, fork from it with one change, and diff two runs. | `./mvnw exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.learning.agents.harness.eval.TraceDebugger` |
 | `harness.eval.SelfImprovingHarness` | **Self-improving harness**: an optimizer agent edits prompts, tool descriptions and settings from failed traces; the bench accepts only edits that hold up on held-out tasks. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.eval.SelfImprovingHarness` |
 
+**Integrations**
+
+These samples talk over real HTTP to local fake services in `fakes/` (an OAuth server, billing, ticketing, CRM,
+calendar, task tracker and warehouse for one seeded fictional company, each on a free loopback port), so the same code
+would work against a real service by changing a base URL and credentials. Read them in
+[Part 17](docs/part17-real-systems.md).
+
+| Example | Concept | Run |
+|---|---|---|
+| `integrations.OAuthToolAuth` | **OAuth, scopes and secrets**: device-flow consent, per-tool scopes with step-up consent, token refresh and revocation, and secrets kept out of prompts and traces. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.integrations.OAuthToolAuth` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
