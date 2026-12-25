@@ -345,17 +345,27 @@ public final class IncrementalIndexer {
     int repaired = 0;
     int addedCount = 0;
     var targets = new ArrayList<Target>();
+    // Unchanged documents keep their place under the index cap, whatever their names sort as.
+    var keep = new HashSet<String>();
     int plannedTotal = 0;
     for (var item : scan.docs().entrySet()) {
+      DocEntry old = active.get(item.getKey());
+      if (old != null
+          && old.contentHash().equals(item.getValue().contentHash())
+          && old.chunks().stream().allMatch(c -> store.get(c.id()) != null)) {
+        keep.add(item.getKey());
+        plannedTotal += old.chunks().size();
+      }
+    }
+    for (var item : scan.docs().entrySet()) {
       String id = item.getKey();
+      if (keep.contains(id)) {
+        unchanged++;
+        continue;
+      }
       Scanned scanned = item.getValue();
       DocEntry old = active.get(id);
       boolean same = old != null && old.contentHash().equals(scanned.contentHash());
-      if (same && old.chunks().stream().allMatch(c -> store.get(c.id()) != null)) {
-        unchanged++;
-        plannedTotal += old.chunks().size();
-        continue;
-      }
       List<Piece> pieces = chunk(scanned.text());
       if (pieces.size() > MAX_CHUNKS_PER_DOC || plannedTotal + pieces.size() > MAX_CHUNKS) {
         // Refused: not indexed, and an earlier version is removed (the index fails closed).

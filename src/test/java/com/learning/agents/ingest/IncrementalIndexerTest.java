@@ -3,6 +3,7 @@ package com.learning.agents.ingest;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
+import static org.junit.jupiter.api.Assertions.assertNotSame;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertSame;
 import static org.junit.jupiter.api.Assertions.assertThrows;
@@ -470,6 +471,112 @@ class IncrementalIndexerTest {
     assertEquals(docsNeeded, report.added());
     assertEquals(1, report.refused().size());
     assertEquals(IncrementalIndexer.MAX_CHUNKS, indexer.store().size());
+  }
+
+  @Test
+  void unchangedDocumentsKeepTheirPlaceUnderTheIndexCap() throws IOException {
+    int perDoc = IncrementalIndexer.MAX_CHUNKS_PER_DOC;
+    for (int d = 0; d < IncrementalIndexer.MAX_CHUNKS / perDoc; d++) {
+      var text = new StringBuilder();
+      for (int i = 0; i < perDoc; i++) {
+        text.append("## s").append(i).append("\nd").append(d).append(" t").append(i).append("\n");
+      }
+      write(String.format("d%02d.md", d), text.toString());
+    }
+    indexer.run();
+    write("a-new.md", "one chunk");
+    var report = indexer.run();
+    assertEquals(List.of("a-new.md: too many chunks"), report.refused());
+    assertEquals(IncrementalIndexer.MAX_CHUNKS, indexer.store().size());
+    assertNull(new IncrementalIndexer(source, state, counting, clock).run().fullReindexReason());
+  }
+
+  @Test
+  void documentThatGrowsPastTheChunkCapLosesItsOldVersion() throws IOException {
+    write("a.md", POLICY);
+    indexer.run();
+    var many = new StringBuilder();
+    for (int i = 0; i <= IncrementalIndexer.MAX_CHUNKS_PER_DOC; i++) {
+      many.append("## s").append(i).append("\ntext ").append(i).append("\n");
+    }
+    write("a.md", many.toString());
+    var report = indexer.run();
+    assertEquals(List.of("a.md: too many chunks"), report.refused());
+    assertEquals(List.of(), indexer.chunkIdsOf("a.md"));
+    assertEquals(0, indexer.store().size());
+    assertNotNull(indexer.tombstone("a.md"));
+  }
+
+  @Test
+  void storedChunkWhoseHashDiffersIsNotReused() throws IOException {
+    write("a.md", POLICY);
+    indexer.run();
+    var tampered = new Embedding(new float[] {1f});
+    indexer.store().put("a.md#1", new StoredChunk("a.md", "tampered", "0".repeat(64), tampered));
+    write("a.md", POLICY.replace("gamma text three", "gamma changed"));
+    var report = indexer.run();
+    assertEquals(2, report.chunksEmbedded());
+    assertNotSame(tampered, indexer.store().get("a.md#1").embedding());
+  }
+
+  @Test
+  void runClearsStalenessOfDocumentsItLeavesUnchanged() throws IOException {
+    write("a.md", POLICY);
+    indexer.run();
+    write("a.md", POLICY.replace("alpha text one", "edited"));
+    indexer.check();
+    write("a.md", POLICY);
+    clock.advance(Duration.ofMinutes(10));
+    assertEquals(1, indexer.run().unchanged());
+    write("a.md", POLICY.replace("alpha text one", "edited again"));
+    assertEquals(Duration.ZERO, indexer.check().staleFor().get("a.md"));
+  }
+
+  @Test
+  void deletedDocumentThatComesBackIsMissingFromTheIndex() throws IOException {
+    write("a.md", POLICY);
+    indexer.run();
+    Files.delete(source.resolve("a.md"));
+    indexer.run();
+    write("a.md", POLICY);
+    assertEquals(List.of("a.md"), indexer.check().missingFromIndex());
+  }
+
+  @Test
+  void manifestOverTheTotalChunkCapIsRefused() throws IOException {
+    var json = new StringBuilder("{\"version\":1,\"docs\":{");
+    int perDoc = IncrementalIndexer.MAX_CHUNKS_PER_DOC;
+    for (int d = 0; d <= IncrementalIndexer.MAX_CHUNKS / perDoc; d++) {
+      json.append(d == 0 ? "" : ",")
+          .append("\"d")
+          .append(d)
+          .append(".md\":{\"contentHash\":\"")
+          .append("a".repeat(64))
+          .append("\",\"chunks\":[");
+      for (int i = 0; i < perDoc; i++) {
+        json.append(i == 0 ? "" : ",")
+            .append("{\"id\":\"d")
+            .append(d)
+            .append(".md#")
+            .append(i)
+            .append("\",\"hash\":\"")
+            .append("a".repeat(64))
+            .append("\"}");
+      }
+      json.append("]}");
+    }
+    Files.createDirectories(state);
+    Files.writeString(state.resolve("manifest.json"), json.append("}}"));
+    assertEquals(
+        "manifest lists too many chunks",
+        new IncrementalIndexer(source, state, counting, clock).run().fullReindexReason());
+  }
+
+  @Test
+  void theAnswerIsCapped() throws IOException {
+    write("a.md", POLICY);
+    indexer.run();
+    assertEquals(300, indexer.answer(p -> "ANSWER: " + "y".repeat(1000), "q").length());
   }
 
   @Test
