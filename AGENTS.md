@@ -105,7 +105,8 @@ src/main/java/com/learning/agents/
   capstone/                  # capstone workflows that combine earlier examples (from example 61): support ticket resolver,
                              # invoice processing (62), meeting notes to tasks (63)
   browser/                   # browser agents (Part 21): BrowserDriver (Playwright and in-memory fake), FakeSite and FakeSiteServer (the local test site),
-                             # SnapshotBuilder (numbered references), Origin (allowlist), ReportCsv, WebNavigatorAgent (from example 71)
+                             # SnapshotBuilder (numbered references), Origin (allowlist), ReportCsv, WebNavigatorAgent (example 71),
+                             # SelfHealingWebAgent with RecordedStep, Recording and RecordingStore (example 72)
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md

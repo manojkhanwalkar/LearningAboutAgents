@@ -146,6 +146,111 @@ sizes only, never page text, and expect the site to change: chapter 104 is what 
 
 ---
 
+## 104. Recovering from site changes — `browser.SelfHealingWebAgent`
+
+```mermaid
+flowchart LR
+    R["recording<br/>role + name, state waits"] --> L["replay step"]
+    L --> F{"found and effect seen?"}
+    F -->|"yes"| N["next step"]
+    F -->|"no"| H{"healable and<br/>under the caps?"}
+    H -->|"no"| X["run fails at this step"]
+    H -->|"yes"| Q["model: REF: n<br/>(candidates only)"]
+    Q --> V{"code checks<br/>in snapshot, role, enabled,<br/>not submit, effect seen"}
+    V -->|"refused"| H
+    V -->|"ok"| S["healed step"]
+    S --> N
+    N --> E["run succeeded:<br/>save recording atomically"]
+    B["cookie banner<br/>(code rule, no model)"] -.-> L
+```
+
+**The idea.** A recorded script is fast and free to run, but it breaks when the site changes. An agent adapts, but
+every step costs a model call and time. The hybrid replays the recording and calls the model only for the step that
+failed, and only to answer one narrow question: which element on this page does the job the old one did? The answer is
+checked in code, and when the whole run works the repaired recording is saved, so the next run is a plain replay.
+
+**How the sample does it.**
+- **Two versions of the site.** `FakeSite.Variant.V2` renames the export link (*Export CSV* becomes *Download report*),
+  moves the filters into a *Filters* menu below the actions, shows a cookie banner that covers the page until it is
+  accepted, and loads the table 800 ms after each page load. `V1` is unchanged.
+- **The recording** (`Recording`, `RecordedStep`). Eight steps: type the user name, type the password, sign in, wait for
+  the table, choose the month, apply the filters, wait for the table, download the report. A step finds its element by
+  **role and accessible name**, never by position or id, so the moved filters still work. It waits until the element is
+  there and enabled, bounded by the injected clock, never a fixed sleep, then acts, then checks its effect (a new page
+  loaded, a file downloaded). The recording is checked on V1 before it is saved (`recordOnV1`). It is written in code
+  here; recording it from a live run is left out.
+- **The cookie banner** is dismissed by a rule: a button whose name is exactly *accept cookies*, *accept all* or *i
+  agree* is clicked, at most three times a run, with no model call. A test checks that no prompt mentions cookies.
+- **Healing** (`SelfHealingWebAgent.heal`). A step with an element name that fails gets at most **2** model calls, and a
+  run at most **3**. The prompt holds the step's description, its role, the old name and the effect to achieve, and
+  then only the page elements *of that role*, each cleaned like a snapshot line, fenced, at most 40 and 3000
+  characters. The table rows, with the poisoned product name, never reach it. The model answers `REF: 12` or `REF:
+  none`. The code accepts the reference only if it is in the current snapshot of the same page load, has the step's
+  role, is enabled, is not a button that commits or a name with *submit, confirm, pay, delete, subscribe*, and then the
+  step's own effect is seen (the download happened). A page that leaves the allowed origin is sent back and the repair
+  is refused.
+- **Saving** (`RecordingStore`). After a successful run with at least one repair, the recording is written to a
+  temporary file and moved into place in one step, under one folder, with a name of at most 40 letters, digits and
+  dashes, a link in its place refused, and a size cap of 4000 bytes. A missing, large or damaged file loads as "no
+  recording" with a note, and the run starts from the sample. The file holds the secret's *name* (`shop_password`),
+  never its value.
+- **The comparison.** Script alone, the agent alone (chapter 103's `WebNavigatorAgent` with a V2 placeholder), the
+  hybrid, and the hybrid again. Time comes from the injected clock: waits advance it, and in the simulation a model
+  call is assumed to take 2 s.
+
+**The real output** (a scripted run on the in-memory browser, not a measurement; the step lines are shortened here):
+
+```text
+step 8: click link "Export CSV": failed: element not found or not enabled within 5000 ms
+script alone: failed at step 8
+... (the agent alone: 10 steps, 10 model calls, ends with the answer Pine Desk, 43 units)
+step 8: click link "Download report": healed, was "Export CSV"
+hybrid, first run: done
+step 8: click link "Download report": ok
+hybrid, second run: done
+
+approach               replayed  healed  LLM calls       time  outcome
+script alone                  7       0          0      6.6 s  failed at step 8: element not found ...
+agent alone                   0       0         10     20.0 s  done
+hybrid, first run             7       1          1      8.6 s  done
+hybrid, second run            8       0          0      1.6 s  done
+computed in code: Pine Desk, 43 units
+```
+
+**Going deeper.**
+- *Why role and name.* A recorded id or position breaks on any layout change. Role and name survive the filters moving
+  to a menu, which is why only the renamed button fails. The cost is that a rename breaks the step, which is what the
+  heal is for.
+- *Why wait on state.* The table needs 800 ms. A fixed sleep either wastes time or loses the race. The wait ends the
+  moment the element is there, and a test shows a 500 ms limit failing the table step on the clock, with no real
+  waiting. The failed run in the table spends most of its 6.6 s waiting for the renamed button for the full 5 s timeout.
+- *Why the model only picks a number.* It cannot name a URL or an action: a reply such as `ACTION: navigate
+  http://evil.example/` has no `REF:` line and is refused. A page that wants a heal to go wrong has to be a listed
+  element of the right role that also makes the file download, since that effect is checked.
+- *Why a heal is saved only after the run works.* A repair that clicked the wrong thing and left the task unfinished is
+  not stored. Saving after success also means a crash leaves the old recording in place.
+- *Limits.* A link's address is not in the snapshot, so a wrong-origin link is caught after the click, by sending the
+  browser back; with a real browser the page was visited for a moment (the driver also blocks other origins). A
+  rename and a changed meaning look the same to the script, so effects matter. Two broken steps in a row use more of the
+  cap, and a third heal in a run is refused. The 800 ms and the 2 s per call are made up for the simulation.
+
+**What to look for.** Step 8 failing at the full timeout; one healed line and one model call in the hybrid; the second
+run with 0 calls and 8 replayed steps; the banner never costing a call.
+
+**Try this.**
+- Make the model reply `REF:` with the number of *Partner offers* and read why the repair is refused and where the
+  browser ends up.
+- Change the table delay in `Variant.V2` to 6 s and see the table wait fail at step 4; no heal is tried, because a wait
+  is not healable.
+- Corrupt `target/recordings/orders-report.json` and run again: the sample says it has no usable recording and heals
+  again.
+
+**In production.** Keep recordings per site and per task, version them, and alert when a heal happens, since each one is
+a site change someone should know about. Review a healed recording before it is trusted for tasks with side effects, and
+never let a repair apply to a step that submits, pays or deletes.
+
+---
+
 ## Check yourself
 
 Chapter 103:
@@ -156,3 +261,11 @@ Chapter 103:
 - How does the password get into the page without the model, the trace or the snapshot ever holding it?
 - A click ends on another site. When is that noticed, and what does the agent do?
 - Who works out the best-selling product, and what would happen if the model said a different one?
+
+Chapter 104:
+- Why does a recorded step find its element by role and name, and what happens to the step that finds the filters in
+  their new menu?
+- How does the replay wait for the slow table without a fixed sleep, and what ends the wait if the table never comes?
+- What exactly may the model say in a repair, and which four checks stop a bad answer before anything is saved?
+- Why is the cookie banner not a model call, and how is the rule kept from clicking something else?
+- What is saved after the first hybrid run, where, and how can you tell the second run needs no model call?
