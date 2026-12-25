@@ -452,4 +452,25 @@ class PermissionPolicyTest {
     assertEquals(accented, PermissionPolicy.fold(accented));
     assertEquals("", PermissionPolicy.fold(""));
   }
+
+  @Test
+  void denyRulesCatchTheNonAsciiLettersThatFoldToAscii() {
+    var p = policy(Mode.DEFAULT, "deny write_file(secrets/**)\ndeny write_file(kit/**)\n");
+    String longS = Character.toString(0x17F);
+    String kelvin = Character.toString(0x212A);
+
+    assertEquals(Verdict.DENY, write(p, longS + "ecrets/key").verdict());
+    assertEquals(Verdict.DENY, write(p, kelvin + "it/x").verdict());
+    assertEquals("secrets", PermissionPolicy.fold(longS + "ecrets"));
+    var allow = policy(Mode.DEFAULT, "allow write_file(secrets/**)\n");
+    assertEquals(
+        Verdict.ASK,
+        write(allow, longS + "ecrets/key").verdict(),
+        "an allow rule still matches exactly");
+  }
+
+  @Test
+  void theArgumentCapIsFourThousandNinetySixChars() {
+    assertEquals(4_096, PermissionPolicy.MAX_ARG_CHARS);
+  }
 }

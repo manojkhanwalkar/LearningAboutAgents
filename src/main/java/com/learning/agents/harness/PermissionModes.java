@@ -91,8 +91,10 @@ public final class PermissionModes {
       """;
 
   private static final int CALL_CHARS = 48;
+  private static final int ASK_CHARS = 200;
   private static final int CLEAN_INPUT_CHARS = 1_000;
   private static final Duration TIMEOUT = Duration.ofSeconds(5);
+  private static final String PERMISSION_HOOK = "permissions";
 
   private PermissionModes() {}
 
@@ -132,7 +134,8 @@ public final class PermissionModes {
     /**
      * Decides one asked call.
      *
-     * @param call the tool and its main argument, cleaned and cut to one line
+     * @param call the tool and its main argument as the tool will use it (a path normalised, so
+     *     {@code config/../src/x} is shown as {@code src/x}), cleaned and cut to one line
      * @return whether the call may run
      */
     boolean approve(String call);
@@ -311,6 +314,7 @@ public final class PermissionModes {
     private int askDenied;
     private int deny;
     private int consecutive;
+    private int sealed;
 
     synchronized int record(String call, String basis, Ruling ruling) {
       switch (ruling) {
@@ -324,13 +328,25 @@ public final class PermissionModes {
       return rows.size() - 1;
     }
 
-    /** Turns a recorded refusal into an approval. */
-    synchronized void approve(int index) {
+    /**
+     * Turns a recorded refusal into an approval, unless the loop has already settled the call (an
+     * approver that answered after the hook's timeout); returns whether it did.
+     */
+    synchronized boolean approve(int index) {
+      if (index < sealed) {
+        return false;
+      }
       Row row = rows.get(index);
       rows.set(index, new Row(row.call(), row.basis(), Ruling.ASK_APPROVED));
       askDenied--;
       askApproved++;
       consecutive = 0;
+      return true;
+    }
+
+    /** Marks every row so far as settled by the loop; called on the loop's own thread. */
+    synchronized void seal() {
+      sealed = rows.size();
     }
 
     synchronized int consecutive() {
@@ -362,12 +378,12 @@ public final class PermissionModes {
   private static Hook permissionHook(
       PermissionPolicy policy, ToolRegistry registry, Options options, Ledger ledger) {
     return Hook.beforeTool(
-        "permissions",
+        PERMISSION_HOOK,
         Policy.FAIL_CLOSED,
         options.hookTimeout(),
         event -> {
           Decision d = policy.decide(event.tool(), event.args());
-          String call = callText(registry, event.tool(), event.args());
+          String call = callText(registry, event.tool(), event.args(), false);
           String basis = basisText(d, policy.effectiveMode());
           return switch (d.verdict()) {
             case ALLOW -> {
@@ -376,8 +392,8 @@ public final class PermissionModes {
             }
             case ASK -> {
               int index = ledger.record(call, basis, Ruling.ASK_DENIED);
-              if (askPerson(options.approver(), call)) {
-                ledger.approve(index);
+              String asked = callText(registry, event.tool(), event.args(), true);
+              if (askPerson(options.approver(), asked) && ledger.approve(index)) {
                 yield new Allow();
               }
               yield new Deny("the person declined this call");
@@ -424,14 +440,21 @@ public final class PermissionModes {
     return text.regionMatches(true, 0, "PLAN:", 0, 5) && !text.substring(5).isBlank();
   }
 
-  private static String callText(ToolRegistry registry, String tool, Map<String, Object> args) {
-    String raw =
-        registry
-            .find(tool)
-            .flatMap(PermissionPolicy::mainParam)
-            .map(p -> String.valueOf(args.getOrDefault(p.name(), "")))
-            .orElse("");
-    return tool + "(" + clean(raw, CALL_CHARS) + ")";
+  /**
+   * Returns {@code tool(main argument)}, cleaned and cut: for the table as the model wrote it, for
+   * the approver ({@code forPerson}) normalised and cut less, so the person sees the path the tool
+   * will write and not a spelling such as {@code config/../src/x}.
+   */
+  private static String callText(
+      ToolRegistry registry, String tool, Map<String, Object> args, boolean forPerson) {
+    var main = registry.find(tool).flatMap(PermissionPolicy::mainParam);
+    String raw = main.map(p -> String.valueOf(args.getOrDefault(p.name(), ""))).orElse("");
+    boolean isPath = main.map(p -> p.name().equals(PermissionPolicy.PATH_PARAM)).orElse(false);
+    if (!forPerson) {
+      return tool + "(" + clean(raw, CALL_CHARS) + ")";
+    }
+    String shown = isPath ? PermissionPolicy.normalizePath(raw).orElse(raw) : raw;
+    return tool + "(" + clean(shown, ASK_CHARS) + ")";
   }
 
   /**
@@ -555,12 +578,26 @@ public final class PermissionModes {
       hooks.add(planHook());
     }
     var trace = new ArrayList<TraceEntry>();
-    var loop = new HookedLoop(guarded, registry, hooks, trace::add);
+    // The loop records a hook's outcome on its own thread; from then on the call is settled, so an
+    // approver that answers yes after the hook timed out cannot turn the refusal into an approval.
+    var loop =
+        new HookedLoop(
+            guarded,
+            registry,
+            hooks,
+            e -> {
+              if (e.kind() == Kind.HOOK && PERMISSION_HOOK.equals(e.hook())) {
+                ledger.seal();
+              }
+              trace.add(e);
+            });
     HookedLoop.Result r = null;
     try {
       r = loop.run(TASK);
     } catch (DenialCapReached e) {
       r = null;
+    } finally {
+      ledger.seal();
     }
     int turns = (int) trace.stream().filter(e -> e.kind() == Kind.TURN).count();
     return new Result(

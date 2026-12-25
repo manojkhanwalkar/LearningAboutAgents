@@ -1400,7 +1400,9 @@ the lowest line number is the one named.
   becomes `.agent/permissions.txt`, which the deny rule matches. The tool's own handler uses the same function, so the
   path that was checked is the path that is used.
 - **Case.** `deny` and `ask` rules match with **ASCII case folded**, so `.AGENT/Permissions.TXT` is caught by
-  `deny write_file(.agent/**)` on a file system that ignores case. `allow` rules match **exactly**, so folding can only
+  `deny write_file(.agent/**)` on a file system that ignores case; the few non-ASCII letters whose case folds to an
+  ASCII one (the long s `U+017F`, the Kelvin sign `U+212A`, the dotted and dotless i) are folded too, so `deny
+  write_file(secrets/**)` also catches `secrets` spelled with a long s. `allow` rules match **exactly**, so folding can only
   make the policy stricter, never wider. Tool names match exactly. (The sample's own workspace is case-sensitive: the
   variants are different keys there, which is why the folding is for the real file systems this will meet.)
 - **Linear matching.** The glob is run as a set of states over the text, once; it never backtracks and it does not build a
@@ -1426,9 +1428,13 @@ the lowest line number is the one named.
   write_file(.agent/**)`, the agent can edit the file (a test shows it). The rules are also read **once**, before turn
   1, so even an allowed edit takes effect in the next run, not this one.
 - **Ask without a person.** `ask` calls an `Approver`. The default is a function that says no. The demo passes one that
-  approves calls beginning `write_file(config/` and declines everything else. An approver that throws, or that is still
+  approves calls beginning `write_file(config/` and declines everything else. The approver sees the path
+  **normalised**, as the tool will use it: `config/../src/Main.java` is shown as `write_file(src/Main.java)`, so a
+  spelling that only looks like it is under `config/` cannot win a yes (the table still shows the call as the model
+  wrote it). An approver that throws, or that is still
   thinking when the hook's timeout (5 s here) passes, is a **no**: the call is counted as asked and declined, and the
-  cancelled approver cannot turn it into a yes afterwards.
+  cancelled approver cannot turn it into a yes afterwards, even one that swallows the interrupt (the loop settles the
+  call on its own thread when it records the hook's outcome, and a later yes is ignored).
 - **Plan mode.** Writes and commands are denied, and the model's reply to the denials has to be a **plan**: a `FINAL:`
   answer that starts, after trimming and in any case, with `PLAN:` and says something after it. The reply goes through the
   same parser as every reply in chapter 73 (one `TOOL:` or `FINAL:` line); the check is applied to the answer it

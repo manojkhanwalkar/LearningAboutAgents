@@ -199,6 +199,72 @@ class PermissionModesTest {
     assertEquals("rate=0.15\n", r.files().get("config/app.cfg"));
   }
 
+  @Test
+  void theApproverSeesTheNormalisedPathNotTheSpellingThatLooksSafe() {
+    var seen = new ArrayList<String>();
+    Approver recording =
+        call -> {
+          synchronized (seen) {
+            seen.add(call);
+          }
+          return PERSON.approve(call);
+        };
+    var replies =
+        new ArrayList<>(
+            List.of(
+                "TOOL: write_file {\"path\": \"config/../src/Main.java\", \"content\": \"x\"}",
+                "FINAL: done"));
+
+    var r =
+        PermissionModes.run(
+            prompt -> replies.remove(0), Options.of(Mode.DEFAULT).withApprover(recording));
+
+    assertEquals(List.of("write_file(src/Main.java)"), seen);
+    assertEquals(Ruling.ASK_DENIED, r.rows().get(0).ruling());
+    assertEquals("write_file(config/../src/Main.java)", r.rows().get(0).call());
+    assertFalse(r.files().containsKey("src/Main.java"), "the write outside config/ did not run");
+  }
+
+  @Test
+  void anApproverThatSwallowsTheInterruptCannotApproveAfterTheTimeout() {
+    Approver late =
+        call -> {
+          try {
+            Thread.sleep(10_000);
+          } catch (InterruptedException e) {
+            // A careless approver: it drops the interrupt and answers yes a little later.
+            sleepQuietly(300);
+          }
+          return true;
+        };
+    var replies = new ArrayList<>(List.of(WRITE_CONFIG, "FINAL: gave up"));
+    Function<String, String> slowSecondReply =
+        prompt -> {
+          String reply = replies.remove(0);
+          if (reply.startsWith("FINAL")) {
+            sleepQuietly(800);
+          }
+          return reply;
+        };
+
+    var r =
+        PermissionModes.run(
+            slowSecondReply,
+            Options.of(Mode.DEFAULT).withApprover(late).withTimeout(Duration.ofMillis(150)));
+
+    assertEquals(new Counts(0, 0, 1, 0), r.counts());
+    assertEquals(Ruling.ASK_DENIED, r.rows().get(0).ruling());
+    assertEquals("rate=0.15\n", r.files().get("config/app.cfg"));
+  }
+
+  private static void sleepQuietly(long millis) {
+    try {
+      Thread.sleep(millis);
+    } catch (InterruptedException e) {
+      Thread.currentThread().interrupt();
+    }
+  }
+
   // ---- limits --------------------------------------------------------------------------------
 
   @Test

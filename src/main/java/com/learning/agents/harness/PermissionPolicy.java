@@ -42,7 +42,8 @@ import java.util.Optional;
  * slashes, {@code .} and empty segments go, {@code ..} removes the segment before it, a trailing
  * slash goes. Any other main argument (a command line, say) is matched as written.
  *
- * <p><b>Case.</b> {@code deny} and {@code ask} rules match with ASCII case folded, so {@code
+ * <p><b>Case.</b> {@code deny} and {@code ask} rules match with ASCII case folded (and the few
+ * non-ASCII letters that fold to an ASCII one, see {@link #fold}), so {@code
  * .AGENT/permissions.txt} is caught by {@code deny write_file(.agent/**)} on a file system that
  * ignores case. {@code allow} rules match case-sensitively, so folding can only ever make the
  * policy stricter. Tool names match exactly.
@@ -285,12 +286,25 @@ public final class PermissionPolicy {
     return true;
   }
 
-  /** Lower-cases ASCII letters only; every other character stays. */
+  /**
+   * Lower-cases ASCII letters, and turns a non-ASCII character whose case folds to an ASCII letter
+   * into that letter (the long s {@code U+017F}, the Kelvin sign {@code U+212A}, the dotted and
+   * dotless i), because a file system that folds Unicode case treats a name spelled with {@code
+   * U+017F} in place of {@code s} as the same file. Every other character stays. Rule patterns are
+   * ASCII, so only arguments are changed by the second step, and only toward a deny or ask match.
+   */
   static String fold(String text) {
     var sb = new StringBuilder(text.length());
     for (int i = 0; i < text.length(); i++) {
       char c = text.charAt(i);
-      sb.append(c >= 'A' && c <= 'Z' ? (char) (c + ('a' - 'A')) : c);
+      if (c >= 'A' && c <= 'Z') {
+        sb.append((char) (c + ('a' - 'A')));
+      } else if (c > 0x7F) {
+        char folded = Character.toLowerCase(Character.toUpperCase(c));
+        sb.append(folded < 0x80 ? folded : c);
+      } else {
+        sb.append(c);
+      }
     }
     return sb.toString();
   }
