@@ -54,7 +54,7 @@ Each part opens with a diagram of how its chapters relate, and ends with questio
 
 The chapter numbers are stable ids (the code's comments refer to them); the parts put them in a teaching order.
 
-- **The whole guide**: Parts 1 to 14 in order, then the independent chapters of Part 15 in any order, then Parts 16 to 20 in order. The first three parts give you the vocabulary for the rest.
+- **The whole guide**: Parts 1 to 14 in order, then the independent chapters of Part 15 in any order, then Parts 16 to 21 in order. The first three parts give you the vocabulary for the rest.
 - **One hour**: [Part 1](part1-foundations.md) and [Part 3](part3-workflows.md).
 - **Building a question-answering bot**: Part 1, then chapters 10, 12 and 13 ([Part 2](part2-dependable-calls.md)),
   then [Part 5](part5-retrieval-and-memory.md), then chapter 29 ([Part 10](part10-production.md)).
