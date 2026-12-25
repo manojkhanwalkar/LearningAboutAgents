@@ -1680,7 +1680,8 @@ rename it than to explain a leaked key.
 journal entries and 4 000 diff chars.
 - A read over the cap is **refused**, not truncated: a model that edits from a silently cut file writes the cut back. (A
   later chapter on result shaping, chapter 76, is where a long read is paged on purpose.) For the same reason a file
-  over the read cap cannot be changed: it could not be journalled.
+  over the read cap cannot be changed: it could not be journalled. And `Limits` refuses a write cap above the read cap,
+  because a file written that large could not be read back, changed again or rewound.
 - The files-changed cap counts **distinct files**: a file written twice counts once, the next new file is the one
   refused, and a delete counts. A failed write does not spend it, and **a rewind frees nothing**: a run that thrashes has
   still used its budget, which keeps a loop of write, rewind, write bounded.

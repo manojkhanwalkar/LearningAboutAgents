@@ -326,7 +326,7 @@ class SandboxedWorkspaceTest {
 
   @Test
   void readCapIsExactAndRefusesInsteadOfTruncating() throws IOException {
-    var small = with(limits(10, 100, 5, 50, 1000));
+    var small = with(limits(10, 10, 5, 50, 1000));
     Files.writeString(ws.resolve("src/ten.txt"), "0123456789");
     Files.writeString(ws.resolve("src/eleven.txt"), "0123456789a");
     assertEquals("0123456789", small.read("src/ten.txt"));
@@ -389,6 +389,14 @@ class SandboxedWorkspaceTest {
     assertThrows(IllegalArgumentException.class, () -> limits(1, 1, 1, 0, 1));
     assertThrows(IllegalArgumentException.class, () -> limits(1, 1, 1, 1, 0));
     assertEquals(5, Limits.defaults().maxFilesChanged());
+  }
+
+  @Test
+  void writeCapAboveTheReadCapIsRejectedBecauseTheWriteCouldNotBeRewound() {
+    // Without the check, a 15-byte write under a 10-byte read cap succeeds, and rewind(1) then
+    // refuses it as "changed since it was journalled": the change can never be undone.
+    assertThrows(IllegalArgumentException.class, () -> limits(10, 20, 5, 50, 100));
+    assertEquals(10, limits(10, 10, 5, 50, 100).maxWriteBytes());
   }
 
   @Test

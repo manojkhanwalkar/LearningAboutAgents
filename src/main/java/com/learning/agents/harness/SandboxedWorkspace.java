@@ -67,7 +67,8 @@ import java.util.function.Function;
  *
  * <p><b>Limits</b> ({@link Limits}): a read over the read cap is <em>refused</em>, never silently
  * truncated; a write over the write cap is refused; a file over the read cap cannot be changed (it
- * could not be journalled); the number of <em>distinct files</em> changed in a workspace's life is
+ * could not be journalled), and so the write cap may not be above the read cap; the number of
+ * <em>distinct files</em> changed in a workspace's life is
  * capped (a file written twice counts once, the next new file is refused, and a rewind frees
  * nothing: thrashing still spends the budget); the journal holds a bounded number of entries (after
  * that, changes are refused, because dropping an entry would drop its undo); a diff is cut at a
@@ -184,7 +185,10 @@ public final class SandboxedWorkspace implements Sandbox {
       int maxJournalEntries,
       int maxDiffChars) {
 
-    /** Checks that every limit is positive. */
+    /**
+     * Checks that every limit is positive and that the write cap is not above the read cap: a file
+     * written over the read cap could not be read back, changed again or rewound.
+     */
     public Limits {
       if (maxReadBytes < 1
           || maxWriteBytes < 1
@@ -192,6 +196,9 @@ public final class SandboxedWorkspace implements Sandbox {
           || maxJournalEntries < 1
           || maxDiffChars < 1) {
         throw new IllegalArgumentException("every limit must be at least 1");
+      }
+      if (maxWriteBytes > maxReadBytes) {
+        throw new IllegalArgumentException("maxWriteBytes must not be above maxReadBytes");
       }
     }
 
