@@ -60,7 +60,7 @@ Read from environment variables in `com.learning.agents.OllamaConfig`:
 
 Two samples read their own variables: `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL` and `CASCADE_FALLBACK_MODEL`
 (`ops.ModelCascade`, default `OLLAMA_MODEL`) `AGENT_MEMORY_FILE` (`memory.LongTermMemoryAgent`) `AGENT_EPISODES_FILE` (`memory.EpisodicMemoryAgent`, default
-`target/episodes.json`) `REDTEAM_FILE` (`ops.RedTeamHarness`, default `target/redteam-regressions.txt`) and `DISTILL_DIR`, `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` (`ops.DistillationDataset`, default `target/distill`, models default `OLLAMA_MODEL`) and `REVIEW_QUEUE_FILE` (`human.ReviewQueue`, default `target/review-queue.json`); see `README.md`.
+`target/episodes.json`) `REDTEAM_FILE` (`ops.RedTeamHarness`, default `target/redteam-regressions.txt`) and `DISTILL_DIR`, `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` (`ops.DistillationDataset`, default `target/distill`, models default `OLLAMA_MODEL`), `REVIEW_QUEUE_FILE` (`human.ReviewQueue`, default `target/review-queue.json`) and `ESCALATION_FILE` (`human.EscalationAgent`, default `target/escalations.json`); see `README.md`.
 
 `tools.ToolCallingAgent` needs a model that supports native **tool calling** (e.g. `llama3.1`, `qwen3`, `mistral`).
 The other samples, including all graphs, use plain-text prompts and work with any instruction-following model (e.g. `gemma3`).
@@ -99,7 +99,7 @@ src/main/java/com/learning/agents/
   integrations/              # tools that call real services over HTTP: OAuth consent and secrets, resilient clients,
                              # webhooks, schedules and polling (from example 64)
   workflow/                  # long-running business processes: hybrid workflow, sagas with compensation (from example 67)
-  human/                     # people in the loop: review queue with versioned decisions and edit diffs (from example 75)
+  human/                     # people in the loop: review queues, escalation and handoff (from example 75)
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md
