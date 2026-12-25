@@ -1082,6 +1082,59 @@ class SteeringLoopTest {
   }
 
   @Test
+  void toolAfterTimedOutToolThatIgnoresInterruptsStillRuns() throws Exception {
+    var release = new CountDownLatch(1);
+    var stubborn =
+        SteerTool.of(
+            "slow",
+            "hangs and ignores interrupts",
+            List.of(),
+            Tool.Tier.READ,
+            (a, token) -> {
+              while (release.getCount() > 0) {
+                try {
+                  release.await();
+                } catch (InterruptedException e) {
+                  // ignores interrupts, like a badly written tool
+                }
+              }
+              return ToolOutput.done("late");
+            });
+    var timedOut = new CountDownLatch(1);
+    Consumer<Event> listener =
+        e -> {
+          if (e.kind() == Kind.TOOL_RETURNED && e.outcome() == Outcome.TOOL_ERROR) {
+            timedOut.countDown();
+          }
+        };
+    var clock = new Clock();
+    var running =
+        new Running(() ->
+            loop(
+                    script(new ArrayList<>(), CALL_SLOW, CALL_FAST, "FINAL: x"),
+                    List.of(stubborn, fast()),
+                    clock,
+                    listener)
+                .run("t", new Steering()));
+    try {
+      long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+      while (timedOut.getCount() > 0 && System.nanoTime() < end) {
+        clock.advance(Duration.ofMinutes(10).toMillis());
+        assertFalse(running.result.isDone());
+        timedOut.await(5, TimeUnit.MILLISECONDS);
+      }
+      // The clock stands still from here on, so the fast tool cannot time out: it must just run.
+      awaitTrue(running.result::isDone);
+      Result r = running.get();
+      assertEquals(1, r.outcomes().get(Outcome.TOOL_ERROR));
+      assertEquals(1, r.outcomes().get(Outcome.TOOL_OK), "the fast tool ran on a fresh thread");
+      assertEquals(Stop.FINAL_ANSWER, r.stop());
+    } finally {
+      release.countDown();
+    }
+  }
+
+  @Test
   void theGracePeriodEndsExactlyAtItsLimitOnTheClock() throws Exception {
     var steering = new Steering();
     var started = new CountDownLatch(1);

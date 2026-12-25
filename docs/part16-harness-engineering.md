@@ -1917,7 +1917,9 @@ tool runs, cancelled tools, messages delivered and dropped).
 token keeps running. After a grace period (2 s on the clock the loop was given) the loop calls `cancel(true)` on the
 future, abandons the tool and ends the run, and counts the tool as **abandoned**. The pool thread then runs until the tool
 returns, which is a leaked thread; `shutdownNow` interrupts it, which ends it only if the tool honours interrupts. A tool
-that runs past its overall timeout without an interrupt is reported to the model as an error and the run goes on.
+that runs past its overall timeout without an interrupt is reported to the model as an error and the run goes on; the
+loop then replaces its one-thread pool, so a timed-out tool that ignores the interrupt cannot hold up the later tools
+(it leaks its thread instead, at most one per turn).
 
 **The caller's own interrupt flag.** If the thread that runs the loop is interrupted (`Thread.interrupt`), the run stops
 `INTERRUPTED` too, and the flag is left **set**, as chapter 73 does. The token and the loop read the *caller's* flag
@@ -2004,8 +2006,8 @@ answer: Checkout latency in eu rose from 310 ms to 910 ms after the cache-config
 - *The model call is not cancellable.* An interrupt that arrives during it is acted on when the call returns: the reply
   is kept in the transcript and not acted on (outcome `INTERRUPTED`). A real harness would also cancel the HTTP request.
 - *A thread cannot be killed.* A tool that ignores both the token and `Thread.interrupt` is abandoned, and its thread
-  lives until the tool returns. The pool has one thread, so an abandoned tool also blocks later tools of that run; the run
-  has already ended, so this only matters if you reuse the pool, which this code does not.
+  lives until the tool returns. An abandoned tool ends the run, and a timed-out one makes the loop start a fresh pool,
+  so neither holds up a later tool; each leaves one thread behind until it returns.
 - *Drop the newest, or the oldest?* Dropping the newest keeps the first things the person said, and tells them. Dropping
   the oldest would keep the freshest wish, but silently loses the first. A coalescing policy (keep only the last "task
   change") is another valid choice; the rule is that the person is told.

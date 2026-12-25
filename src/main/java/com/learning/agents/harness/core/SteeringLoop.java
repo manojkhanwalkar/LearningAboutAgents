@@ -33,7 +33,8 @@ import java.util.function.LongSupplier;
  * <p><b>Threads.</b> The loop and every model call run on the <em>caller</em> thread, one at a
  * time. Other threads touch the run only through its {@link Steering}. Each tool runs on a pool of
  * one daemon thread that belongs to the run and is shut down ({@code shutdownNow}) when the run
- * ends, however it ends.
+ * ends, however it ends. After a tool timed out the pool is replaced, so a tool that ignores the
+ * interrupt cannot hold up the later tools of the run (it leaks its thread, at most one per turn).
  *
  * <p><b>Between turns.</b> Every turn starts the same way: stop if the run was interrupted; pause
  * if a pause was asked for; stop if the turn budget ({@value #MAX_TURNS}) is used; then count the
@@ -375,12 +376,7 @@ public final class SteeringLoop {
 
     Result execute() {
       steering.begin(Thread.currentThread());
-      pool =
-          Executors.newSingleThreadExecutor(r -> {
-            var t = new Thread(r, "steering-tool");
-            t.setDaemon(true);
-            return t;
-          });
+      pool = newPool();
       Stop stop;
       try {
         stop = loop();
@@ -582,9 +578,19 @@ public final class SteeringLoop {
           }
         } else if (now - started >= config.toolTimeout().toMillis()) {
           future.cancel(true);
+          replacePool();
           return new TimedOut();
         }
       }
+    }
+
+    /**
+     * A timed-out tool that ignores interrupts still holds the pool's one thread; later tools of the
+     * run get a fresh pool instead of queueing behind it. At most one thread per turn is left behind.
+     */
+    private void replacePool() {
+      pool.shutdownNow();
+      pool = newPool();
     }
 
     private String capResult(String result) {
@@ -682,6 +688,15 @@ public final class SteeringLoop {
       sb.append("NOTE: ").append(droppedNote(dropped)).append(".\n");
     }
     return sb.append("</user_updates>\n").toString();
+  }
+
+  /** A pool of one daemon thread for a run's tools. */
+  private static ExecutorService newPool() {
+    return Executors.newSingleThreadExecutor(r -> {
+      var t = new Thread(r, "steering-tool");
+      t.setDaemon(true);
+      return t;
+    });
   }
 
   /** How a tool ended, as the waiting loop saw it. */
