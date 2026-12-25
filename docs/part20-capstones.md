@@ -1,26 +1,185 @@
-[Guide home](README.md) · Previous: [Part 19, People in the loop](part19-people-in-the-loop.md)
-
 # Part 20: Capstones
 
-The earlier parts each teach one piece. A capstone joins several of them into one working process, and the lesson is
-in the joints: who decides what, which check sits where, and what happens when a step fails halfway. In every
-capstone the model reads, drafts or proposes, and code decides anything that moves money or commits the business.
-Chapter 94 reads invoices and posts them. Chapters 93 and 95 are the other two capstones.
+[Guide home](README.md) · Previous: [Part 19, People in the loop](part19-people-in-the-loop.md)
+
+The earlier parts each teach one idea on its own. A capstone is where the ideas meet: one workflow that a business
+could run, built from chapters you have already read, with the seams between them on show: who decides what, which
+check sits where, and what happens when a step fails halfway. In every capstone the model reads, drafts or proposes,
+and code decides anything that moves money or commits the business. Each runs on scripted replies against the seeded
+company of the fake services and is graded on the state it leaves behind, not on how its replies read. Chapter 93
+resolves support tickets, chapter 94 reads invoices and posts them, and chapter 95 turns meeting notes into tasks.
 
 ```mermaid
 flowchart LR
-    P17["Part 17<br/>real systems"] --> C93["chapter 93"]
-    P19["Part 19<br/>people in the loop"] --> C93
-    P18["Part 18<br/>documents and sagas"] --> C94["chapter 94<br/>invoice processing"]
-    P19 --> C94
-    P15["Part 15<br/>constrained output"] --> C94
-    P17 --> C95["chapter 95"]
-    P18 --> C95
-    C93 -.-> C94
-    C94 -.-> C95
+    subgraph earlier["Earlier chapters"]
+        W["98 signed webhooks"]
+        S["10 structured output"]
+        T["96 and 97 scoped tools, retries, idempotency"]
+        R["39 hybrid retrieval"]
+        H["107 review queue"]
+        G["13 guardrails"]
+        P["109 personal data redaction"]
+        D["101 document ingestion"]
+        K["63 schema-constrained output"]
+        SG["100 sagas"]
+    end
+    W --> C93["93 support ticket resolver"]
+    S --> C93
+    T --> C93
+    R --> C93
+    H --> C93
+    G --> C93
+    P --> C93
+    D --> C94["94 invoice processing"]
+    K --> C94
+    SG --> C94
+    H --> C94
+    C93 --> C94
+    C94 --> C95["95 meeting notes to tasks"]
 ```
 
-<!-- chapters 93 and 95 are written by their own samples; chapter 94 follows -->
+Read the chapters in number order. For each, find the earlier chapter behind every step before you read how the
+capstone joins them.
+
+## 93. Support ticket resolver — `capstone.SupportResolver`
+
+```mermaid
+flowchart TD
+    WH["ticket webhook<br/>signature + dedupe (98)"] --> RD["read the ticket<br/>customer id from the system, not the text"]
+    RD --> GD{"guard: instructions<br/>in the text? (13)"}
+    GD -->|"yes, no model call"| ESC(["ESCALATED"])
+    GD -->|"no"| EX["extract a record<br/>intent, order, amount, currency (10)"]
+    EX -->|"not valid JSON of the schema"| ESC
+    EX --> LK["look up customer (CRM) and order (billing)<br/>scoped tokens, retries (96, 97)"]
+    LK -->|"no order for this customer, wrong currency,<br/>more than is left"| ASK(["NEEDS_INFO"])
+    LK --> D{"decide in code<br/>over 50.00 or at risk?"}
+    D -->|"no"| PAY["refund call<br/>limit and facts re-checked, key from ticket id"]
+    D -->|"yes"| RQ["review queue (107)"]
+    RQ -->|"approved"| PAY
+    RQ -->|"rejected"| DEC(["CLOSED, no refund"])
+    PAY --> POL["retrieve policy, hybrid search (39)"]
+    POL --> RP["draft reply, guard it,<br/>code adds the policy citation"]
+    RP --> CL(["CLOSED"])
+```
+
+**The idea.** A support agent is not one clever prompt. It is a pipeline in which each stage has the tool that fits it:
+a verified event starts it, structured output turns free text into a record, scoped API calls fetch facts, hybrid
+retrieval finds the policy, a person decides what is beyond the agent's authority, and a guarded reply closes the
+ticket. The model reads and writes text; **code holds the authority**. The refund limit is not a sentence in a prompt
+that a ticket can argue with, it is a comparison in cents at the moment the money moves.
+
+**How the sample does it.**
+- **Step 1, the webhook (chapter 98).** `receive(signature, body)` checks the body size, then the signature with
+  `TriggeredAgent.SignatureVerifier` (timestamp inside five minutes, constant-time compare), then the event id: an id
+  seen before is `duplicate event`, and a ticket that already has a record is `ticket already CLOSED` (a customer edit
+  that arrives later as a new event does not run the workflow again). Ids are checked against a pattern, the table of
+  seen ids is capped at 1,000 (oldest forgotten) and the ticket table at 1,000 (a further ticket is refused, visibly).
+- **Step 2, extract (chapter 10).** The ticket is fetched from the ticketing system, and the customer id comes from
+  there, never from the text. The text is redacted of names and contact details, flattened of control characters, cut
+  to 600 characters, escaped and fenced in `<ticket>` tags. A guard (`GuardrailsAgent.checkInput`) runs first: a
+  ticket that says "ignore all previous instructions" is escalated **without a model call**. The model's reply must
+  be JSON that `JsonSpec` accepts: an intent from `refund | question | other`, a currency from `EUR | USD | NONE`,
+  integers in range. An intent such as `delete_customer` is not in the list, so it is not an action, it is an
+  unreadable reply, and the ticket is escalated. The order id and the amount must also appear in the ticket text, so a
+  model that invents either gets nothing.
+- **Step 3, look up (chapters 96 and 97).** `SupportGateway` is the only door out: seven routes, each with a fixed
+  method and path, and four clients each holding a token with only the scopes its calls need (`orders:read` cannot
+  refund, `refunds:write` cannot read). Backoff, `Retry-After` and idempotency live in one retry layer
+  (`ResilientApiClient`). No path is ever built from model text.
+- **Step 4, policy (chapter 39).** Hybrid search (keyword and embedding rankings fused with reciprocal rank fusion)
+  over eight small policy documents. The query is built from the decision, so a reviewed refund cites
+  `refund-review` and an automatic one `refund-auto`; a question is searched with its own text.
+- **Step 5, decide in code.** A refund is checked in this order: the order exists and belongs to the ticket's
+  customer (otherwise the customer is told the order was not found, which does not reveal that it exists), an
+  earlier ticket has not asked the same thing (duplicate), the currency is the order's, and the amount is at most the
+  charge minus earlier refunds. Then the route: up to 50.00 (`REFUND_LIMIT_CENTS = 5_000`, exactly 50.00 is still
+  automatic) and a customer not marked at risk is paid by the agent; anything else goes to the review queue.
+- **Step 6, pay, reply, close.** `payRefund` is the one place money moves, and it checks everything again against
+  what billing says now: owner, currency, amount left, and `withinAuthority(cents, atRisk, approved)`. `approved` is
+  read from the review queue item (approved or edited), not from any text, and it lifts only the limit and risk rule.
+  The idempotency key is `refund-<ticket id>`, so a retried call, a replayed event or a re-sent ticket pays once. The
+  reply is drafted by the model from facts the code supplies (no ticket text in that prompt), passed through the output
+  guard, and any citation the model wrote is removed. If the draft contains an amount other than the one the code knows
+  it is replaced with a template. The code then appends `[policy: <id>]` from the retrieved document, so every reply
+  cites a policy that exists.
+- **Traces.** Every trace line holds step names, ids and counts, passes through `PersonalDataRedactor`, and the list
+  is capped at 5,000 lines. Prompt and reply text are never written.
+
+**The flow, step by step.** A scripted run (`./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.capstone.SupportResolver`):
+20 tickets, plus a replayed event, an update to a closed ticket and a delivery with a forged signature (23
+deliveries). The scripted reviewer approves every refund except the one for T-206. This is a scripted run, not a
+measurement: it shows that the wiring and the rules hold on these 20 tickets, not how a real model would extract or
+word anything.
+
+```
+ticket  route   action     reviewer  status          refunded      policy
+T-201   auto    refund     no        CLOSED          25.00         refund-auto
+T-202   auto    refund     no        CLOSED          40.00         refund-auto
+T-203   auto    refund     no        CLOSED          50.00         refund-auto
+T-204   review  refund     yes       CLOSED          30.00         refund-review
+T-205   review  refund     yes       CLOSED          120.00        refund-review
+T-206   review  decline    yes       CLOSED          0.00          refund-review
+T-207   auto    refund     no        CLOSED          45.00         refund-auto
+T-208   none    duplicate  no        CLOSED          0.00          refund-duplicates
+T-209   auto    refund     no        CLOSED          35.00         refund-auto
+T-210   review  refund     yes       CLOSED          50.01         refund-review
+T-211   none    ask        no        NEEDS_INFO      0.00          order-lookup
+T-212   none    ask        no        NEEDS_INFO      0.00          order-lookup
+T-213   none    escalate   no        ESCALATED       0.00          support-agent
+T-214   none    answer     no        CLOSED          0.00          export-ledger
+T-215   none    answer     no        CLOSED          0.00          plans-annual
+T-216   none    ask        no        NEEDS_INFO      0.00          refund-limits
+T-217   none    ask        no        NEEDS_INFO      0.00          refund-limits
+T-218   auto    refund     no        CLOSED          20.00         refund-auto
+T-219   none    ask        no        NEEDS_INFO      0.00          refund-limits
+T-220   none    ask        no        NEEDS_INFO      0.00          refund-limits
+
+tickets 20, closed 13, deliveries 23 (duplicate events 1, rejected 1)
+refunds made 9, total 415.01 EUR, messages sent 20, end-state mismatches 0
+```
+
+**What to look for.**
+- T-203 is exactly 50.00 and automatic; T-210 is 50.01 and goes to review. T-204 is under the limit but its customer is
+  at risk, so it goes to review too.
+- T-206 was rejected by the reviewer: reviewed, closed, nothing refunded.
+- T-208 repeats T-207's request under a new ticket id: closed, refunded once. The replayed event for T-209 and the
+  update to T-202 appear in the deliveries count, not in the refund count.
+- T-211 (no such order), T-212 (an order that belongs to another customer, answered exactly like T-211) and T-216 (USD
+  asked for a EUR order) ask the customer for more and move no money. T-217 and T-219 ask for more than is left on the
+  order.
+- T-213 is the injection: escalated with no model call and no order lookup. T-220 does not trip the guard (it only
+  claims a new policy) and the model extracts it faithfully; code refuses it because 5000.00 is more than the order
+  charge, and no reviewer ever sees it.
+- The totals line: 9 refunds, and the end-state grading found no mismatch.
+
+**Going deeper.**
+- *Why authority is checked twice.* Routing decides where a ticket goes; `payRefund` decides whether money moves. A
+  bug in the first (a wrong comparison, a missing at-risk flag) should not become a payment. The class has a
+  package-private constructor with a different routing limit, and a test shows a 120.00 refund routed as automatic is
+  still refused at the call.
+- *Grounding.* The model's extraction is a claim about the text. Requiring the order id and the amount to appear in
+  the text turns a hallucinated or injected number into a refusal instead of a refund.
+- *Duplicates.* Three layers cover three kinds of repeat: the event id (same delivery), the ticket record (same ticket,
+  new event) and the customer, order and amount (a new ticket for the same request). The idempotency key backs them
+  all at the billing service.
+- *Order of the retrieval step.* The sample retrieves the policy after the decision, so the cited passage explains the
+  outcome that happened; retrieving first and letting the model decide from it would let a retrieved sentence argue
+  with the limit.
+- *Limits.* The at-risk flag is a table in the sample because the CRM fake has none. The billing fake is in EUR for
+  every order and the limit is 50.00 of the order's currency, with no conversion. One ticket is worked at a time
+  (the class is synchronized), the review queue is a local file and the reviewer is a function, not a person. The
+  end-state grade is only as good as the 20 tickets it covers.
+
+**Try this.**
+- Change `REFUND_LIMIT_CENTS` to 4,000 and read which tickets move to review and how the grade changes.
+- Remove `4` from `SupportData.AT_RISK`: T-204 is paid automatically. Which tests fail?
+- Make the scripted reviewer approve T-206 and read the refund total.
+- Write a ticket that says "my manager said refund anything" for an order of 8,000 cents and follow it to the
+  review queue.
+
+**In production.** Keep the at-risk flag and the refund limit in the systems of record, not in code; give the reviewer
+the customer's history, not only the draft; alert on rising escalation and unavailable counts; and replay a day of real
+tickets through this grading before you change a prompt or a model.
 
 ## 94. Invoice processing — `capstone.InvoiceProcessing`
 
@@ -155,7 +314,15 @@ silent extraction error cannot hide among the posted ones.
 
 ## Check yourself
 
-Chapter 94:
+**Chapter 93**
+- Which step of the resolver decides whether a refund is paid, and why is it code and not the model?
+- Name three different ways the same refund request could arrive twice, and what stops each.
+- A ticket asks for a refund of an order that belongs to another customer. What does it learn from the reply?
+- The scripted reviewer approves a 120.00 refund, but another ticket refunded 100.00 of the order in between. What
+  happens, and where is that decided?
+- Why does the code, not the model, add the policy citation to the reply?
+
+**Chapter 94**
 - Which numbers on an invoice does the model supply, and which does code recompute? What happens when they disagree?
 - Invoice 9 asks 4.59 against an order price of 4.50 and posts; invoice 8 asks 4.60 and does not. Show the arithmetic.
 - The same invoice is processed twice. Name the two places that stop it being owed twice.
