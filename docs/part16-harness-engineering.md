@@ -3190,6 +3190,8 @@ task text (names, numbers) from the prompt and acts on it. It shows that the pie
 - Give every episode its own fresh state and release it in a `finally`; check isolation with a test that mutates and resets.
 - Run model-written code only in a real sandbox; a parsed stand-in is for teaching.
 
+---
+
 ## 88. Harness benchmark — `harness.eval.HarnessBench`
 
 ```mermaid
