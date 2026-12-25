@@ -1556,6 +1556,9 @@ bypass            3       0       0     1      4  FINISHED
   rules (which match exactly) are stricter than the real file system: none of these is visible to a string match.
   Resolving the real path and checking the zone is **example 48's** job (`toRealPath`, symbolic links, protected zones).
   Permission rules decide what the agent may *ask for*; the sandbox decides what a path *is*.
+- *A rule sees one argument.* Only the main argument (the first string parameter) is matched. A tool with a second path,
+  such as a `copy_file(from, to)`, would let `deny copy_file(.agent/**)` guard `from` and leave `to` unchecked; this
+  sample has no such tool. A real harness names the path parameters of each tool and checks every one of them.
 - *Bypass is only as safe as the sandbox.* The mode exists for a disposable container, where the damage of a bad call is
   bounded by the box. The parameter is a claim by the caller; refusing the mode without it is a guard against the wrong
   default, not proof that a sandbox exists.
