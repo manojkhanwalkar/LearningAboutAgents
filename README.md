@@ -221,6 +221,15 @@ waiting, and the model is used only where language is needed. Read them in
 | `workflow.HybridWorkflow` | **Hybrid workflow**: an onboarding process where code owns state, deadlines and waiting, the LLM drafts and answers, people review, and the process survives restarts. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.workflow.HybridWorkflow` |
 | `workflow.SagaWorkflow` | **Sagas and compensation**: steps paired with compensating actions run in reverse on failure, a persisted saga log, bounded recovery by the agent, and escalation when compensation itself fails. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.workflow.SagaWorkflow` |
 
+**Ingestion**
+
+Getting real files into an index without garbage: type detection, structure kept, noise removed and a report of what
+could not be handled. Read them in [Part 18](docs/part18-processes-and-documents.md).
+
+| Example | Concept | Run |
+|---|---|---|
+| `ingest.DocumentIngestion` | **Ingesting real documents**: type detection, PDF text with page headers and tables handled, scans flagged for OCR, email threads cleaned, metadata kept and an ingestion report. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.ingest.DocumentIngestion` |
+
 **Working with people**
 
 Agents that hand work to people and learn from what the people decide: queues of drafts with sources, confidence

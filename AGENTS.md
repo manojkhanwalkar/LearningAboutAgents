@@ -99,6 +99,7 @@ src/main/java/com/learning/agents/
   integrations/              # tools that call real services over HTTP: OAuth consent and secrets, resilient clients,
                              # webhooks, schedules and polling (from example 64)
   workflow/                  # long-running business processes: hybrid workflow, sagas with compensation (from example 67)
+  ingest/                    # ingesting real documents: PDF, email, Markdown and HTML extractors, OCR flag, duplicates (from example 69)
   human/                     # people in the loop: review queues, escalation and handoff (from example 75)
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
