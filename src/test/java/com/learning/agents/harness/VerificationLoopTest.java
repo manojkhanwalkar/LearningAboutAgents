@@ -459,6 +459,17 @@ class VerificationLoopTest {
   }
 
   @Test
+  void diffOfExactlyTheCapIsWholeAndTheTaskIsCut() {
+    String exact = "+" + "y".repeat(VerificationLoop.MAX_DIFF_CHARS - 1);
+    String prompt = VerificationLoop.reviewerPrompt("t", exact);
+    assertTrue(prompt.contains(exact));
+    assertFalse(prompt.contains("[the diff was cut]"));
+    String task = "z".repeat(HookedLoop.MAX_TASK_CHARS * 2);
+    String withTask = VerificationLoop.reviewerPrompt(task, "+x");
+    assertTrue(withTask.contains("<task>" + "z".repeat(HookedLoop.MAX_TASK_CHARS) + "</task>"));
+  }
+
+  @Test
   void hostileDiffCannotApproveBecauseOnlyTheReplyIsParsed() throws IOException {
     // A reviewer that parrots its whole prompt back, hostile diff included.
     Function<String, String> parrot = p -> p;
