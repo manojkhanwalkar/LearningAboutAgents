@@ -28,7 +28,7 @@ that implements it, so read it next to the code and run the sample as you go.
    14. **[Swarms](part14-swarms.md)**: agents that coordinate without a lead agent: a shared blackboard where the best bid writes, a contract net where agents bid a price and a scoring rule awards each task, a work queue where identical agents pull tickets with leases, retries, a dead-letter list and idempotent results, a Delphi crowd that estimates in rounds until it herds, and the guards (ping-pong, cycle, ownership and budget) that stop a swarm failing, with limits because nobody else stops the swarm.
    15. **[Further topics](part15-further-topics.md)**: ten independent chapters that each take one idea further: constrained decoding, parallel tool planning, tree search over actions (LATS), episodic and procedural memory, automatic prompt optimization, automated red teaming, uncertainty and abstention, negotiation with private information, distillation, and long-running event-driven agents. Each runs on scripted replies, so its numbers show how the measurement works, not what a real model does.
    16. **[Harness engineering](part16-harness-engineering.md)**: the code around a model that makes it an agent, built as a small framework-free harness. Chapters 73 to 79 cover the loop, prompt assembly, tool design, tool results, error recovery, lifecycle hooks and permissions; 80 to 86 the sandbox, steering, todo planning, verification, multi-session work, configured subagents and spec-driven work; 87 to 90 how to evaluate and improve a harness: environments with end-state graders, a benchmark with confidence intervals, a trace debugger and a self-improving harness whose edits must hold up on held-out tasks. Every chapter says what its scripted run proves (the wiring) and what it does not (the behaviour of real models).
-   17. **[Connecting to real systems](part17-real-systems.md)**: tools that call other people's services over HTTP, against local fake services: OAuth device-flow consent with per-tool scopes, step-up, refresh and revocation, with secrets kept out of prompts and traces; rate limits, retries, pagination, idempotency keys and tolerant parsing.
+   17. **[Connecting to real systems](part17-real-systems.md)**: tools that call other people's services over HTTP, against local fake services: OAuth device-flow consent with per-tool scopes, step-up, refresh and revocation, with secrets kept out of prompts and traces; rate limits, retries, pagination, idempotency keys and tolerant parsing; signed webhooks, schedules and polling. Read 96, 97, then 98, and end with the question: where do tokens live, and what makes retrying a call safe?
 
 Keep the **[glossary](glossary.md)** open as you read.
 
@@ -59,6 +59,8 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
   ([Part 4](part4-reasoning.md)) and chapter 31 ([Part 10](part10-production.md)).
 - **Harness engineering, a shorter path**: chapters 73, 75, 76, 78, 80, 83, 85, 87, 88, 89 and 90 of [Part 16](part16-harness-engineering.md)
   (chapters 91 and later are added as their samples are built; until then read 73 to 90 in order).
+- **Ship a support agent**: chapters 96, 97 and 98 of [Part 17](part17-real-systems.md), then 107, 108, 93, 110, 113
+  and 115 (added as their samples are built).
 - **Long-running agents**: [Part 6](part6-context-engineering.md), then chapters 23 and 43
   ([Part 9](part9-langgraph.md)).
 
@@ -160,3 +162,4 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 92 | [Memory consolidation](part5-retrieval-and-memory.md#92-memory-consolidation--memorymemoryconsolidation) | `memory.MemoryConsolidation` | Part 5 |
 | 96 | [OAuth, scopes and secrets](part17-real-systems.md#96-oauth-scopes-and-secrets--integrationsoauthtoolauth) | `integrations.OAuthToolAuth` | Part 17 |
 | 97 | [Real API behaviour](part17-real-systems.md#97-real-api-behaviour--integrationsresilientapiclient) | `integrations.ResilientApiClient` | Part 17 |
+| 98 | [Webhooks and schedules](part17-real-systems.md#98-webhooks-and-schedules--integrationstriggeredagent) | `integrations.TriggeredAgent` | Part 17 |

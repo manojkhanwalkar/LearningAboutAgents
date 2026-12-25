@@ -248,6 +248,117 @@ send a 429.
 
 ---
 
+## 98. Webhooks and schedules — `integrations.TriggeredAgent`
+
+```mermaid
+flowchart LR
+    T["ticketing service"] -->|"POST, X-Fernhill-Signature"| R{"receiver:<br/>signature? timestamp<br/>within 5 min?"}
+    R -->|"no"| X["401"]
+    R -->|"yes, queue has room"| A["202 at once"] --> Q["bounded queue (100)"]
+    R -->|"queue full"| F["503: send later"]
+    Q --> WK["one worker"] --> D{"seen id?"}
+    D -->|"yes"| SK["skip"]
+    D -->|"no"| O{"version vs handled"}
+    O -->|"not newer"| DR["drop"]
+    O -->|"gap"| H["hold until the gap fills"]
+    O -->|"next"| AG["agent: tags + note"] --> H
+    P["poller<br/>(cursor file)"] --> D
+    S["daily scheduler<br/>(last run file)"] --> DG["digest agent"]
+```
+
+**The idea.** Most production agents start from events: a webhook, a schedule, or a change found by polling. Receiving
+events safely means checking **who sent them**, **answering at once** (the sender times out and retries if you make it
+wait), handling **each event once**, and coping with events that arrive **out of order**.
+
+**How the sample does it.**
+- **Signature and replay protection** (`SignatureVerifier`). The header is `t=<unix seconds>,v1=<hex HMAC-SHA256 of
+  "t.body">`. The receiver recomputes it with the shared secret and compares in constant time
+  (`MessageDigest.isEqual`). The timestamp is inside the signed text, so an old delivery cannot be given a fresh one
+  without the secret, and a timestamp more than `MAX_SKEW = 5 minutes` from the receiver's clock, either way, is
+  refused. A replay inside the window passes the signature and is caught by the event-id dedupe.
+- **Quick acknowledgement and a work queue** (`WebhookReceiver`). The endpoint reads at most 16 KB, checks the
+  signature, parses the event and answers `202` as soon as it is on a bounded queue (`QUEUE_SIZE = 100`); a full queue
+  answers `503`, so the sender keeps it and tries later. One worker thread takes events off the queue. Refused deliveries
+  are logged without waiting for the worker.
+- **Dedupe and ordering** (`EventProcessor`). An event id seen before (the last `MAX_SEEN = 1000`) is skipped. Each
+  ticket's events are handled in version order: an event at most the version already handled is dropped, and one that
+  skips a version is **held** until the missing one arrives, then released in order. At most `MAX_HELD = 10` are held per
+  ticket; past that the oldest is handled out of turn and the log says so.
+- **The agent.** For each event the model picks tags and writes one note. The subject is cut to 300 characters, its
+  line breaks flattened, and escaped inside `<subject>` tags. Tags must come from an allowlist (at most 3), the note is
+  cut to 200 characters, and code makes both calls; the note carries `Idempotency-Key: note-<event id>`.
+- **Schedules with catch-up** (`DailyScheduler`). A digest runs daily at 17:00 UTC on the injected clock. The last run's
+  time is saved to a file (written to a temporary file and moved into place). On start, if a run time passed since the
+  last run, the job runs **once**, however many days were missed.
+- **Polling fallback** (`EventPoller`). For a service without webhooks, it reads `GET /events` from a cursor saved after
+  every page. A restart reads the cursor file and gets nothing it has already seen; anything that also arrived by webhook
+  is a duplicate id and is skipped.
+
+**The flow, step by step.** A scripted run (`./mvnw exec:java
+-Dexec.mainClass=com.learning.agents.integrations.TriggeredAgent`). The ticketing fake sends a burst: a good event, the
+same body signed with the wrong secret, a delivery signed 10 minutes ago, a duplicate, and three versions of ticket
+T-100 with version 3 before version 2. Then the program is "down" for three days, and then it polls:
+
+```
+1. A burst of webhooks
+  T-101 created -> 202
+  forged signature -> 401
+  replayed (signed 10 min ago) -> 401
+  duplicate of T-101 created -> 202
+  T-100 v1 -> 202
+  T-100 v3 (early) -> 202
+  T-100 v2 (late) -> 202
+  ?: 401: bad signature
+  ?: 401: timestamp outside the 5-minute window
+  evt_1: v1 tagged [refund, billing]
+  evt_1: duplicate id: skipped
+  evt_2: v1 tagged [billing]
+  evt_4: version 3 held: waiting for 2
+  evt_3: v2 tagged [billing]
+  evt_4: released in order
+  evt_4: v3 tagged [billing]
+  T-100 tags [billing], notes 3
+2. The program was down for 3 days; on start the digest catches up once
+  ran on start: true, digests 1
+  ran again at once: false
+  DIGEST: 5 tickets triaged today; billing leads with 2.
+3. Polling fallback with a saved cursor
+  first poll read 5 events
+    evt_1: duplicate id: skipped
+    evt_2: duplicate id: skipped
+    evt_3: duplicate id: skipped
+    evt_4: duplicate id: skipped
+    evt_5: v2 tagged [sync, bug]
+  after a restart, the poll read 0 events
+Events acted on: 5
+```
+
+**Going deeper.**
+- *Why answer before working.* Webhook senders wait a few seconds, then retry. An agent that takes 20 seconds per event
+  would receive every event several times and look slow to the sender. The queue turns the burst into steady work.
+- *Why the window and the dedupe.* The signature proves who sent the bytes, not when. The timestamp window limits how
+  long a captured delivery stays useful; the dedupe catches a replay inside the window and a sender's honest retries.
+- *Ordering is per key.* Events for different tickets need no order between them. For one ticket, handling version 3
+  then version 2 would leave the tags of the older text.
+- *Limits.* Dedupe and held events live in memory, so a restart forgets them (the polling cursor survives); a real
+  receiver keeps the seen ids in its database. The digest saves its run time after the job finishes, so a crash inside
+  the job runs it again on the next start: at least once, never once per missed day.
+
+**What to look for.** The two `401` lines and their reasons; `evt_4` held and then released after `evt_3`; one digest
+after three days down, and none on the next tick; the first poll skipping four events it already had and acting on the
+fifth; the poll after a restart reading nothing.
+
+**Try this.**
+- Send the replayed delivery with `now - 299` and watch it pass the window and be skipped as a duplicate.
+- Leave version 2 out of the burst and see version 3 wait.
+- Delete the cursor file between the two polls.
+
+**In production.** Use the provider's signing scheme and rotate secrets with an overlap period (accept the old and the
+new for a while), store seen event ids with a time to live, put the queue in durable storage, and alert on refused
+signatures: a burst of them is either a misconfiguration or an attack.
+
+---
+
 ## Check yourself
 
 Chapter 96:
@@ -264,3 +375,14 @@ Chapter 97:
 - When would you give the model the paged tool, and when the fetch-all tool?
 - The service renames `amount_due`. What does the model see, and what does the operator see?
 - Why does run 1 make 7 requests for 4 pages?
+
+Chapter 98:
+- A delivery is signed correctly but its timestamp is 10 minutes old. What happens, and what stops a replay signed one
+  minute ago?
+- Why does the receiver answer 202 before the agent works, and what does it answer when the queue is full?
+- Version 3 of a ticket arrives before version 2. What does the processor do with each?
+- The program was down for three days. How many digests run on start, and why not three?
+- What keeps the poller from reprocessing events after a restart?
+
+Chapters 96 to 98 together:
+- Where do tokens live, and what makes retrying a call safe?
