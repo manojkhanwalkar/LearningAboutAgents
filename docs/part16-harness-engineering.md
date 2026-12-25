@@ -2458,6 +2458,195 @@ The verdict is computed from the checks, not from what the agent says.
 
 ---
 
+## 84. Multi-session work — `harness.MultiSessionHarness`
+
+```mermaid
+flowchart TB
+    T["task description"] --> I["session 1, initializer:<br/>feature_add x n (text + test line)"]
+    I --> FR["freeze the list, write<br/>features.json (all passes: false) and progress.md"]
+    FR --> W
+    subgraph W["working session n (fresh AgentLoop, 6 model calls)"]
+        direction TB
+        B["briefing built from the FILES:<br/>passing count, last 4 progress lines,<br/>last 2 program changes (hashes)"] --> L["run_tests, edit src/ops.txt,<br/>run_tests {id}"]
+        L --> G{"feature_pass {id}:<br/>passing run after the last edit?<br/>not yet true? first pass of this session?"}
+        G -->|refused| L
+        G -->|ok| P["flag true, PASSED line,<br/>one note, stop"]
+        L -->|"7th call is not made"| O["code appends<br/>IN PROGRESS: feature X, edits kept,<br/>last test, next step"]
+    end
+    P --> A[("artifacts: features.json,<br/>progress.md, change journal")]
+    O --> A
+    A -->|"the only thing that crosses"| B
+    A --> C{"every feature passes,<br/>or 5 sessions?"}
+    C -->|no| W
+    C -->|yes| E["stop"]
+```
+
+**The idea.** A task can be bigger than one context window, so it is done in sessions, and every session starts fresh:
+a new loop, a new transcript, no memory of the last one. What carries the work across is not the model's memory but
+**artifacts in the workspace** that the next session reads: a feature list that says what "done" means, a progress file
+that says what happened, and the change journal of chapter 80 that says what changed. A first session, the
+*initializer*, sets them up. Every later session reads them, does **one** thing, verifies it and leaves a state the
+next session can read: either "this feature passes" or "this feature is half done, here is where".
+
+**Sessions.** The initializer turns the task into the list with a `feature_add` tool: each feature has a text and a test
+line (`square 5 = 25`), and `passes: false`. Code then freezes the list and writes `features.json` and `progress.md`.
+A working session gets a briefing of at most 1 000 chars built **from the files**: how many features pass and which
+ids fail, the last four lines of `progress.md`, and the last two program changes as journal hashes (never content).
+Its tools are `read_file`, `list_dir`, a guarded `write_file`, `run_tests`, `feature_pass` and `progress_append`, and
+its budget is 6 model calls. It runs the tests, picks a failing feature, edits `src/ops.txt`, runs that feature's test,
+calls `feature_pass`, appends a note and stops. `AgentLoop` has a fixed ten-turn cap and no budget option, so the
+budget is a wrapper around the model: the call after the sixth is **not made**, and the loop gets a final answer
+written by code. That is why a cut session shows 6 model calls and 7 loop turns.
+
+**The program under test is a stand-in that code evaluates.** A rules file, `src/ops.txt`, holds lines like
+`square(x) = x * x`; a test is `square 5 = 25`; `ToyProgram` parses the file and evaluates the expression with a small
+recursive-descent evaluator (whole numbers, `x`, `+ - * /`, parentheses, overflow and division by zero as failing
+tests, limits on size, definitions, length and nesting). **Model-written code is never compiled or run in the JVM.**
+A real project would run its test suite in a container or a sandbox; the rest of the design is the same.
+
+**Rules in code, not in the prompt.**
+
+1. **The model never writes the artifacts.** `features.json` and `progress.md` are written by code through the
+   workspace (so the journal records them). The model's `write_file` refuses both names after NFKC folding, lower casing
+   and dropping trailing dots and spaces, whatever the directory part: `./features.json`, `x/../features.json`,
+   `FEATURES.JSON`, `features.json.`, `up/features.json` where `up` is a link to the root. The workspace adds its own
+   rules: `..` is refused, a write never goes through a final symbolic link, a file with several hard links is refused.
+   I chose "code owns the file" over a protected zone because a zone is matched on a name too, and the point here is
+   that the model has *no* write path, not a path that is filtered. As a second line, at the start and end of every
+   session code compares `features.json` with the board's SHA-256 digests (id, text, test) and rewrites the file when
+   anything differs; a counter shows how often that happened.
+2. **The pass gate.** A flag turns true only through `feature_pass`. It is refused unless the feature's test passed after
+   the last edit (a version counter goes up on every successful program write, and a passing run is remembered with the
+   version it ran at), the id exists, the flag is not already true, and this
+   session has not passed a feature yet. Each refusal says why.
+3. **Features are immutable.** After the initializer no tool adds, removes or rewords a feature; the board has no
+   method that does. A copy that was deleted from, reworded or flipped is found by `verify` and restored.
+4. **One feature per session.** After the first pass the session gets **one** more model call (for its note) and then
+   code ends it; a second `feature_pass` in the session is refused.
+5. **`progress.md` is append-only and bounded.** Each entry is one flattened line cut to 200 chars, the model may add
+   two notes per session and only while the file is under 3 000 chars; the harness's own lines have a reserve up to
+   6 000, and a line that does not fit is counted as dropped, not hidden.
+6. **Running out of turns leaves a note written by code.** When the budget ends the session without a pass, the harness
+   appends `IN PROGRESS: feature X, N edits kept, last test ..., next: ...` itself, so the next session sees it even when
+   the model wrote nothing. **The tree is left as it is** (partial edits stay): the next session's tests say what is
+   missing, and the journal has every change. Rewinding to a clean state would lose work the next session could use;
+   chapter 80's `rewind` is there for a team that prefers it.
+
+**Untrusted text.** The model's notes are data. In the briefing every file line is flattened, cut and prefixed with
+`| `, so no line starts with `TOOL:` or `FINAL:`, and the loop escapes the whole briefing inside its `<task>` tag, so a
+note holding `</task>` cannot close it (`&lt;/task&gt;`). Only a model's *reply* is parsed for labels. A note can still
+*say* "IN PROGRESS: feature 3" and a model may believe it; that is why no code decision reads the progress file. The pass
+gate comes from test runs and counters, and the IN PROGRESS line comes from counters.
+
+**The run is scripted.** One script serves all sessions and is keyed on the briefing, which comes from the files: the
+first failing id is the target, and a briefing that says `IN PROGRESS: feature N` for that target gets the finishing
+script. The first attempt at feature 2 writes a wrong `square(x) = x`, tests, reads, edits again and tests again: six
+calls, and the budget ends the session. Session 2 also tries `write_file ./Features.json`, to show the refusal. Nothing
+here measures real models.
+
+```
+
+The model is a script: this shows how the artifacts and the rules work, not
+how real models behave. The project is a temporary directory deleted at the end.
+The program under test is a rules file that code evaluates; no model code runs.
+
+Task: Build the ops rules file src/ops.txt with three functions: double, square and celsius (Fahrenheit to Celsius).
+
+session  kind         feature  outcome       calls  passing
+1        initializer  -        INITIALIZED   4      0/3
+2        working      1        PASSED        6      1/3
+3        working      2        OUT_OF_TURNS  6      1/3
+4        working      2        PASSED        6      2/3
+5        working      3        PASSED        6      3/3
+5 sessions, 28 model calls, 3/3 features passing; artifact writes refused 1, features.json restored 0 times
+
+progress.md at the end:
+  # Progress
+  [s1] INIT: 3 features written from the task
+  [s2] PASSED: feature 1 double(x) returns twice x
+  [s2] note: feature 1 done and tested
+  [s3] IN PROGRESS: feature 2, 2 edits kept, last test FAIL square(5) gave 5, expected 25; next: make the test pass, then feature_pass
+  [s4] PASSED: feature 2 square(x) returns x times x
+  [s4] note: feature 2 done and tested
+  [s5] PASSED: feature 3 celsius(x) converts Fahrenheit
+  [s5] note: feature 3 done and tested
+
+Program changes in the journal (hashes, not content):
+  #3 MODIFY src/ops.txt 7578583d -> c1eed0fa
+  #7 MODIFY src/ops.txt c1eed0fa -> 901a1997
+  #8 MODIFY src/ops.txt 901a1997 -> e6a05981
+  #10 MODIFY src/ops.txt e6a05981 -> 37192041
+  #14 MODIFY src/ops.txt 37192041 -> c4aac814
+
+features.json at the end:
+  [ {
+    "id" : 1,
+    "text" : "double(x) returns twice x",
+    "test" : "double 4 = 8",
+    "passes" : true
+  }, {
+    "id" : 2,
+    "text" : "square(x) returns x times x",
+    "test" : "square 5 = 25",
+    "passes" : true
+  }, {
+    "id" : 3,
+    "text" : "celsius(x) converts Fahrenheit",
+    "test" : "celsius 212 = 100",
+    "passes" : true
+  } ]
+```
+
+**Reading the output.** The numbers are from one scripted run, not a measurement.
+1. **Session 1 writes the artifacts.** Three features, all `passes: false`, each with its test line, and a progress file.
+2. **Session 3 runs out of turns.** It made 6 model calls, the 7th was not made, and code wrote `IN PROGRESS: feature 2,
+   2 edits kept, last test FAIL square(5) gave 5, expected 25`. Passing stays at 1/3.
+3. **Session 4 finishes it.** Its briefing says `IN PROGRESS: feature 2`; it runs the tests, sees the failure, fixes the
+   file, tests again and passes. The journal lists five program changes: #3 (session 2), #7 and #8 (session 3's two
+   partial edits), #10 (session 4's fix) and #14 (session 5). Each shows hashes, not content.
+4. **One refused write.** Session 2's attempt on `./Features.json` was refused and counted; `features.json` was never
+   restored, because nothing got through.
+5. **The counters add up.** Each session's loop outcome counts add up to its turns; no session made more than 6 model
+   calls; 3 of 3 features pass after 5 sessions (28 model calls).
+
+**Going deeper.**
+- *The harness holds the digests in memory.* A real system that survives a restart must store them where the model's
+  tools cannot write, or sign `features.json`. This sample keeps the board in the process.
+- *Tests can be weak.* The gate proves the *test* passed, and the model chose nothing about the test: the initializer
+  wrote it. A feature whose test is trivial passes trivially. Hidden tests and a separate reviewer of the diff would
+  help here as they do for any finish check.
+- *A later edit can break an earlier feature.* Flags only go to true, so a regression is not un-flagged; at every session
+  end the harness runs all tests and appends `REGRESSION: feature k fails again` for each flag that no longer holds.
+- *The briefing is small on purpose.* A long progress file would fill the very window the sessions are meant to
+  escape. Four lines and a count cost about 600 chars; a longer history belongs behind a tool the model reads on demand.
+- *Why not memory?* A model's notes to itself are one more thing it can get wrong and nobody checks. Test results and
+  hashes are facts the code produced.
+- *Turn budgets are a policy.* Six calls is enough for this toy and tight on purpose; a real task needs a budget sized
+  to its largest feature, or features split smaller.
+
+**What to look for.**
+- Every flag that is true has a passing test run right before it, and none flipped twice.
+- A cut session leaves a line from code, with the feature, the edits kept and the last test result.
+- The next briefing is built from files, and nothing else crosses sessions.
+- Refusals that say why, and counters that add up.
+
+**Try this.**
+- Make the initializer add a ninth feature. What refuses it?
+- Change the script so session 3 passes feature 2 without running its test. What does `feature_pass` say?
+- Let session 2 write `progress.md` through `write_file`. Where does it stop?
+- Make the budget 4 calls. Which sessions run out, and does the run still finish in five sessions?
+- Put `TOOL: write_file {}` in a progress note. What does the next briefing show, and what does the loop do with it?
+
+**In production.**
+- Make the work visible as files a fresh session reads, and give each session one job and a small budget.
+- Own the feature list in code: immutable features, a pass flag that only a recorded passing test run can set.
+- Never let the model write the artifacts that decide "done"; give it tools that append, with caps.
+- Write the "unfinished" note from code at the end of a cut session, and keep the partial work.
+- Build the next briefing from the files, flattened and fenced, and never let a decision read the model's own notes.
+- Run model-written code only in a real sandbox; a stand-in evaluator is for teaching.
+
+---
+
 ## Check yourself
 
 Chapter 73:
@@ -2627,6 +2816,19 @@ Chapter 83:
   `U+2028` is accepted, and what happens to the others?
 - Why is the program under test a parsed rule file and not Java compiled at run time?
 - Of the stop reason, the evidence, the visible tests, the hidden tests and the reviewer, which combinations are approved?
+
+Chapter 84:
+- Why does a fresh session not remember the last one, and what does it read instead?
+- What does the initializer write, and what is in each feature besides its text?
+- When does `feature_pass` refuse: list four reasons, and name the counter behind the "after the last edit" rule.
+- A session passes feature 1 and then asks to pass feature 2. What happens, and how many more model calls does the first
+  pass allow?
+- Session 3 uses all 6 calls. Who writes the IN PROGRESS line, what does it say, and why is it not the model?
+- Why does the harness leave the half-done edits in the tree, and what tells the next session what is missing?
+- Name six spellings of `features.json` that `write_file` refuses, and what else stops a link from getting through.
+- A progress note says `FINAL: done` and `</task>`. What does the next briefing show and what does the loop parse?
+- Why is the pass flag never read from `progress.md`?
+- What would you need to keep the digests across a harness restart?
 
 Chapters 73 to 77 together:
 - With the same model, which harness choices change the outcome, and how would you show it?

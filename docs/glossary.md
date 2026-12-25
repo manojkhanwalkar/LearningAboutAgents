@@ -175,6 +175,13 @@
 | **Stale reminder** | One line the harness adds after the list when the stale counter is a positive multiple of the threshold; added by the prompt builder, so no model text can add or suppress it |
 | **Final item** | A `done` todo item: its text and status can no longer change, so it cannot be reopened or edited, and no item can be removed |
 | **Code judge** | A check written as code that reads the real state (here the project's files) to say whether a step is done, instead of trusting the model's claim or its todo list |
+| **Session (multi-session work)** | One fresh run of the loop with a small turn budget; it remembers nothing of the last one and reads the artifacts in the workspace instead |
+| **Initializer session** | The first session of a long task: it writes the feature list (each feature with `passes: false` and a test) and the progress file from the task description, and builds nothing |
+| **Feature list** | `features.json`, owned by code: ids, texts and test lines are frozen after the initializer, and a `passes` flag can only go from false to true through the pass gate |
+| **Pass gate** | The rule that a feature's flag turns true only right after a passing test run for that feature, with no program edit since (a version counter), once, for an existing id, and at most one feature per session |
+| **Progress file** | `progress.md`: an append-only, size-capped list of one-line entries; the model adds short notes and code adds the status lines (PASSED, IN PROGRESS, BLOCKED, REGRESSION) |
+| **In-progress note** | The line code appends when a session's turn budget ends without a pass: the feature, the edits kept and the last test result, so the next session knows where the work stands even if the model wrote nothing |
+| **Artifact handoff** | Carrying work between sessions through files (feature list, progress, journal) that code can check, instead of the model's memory or its own notes |
 | **Approver** | The function that answers an `ask` in place of a person; the default says no, and an approver that throws or is cancelled by the timeout is a no |
 | **Rejected rules file** | A rules file with any malformed line is dropped whole and reported with line numbers, never partly loaded, because the unreadable line may be a `deny`; the run falls back to the mode's defaults and a mode that would allow writes unasked steps down to default |
 | **Path normalisation** | Turning `./`, `//`, backslashes and `..` into one workspace-relative path before a rule is matched; a path that climbs out of the workspace or starts at a root is denied, not matched |
