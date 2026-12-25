@@ -207,6 +207,7 @@ would work against a real service by changing a base URL and credentials. Read t
 | Example | Concept | Run |
 |---|---|---|
 | `integrations.OAuthToolAuth` | **OAuth, scopes and secrets**: device-flow consent, per-tool scopes with step-up consent, token refresh and revocation, and secrets kept out of prompts and traces. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.integrations.OAuthToolAuth` |
+| `integrations.ResilientApiClient` | **Real API behaviour**: rate limits, retries with backoff, pagination for the model or by the tool, idempotency keys, tolerant parsing of changed responses and conditional requests. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.integrations.ResilientApiClient` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
