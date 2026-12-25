@@ -255,3 +255,4 @@
 | **Recomputed total** | The invoice total code calculates from the extracted lines, used for every decision and posting; the total the model read is only compared with it |
 | **Authority limit** | A rule the code enforces at the moment of an action (here: a refund over 50.00, or for an at-risk customer, needs a reviewer), checked again at the call whatever the routing said; text and model replies cannot raise it |
 | **Grounded extraction** | A record a model pulled from text, accepted only if its key values (order id, amount) can be found in that text and match the system of record |
+| **Accessibility snapshot** | A compact text view of a page for an agent: one numbered line per element a person could see or use (role, name, value), cleaned and capped, with a note when it is cut; the agent acts by number and the numbers die when the page reloads |
