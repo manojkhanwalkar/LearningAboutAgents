@@ -529,4 +529,31 @@ class SubagentOrchestratorTest {
     assertTrue(text.contains("subagent turns"));
     assertTrue(text.contains("Final diff of the workspace"));
   }
+
+  @Test
+  void invalidSubagentReplyIsNotCountedAsRefusedTool() {
+    routes.put("scout", script("no label here", "FINAL: done"));
+    Result r =
+        orchestrator(lead("SPAWN: scout | go", "FINAL: ok"), LONG, def("scout", "list_dir", 3))
+            .run("task");
+    assertEquals(0, r.runs().get(0).refusedTools());
+    assertEquals(2, r.runs().get(0).turns());
+  }
+
+  @Test
+  void longTaskIsCutBeforeTheSubagentSeesIt() {
+    var prompts = Collections.synchronizedList(new ArrayList<String>());
+    routes.put(
+        "scout",
+        p -> {
+          prompts.add(p);
+          return "FINAL: done";
+        });
+    String task = "t".repeat(SubagentOrchestrator.TASK_CHARS) + "TAIL-MARKER";
+    Result r =
+        orchestrator(lead("SPAWN: scout | " + task, "FINAL: ok"), LONG, def("scout", "list_dir", 3))
+            .run("task");
+    assertEquals(SubagentOrchestrator.TASK_CHARS, r.runs().get(0).task().length());
+    assertFalse(prompts.get(0).contains("TAIL-MARKER"));
+  }
 }

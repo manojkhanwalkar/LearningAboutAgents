@@ -269,4 +269,36 @@ class AgentDefinitionTest {
         assertThrows(DefinitionException.class, () -> AgentDefinition.fromDirectory(dir, PARENT))
             .problem());
   }
+
+  @Test
+  void moreThanEightToolsAreRefused() {
+    var nine = new java.util.LinkedHashSet<String>();
+    for (int i = 1; i <= 9; i++) {
+      nine.add("t" + i);
+    }
+    String eight = String.join(", ", List.copyOf(nine).subList(0, 8));
+    String body = file("---", "name: a", "description: d", "tools: " + eight, "---", "p");
+    assertEquals(8, AgentDefinition.parse(body, nine, MODELS).tools().size());
+    var e =
+        assertThrows(
+            DefinitionException.class,
+            () ->
+                AgentDefinition.parse(
+                    file("---", "name: a", "description: d", "tools: " + String.join(", ", nine))
+                        + file("---", "p"),
+                    nine,
+                    MODELS));
+    assertEquals(Problem.BAD_TOOLS, e.problem());
+  }
+
+  @Test
+  void exactlyTheMostDefinitionsLoad() {
+    var texts = new java.util.ArrayList<String>();
+    for (int i = 0; i < AgentDefinition.MAX_AGENTS; i++) {
+      texts.add(valid("").replace("scout", "agent-" + i));
+    }
+    assertEquals(
+        AgentDefinition.MAX_AGENTS, AgentDefinition.parseAll(texts, PARENT, MODELS).size());
+  }
+
 }

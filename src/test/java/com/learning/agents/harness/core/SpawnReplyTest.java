@@ -105,4 +105,17 @@ class SpawnReplyTest {
     var parsed = assertInstanceOf(Invalid.class, SpawnReply.parse("SPAWN_ALL: MARKER"));
     assertTrue(!parsed.reason().contains("MARKER"));
   }
+
+  @Test
+  void spawnAllWithTextOnItsOwnLineIsInvalid() {
+    invalid("SPAWN_ALL: a | b\nc | d");
+  }
+
+  @Test
+  void spawnTaskEndsAtItsLineBreak() {
+    for (String brk : new String[] {"\n", LS, PS, NEL}) {
+      var parsed = assertInstanceOf(Spawn.class, SpawnReply.parse("SPAWN: a | b" + brk + "c | d"));
+      assertEquals(new Request("a", "b"), parsed.request(), brk);
+    }
+  }
 }
