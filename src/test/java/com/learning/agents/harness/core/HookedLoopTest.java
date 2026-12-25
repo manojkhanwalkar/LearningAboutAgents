@@ -1061,7 +1061,7 @@ class HookedLoopTest {
 
     assertEquals(0, afterCalls.get());
     assertEquals(0, r.toolRuns());
-    assertEquals(2, r.hookCalls());
+    assertEquals(1, r.hookCalls());
   }
 
   @Test
