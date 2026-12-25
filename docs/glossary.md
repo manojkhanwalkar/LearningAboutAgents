@@ -30,6 +30,7 @@
 | **Beam search** | Keep only the best *k* partial solutions at each step instead of exploring all of them |
 | **Replanning** | Rewriting the remaining plan after each step, using what that step revealed |
 | **Memory poisoning** | Planting text in an agent's stored memory so it is injected into later prompts |
+| **Memory consolidation** | A background pass after a session that keeps only stated, durable facts, merges duplicates, replaces changed facts (keeping history) and filters secrets |
 | **Grounding** | Making the model answer from supplied sources instead of from memory |
 | **Progressive disclosure** | Showing the model only short descriptions up front and loading full instructions or files when it asks for them |
 | **Prompt injection** | Untrusted text (from a user, a document or a tool) that tries to override the instructions |

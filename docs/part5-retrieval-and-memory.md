@@ -400,9 +400,128 @@ With the placeholder embeddings, recall needs a shared word ("diet"); a real emb
 
 ---
 
+## 92. Memory consolidation — `memory.MemoryConsolidation`
+
+**The idea.** Chapter 17 appended facts to a file. Over months that file collects duplicates, facts that were true
+once ("works as a teacher"), guesses the model made, and things nobody should store. Long-term memory needs
+*maintenance*: after each session a background pass decides what to keep, and the next session reads only what is
+relevant to it. The model proposes; code decides.
+
+**How it differs from chapter 17.** `LongTermMemoryAgent` extracts and recalls facts during the chat. This sample
+reuses its `FactStore` file and its secret check (`LongTermMemoryAgent.containsSecret`), and adds the consolidation
+pass and its rules. `FactStore` gained two small methods for it: `search` (recall with the scores) and `remove` (one
+exact fact).
+
+**How the sample does it.**
+- After a session, one model call sees only the *user's* messages (escaped, fenced, capped at 4000 characters) and
+  proposes up to 20 candidates, each tagged `stated` or `inferred`, `durable` or `transient`, with a slot such as
+  `job` and an optional "derived from" phrase.
+- Code applies the rules in order, and every candidate gets a decision, so nothing is dropped silently:
+  1. `inferred` and `transient` candidates are rejected (`REJECTED_INFERRED`, `REJECTED_TRANSIENT`).
+  2. A privacy filter rejects secrets, card numbers (Luhn) and ID numbers (US social-security and passport-like
+     codes) by pattern (`REJECTED_SECRET`), before anything is written.
+  3. A candidate whose embedding similarity to a stored fact is at least 0.8 is a duplicate and is merged: nothing
+     is added (`MERGED`).
+  4. A candidate in the same slot as a stored fact, with different text, replaces it. The new fact reads
+     "... (previously: ...)" and the change is also kept in a bounded history list (`REPLACED`).
+  5. Anything else is added (`ADDED`).
+- `forget(phrase)` removes every fact containing the phrase, then every fact recorded as derived from a removed
+  fact (repeatedly), and history entries that mention the phrase. A replaced fact carries the old text in its note,
+  so forgetting the old job also removes the new fact: forgetting wins over keeping a trail.
+- The next session includes at most 3 memories whose similarity to its first message is at least 0.2, and prints
+  the score and the shared words as the reason each was included.
+- Facts live in the `FactStore` file; slots, derivations and history live in a second file next to it (`.meta`).
+  Both are written through a temp file and an atomic move, and read with a size cap.
+
+```mermaid
+flowchart LR
+    S[Session's user messages] --> M[One model call: candidates]
+    M --> R{Rules in code}
+    R -->|inferred or transient| X1[Rejected]
+    R -->|secret, card, ID| X2[Rejected]
+    R -->|near-duplicate| D[Merged]
+    R -->|same slot, new text| P[Replaced + history]
+    R -->|otherwise| A[Added]
+    A --> F[(Facts file)]
+    P --> F
+    F --> G{Relevant to first message?}
+    G -->|score >= 0.2| N[Next session prompt]
+    G -->|below| O[Left out]
+```
+
+**A scripted run.** This is the placeholder's output (canned candidates, not a measurement of any model):
+
+```text
+-- Session 1 --
+First message: Hi, I am new here.
+  memory used: (none)
+Assistant: Noted!
+Background pass:
+  ADDED              The user works as a teacher. (new fact)
+  ADDED              The user enjoys hiking on weekends. (new fact)
+  ADDED              The user owns waterproof boots. (derived from: The user enjoys hiking on weekends.)
+  ADDED              The user follows a vegetarian diet. (new fact)
+  REJECTED_INFERRED  The user is a morning person. (the user did not say it)
+  REJECTED_SECRET    The user's card is 4111 1111 1111 1111. (matches the privacy filter)
+  REJECTED_TRANSIENT The user is hungry right now. (not lasting)
+Stored facts: [The user works as a teacher., The user enjoys hiking on weekends., The user owns waterproof boots., The user follows a vegetarian diet.]
+History: []
+
+-- Session 2 --
+First message: Which job works best for me this year?
+  memory used: The user works as a teacher. [similarity 0.26 >= 0.20, shares [works]]
+Assistant: Noted!
+Background pass:
+  REPLACED           The user works as a nurse. (slot "job" changed from: The user works as a teacher.)
+  MERGED             The user follows a vegetarian diet daily. (same as "The user follows a vegetarian diet." (similarity 0.89))
+Stored facts: [The user enjoys hiking on weekends., The user owns waterproof boots., The user follows a vegetarian diet., The user works as a nurse. (previously: The user works as a teacher.)]
+History: [The user works as a teacher. -> The user works as a nurse.]
+
+-- Session 3 --
+First message: Suggest a vegetarian dinner that fits my diet.
+  memory used: The user follows a vegetarian diet. [similarity 0.41 >= 0.20, shares [diet, vegetarian]]
+Assistant: Since you follow a vegetarian diet, try a mushroom risotto.
+  forget "hiking": 2 fact(s) removed
+Stored facts: [The user follows a vegetarian diet., The user works as a nurse. (previously: The user works as a teacher.)]
+History: [The user works as a teacher. -> The user works as a nurse.]
+```
+
+**What to look for.**
+- Session 1: the guess ("morning person"), the card number and the passing mood are all rejected, and the hiking
+  boots are recorded as derived from the hiking fact.
+- Session 2: the new job replaces the old one with a "previously" note and a history entry; the repeated diet fact
+  is merged. Only the job fact is included in the prompt, because only it matches the first message.
+- Session 3: only the diet fact is included. Forgetting "hiking" removes the hobby and the boots derived from it.
+
+**Going deeper.**
+- *The model's tags are claims, not facts.* "Stated" is whatever the model says it is. The rule is only as good as
+  that tag, which is why the transcript holds the user's words alone and the privacy filter runs in code on
+  whatever comes back.
+- *Slots are a simplification.* A slot decides what counts as a contradiction (one job at a time). Real systems
+  also handle facts that can both be true, and facts with dates.
+- *Similarity is a blunt duplicate test.* With the placeholder embeddings, "same words" means duplicate; a real
+  embedding model also merges paraphrases, and may merge two facts that differ by one important word.
+- *Deleting is more than deleting a row.* Derived facts, history and notes all copy the original text, so
+  `forget` has to follow every copy.
+
+**Try this.**
+- Lower `DUPLICATE_SIMILARITY` to 0.5 and watch distinct facts merge.
+- Add a candidate with the slot `diet` and different text, and watch the replacement note appear.
+- Add a candidate that says `inferred` but is true, and notice it is still rejected: the rule trades recall for
+  trust.
+
+**In production.** Run the pass off the request path and make it safe to repeat. Show users what is stored and why,
+let them delete it, and keep the pattern filter as one layer, not the only one.
+
+---
+
 ## Check yourself
 
 - Why is stored memory an attack surface, and how does chapter 17 limit what gets saved?
+- In chapter 92, which rules does the consolidation pass apply to a candidate fact, and why does code, not the
+  model, apply them?
+- A user changes jobs and later asks you to forget the old one. What happens to the new fact in chapter 92, and
+  why?
 - Chapters 15, 16, 39 and 40 each add model calls or searches. Which failure does each one buy you out of?
 - Why can one search not answer a question whose second fact shares no words with it?
 
