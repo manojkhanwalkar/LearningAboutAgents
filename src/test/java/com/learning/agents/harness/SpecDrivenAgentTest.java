@@ -748,13 +748,13 @@ class SpecDrivenAgentTest {
   @Test
   void catalogResultsNeedCleanRunAndOneDefinition() {
     String file =
-        String.join(
-            "\n",
-            "check(\"gcd(12, 18) is 6\", true);",
-            "check(\"isPrime(97)\", true);",
-            "check(\"isPrime(97)\", true);",
-            "check(\"remove too many changes nothing\", true);",
-            "check(\"countWords with repeated spaces\", false);");
+        """
+        check("gcd(12, 18) is 6", true);
+        check("isPrime(97)", true);
+        check("isPrime(97)", true);
+        check("remove too many changes nothing", true);
+        check("countWords with repeated spaces", false);
+        """;
     var clean =
         new WorkspaceTests.Report(
             3, List.of("countWords with repeated spaces"), 1, List.of(), 0, false);
@@ -788,7 +788,7 @@ class SpecDrivenAgentTest {
   }
 
   @Test
-  void notesOverTheCapGetAVisibleMarker() {
+  void notesOverTheCapGetVisibleMarker() {
     assertEquals("x".repeat(300), SpecDrivenAgent.cleanNotes("x".repeat(300)));
     String cut = SpecDrivenAgent.cleanNotes("x".repeat(301));
     assertTrue(cut.endsWith(" [notes cut]"), cut);
