@@ -30,8 +30,8 @@ import java.util.TreeSet;
  * compares a copy read back from the workspace with the board, feature by feature, using a SHA-256
  * digest of the id, text and test taken when the list was frozen; a deleted, added, reworded or
  * flipped feature is reported by position and kind, never by echoing the file's text, and a file
- * whose rows match but that is not exactly the rendered text (text after the list, an extra key)
- * is reported too.
+ * whose rows match but that is not exactly the rendered text (text after the list, an extra key) is
+ * reported too.
  *
  * <p>The board lives in the harness process. A harness restart would need the digests stored
  * somewhere the model's tools cannot write; this sample does not do that.

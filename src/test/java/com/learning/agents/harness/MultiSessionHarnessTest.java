@@ -605,7 +605,8 @@ class MultiSessionHarnessTest {
   void changedFeaturesFileIsRestoredBeforeTheSessionReadsIt() throws Exception {
     var art = initialized();
     String good = art.workspace.read("features.json");
-    art.workspace.write("features.json", good.replace("\"id\" : 1,", "\"id\" : 1, \"x\": \"TAMPERED\","));
+    art.workspace.write(
+        "features.json", good.replace("\"id\" : 1,", "\"id\" : 1, \"x\": \"TAMPERED\","));
     var prompts = new ArrayList<String>();
     MultiSessionHarness.runWorking(
         2,
