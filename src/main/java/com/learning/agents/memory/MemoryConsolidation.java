@@ -5,12 +5,16 @@ import com.learning.agents.llm.HashingEmbeddingModel;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
+import dev.langchain4j.data.embedding.Embedding;
+import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
+import dev.langchain4j.store.embedding.CosineSimilarity;
 import java.io.IOException;
 import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -38,8 +42,9 @@ import java.util.regex.Pattern;
  *
  * <p>Every candidate gets a {@link Decision}, so nothing is dropped silently. {@link #forget}
  * removes the matching facts and every fact recorded as derived from one of them, and the history
- * entries that mention the phrase. The next session reads only the facts whose similarity to its
- * first message reaches {@link #MIN_RELEVANCE}, with the score and shared words as the reason.
+ * entries that mention the phrase or a removed fact; a match only in a "previously" note removes
+ * just the note. The next session reads only the facts whose similarity to its first message
+ * reaches {@link #MIN_RELEVANCE}, with the score and shared words as the reason.
  *
  * <p>The facts live in a {@link FactStore} file (chapter 17); slots, derivations and history live
  * in a second file next to it. Only the user's messages go to the model, never its replies, and
@@ -61,14 +66,17 @@ public final class MemoryConsolidation {
   private static final String NOTE = " (previously: ";
   private static final ObjectMapper JSON = new ObjectMapper();
   private static final Pattern FIELD_SEPARATOR = Pattern.compile("\\|");
-  private static final Pattern NON_ALNUM = Pattern.compile("[^a-z0-9]");
+  private static final Pattern NON_LETTER = Pattern.compile("[^a-z]");
   private static final Pattern WORD = Pattern.compile("[a-z0-9]{3,}");
   private static final Pattern FORGET =
       Pattern.compile("(?i)^\\s*(?:please\\s+)?forget\\s+(?:that\\s+)?(.+?)[.!]?\\s*$");
 
-  /** Government-style ID numbers: US social security and passport-like letter-digit codes. */
+  /**
+   * Government-style ID numbers: US social security numbers (dashed, spaced or plain) and
+   * passport-like letter-digit codes.
+   */
   private static final Pattern ID_NUMBER =
-      Pattern.compile("\\b\\d{3}-\\d{2}-\\d{4}\\b|\\b[A-Z]{1,2}\\d{7,9}\\b");
+      Pattern.compile("(?<!\\d)\\d{3}[ -]?\\d{2}[ -]?\\d{4}(?!\\d)|\\b[A-Z]{1,2}\\d{7,9}\\b");
 
   private static final String SESSION_ONE =
       """
@@ -113,6 +121,7 @@ public final class MemoryConsolidation {
 
   private final Function<String, String> llm;
   private final FactStore store;
+  private final EmbeddingModel embeddings;
   private final Path metaFile;
   private final List<Meta> metas = new ArrayList<>();
   private final List<String> history = new ArrayList<>();
@@ -127,6 +136,7 @@ public final class MemoryConsolidation {
       Function<String, String> llm, Path factsFile, EmbeddingModel embeddings) {
     this.llm = llm;
     this.store = new FactStore(factsFile, embeddings);
+    this.embeddings = embeddings;
     this.metaFile = factsFile.resolveSibling(factsFile.getFileName() + ".meta");
     loadMeta();
   }
@@ -160,9 +170,9 @@ public final class MemoryConsolidation {
 
   /**
    * Removes every fact containing {@code phrase} (case-insensitive), then every fact recorded as
-   * derived from a removed fact, repeatedly, and the history entries that mention the phrase. A
-   * fact that replaced an older one carries the old text in its "previously" note, so forgetting
-   * the old text removes it too. A blank phrase removes nothing.
+   * derived from a removed fact, repeatedly, and the history entries that mention the phrase or a
+   * removed fact. A fact whose current text does not match but whose "previously" note does loses
+   * only the note: forgetting an old job keeps the new one. A blank phrase removes nothing.
    *
    * @return how many facts were removed
    */
@@ -170,6 +180,16 @@ public final class MemoryConsolidation {
     if (phrase == null || phrase.isBlank()) {
       return 0;
     }
+    String needle = lower(phrase.strip());
+    // A fact whose own text does not match but whose "previously" note does keeps its current
+    // text: only the note (the old value) is forgotten.
+    for (String fact : store.all()) {
+      String base = stripNote(fact);
+      if (!base.equals(fact) && !lower(base).contains(needle) && lower(fact).contains(needle)) {
+        dropNote(fact, base);
+      }
+    }
+    List<String> before = store.all();
     int removed = store.forget(phrase);
     Set<String> alive = new HashSet<>(lowerAll(store.all()));
     boolean changed = true;
@@ -185,8 +205,19 @@ public final class MemoryConsolidation {
         }
       }
     }
-    String needle = lower(phrase.strip());
-    history.removeIf(entry -> lower(entry).contains(needle));
+    Set<String> gone = new HashSet<>();
+    for (String fact : before) {
+      if (!alive.contains(lower(fact))) {
+        gone.add(lower(stripNote(fact)));
+      }
+    }
+    for (Meta meta : metas) {
+      if (!alive.contains(lower(meta.text()))) {
+        gone.add(lower(stripNote(meta.text())));
+      }
+    }
+    history.removeIf(
+        entry -> lower(entry).contains(needle) || gone.stream().anyMatch(lower(entry)::contains));
     syncMeta();
     saveMeta();
     return removed;
@@ -270,7 +301,7 @@ public final class MemoryConsolidation {
       if (fields.length < 5 || fields[4].isBlank()) {
         continue;
       }
-      String slot = NON_ALNUM.matcher(lower(fields[2].strip())).replaceAll("");
+      String slot = NON_LETTER.matcher(lower(fields[2].strip())).replaceAll("");
       out.add(
           new Candidate(
               "stated".equalsIgnoreCase(fields[0].strip()),
@@ -282,9 +313,22 @@ public final class MemoryConsolidation {
     return out;
   }
 
-  /** True if the text looks like a secret, card number or ID number. */
+  /**
+   * True if the text looks like a secret, card number or ID number. The text is first folded to
+   * ASCII (NFKC, then every Unicode decimal digit to its ASCII digit), so full-width or other
+   * scripts' digits cannot slip past the patterns.
+   */
   static boolean isPrivate(String text) {
-    return LongTermMemoryAgent.containsSecret(text) || ID_NUMBER.matcher(text).find();
+    String folded = asciiDigits(Normalizer.normalize(text, Normalizer.Form.NFKC));
+    return LongTermMemoryAgent.containsSecret(folded) || ID_NUMBER.matcher(folded).find();
+  }
+
+  private static String asciiDigits(String text) {
+    var out = new StringBuilder(text.length());
+    text.codePoints()
+        .forEach(
+            cp -> out.appendCodePoint(Character.isDigit(cp) ? '0' + Character.digit(cp, 10) : cp));
+    return out.toString();
   }
 
   private Decision apply(Candidate c) {
@@ -294,22 +338,22 @@ public final class MemoryConsolidation {
     if (!c.durable()) {
       return new Decision(c, Outcome.REJECTED_TRANSIENT, "not lasting");
     }
-    if (isPrivate(c.text()) || isPrivate(c.derivedFrom())) {
+    if (isPrivate(c.text()) || isPrivate(c.derivedFrom()) || isPrivate(c.slot())) {
       return new Decision(c, Outcome.REJECTED_SECRET, "matches the privacy filter");
     }
     if (c.text().length() > FactStore.MAX_FACT_CHARS) {
       return new Decision(c, Outcome.REJECTED_INVALID, "longer than 200 characters");
     }
-    var near = store.search(c.text(), 1, DUPLICATE_SIMILARITY);
-    if (!near.isEmpty()) {
+    Optional<FactStore.Match> near = nearDuplicate(c.text());
+    if (near.isPresent()) {
       return new Decision(
           c,
           Outcome.MERGED,
           String.format(
               Locale.ROOT,
               "same as \"%s\" (similarity %.2f)",
-              near.get(0).text(),
-              near.get(0).score()));
+              near.get().text(),
+              near.get().score()));
     }
     String parent = resolveParent(c.derivedFrom());
     Optional<Meta> old =
@@ -352,6 +396,43 @@ public final class MemoryConsolidation {
     syncMeta();
     return new Decision(
         c, Outcome.ADDED, parent.isEmpty() ? "new fact" : "derived from: " + parent);
+  }
+
+  /**
+   * The stored fact {@code text} duplicates, if any. A stored fact with a "previously" note is
+   * compared by its current text alone, so a candidate that repeats the old value (a return to an
+   * earlier job) is not mistaken for the fact that replaced it.
+   */
+  private Optional<FactStore.Match> nearDuplicate(String text) {
+    List<FactStore.Match> matches = store.search(text, RECALL_K, DUPLICATE_SIMILARITY);
+    Embedding query = null;
+    for (FactStore.Match match : matches) {
+      String base = stripNote(match.text());
+      if (base.equals(match.text())) {
+        return Optional.of(match);
+      }
+      if (query == null) {
+        query = embeddings.embed(TextSegment.from(text)).content();
+      }
+      double score =
+          CosineSimilarity.between(query, embeddings.embed(TextSegment.from(base)).content());
+      if (score >= DUPLICATE_SIMILARITY) {
+        return Optional.of(new FactStore.Match(match.text(), score));
+      }
+    }
+    return Optional.empty();
+  }
+
+  /** Replaces {@code fact} with {@code base} (its text without the note), keeping its metadata. */
+  private void dropNote(String fact, String base) {
+    store.remove(fact);
+    store.add(base);
+    for (int i = 0; i < metas.size(); i++) {
+      Meta m = metas.get(i);
+      String text = m.text().equals(fact) ? base : m.text();
+      String parent = m.derivedFrom().equals(fact) ? base : m.derivedFrom();
+      metas.set(i, new Meta(text, m.slot(), parent));
+    }
   }
 
   private String resolveParent(String phrase) {

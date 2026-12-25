@@ -418,16 +418,20 @@ exact fact).
   `job` and an optional "derived from" phrase.
 - Code applies the rules in order, and every candidate gets a decision, so nothing is dropped silently:
   1. `inferred` and `transient` candidates are rejected (`REJECTED_INFERRED`, `REJECTED_TRANSIENT`).
-  2. A privacy filter rejects secrets, card numbers (Luhn) and ID numbers (US social-security and passport-like
-     codes) by pattern (`REJECTED_SECRET`), before anything is written.
+  2. A privacy filter rejects secrets, card numbers (Luhn) and ID numbers (US social-security numbers, dashed,
+     spaced or plain, and passport-like codes) by pattern (`REJECTED_SECRET`), before anything is written. It
+     checks the fact, the "derived from" phrase and the slot, after folding full-width and other scripts' digits
+     to ASCII; slots keep only letters.
   3. A candidate whose embedding similarity to a stored fact is at least 0.8 is a duplicate and is merged: nothing
-     is added (`MERGED`).
+     is added (`MERGED`). A fact with a "previously" note is compared by its current text alone, so going back to
+     an old job is a change, not a duplicate of the note.
   4. A candidate in the same slot as a stored fact, with different text, replaces it. The new fact reads
      "... (previously: ...)" and the change is also kept in a bounded history list (`REPLACED`).
   5. Anything else is added (`ADDED`).
 - `forget(phrase)` removes every fact containing the phrase, then every fact recorded as derived from a removed
-  fact (repeatedly), and history entries that mention the phrase. A replaced fact carries the old text in its note,
-  so forgetting the old job also removes the new fact: forgetting wins over keeping a trail.
+  fact (repeatedly), and history entries that mention the phrase or a removed fact. When the phrase matches only
+  a fact's "previously" note, the note goes and the fact stays: forgetting the old job keeps the new one (facts
+  derived from the old job followed it to the new one when it was replaced, so they stay too).
 - The next session includes at most 3 memories whose similarity to its first message is at least 0.2, and prints
   the score and the shared words as the reason each was included.
 - Facts live in the `FactStore` file; slots, derivations and history live in a second file next to it (`.meta`).

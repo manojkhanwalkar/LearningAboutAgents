@@ -190,8 +190,8 @@ class MemoryConsolidationTest {
     var m = memory(prompt -> texts.removeFirst());
     m.consolidate(List.of("a"));
     m.consolidate(List.of("b"));
-    assertEquals(1, m.forget("alpha"));
-    assertTrue(m.facts().isEmpty());
+    assertEquals(0, m.forget("alpha"));
+    assertEquals(List.of("Nurse at Beta clinic."), m.facts());
     assertTrue(m.history().isEmpty());
   }
 
@@ -304,8 +304,12 @@ class MemoryConsolidationTest {
     assertEquals(second.facts(), third.facts());
     assertEquals(1, third.history().size());
     assertEquals(0, third.forget("unrelated phrase"));
-    assertEquals(2, third.forget("teacher"));
-    assertTrue(third.facts().isEmpty());
+    assertEquals(0, third.forget("teacher"));
+    assertEquals(List.of("Owns a red chalk box.", "Nurse at Beta clinic."), third.facts());
+    assertTrue(third.history().isEmpty());
+    var fourth = memory(reply("NONE"));
+    assertEquals(2, fourth.forget("beta"));
+    assertTrue(fourth.facts().isEmpty());
   }
 
   @Test
@@ -362,6 +366,100 @@ class MemoryConsolidationTest {
     assertTrue(text.contains("REPLACED"));
     assertTrue(text.contains("forget \"hiking\": 2 fact(s) removed"));
     assertTrue(text.contains("memory used: The user follows a vegetarian diet."));
+  }
+
+  /** Rewrites the ASCII digits of {@code text} in the script whose zero is {@code zero}. */
+  private static String digitsIn(String text, int zero) {
+    var out = new StringBuilder();
+    text.codePoints().forEach(c -> out.appendCodePoint(Character.isDigit(c) ? zero + c - '0' : c));
+    return out.toString();
+  }
+
+  @Test
+  void privacyFilterCatchesSpacedPlainAndUnicodeNumbers() throws IOException {
+    var lines =
+        List.of(
+            "The user's number is 123 45 6789.",
+            "The user's number is 123456789.",
+            "The user pays with " + digitsIn("4111 1111 1111 1111", 0xFF10) + ".",
+            "The user's number is " + digitsIn("123-45-6789", 0x0660) + ".");
+    var m =
+        memory(
+            reply(
+                String.join(
+                    "\n", lines.stream().map(t -> "CANDIDATE: stated|durable|-|-|" + t).toList())));
+    for (var d : m.consolidate(List.of("x"))) {
+      assertEquals(Outcome.REJECTED_SECRET, d.outcome(), d.candidate().text());
+    }
+    assertTrue(m.facts().isEmpty());
+  }
+
+  @Test
+  void cardNumberInSlotIsNeverWritten() throws IOException {
+    var m = memory(reply("CANDIDATE: stated|durable|4111 1111 1111 1111|-|The user likes tea."));
+    m.consolidate(List.of("x"));
+    String meta = Files.readString(dir.resolve("facts.json.meta"));
+    assertFalse(meta.contains("4111"), meta);
+    assertEquals(
+        "",
+        MemoryConsolidation.parseCandidates("CANDIDATE: stated|durable|123-45-6789|-|f")
+            .get(0)
+            .slot());
+  }
+
+  @Test
+  void slotIsCappedAtMaxChars() {
+    var c =
+        MemoryConsolidation.parseCandidates("CANDIDATE: stated|durable|" + "a".repeat(50) + "|-|f");
+    assertEquals(MemoryConsolidation.MAX_SLOT_CHARS, c.get(0).slot().length());
+  }
+
+  @Test
+  void forgetFollowsDerivationsInAnyOrderAndClearsTheirHistory() {
+    var texts =
+        new ArrayList<>(
+            List.of(
+                lines(
+                    "CANDIDATE: stated|durable|hobby|-|The user enjoys hiking on weekends.",
+                    "CANDIDATE: stated|durable|gear|hiking|Trail shoes from Kestrel.",
+                    "CANDIDATE: stated|durable|laces|kestrel|Spare laces in the glovebox."),
+                "CANDIDATE: stated|durable|gear|hiking|Waterproof Ostrava boots."));
+    var m = memory(prompt -> texts.removeFirst());
+    m.consolidate(List.of("a"));
+    assertEquals(Outcome.REPLACED, only(m.consolidate(List.of("b"))));
+    assertEquals(1, m.history().size());
+    assertEquals(3, m.forget("hiking"));
+    assertTrue(m.facts().isEmpty());
+    assertTrue(m.history().isEmpty());
+  }
+
+  @Test
+  void returningToTheOldValueReplacesRatherThanMerges() {
+    var texts =
+        new ArrayList<>(
+            List.of(
+                "CANDIDATE: stated|durable|job|-|The user works as a teacher.",
+                "CANDIDATE: stated|durable|job|-|The user works as a nurse.",
+                "CANDIDATE: stated|durable|job|-|The user works as a teacher."));
+    var m = memory(prompt -> texts.removeFirst());
+    m.consolidate(List.of("a"));
+    m.consolidate(List.of("b"));
+    assertEquals(Outcome.REPLACED, only(m.consolidate(List.of("c"))));
+    assertEquals(
+        List.of("The user works as a teacher. (previously: The user works as a nurse.)"),
+        m.facts());
+  }
+
+  @Test
+  void loadedHistoryIsBounded() throws IOException {
+    var history = new ArrayList<String>();
+    for (int i = 0; i < MemoryConsolidation.MAX_HISTORY + 50; i++) {
+      history.add("\"h" + i + "\"");
+    }
+    Files.writeString(
+        dir.resolve("facts.json.meta"),
+        "{\"facts\":[],\"history\":[" + String.join(",", history) + "]}");
+    assertEquals(MemoryConsolidation.MAX_HISTORY, memory(reply("NONE")).history().size());
   }
 
   @Test
