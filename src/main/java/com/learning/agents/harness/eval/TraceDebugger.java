@@ -1012,7 +1012,9 @@ public final class TraceDebugger {
         rows.add(new DiffRow(i + 1, Status.ONLY_RIGHT, null, b, List.of()));
       } else {
         var why = differences(a, b);
-        rows.add(new DiffRow(i + 1, why.isEmpty() ? Status.SAME : Status.CHANGED, a, b, why));
+        rows.add(
+            new DiffRow(
+                i + 1, why.isEmpty() ? Status.SAME : Status.CHANGED, a, b, List.copyOf(why)));
       }
     }
     return List.copyOf(rows);
@@ -1057,19 +1059,21 @@ public final class TraceDebugger {
   public static List<String> renderDiff(Trace left, Trace right) {
     var lines = new ArrayList<String>();
     lines.add(
-        String.format(Locale.ROOT, "%4s  %-10s %-34s %-34s", "turn", "status", "left", "right"));
+        String.format(Locale.ROOT, "%4s  %-10s %-34s %-34s", "turn", "status", "left", "right")
+            .stripTrailing());
     for (DiffRow row : diff(left, right)) {
       lines.add(
           String.format(
-              Locale.ROOT,
-              "%4d  %-10s %-34s %-34s%s",
-              row.turn(),
-              row.status(),
-              cell(row.left()),
-              cell(row.right()),
-              row.differences().isEmpty()
-                  ? ""
-                  : "  differs: " + String.join(", ", row.differences())));
+                  Locale.ROOT,
+                  "%4d  %-10s %-34s %-34s%s",
+                  row.turn(),
+                  row.status(),
+                  cell(row.left()),
+                  cell(row.right()),
+                  row.differences().isEmpty()
+                      ? ""
+                      : "  differs: " + String.join(", ", row.differences()))
+              .stripTrailing());
       if (row.status() == Status.CHANGED
           && row.left().result() != null
           && row.right().result() != null
@@ -1209,7 +1213,7 @@ public final class TraceDebugger {
             CORRECTED,
             LlmProvider.resolve(placeholder()),
             tools(false),
-            System::nanoTime);
+            steadyClock());
     renderSteps(fork.run().trace()).forEach(l -> System.out.println("  " + l));
     System.out.println(
         String.format(

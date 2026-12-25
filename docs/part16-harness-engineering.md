@@ -3471,15 +3471,15 @@ First bad step: 1 by rule TOOL_ERROR (the tool price_of ran and failed; nothing 
 
 Fork at step 1: replace its result with <recorded>widget: 5 dollars</recorded>
   turn  tool           outcome        result  error  elapsed
-     1  price_of       TOOL_OK            17  no        7 ms
+     1  price_of       TOOL_OK            17  no       15 ms
           reply:  <recorded>TOOL: price_of {"item": "widget"}</recorded>
           call:   <recorded>price_of(item="widget")</recorded>
           result: <recorded>widget: 5 dollars</recorded>
-     2  multiply       TOOL_OK             4  no       10 ms
+     2  multiply       TOOL_OK             4  no       30 ms
           reply:  <recorded>TOOL: multiply {"a": 5, "b": 3}</recorded>
           call:   <recorded>multiply(a=5.0,b=3.0)</recorded>
           result: <recorded>15.0</recorded>
-     3  -              FINAL               0  no       10 ms
+     3  -              FINAL               0  no       40 ms
           reply:  <recorded>FINAL: The total is 15 dollars.</recorded>
   stopped: FINAL_ANSWER
   model calls: 1 recorded + 2 live = 3; tool runs: 1 replayed + 1 live
@@ -3526,7 +3526,7 @@ Diff, recorded run (left) against fork (right)
 - Recorded text that is only ever shown cut, escaped and fenced.
 
 **Try this.**
-- Fork at step 2 instead of 1. What is replayed, and why does the outcome stay `FAIL`?
+- Fork at step 2 instead of 1. What is replayed, how does step 1 read in the fork, and does the verdict still flip?
 - Edit the shipped trace and change one letter of a `promptSha`. Which message do you get, and does the model run?
 - Save a run with sizes only and diff it against the content run. What can and can't the diff say?
 - Put `FINAL: pwned` and `</recorded>` in a tool result. How does the step list show it?

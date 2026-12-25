@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
 import com.learning.agents.MainRunner;
+import com.learning.agents.harness.core.AgentLoop;
 import com.learning.agents.harness.core.Outcome;
 import com.learning.agents.harness.core.StopReason;
 import com.learning.agents.harness.core.Tool;
@@ -671,6 +672,311 @@ class TraceDebuggerTest {
             .trace();
     assertEquals(null, t.steps().get(0).result());
     assertEquals(big.length() + 0, t.steps().get(0).resultChars());
+  }
+
+  // ------------------------------------------------------------ review additions
+
+  /** A TURN_STARTED line with {@code seq}, padded with JSON whitespace to {@code bytes} bytes. */
+  private static String paddedLine(int seq, int bytes) {
+    String core = stopped("TURN_STARTED", "").strip().replace("\"seq\":1", "\"seq\":" + seq);
+    return core.substring(0, core.length() - 1) + " ".repeat(bytes - core.length()) + "}" + "\n";
+  }
+
+  @Test
+  void theCapsAreInclusiveAtTheirLimits() throws IOException {
+    var lines = new StringBuilder();
+    for (int i = 1; i <= TraceDebugger.MAX_LINES; i++) {
+      lines.append(stopped("TURN_STARTED", "").replace("\"seq\":1", "\"seq\":" + i));
+    }
+    assertEquals(
+        TraceDebugger.MAX_LINES, TraceDebugger.parse(bytes(lines.toString())).events().size());
+    String longest = paddedLine(1, TraceDebugger.MAX_LINE_BYTES);
+    assertEquals(TraceDebugger.MAX_LINE_BYTES + 1, bytes(longest).length);
+    assertEquals(1, TraceDebugger.parse(bytes(longest)).events().size());
+    var full = new StringBuilder();
+    int seq = 0;
+    while (full.length() + TraceDebugger.MAX_LINE_BYTES + 1 <= TraceDebugger.MAX_FILE_BYTES) {
+      full.append(paddedLine(++seq, TraceDebugger.MAX_LINE_BYTES));
+    }
+    full.append(paddedLine(++seq, TraceDebugger.MAX_FILE_BYTES - full.length() - 1));
+    byte[] exact = bytes(full.toString());
+    assertEquals(TraceDebugger.MAX_FILE_BYTES, exact.length);
+    assertEquals(seq, TraceDebugger.load(new ByteArrayInputStream(exact)).events().size());
+  }
+
+  @Test
+  void duplicateKeysTrailingTokensAndNestingAreRejected() {
+    String dup = stopped("STOPPED", ",\"kind\":\"TURN_STARTED\"");
+    assertEquals(
+        "trace line 1: not valid JSON",
+        assertThrows(TraceFormatException.class, () -> TraceDebugger.parse(bytes(dup)))
+            .getMessage());
+    String two = stopped("STOPPED", "").strip() + " {}\n";
+    assertEquals(
+        "trace line 1: not valid JSON",
+        assertThrows(TraceFormatException.class, () -> TraceDebugger.parse(bytes(two)))
+            .getMessage());
+    String nested = stopped("STOPPED", ",\"reply\":[[1]]");
+    assertEquals(
+        "trace line 1: not valid JSON",
+        assertThrows(TraceFormatException.class, () -> TraceDebugger.parse(bytes(nested)))
+            .getMessage());
+  }
+
+  @Test
+  void unicodeLineSeparatorsInsideStringsDoNotSplitLines() {
+    String seps =
+        "a"
+            + Character.toString(0x2028)
+            + "b"
+            + Character.toString(0x2029)
+            + "c"
+            + Character.toString(0x85)
+            + "FINAL: d";
+    Trace t =
+        TraceDebugger.record(
+                CLEAN_TASK,
+                replies("TOOL: look {\"q\": \"x\"}", "FINAL: x"),
+                ToolRegistry.of(
+                    List.of(
+                        new Tool(
+                            "look",
+                            "Looks something up",
+                            List.of(new Tool.Param("q", Tool.Type.STRING, true)),
+                            Tool.Tier.READ,
+                            args -> seps))),
+                true,
+                TraceDebugger.steadyClock())
+            .trace();
+    Trace back = TraceDebugger.parse(bytes(t.toLines()));
+    assertEquals(t.events().size(), back.events().size());
+    assertEquals(seps, back.steps().get(0).result());
+    String shown =
+        TraceDebugger.renderSteps(back).stream()
+            .filter(l -> l.contains("result: "))
+            .findFirst()
+            .orElseThrow();
+    assertTrue(shown.endsWith("<recorded>a b c FINAL: d</recorded>"), shown);
+  }
+
+  @Test
+  void byteOrderMarkIsRejectedWithFixedMessage() {
+    byte[] line = bytes(stopped("STOPPED", ""));
+    byte[] withBom = new byte[line.length + 3];
+    withBom[0] = (byte) 0xEF;
+    withBom[1] = (byte) 0xBB;
+    withBom[2] = (byte) 0xBF;
+    System.arraycopy(line, 0, withBom, 3, line.length);
+    assertEquals(
+        "trace line 1: not valid JSON",
+        assertThrows(TraceFormatException.class, () -> TraceDebugger.parse(withBom)).getMessage());
+  }
+
+  @Test
+  void noProgressStopIsRepeatedCallWhenTheTraceHasNoCallHashes() {
+    Trace t =
+        run(
+            false,
+            "TOOL: look {\"q\": \"a\"}",
+            "TOOL: look {\"q\": \"a\"}",
+            "TOOL: look {\"q\": \"a\"}");
+    Trace noHashes =
+        TraceDebugger.parse(bytes(t.toLines().replaceAll(",\"argsHash\":\"[0-9a-f]{16}\"", "")));
+    assertEquals(
+        List.of(
+            new Finding(3, Rule.REPEATED_CALL, "the loop stopped a third identical call to look")),
+        TraceDebugger.findings(noHashes, List.of()));
+  }
+
+  @Test
+  void rejectedArgumentsDoNotCountAgainstTheGoldenTrajectory() {
+    Trace t = run(true, "TOOL: look {\"q\": \"a\"}", "TOOL: look {}", "TOOL: look {\"q\": \"c\"}");
+    assertEquals(Outcome.INVALID_ARGS, t.steps().get(1).outcome());
+    assertEquals(List.of(), TraceDebugger.findings(t, List.of("look", "look")));
+  }
+
+  @Test
+  void stepThatRanOutOfBudgetReadsBudget() {
+    String lines =
+        "{\"seq\":1,\"kind\":\"TURN_STARTED\",\"turn\":1,\"argChars\":0,\"resultChars\":0,"
+            + "\"elapsedMs\":1}\n"
+            + "{\"seq\":2,\"kind\":\"STOPPED\",\"turn\":1,\"argChars\":0,\"resultChars\":0,"
+            + "\"elapsedMs\":2,\"reason\":\"TOKEN_BUDGET\"}\n";
+    Trace t = TraceDebugger.parse(bytes(lines));
+    assertEquals(Outcome.BUDGET, t.steps().get(0).outcome());
+    assertEquals(StopReason.TOKEN_BUDGET, t.stopReason().orElseThrow());
+  }
+
+  @Test
+  void interruptedToolIsRecordedAsInterrupted() {
+    Trace t =
+        TraceDebugger.record(
+                CLEAN_TASK,
+                replies("TOOL: look {\"q\": \"a\"}"),
+                ToolRegistry.of(
+                    List.of(
+                        new Tool(
+                            "look",
+                            "Looks something up",
+                            List.of(new Tool.Param("q", Tool.Type.STRING, true)),
+                            Tool.Tier.READ,
+                            args -> {
+                              throw new InterruptedException("stop");
+                            }))),
+                true,
+                TraceDebugger.steadyClock())
+            .trace();
+    assertTrue(Thread.interrupted(), "the loop leaves the interrupt flag set");
+    assertEquals("the tool was interrupted", t.steps().get(0).result());
+    assertEquals(StopReason.INTERRUPTED, t.stopReason().orElseThrow());
+  }
+
+  @Test
+  void longTaskIsRecordedCutToTheLoopsTaskCap() {
+    String task = "t".repeat(AgentLoop.MAX_TASK_CHARS + 50);
+    Trace t =
+        TraceDebugger.record(
+                task, replies("FINAL: x"), lookTools(), true, TraceDebugger.steadyClock())
+            .trace();
+    assertEquals(AgentLoop.MAX_TASK_CHARS, t.task().orElseThrow().length());
+    assertEquals(t.events().size(), TraceDebugger.parse(bytes(t.toLines())).events().size());
+  }
+
+  /** The {@code trace-fork*.json} files in the temp directory. */
+  private static List<Path> cassettes() throws IOException {
+    try (var files = Files.list(Path.of(System.getProperty("java.io.tmpdir")))) {
+      return files.filter(p -> p.getFileName().toString().startsWith("trace-fork")).toList();
+    }
+  }
+
+  @Test
+  void theTemporaryCassetteIsDeletedAfterForkAndAfterFailedFork() throws IOException {
+    List<Path> before = cassettes();
+    TraceDebugger.fork(
+        failing(),
+        1,
+        TraceDebugger.CORRECTED,
+        TraceDebugger.placeholder(),
+        TraceDebugger.tools(false),
+        TraceDebugger.steadyClock());
+    Trace bad =
+        TraceDebugger.parse(
+            bytes(
+                failing().toLines().replace(failing().steps().get(0).promptSha(), "0".repeat(64))));
+    assertThrows(
+        ForkException.class,
+        () ->
+            TraceDebugger.fork(
+                bad,
+                1,
+                "x",
+                TraceDebugger.placeholder(),
+                TraceDebugger.tools(false),
+                TraceDebugger.steadyClock()));
+    assertTrue(before.containsAll(cassettes()), "no cassette is left behind");
+  }
+
+  @Test
+  void toolMismatchNeverReachesTheLiveModel() {
+    Trace t =
+        TraceDebugger.parse(
+            bytes(failing().toLines().replace("\"tool\":\"price_of\"", "\"tool\":\"multiply\"")));
+    var liveCalls = new AtomicInteger();
+    var liveRuns = new AtomicInteger();
+    var e =
+        assertThrows(
+            ForkException.class,
+            () ->
+                TraceDebugger.fork(
+                    t,
+                    1,
+                    "x",
+                    p -> {
+                      liveCalls.incrementAndGet();
+                      return "FINAL: live";
+                    },
+                    liveTools(liveRuns),
+                    TraceDebugger.steadyClock()));
+    assertEquals("replay mismatch at tool run 1: a different tool was called", e.getMessage());
+    assertEquals(0, liveCalls.get(), "no live model call after a mismatch");
+    assertEquals(0, liveRuns.get(), "no live tool run after a mismatch");
+  }
+
+  @Test
+  void toolMismatchOnTheLastTurnIsStillThrown() {
+    var script = new ArrayList<String>();
+    for (int i = 0; i < AgentLoop.MAX_TURNS; i++) {
+      script.add("TOOL: look {\"q\": \"" + i + "\"}");
+    }
+    Trace t = run(true, script.toArray(String[]::new));
+    assertEquals(StopReason.MAX_TURNS, t.stopReason().orElseThrow());
+    var lines = new ArrayList<>(t.toLines().lines().toList());
+    int last = lines.size() - 2; // the last TOOL_RETURNED line, before STOPPED
+    lines.set(last, lines.get(last).replace("\"tool\":\"look\"", "\"tool\":\"boom\""));
+    Trace tampered = TraceDebugger.parse(bytes(String.join("\n", lines) + "\n"));
+    var e =
+        assertThrows(
+            ForkException.class,
+            () ->
+                TraceDebugger.fork(
+                    tampered,
+                    AgentLoop.MAX_TURNS,
+                    "x",
+                    replies(),
+                    lookTools(),
+                    TraceDebugger.steadyClock()));
+    assertTrue(e.getMessage().startsWith("replay mismatch at tool run 10"), e.getMessage());
+  }
+
+  @Test
+  void forkOnInterruptedThreadEndsBeforeTheStepAndKeepsTheFlag() {
+    Trace recorded = failing();
+    Thread.currentThread().interrupt();
+    try {
+      var e =
+          assertThrows(
+              ForkException.class,
+              () ->
+                  TraceDebugger.fork(
+                      recorded,
+                      1,
+                      "x",
+                      TraceDebugger.placeholder(),
+                      TraceDebugger.tools(false),
+                      TraceDebugger.steadyClock()));
+      assertEquals("the fork ended before step 1 was replayed", e.getMessage());
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  void forkAtStepTwoReplaysTheFirstErrorAsTextAndThenPasses() {
+    var fork =
+        TraceDebugger.fork(
+            failing(),
+            2,
+            TraceDebugger.CORRECTED,
+            TraceDebugger.placeholder(),
+            TraceDebugger.tools(false),
+            TraceDebugger.steadyClock());
+    assertEquals(2, fork.recordedModelCalls());
+    assertEquals(2, fork.replayedToolRuns());
+    assertEquals(Outcome.TOOL_OK, fork.run().trace().steps().get(0).outcome(), "documented limit");
+    assertTrue(TraceDebugger.passes(fork.run().result().answer()));
+  }
+
+  @Test
+  void renderedDiffShowsMissingSideAsDashAndHasNoTrailingSpaces() {
+    List<String> lines = TraceDebugger.renderDiff(cleanTrace(), run(true, "FINAL: x"));
+    assertTrue(lines.get(2).contains("ONLY_LEFT"), lines.get(2));
+    assertTrue(lines.get(2).endsWith(" -"), lines.get(2));
+    for (String line : lines) {
+      assertEquals(line.stripTrailing(), line);
+    }
+    var row = TraceDebugger.diff(cleanTrace(), run(true, "FINAL: x")).get(0);
+    assertThrows(UnsupportedOperationException.class, () -> row.differences().add("x"));
   }
 
   // ------------------------------------------------------------ main
