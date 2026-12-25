@@ -186,6 +186,10 @@
 | **Episode** | One run of an agent in an environment, from `reset` to `grade`, on a fresh copy of the state so nothing leaks to the next episode |
 | **End-state grader** | A grader that reads the final state (a file, the refund records, a calendar) and never the agent's claim that it is done; an untouched state scores 0 |
 | **Seeded task** | A task whose names, numbers and duplicated records come from a seed: the same seed gives the same task byte for byte, other seeds give other versions of it |
+| **pass@k** | The share of tasks for which at least one of k trials succeeds; it shows what a model can do at all |
+| **pass^k** | The share of tasks for which all k trials succeed; it shows what a model does reliably, and is far below pass@k for a model that is right half the time |
+| **Wilson interval** | A confidence interval for a success rate that stays inside 0 to 1 and does not collapse at 0 or 100%: 8 of 10 gives [0.490, 0.943]; overlapping intervals mean the two rates cannot be told apart |
+| **Harness benchmark** | The same model and tasks run under several harness configurations, each task several times, reporting success, reliability, turns, tokens and cost with intervals |
 | **Approver** | The function that answers an `ask` in place of a person; the default says no, and an approver that throws or is cancelled by the timeout is a no |
 | **Rejected rules file** | A rules file with any malformed line is dropped whole and reported with line numbers, never partly loaded, because the unreadable line may be a `deny`; the run falls back to the mode's defaults and a mode that would allow writes unasked steps down to default |
 | **Path normalisation** | Turning `./`, `//`, backslashes and `..` into one workspace-relative path before a rule is matched; a path that climbs out of the workspace or starts at a root is denied, not matched |
