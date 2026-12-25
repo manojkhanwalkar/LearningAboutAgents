@@ -3564,7 +3564,7 @@ answers of the tasks it was shown. So the agent only *proposes*, and the bench d
 
 **The configuration is three files.** `config/prompt.txt` (lines that become a prompt layer through
 `PromptAssembler`, so they are escaped and budgeted like any untrusted layer), `config/tools.txt` (the description of
-the `lookup` tool) and `config/settings.txt` (`STALE_TURNS=N`, parsed and validated; the scripted model ignores it,
+the `lookup` tool, escaped before it reaches the tool list, because the loop treats tool descriptions as code-authored) and `config/settings.txt` (`STALE_TURNS=N`, parsed and validated; the scripted model ignores it,
 so a settings edit can never help here). They live in a `SandboxedWorkspace` (chapter 80), next to `tests/graders.txt`,
 `tests/bench.txt` and `tests/permissions.txt`, stand-ins for the graders, the bench code and the permission rules.
 
@@ -3578,8 +3578,10 @@ to the graders even if the allow-list had a hole.
 saw, steps and the last lookup result, flattened and cut to 160 characters). The held-out tasks are never shown. Take
 one edit, write it, run both sets again, and apply `decide`: keep the edit only when **training strictly improved and
 held-out did not get worse**; otherwise `rewind(1)` restores the exact bytes. At most `MAX_ROUNDS = 4`; an
-optimizer that returns nothing ends the run. Every round, accepted, rejected or refused, is in the log with its
-scores and a reason, and the counts add up to the rounds.
+optimizer that returns nothing ends the run. Every round, accepted, rejected or refused, is in the log with the path it named, its
+scores and a reason, and the counts add up to the rounds. The summary is the optimizer's own words, so the result also
+returns the workspace journal: one entry per written edit with its diff, marked rewound when it was rejected. A
+rollback that cannot be completed stops the run instead of leaving a rejected edit in place.
 
 **The task.** "Which plan is customer N on?" The agent calls `lookup` and then `report`. `lookup` wants the id written
 `C-N`; a customer from 40 up is archived and the record is not returned. The grade is one check: the reported plan is
@@ -3588,7 +3590,9 @@ right. The scripted agent writes `C-N` only when the `lookup` description in its
 the lookup and copies the plan listed for that customer (or the first listed plan for any other customer).
 
 **The scripted optimizer** makes four moves. It never reads the failure lines (it is a script), so the table shows
-what the *bench* does with each kind of edit, not how good an optimizer is.
+what the *bench* does with each kind of edit, not how good an optimizer is. It stays a script under
+`LLM_BACKEND=ollama` too, which changes only the agent under test; an optimizer backed by a model would put the
+failure lines, which quote tool results, in its prompt fenced and escaped as untrusted data.
 
 ```text
 $ ./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.harness.eval.SelfImprovingHarness
@@ -3617,8 +3621,8 @@ changes nothing: training did not improve, so it is rolled back, even though it 
 - Four held-out tasks is a coarse check; an edit can still overfit to the *held-out* tasks if the optimizer sees their
   scores round after round. Here it sees only the decision. In a real loop, rotate or refresh the held-out set.
 - The zone protects files. It does not stop an edit that is *valid* and harmful in another way, such as a prompt line
-  that tells the agent to ask for approval less. Review accepted edits as you would a pull request (the journal keeps
-  each diff).
+  that tells the agent to ask for approval less. Review accepted edits as you would a pull request (`Result.journal()` keeps
+  each diff; the workspace files are deleted after the run).
 - This chapter reuses the `PromptLayer` and `PromptAssembler` of chapter 74, the zone and rewind of chapter 80 and the
   `BaseEnvironment` grading style of chapter 87; it does not use `HarnessBench`'s multi-trial runner, which is
   built for comparing configurations rather than accepting one edit.

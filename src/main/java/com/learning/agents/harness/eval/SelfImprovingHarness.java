@@ -19,6 +19,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
@@ -85,7 +86,8 @@ public final class SelfImprovingHarness {
   private static final int ARCHIVED_FROM = 40;
   private static final int PROMPT_BUDGET = 400;
   private static final int TOTAL_BUDGET = 1_200;
-  private static final Pattern PROMPT_LINE = Pattern.compile("[^\\p{Cc}]{1,200}");
+  private static final Pattern PROMPT_LINE =
+      Pattern.compile("[^\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]{1,200}");
   private static final Pattern STALE = Pattern.compile("STALE_TURNS=(\\d{1,2})");
   private static final Pattern HINT_ENTRY = Pattern.compile("customer (\\d+) (gold|silver|bronze)");
   private static final Pattern ASKED = Pattern.compile("Which plan is customer (\\d+) on");
@@ -98,7 +100,9 @@ public final class SelfImprovingHarness {
   /**
    * The optimizer agent.
    *
-   * <p>It sees the failure lines and the current configuration files, never the held-out tasks.
+   * <p>It sees the failure lines and the current configuration files, never the held-out tasks. The
+   * failure lines quote tool results, so an optimizer that puts them in a model prompt must fence
+   * and escape them as untrusted data.
    */
   public interface Optimizer {
 
@@ -131,21 +135,33 @@ public final class SelfImprovingHarness {
     REFUSED
   }
 
-  /** The log line of one round. */
+  /**
+   * The log line of one round.
+   *
+   * @param path the file the edit named (flattened and cut, as the optimizer wrote it)
+   * @param summary the optimizer's own summary, flattened and cut; the journal holds what changed
+   */
   public record Round(
       int number,
+      String path,
       String summary,
       Scores training,
       Scores heldOut,
       Decision decision,
       String reason) {}
 
-  /** The whole run. */
+  /**
+   * The whole run.
+   *
+   * @param journal the workspace journal, oldest first: one entry per written edit, with its diff,
+   *     marked rewound when the edit was rejected (the files themselves are deleted after the run)
+   */
   public record Result(
       Scores baselineTraining,
       Scores baselineHeldOut,
       List<Round> rounds,
-      Map<String, String> finalFiles) {
+      Map<String, String> finalFiles,
+      List<SandboxedWorkspace.Entry> journal) {
 
     /** Counts the rounds with the given decision. */
     public int count(Decision decision) {
@@ -164,17 +180,24 @@ public final class SelfImprovingHarness {
    * @param model the model the agent under test uses
    * @param optimizer the optimizer agent
    * @param training the training seeds
-   * @param heldOut the held-out seeds
+   * @param heldOut the held-out seeds, disjoint from the training seeds
+   * @throws IllegalArgumentException when either list is empty or they share a seed
    */
   public SelfImprovingHarness(
       Function<String, String> model,
       Optimizer optimizer,
       List<Long> training,
       List<Long> heldOut) {
-    this.model = model;
-    this.optimizer = optimizer;
+    this.model = Objects.requireNonNull(model, "model");
+    this.optimizer = Objects.requireNonNull(optimizer, "optimizer");
     this.training = List.copyOf(training);
     this.heldOut = List.copyOf(heldOut);
+    if (this.training.isEmpty() || this.heldOut.isEmpty()) {
+      throw new IllegalArgumentException("training and held-out tasks must not be empty");
+    }
+    if (this.training.stream().anyMatch(this.heldOut::contains)) {
+      throw new IllegalArgumentException("a held-out task must not also be a training task");
+    }
   }
 
   /** The accept rule: training strictly better and held-out not worse. */
@@ -203,6 +226,7 @@ public final class SelfImprovingHarness {
         }
         Edit edit = proposal.get();
         String summary = flat(edit.summary(), MAX_SUMMARY_CHARS);
+        String path = edit.path() == null ? "" : flat(edit.path(), MAX_SUMMARY_CHARS);
         Optional<String> refusal = refuse(edit);
         if (refusal.isEmpty()) {
           try {
@@ -212,7 +236,8 @@ public final class SelfImprovingHarness {
           }
         }
         if (refusal.isPresent()) {
-          rounds.add(new Round(round, summary, trainNow, heldNow, Decision.REFUSED, refusal.get()));
+          rounds.add(
+              new Round(round, path, summary, trainNow, heldNow, Decision.REFUSED, refusal.get()));
           continue;
         }
         Scores trainAfter = bench(workspace, training);
@@ -228,18 +253,23 @@ public final class SelfImprovingHarness {
           trainNow = trainAfter;
           heldNow = heldAfter;
         } else {
-          workspace.rewind(1);
+          var rewound = workspace.rewind(1);
+          if (rewound.undone() != 1) {
+            throw new IllegalStateException("could not roll back: " + rewound.stoppedBecause());
+          }
         }
         rounds.add(
             new Round(
                 round,
+                path,
                 summary,
                 trainAfter,
                 heldAfter,
                 keep ? Decision.ACCEPTED : Decision.REJECTED,
                 reason));
       }
-      return new Result(trainBase, heldBase, List.copyOf(rounds), readConfig(workspace));
+      return new Result(
+          trainBase, heldBase, List.copyOf(rounds), readConfig(workspace), workspace.journal());
     } finally {
       deleteTree(dir);
     }
@@ -305,7 +335,8 @@ public final class SelfImprovingHarness {
   private record Ep(AgentEnvironment.Grade grade, int steps, String lastObservation) {}
 
   private Ep episode(Map<String, String> config, long seed) {
-    try (var env = new LookupEnvironment(config.get(TOOLS).strip())) {
+    // The description is optimizer-authored, and the loop shows tool signatures unescaped.
+    try (var env = new LookupEnvironment(PromptText.escape(config.get(TOOLS).strip()))) {
       var start = env.reset(seed);
       String prompt = assemble(config) + "\n\n" + start.task();
       new AgentLoop(model, env.tools(), e -> {}).run(prompt);
@@ -357,7 +388,7 @@ public final class SelfImprovingHarness {
   }
 
   private static String flat(String text, int max) {
-    return PromptText.truncate(text, max).replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]", "?");
+    return PromptText.truncate(text, max).replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "?");
   }
 
   private static void deleteTree(Path dir) throws IOException {
