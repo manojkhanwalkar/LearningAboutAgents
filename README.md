@@ -184,6 +184,7 @@ from [Part 16](docs/part16-harness-engineering.md).
 | `harness.HooksHarness` | **Lifecycle hooks**: code that runs before and after tools, on prompts and on stop, to deny, modify, add context or block finishing, with ordering, timeouts and fail-open or fail-closed policies. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.HooksHarness` |
 | `harness.PermissionModes` | **Permission rules and modes**: allow, ask and deny rules with argument patterns and precedence, under default, accept-edits, plan-only and bypass modes. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.PermissionModes` |
 | `harness.SandboxedWorkspace` | **Sandboxed workspace**: file tools jailed to a root (paths, .. and symbolic links), protected zones, size limits, atomic writes and a change journal with rewind. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.SandboxedWorkspace` |
+| `harness.SteeringHarness` | **Steering and interrupts**: user messages folded into a running agent, cancellation of an in-flight tool, and pause and resume with the state kept. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.SteeringHarness` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
