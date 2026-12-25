@@ -1,0 +1,8 @@
+{"seq":1,"kind":"TURN_STARTED","turn":1,"argChars":0,"resultChars":0,"elapsedMs":5,"task":"What do 3 widgets cost in total?","promptSha":"3395ad326677dab755272bd2033698e10e46caaa8a9c492f9c84fc099b434a2f","reply":"TOOL: price_of {\"item\": \"widget\"}"}
+{"seq":2,"kind":"TOOL_CALLED","turn":1,"tool":"price_of","argChars":18,"resultChars":0,"elapsedMs":10,"argsHash":"9c8dd1271d6c105d","args":"price_of(item=\"widget\")"}
+{"seq":3,"kind":"TOOL_RETURNED","turn":1,"tool":"price_of","argChars":18,"resultChars":79,"elapsedMs":15,"outcome":"TOOL_ERROR","result":"the tool failed with IllegalStateException: the price list has no item 'widget'"}
+{"seq":4,"kind":"TURN_STARTED","turn":2,"argChars":0,"resultChars":0,"elapsedMs":20,"promptSha":"e531d170c04d7dbb7282c68585e5d4b0c4f1bd0fd803720aeea1f59ebcad63fd","reply":"TOOL: price_of {\"item\": \"widgets\"}"}
+{"seq":5,"kind":"TOOL_CALLED","turn":2,"tool":"price_of","argChars":19,"resultChars":0,"elapsedMs":25,"argsHash":"a717200cde1a761b","args":"price_of(item=\"widgets\")"}
+{"seq":6,"kind":"TOOL_RETURNED","turn":2,"tool":"price_of","argChars":19,"resultChars":79,"elapsedMs":30,"outcome":"TOOL_ERROR","result":"the tool failed with IllegalStateException: the price list has no item 'widget'"}
+{"seq":7,"kind":"TURN_STARTED","turn":3,"argChars":0,"resultChars":0,"elapsedMs":35,"promptSha":"a8a483bba613fd61f2f5b1f7b1b059a60ab6c804ba019455cf9a77ec7cb67128","reply":"FINAL: I could not find a price for widget."}
+{"seq":8,"kind":"STOPPED","turn":3,"argChars":0,"resultChars":0,"elapsedMs":40,"reason":"FINAL_ANSWER","answer":"I could not find a price for widget."}

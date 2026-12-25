@@ -182,6 +182,14 @@
 | **Progress file** | `progress.md`: an append-only, size-capped list of one-line entries; the model adds short notes and code adds the status lines (PASSED, IN PROGRESS, BLOCKED, REGRESSION) |
 | **In-progress note** | The line code appends when a session's turn budget ends without a pass: the feature, the edits kept and the last test result, so the next session knows where the work stands even if the model wrote nothing |
 | **Artifact handoff** | Carrying work between sessions through files (feature list, progress, journal) that code can check, instead of the model's memory or its own notes |
+| **Agent environment** | A task, a state the agent changes through tools and a grader that checks the resulting state: `reset(seed)` starts an episode, `step(action)` gives an observation and a done flag, `grade()` gives a score from 0 to 1 with per-check results |
+| **Episode** | One run of an agent in an environment, from `reset` to `grade`, on a fresh copy of the state so nothing leaks to the next episode |
+| **End-state grader** | A grader that reads the final state (a file, the refund records, a calendar) and never the agent's claim that it is done; an untouched state scores 0 |
+| **Seeded task** | A task whose names, numbers and duplicated records come from a seed: the same seed gives the same task byte for byte, other seeds give other versions of it |
+| **pass@k** | The share of tasks for which at least one of k trials succeeds; it shows what a model can do at all |
+| **pass^k** | The share of tasks for which all k trials succeed; it shows what a model does reliably, and is far below pass@k for a model that is right half the time |
+| **Wilson interval** | A confidence interval for a success rate that stays inside 0 to 1 and does not collapse at 0 or 100%: 8 of 10 gives [0.490, 0.943]; overlapping intervals mean the two rates cannot be told apart |
+| **Harness benchmark** | The same model and tasks run under several harness configurations, each task several times, reporting success, reliability, turns, tokens and cost with intervals |
 | **Approver** | The function that answers an `ask` in place of a person; the default says no, and an approver that throws or is cancelled by the timeout is a no |
 | **Rejected rules file** | A rules file with any malformed line is dropped whole and reported with line numbers, never partly loaded, because the unreadable line may be a `deny`; the run falls back to the mode's defaults and a mode that would allow writes unasked steps down to default |
 | **Path normalisation** | Turning `./`, `//`, backslashes and `..` into one workspace-relative path before a rule is matched; a path that climbs out of the workspace or starts at a root is denied, not matched |
@@ -197,3 +205,19 @@
 | **Test evidence freshness** | Whether the last passing test run came after the last change to the workspace, decided by a version counter that only journalled changes move (a refused write does not) |
 | **Reviewer agent** | A separate model call that reads the task and the final diff, not the author's reasoning, and replies with exactly one `APPROVE:` or `CHANGES:` line; anything else is read as `CHANGES` |
 | **UNVERIFIED** | The label for a run whose finish the stop check still objected to when its block limit released it; it is never approved |
+| **Agent definition** | A file (`name`, `description`, `tools`, `max_turns`, `model`, then a prompt) that configures one subagent; untrusted text, parsed strictly and bounded, with a fixed error message that never echoes the file |
+| **Subagent** | A fresh `AgentLoop` with its own prompt, tools, turn budget and model, started by the lead through `SPAWN:`; only its final summary returns to the lead |
+| **Tool subset** | The tools a subagent's registry holds: those its definition lists and the parent has; any other call is refused as an unknown tool and counted |
+| **Depth limit** | The rule that a subagent cannot start another: it has no spawn tool, and a `SPAWN:` line in its summary is data |
+| **`SPAWN:` / `SPAWN_ALL:`** | The lead's labels for starting one subagent (`SPAWN: name \| task`) or one to three in parallel (`SPAWN_ALL:` then one `name \| task` line each), read strictly by `SpawnReply` |
+| **Run tree** | The printed table of a task: the lead and each subagent run with task, turns, tokens, tools run, refused calls and outcome, whose totals are the sums of the rows |
+| **Acceptance criterion** | One numbered, checkable statement of what must hold, written with how it is checked: `N. text CHECK: test <name> \| command <cmd> \| review <question>`; a criterion with no check is refused |
+| **Spec-driven agent** | An agent that writes and gets approved a spec (criteria with checks) before it plans and works, and finishes only when every criterion has evidence |
+| **Traceability matrix** | The table criterion, evidence, status that the trace builds from the harness's records; a row is `PASSED`, `FAILED` or `UNPROVEN`, and the run cannot finish while any row is not `PASSED` |
+| **Send-back round** | A rejected spec returned to the specify step with the person's notes; at most 2, then the next rejection ends the run as `REJECTED` |
+| **Trace debugger** | A tool that reads a recorded run like a debugger: it lists the steps, names the first bad one, forks the run from a step with one change and diffs two runs |
+| **First bad step** | The earliest step a rule flags: the first tool error, the first repeated call (same tool and arguments hash) or the first call that leaves the golden trajectory; a suspect to test by forking, not a verdict |
+| **Fork (of a run)** | A new run that replays the recorded model replies and tool results up to step N, replaces one tool result at N and continues with the live model; it never changes the original trace and fails if the replay does not match |
+| **Replay mismatch** | A replayed model call whose rebuilt prompt differs from the recorded one; the fork stops with a fixed message instead of calling the live model |
+| **Golden trajectory** | The list of tools a good run calls, in order, that a trace is compared with; the first step whose tool differs is off it |
+| **Run diff** | Two runs lined up by step number and marked same, changed, only-left or only-right, comparing sizes and outcomes always and text only where both runs recorded it |
