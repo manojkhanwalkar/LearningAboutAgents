@@ -193,6 +193,7 @@ from [Part 16](docs/part16-harness-engineering.md).
 | `harness.eval.AgentEnvironment` | **Agent environments**: gym-style environments (bug fix, support desk, scheduling) with seeded tasks, isolated episodes and graders that check the final state. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.eval.AgentEnvironment` |
 | `harness.eval.HarnessBench` | **Harness benchmark**: the same model under several harness configurations, with pass@1, pass@k, pass^k, cost and Wilson intervals. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.eval.HarnessBench` |
 | `harness.eval.TraceDebugger` | **Trace debugger**: step through a recorded run, find the first bad step, fork from it with one change, and diff two runs. | `./mvnw exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.learning.agents.harness.eval.TraceDebugger` |
+| `harness.eval.SelfImprovingHarness` | **Self-improving harness**: an optimizer agent edits prompts, tool descriptions and settings from failed traces; the bench accepts only edits that hold up on held-out tasks. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.eval.SelfImprovingHarness` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
