@@ -30,6 +30,7 @@
 | **Beam search** | Keep only the best *k* partial solutions at each step instead of exploring all of them |
 | **Replanning** | Rewriting the remaining plan after each step, using what that step revealed |
 | **Memory poisoning** | Planting text in an agent's stored memory so it is injected into later prompts |
+| **Memory consolidation** | A background pass after a session that keeps only stated, durable facts, merges duplicates, replaces changed facts (keeping history) and filters secrets |
 | **Grounding** | Making the model answer from supplied sources instead of from memory |
 | **Progressive disclosure** | Showing the model only short descriptions up front and loading full instructions or files when it asks for them |
 | **Prompt injection** | Untrusted text (from a user, a document or a tool) that tries to override the instructions |
@@ -221,3 +222,7 @@
 | **Replay mismatch** | A replayed model call whose rebuilt prompt differs from the recorded one; the fork stops with a fixed message instead of calling the live model |
 | **Golden trajectory** | The list of tools a good run calls, in order, that a trace is compared with; the first step whose tool differs is off it |
 | **Run diff** | Two runs lined up by step number and marked same, changed, only-left or only-right, comparing sizes and outcomes always and text only where both runs recorded it |
+| **Self-improving harness** | A harness whose configuration (prompt lines, a tool description, a setting) is edited by an optimizer agent from failed-run summaries; the bench, not the agent, decides which edits stay |
+| **Write zone (optimizer)** | The exact list of files an optimizer may change; the graders, the bench and the permission rules are outside it, and a write outside it is refused and logged |
+| **Held-out tasks** | Tasks the optimizer never sees; an edit is kept only if training improves and held-out does not get worse, which catches an edit that copies the training answers |
+| **Thinking budget** | A cap, set by the harness, on how many tokens a model may spend reasoning before it must answer; the thinking is cut at the cap and never counts as the answer |

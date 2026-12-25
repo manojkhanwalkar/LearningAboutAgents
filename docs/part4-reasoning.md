@@ -14,6 +14,7 @@ flowchart TD
     Q --> P18["18. Plan-and-execute<br/>plan, do one step,<br/>rewrite the rest"]
     Q --> R19["19. Reflexion<br/>try, get a verdict,<br/>write a lesson, retry"]
     Q --> T20["20. Tree of Thoughts<br/>propose steps, rate them,<br/>keep the best few"]
+    Q --> B91["91. Thinking budgets<br/>how much to reason,<br/>and where"]
 ```
 
 | Technique | What it fixes | Calls per run | Needs |
@@ -22,8 +23,9 @@ flowchart TD
 | Plan-and-execute (18) | Acting without a plan, or with a stale one | ~2 per step | Steps that reveal new information |
 | Reflexion (19) | Repeating the same mistake | 2 per failed attempt (try, reflect), plus a check in code | An objective checker |
 | Tree of Thoughts (20) | Committing to a bad first step | Many per depth | A way to rate partial solutions |
+| Thinking budgets (91) | Answering too fast, or thinking far past what pays | 1 to 2 per question, with a cap on thinking tokens | A checker, to learn where the budget stops paying |
 
-**Read in this order: 14 (in Part 2) → 18 → 19 → 20.** The common thread is the generator–verifier gap
+**Read in this order: 14 (in Part 2) → 18 → 19 → 20 → 91.** The common thread is the generator–verifier gap
 ([core ideas](core-ideas.md), idea 3): every technique here works better the stronger its checker is, and
 Reflexion and Tree of Thoughts use code as the checker.
 
@@ -216,11 +218,115 @@ kept with their scores, then the solution: `10 - 4 = 6`, `13 - 9 = 4`, `4 * 6 = 
 
 ---
 
+## 91. Thinking budgets — `reasoning.ThinkingBudget`
+
+**The idea.** Letting a model reason before it answers usually helps on multi-step problems, and the reasoning is
+paid for in tokens. The harness, not the model, decides how much thinking to allow, where it happens (before the
+answer, or between tool calls) and whether old thinking stays in the context. The sample runs the same eight
+questions (six arithmetic word problems and two small scheduling puzzles, each answer computed in code) in five
+ways and prints accuracy and mean tokens for each.
+
+**How the sample does it.**
+- **`direct`.** The model answers at once: `ANSWER: <number>`.
+- **`think`.** The model writes `THINK:` lines, then `ANSWER:`. `ThinkingBudget.parse` reads the answer only from
+  the `ANSWER:` line. A reply with no answer label has no answer and counts as wrong: the thinking is never shown or
+  used as the answer.
+- **`think tool`.** The model may reply `CALL think: <thought>` up to 4 times before it answers. The tool only
+  records the thought. The thought is untrusted text, so it goes back into the prompt flattened to one line, capped
+  at 400 characters and escaped inside a `<thought>` tag. A reply with neither a call nor an answer stops the run.
+- **`budget 50`, `200`, `800`.** Call 1 asks for thinking only. Code cuts it to the budget (one token is about four
+  characters), and call 2 gets the cut thinking, flattened, fenced and escaped, and must answer. The cost counted
+  is the tokens kept plus the answer, which is what a generation stopped at the cap would cost. The sample cuts
+  after call 1 returns, so a real model still generates its whole thinking; to save those tokens, cap the
+  generation too (Ollama's `numPredict`).
+- **`native`.** The pinned LangChain4j (1.22.0) does expose Ollama's own thinking mode: the builder has `think(true)`
+  and `returnThinking(true)`, and the reply carries the reasoning in `AiMessage.thinking()`.
+  `OllamaConfig.thinkingModel()` turns both on; set `THINKING_MODEL` to a model that supports it (for example
+  `qwen3`). It is the fifth row. The sample builds it only behind `LLM_BACKEND=ollama`; by default a scripted
+  stand-in fills the row.
+- **Keeping only the last turn's thinking.** `contextSize` compares a conversation that keeps all thinking with one
+  that keeps thinking only for the last turn, and the sample prints the tokens saved.
+
+```mermaid
+flowchart LR
+    Q["Question"] --> D["direct<br/>ANSWER"]
+    Q --> T["think<br/>THINK, ANSWER"]
+    Q --> TT["think tool<br/>CALL think x N, ANSWER"]
+    Q --> B["budget N<br/>THINK, cut at N,<br/>then ANSWER"]
+    Q --> N["native<br/>server-side thinking"]
+    D --> C["check against<br/>computed truth"]
+    T --> C
+    TT --> C
+    B --> C
+    N --> C
+```
+
+**The flow, step by step.** A scripted run (the placeholder model, no Ollama), not a measurement:
+
+```
+Token counts are estimates (4 characters per token); budget rows count only the thinking kept, as if generation stopped at the cap.
+direct       accuracy 6/8 (75%)  mean tokens 3.0
+think        accuracy 8/8 (100%)  mean tokens 62.3
+think tool   accuracy 8/8 (100%)  mean tokens 25.5
+budget 50    accuracy 7/8 (88%)  mean tokens 50.4
+budget 200   accuracy 8/8 (100%)  mean tokens 62.3
+budget 800   accuracy 8/8 (100%)  mean tokens 62.3
+native       accuracy 8/8 (100%)  mean tokens 62.3
+Context after 8 turns: 649 tokens with all thinking, 246 with only the last turn's (saved 403, 62%)
+```
+
+1. **Direct** misses questions 7 and 8, the two scheduling puzzles, at a cost of 3 tokens each.
+2. **Think** gets all eight at about twenty times the tokens.
+3. **The think tool** also gets all eight for fewer tokens here, because the scripted thoughts are short.
+4. **Budget 50** cuts question 7's thinking (it needs about 120 tokens) and misses it again. Question 8 needs only 40, so
+   the same cut does no harm. Budgets 200 and 800 are identical: nothing was cut at 200, so the extra room was
+   never used.
+5. **The context line** shows the cost of keeping every turn's thinking: 403 of 649 tokens are old thinking that
+   later turns do not need.
+
+**Going deeper.**
+- *More thinking stops paying once the question is solved.* The accuracy column flattens after 200 tokens while a
+  budget is still a ceiling. A budget is insurance against a model that rambles, not a target.
+- *Where the thinking goes matters.* Thinking before the answer helps a problem that is hard as a whole. A think tool
+  helps when the problem is a series of tool results to digest, since the reflection lands after the evidence.
+- *A cut thought is a guess.* Truncation can stop the model before it reaches the answer; the second call then
+  answers from half a thought. That is why the sample reports what was cut.
+- *Old thinking is mostly dead weight.* Keeping the last turn's thinking helps the next step continue; older
+  thinking is rarely read again but is paid for in every later call.
+
+**What to look for.** Accuracy rising from `direct` to the thinking rows, then flat; `budget 50` missing exactly one
+question; `budget 200` and `budget 800` costing the same; and the context line.
+
+**Try this.**
+- Change a need in `NEEDED` so that question 6 needs 60 tokens, and see `budget 50` miss two.
+- Allow only one think-tool call (`MAX_THINK_CALLS`) and watch both scheduling puzzles fail.
+
+**In production.**
+- Pick the budget from a measured accuracy-and-cost curve on your own questions, as the table does, not from a
+  default.
+- Treat thinking as untrusted text: do not show it as the answer, escape it when it goes back into a prompt, and
+  cap its size.
+- Hosted thinking models count thinking tokens as output tokens, so a budget that caps the generation is also a
+  cost cap.
+
+**Honest limits.** The token counts are an estimate (four characters per token) and the placeholder's thinking
+lengths are scripted, so the run shows the harness, not how a model behaves. The native row in the scripted run is
+a stand-in; its real behaviour, and which models support thinking, depend on the Ollama model you pick, and this
+sample has not been run against one. The think tool echoes the thought and does no work of its own, and the sample has no other tools, so the
+thoughts come before the answer rather than between real tool results.
+
+---
+
 ## Check yourself
 
 - What does each technique cost in model calls, and what kind of problem justifies that cost?
 - Which of the three has the strongest checker, and why does that matter for how well it works?
 - Chapter 18's replanner and chapter 7's orchestrator both write plans. What can the replanner do that the
   orchestrator can't?
+- In the scripted run `budget 200` and `budget 800` cost the same. Why, and what does that say about choosing a
+  budget?
+- Why is a reply with thinking but no `ANSWER:` line scored as wrong instead of reading the answer out of the
+  thinking?
+- Why keep only the last turn's thinking in the context, and what is lost by doing so?
 
 **Next:** [Part 5, retrieval and memory](part5-retrieval-and-memory.md): get the right knowledge into the prompt.

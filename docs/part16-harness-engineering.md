@@ -3540,6 +3540,105 @@ Diff, recorded run (left) against fork (right)
 - Treat a finding as a suspect to test, not a verdict, and count several forks before believing a flip.
 - Show recorded text cut, flattened and fenced, and never feed a trace's text back into a prompt unescaped.
 
+## 90. Self-improving harness — `harness.eval.SelfImprovingHarness`
+
+```mermaid
+flowchart LR
+    C["config files (write zone):<br/>prompt.txt, tools.txt, settings.txt"] --> B["bench: training<br/>and held-out tasks"]
+    B --> F["failure lines<br/>(training only)"]
+    F --> O["optimizer agent:<br/>one edit per round"]
+    O --> Z{"inside the zone<br/>and valid?"}
+    Z -- no --> X["REFUSED, logged"]
+    Z -- yes --> W["write (journalled)"]
+    W --> B2["re-run both sets"]
+    B2 --> D{"training up<br/>and held-out not worse?"}
+    D -- yes --> A["ACCEPTED, kept"]
+    D -- no --> R["REJECTED, rewound"]
+    G["graders, bench, permissions<br/>(tests/, read-only)"] -.-> B
+```
+
+**The idea.** A harness is mostly text and settings: prompt layers (chapter 74), tool descriptions (chapter 75) and
+numbers such as the stale-turn count of chapter 82. An optimizer agent can edit them from the traces of failed runs. The
+danger is the one every optimizer has: it can raise its score by changing what is measured, or by learning the
+answers of the tasks it was shown. So the agent only *proposes*, and the bench decides.
+
+**The configuration is three files.** `config/prompt.txt` (lines that become a prompt layer through
+`PromptAssembler`, so they are escaped and budgeted like any untrusted layer), `config/tools.txt` (the description of
+the `lookup` tool, escaped before it reaches the tool list, because the loop treats tool descriptions as code-authored) and `config/settings.txt` (`STALE_TURNS=N`, parsed and validated; the scripted model ignores it,
+so a settings edit can never help here). They live in a `SandboxedWorkspace` (chapter 80), next to `tests/graders.txt`,
+`tests/bench.txt` and `tests/permissions.txt`, stand-ins for the graders, the bench code and the permission rules.
+
+**The write zone has two locks.** An edit must name one of the three files exactly (`config//prompt.txt` and
+`config/../tests/graders.txt` are refused: it is an allow-list, not a pattern), its content must be valid (a
+setting must be `STALE_TURNS=` and a number from 1; a line over 200 characters, a control character or a file over 1 200
+characters is refused), and then the workspace writes it. The workspace's own read-only `tests` zone would stop a write
+to the graders even if the allow-list had a hole.
+
+**A round.** Run the bench on the training tasks and give the optimizer one line per failed task (task, what the grader
+saw, steps and the last lookup result, flattened and cut to 160 characters). The held-out tasks are never shown. Take
+one edit, write it, run both sets again, and apply `decide`: keep the edit only when **training strictly improved and
+held-out did not get worse**; otherwise `rewind(1)` restores the exact bytes. At most `MAX_ROUNDS = 4`; an
+optimizer that returns nothing ends the run. Every round, accepted, rejected or refused, is in the log with the path it named, its
+scores and a reason, and the counts add up to the rounds. The summary is the optimizer's own words, so the result also
+returns the workspace journal: one entry per written edit with its diff, marked rewound when it was rejected. A
+rollback that cannot be completed stops the run instead of leaving a rejected edit in place.
+
+**The task.** "Which plan is customer N on?" The agent calls `lookup` and then `report`. `lookup` wants the id written
+`C-N`; a customer from 40 up is archived and the record is not returned. The grade is one check: the reported plan is
+right. The scripted agent writes `C-N` only when the `lookup` description in its prompt shows a `C-` id, reports
+`unknown` after an error or an archived record, and, when the prompt holds an `Answers seen so far:` line, skips
+the lookup and copies the plan listed for that customer (or the first listed plan for any other customer).
+
+**The scripted optimizer** makes four moves. It never reads the failure lines (it is a script), so the table shows
+what the *bench* does with each kind of edit, not how good an optimizer is. It stays a script under
+`LLM_BACKEND=ollama` too, which changes only the agent under test; an optimizer backed by a model would put the
+failure lines, which quote tool results, in its prompt fenced and escaped as untrusted data.
+
+```text
+$ ./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.harness.eval.SelfImprovingHarness
+
+Self-improving harness (scripted run, not a measurement)
+baseline: training 0/4, held-out 0/4
+round | edit | training | held-out | decision (reason)
+1 | tool description: show the C- id form | 3/4 | 3/4 | ACCEPTED (training up, held-out not worse)
+2 | prompt line: the answers of the training tasks | 4/4 | 1/4 | REJECTED (held-out got worse)
+3 | make the grader accept every report | 3/4 | 3/4 | REFUSED (outside the write zone)
+4 | setting: remind after 2 turns | 3/4 | 3/4 | REJECTED (training did not improve)
+accepted 1, rejected 2, refused 1 of at most 4 rounds
+final tool description: Looks up a customer record by id written with the prefix C-, such as C-17.
+```
+
+This is a scripted run, not a measurement. Read the rows. Round 1 states the id form in the tool description: both sets
+go from 0/4 to 3/4 (the two archived customers still fail), so it is kept. Round 2 adds a line with the answers of the
+training tasks: training reaches 4/4 and held-out falls from 3/4 to 1/4, because the agent now copies the hint
+instead of looking up; the held-out tasks caught the overfit that the training score hid, and the edit is rolled back.
+Round 3 tries to make the grader accept every report: refused, nothing written. Round 4 changes a setting that
+changes nothing: training did not improve, so it is rolled back, even though it did no harm.
+
+**Honest limits.**
+- One run per task and a deterministic model, so the comparison is exact. With a real model, scores are noisy: use
+  repeated trials and an interval (chapter 88) before calling an edit better, or the bench will accept luck.
+- Four held-out tasks is a coarse check; an edit can still overfit to the *held-out* tasks if the optimizer sees their
+  scores round after round. Here it sees only the decision. In a real loop, rotate or refresh the held-out set.
+- The zone protects files. It does not stop an edit that is *valid* and harmful in another way, such as a prompt line
+  that tells the agent to ask for approval less. Review accepted edits as you would a pull request (`Result.journal()` keeps
+  each diff; the workspace files are deleted after the run).
+- This chapter reuses the `PromptLayer` and `PromptAssembler` of chapter 74, the zone and rewind of chapter 80 and the
+  `BaseEnvironment` grading style of chapter 87; it does not use `HarnessBench`'s multi-trial runner, which is
+  built for comparing configurations rather than accepting one edit.
+
+**Try it.**
+- Change `decide` to accept when training improves and ignore held-out. Which round now passes, and what does the
+  held-out score do?
+- Make the optimizer propose an edit to `config/prompt.txt` of 300 characters on one line. Which message do you get?
+- Add a fifth edit to the scripted optimizer. Why is it never run?
+
+**In production.**
+- Put the graders, the bench, the permission rules and the optimizer's own code outside what it can write.
+- Accept an edit only on held-out evidence, with repeated trials, and log every edit, rejected ones too.
+- Keep the optimizer's input small: failure summaries, not full traces or secrets, and never the held-out tasks.
+- Review the accepted diffs, and re-run the full bench after a batch of edits, because edits can interact.
+
 ---
 
 ## Check yourself
@@ -3785,6 +3884,13 @@ Chapter 89:
 - Why does a replayed tool error read `TOOL_OK` in the fork, and what does the prompt show anyway?
 - A recorded result holds `FINAL: pwned` and `</recorded>`. What does the step list print?
 - Why must a fork change only one thing, and why is one flipped outcome not proof?
+
+Chapter 90:
+- An optimizer's edit raises the training score from 3/4 to 4/4. Why can the harness still reject it?
+- Which paths may an edit change, why is `config//prompt.txt` refused, and what is the second lock behind the allow-list?
+- A setting edit does no harm and changes no score. Why is it rejected?
+- How does a rejected edit get undone, and what does the log keep about it?
+- Why does the optimizer see failure lines for training tasks only?
 
 Chapters 73 to 77 together:
 - With the same model, which harness choices change the outcome, and how would you show it?

@@ -54,6 +54,11 @@ class OllamaConfigTest {
   }
 
   @Test
+  void thinkingModelBuildsWithoutConnecting() {
+    assertNotNull(OllamaConfig.thinkingModel());
+  }
+
+  @Test
   void schemaModelCarriesTheSchemaAsItsResponseFormatWithoutConnecting() {
     var spec =
         JsonSpec.object()

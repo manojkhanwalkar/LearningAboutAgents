@@ -75,6 +75,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `rag.MultiHopRagGraph` | **Multi-hop RAG**: retrieve, extract a fact, write the next search from it, and repeat until the question can be answered; compared with a single search that fails | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.rag.MultiHopRagGraph` |
 | `memory.LongTermMemoryAgent` | **Long-term memory**: facts extracted from user messages are saved to a JSON file and recalled by similarity in a later session, with secret filtering and `forget` | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.memory.LongTermMemoryAgent` |
 | `memory.EpisodicMemoryAgent` | **Episodic and procedural memory**: successful routings are retrieved as worked examples and failures become rules that are tracked and retired when they hurt; the placeholder's scripted success rate rises 25%, 50%, 100% over three sessions (memory file `target/episodes.json`, or `AGENT_EPISODES_FILE`) | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.memory.EpisodicMemoryAgent` |
+| `memory.MemoryConsolidation` | **Memory consolidation**: a background pass that keeps only stated, durable facts, merges duplicates, replaces changed facts with history, forgets on request and filters secrets; the next session reads only relevant memories | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.memory.MemoryConsolidation` |
 
 **Reasoning and planning**
 
@@ -85,6 +86,7 @@ Same rules as above: placeholder by default, `LLM_BACKEND=ollama` for a real mod
 | `reasoning.TreeOfThoughtsAgent` | **Tree of Thoughts**: beam search on the Game of 24; the model proposes and rates steps, code verifies the arithmetic | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.reasoning.TreeOfThoughtsAgent` |
 | `reasoning.LlmCompilerGraph` | **Parallel tool planning**: the planner writes a dependency graph of tool calls, independent calls run in parallel and dependent ones wait; compared with a sequential ReAct run. The placeholder's numbers and latencies are simulated, not measured. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.reasoning.LlmCompilerGraph` |
 | `reasoning.LatsAgent` | **Tree search over actions**: Monte Carlo tree search over proposed steps with model-scored nodes, code-verified arithmetic and reflection on failed branches, compared with Tree of Thoughts. The placeholder's values are scripted, not measured. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.reasoning.LatsAgent` |
+| `reasoning.ThinkingBudget` | **Thinking budgets**: direct answers against reasoning first, a think tool between tool calls and capped budgets, with accuracy and tokens for each, and old thinking dropped from the context. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.reasoning.ThinkingBudget` |
 
 **LangGraph4j features**
 
@@ -193,6 +195,7 @@ from [Part 16](docs/part16-harness-engineering.md).
 | `harness.eval.AgentEnvironment` | **Agent environments**: gym-style environments (bug fix, support desk, scheduling) with seeded tasks, isolated episodes and graders that check the final state. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.eval.AgentEnvironment` |
 | `harness.eval.HarnessBench` | **Harness benchmark**: the same model under several harness configurations, with pass@1, pass@k, pass^k, cost and Wilson intervals. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.eval.HarnessBench` |
 | `harness.eval.TraceDebugger` | **Trace debugger**: step through a recorded run, find the first bad step, fork from it with one change, and diff two runs. | `./mvnw exec:java -Dexec.classpathScope=test -Dexec.mainClass=com.learning.agents.harness.eval.TraceDebugger` |
+| `harness.eval.SelfImprovingHarness` | **Self-improving harness**: an optimizer agent edits prompts, tool descriptions and settings from failed traces; the bench accepts only edits that hold up on held-out tasks. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.eval.SelfImprovingHarness` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
@@ -213,6 +216,7 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `LLM_BACKEND` | `placeholder` (the agent-pattern samples only; `ollama` uses the settings above) |
 | `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` (embedding samples, with `LLM_BACKEND=ollama`; `ollama pull nomic-embed-text`) |
 | `OLLAMA_VISION_MODEL` | `gemma3` (`VisionAgent`, with `LLM_BACKEND=ollama`; needs a model that accepts images, such as `gemma3` 4B+ or `llava`) |
+| `THINKING_MODEL` | `OLLAMA_MODEL` (`ThinkingBudget` native mode, with `LLM_BACKEND=ollama`; needs a model with a native thinking mode) |
 | `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL`, `CASCADE_FALLBACK_MODEL` | `OLLAMA_MODEL` (`ModelCascade` tiers, with `LLM_BACKEND=ollama`) |
 | `AGENT_MEMORY_FILE` | a temporary file (`LongTermMemoryAgent`; set it to keep memory between runs) |
 | `AGENT_EPISODES_FILE` | `target/episodes.json`, deleted at the start of each run (`EpisodicMemoryAgent`; set it to keep memory between runs; you choose the path) |
