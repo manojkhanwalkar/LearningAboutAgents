@@ -979,6 +979,44 @@ class TraceDebuggerTest {
     assertThrows(UnsupportedOperationException.class, () -> row.differences().add("x"));
   }
 
+  @Test
+  void resultOfExactlyTheContentCapIsRecordedAndLoads() {
+    String max = "y".repeat(TraceDebugger.MAX_CONTENT_CHARS);
+    Trace t =
+        TraceDebugger.record(
+                CLEAN_TASK,
+                replies("TOOL: look {\"q\": \"a\"}", "FINAL: x"),
+                ToolRegistry.of(
+                    List.of(
+                        new Tool(
+                            "look",
+                            "Looks something up",
+                            List.of(new Tool.Param("q", Tool.Type.STRING, true)),
+                            Tool.Tier.READ,
+                            args -> max))),
+                true,
+                TraceDebugger.steadyClock())
+            .trace();
+    assertEquals(max, TraceDebugger.parse(bytes(t.toLines())).steps().get(0).result());
+  }
+
+  @Test
+  void recordedTextIsShownCutToExactlySixtyChars() {
+    assertEquals(
+        "<recorded>" + "x".repeat(TraceDebugger.SHOWN_CHARS) + "</recorded>",
+        TraceDebugger.fenced("x".repeat(100)));
+  }
+
+  @Test
+  void traceCopiesItsEventListDeeply() {
+    var events = new ArrayList<>(failing().events());
+    Trace t = new Trace(events, false);
+    events.clear();
+    assertEquals(failing().events().size(), t.events().size());
+    assertThrows(UnsupportedOperationException.class, () -> t.events().clear());
+    assertThrows(UnsupportedOperationException.class, () -> t.steps().clear());
+  }
+
   // ------------------------------------------------------------ main
 
   @Test
