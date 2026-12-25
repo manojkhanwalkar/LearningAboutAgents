@@ -187,6 +187,7 @@ from [Part 16](docs/part16-harness-engineering.md).
 | `harness.SteeringHarness` | **Steering and interrupts**: user messages folded into a running agent, cancellation of an in-flight tool, and pause and resume with the state kept. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.SteeringHarness` |
 | `harness.TodoPlanningHarness` | **Todo planning**: a todo tool with status rules, re-shown at the end of every prompt, with reminders when the plan goes stale; compared with no plan on a 10-step task. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.TodoPlanningHarness` |
 | `harness.VerificationLoop` | **Verification loops**: finishing requires passing tests after the last edit, tests the agent cannot change, hidden tests against overfitting, and a separate reviewer of the diff. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.VerificationLoop` |
+| `harness.MultiSessionHarness` | **Multi-session work**: an initializer writes a feature list and progress file; each fresh session reads them, completes and verifies one feature and leaves a clean state. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.harness.MultiSessionHarness` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
