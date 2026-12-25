@@ -243,6 +243,15 @@ and consequences, escalation with a handoff package, and corrections turned into
 | `human.EscalationAgent` | **Escalation and handoff**: triggers for authority, risk, explicit requests, low confidence, repeated failure and frustration; a handoff summary for the person and an honest message to the customer. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.human.EscalationAgent` |
 | `human.FeedbackToEvals` | **Feedback into evals**: edits, rejections, escalations and thumbs labelled by failure kind and turned into property-based eval cases that catch regressions. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.human.FeedbackToEvals` |
 
+**Practical workflows**
+
+Capstones that combine earlier examples into one working process, with the model reading and code deciding. Read them in
+[Part 20](docs/part20-capstones.md).
+
+| Example | Concept | Run |
+|---|---|---|
+| `capstone.InvoiceProcessing` | **Invoice processing**: PDF extraction checked by code (sums, three-way match, duplicates), exceptions to people, and posting as a saga that undoes itself on failure. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.capstone.InvoiceProcessing` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
