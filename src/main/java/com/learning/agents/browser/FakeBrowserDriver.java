@@ -10,6 +10,9 @@ import com.learning.agents.browser.FakePage.Row;
 import com.learning.agents.browser.FakePage.Text;
 import java.net.URI;
 import java.net.URISyntaxException;
+import java.time.Clock;
+import java.time.Instant;
+import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.LinkedHashMap;
 import java.util.List;
@@ -41,9 +44,21 @@ public final class FakeBrowserDriver implements BrowserDriver {
   private long generation;
   private FakeSite.Download pending;
   private int closed;
+  private final Clock clock;
+  private Instant loadedAt;
 
   /** Opens a browser on {@code site}, on a blank page. */
   public FakeBrowserDriver(FakeSite site) {
+    this(site, Clock.systemUTC());
+  }
+
+  /**
+   * Opens a browser whose pages with delayed rows (see {@link FakePage#rowDelay()}) take their
+   * delay from {@code clock}, so a test moves time instead of sleeping.
+   */
+  public FakeBrowserDriver(FakeSite site, Clock clock) {
+    this.clock = clock;
+    this.loadedAt = clock.instant();
     this.site = site;
     this.session = site.newSession();
   }
@@ -75,12 +90,27 @@ public final class FakeBrowserDriver implements BrowserDriver {
 
   @Override
   public List<PageElement> elements() {
-    return page.elements(typed);
+    List<PageElement> all = page.elements(typed);
+    if (page.rowDelay().isZero() || !clock.instant().isBefore(loadedAt.plus(page.rowDelay()))) {
+      return all;
+    }
+    var shown = new ArrayList<PageElement>();
+    for (PageElement e : all) {
+      if (!e.role().equals("row")) {
+        shown.add(e);
+      }
+    }
+    shown.add(PageElement.of("loading", "status", "Loading orders..."));
+    return shown;
   }
 
   @Override
   public void click(String id) {
     FakePage.Entry entry = page.entry(id);
+    String overlay = page.overlayAction();
+    if (overlay != null && (entry.form() == null || !overlay.equals(entry.form().action()))) {
+      throw new BrowserException("an overlay covers the page");
+    }
     switch (entry.node()) {
       case Link l -> load("GET", l.href(), Map.of());
       case Button b -> submit(entry.form());
@@ -214,6 +244,7 @@ public final class FakeBrowserDriver implements BrowserDriver {
   private void enter(String newUrl, FakePage newPage) {
     url = newUrl;
     page = newPage;
+    loadedAt = clock.instant();
     typed.clear();
     generation++;
   }

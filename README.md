@@ -257,7 +257,8 @@ rather than on its wording. Read them in [Part 20](docs/part20-capstones.md).
 **Browser agents**
 
 Much practical work happens in web apps with no API. An agent that navigates a site from a compact, numbered view of
-the page, acting by reference inside one allowed origin. Read it in [Part 21](docs/part21-browsers-and-code.md). Every
+the page, acting by reference inside one allowed origin, and a hybrid that replays recorded steps and calls the agent
+only when the site has changed. Read them in [Part 21](docs/part21-browsers-and-code.md). Every
 example runs against a local fake site (a login page, an orders table with filters, a CSV report and a three-step
 form), never the public web. The tests use an in-memory browser and need neither a browser nor the network. The sample
 tries a real Chromium through Playwright and falls back to the in-memory browser, saying so. It never downloads a
@@ -267,6 +268,7 @@ browser by itself: to use a real one, install it once with
 | Example | Concept | Run |
 |---|---|---|
 | `browser.WebNavigatorAgent` | **Navigating the web**: compact accessibility snapshots with numbered references, actions by reference, an allowed origin, secrets typed by the tool and approval before submitting. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.browser.WebNavigatorAgent` |
+| `browser.SelfHealingWebAgent` | **Recovering from site changes**: recorded steps replayed with element-state waits, the agent called only for a failed step, and the recording healed for next time; compared with script-only and agent-only runs. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.browser.SelfHealingWebAgent` |
 
 Running them against your Ollama server, for example on another machine on your network:
 

@@ -1,5 +1,6 @@
 package com.learning.agents.browser;
 
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -45,9 +46,24 @@ public final class FakePage {
   private final String title;
   private final List<Node> nodes;
   private final List<Entry> entries = new ArrayList<>();
+  private final Duration rowDelay;
+  private final String overlayAction;
 
   /** Creates a page; ids are {@code e1}, {@code e2}, ... in document order. */
   public FakePage(String title, List<Node> nodes) {
+    this(title, nodes, Duration.ZERO, null);
+  }
+
+  /**
+   * Creates a page with two behaviours a real site has.
+   *
+   * @param rowDelay how long after loading the table rows appear; zero for at once
+   * @param overlayAction the action of the one form that is usable while an overlay (a cookie
+   *     banner) covers the page, or null for no overlay
+   */
+  public FakePage(String title, List<Node> nodes, Duration rowDelay, String overlayAction) {
+    this.rowDelay = rowDelay;
+    this.overlayAction = overlayAction;
     this.title = title;
     this.nodes = List.copyOf(nodes);
     walk(this.nodes, null);
@@ -61,6 +77,16 @@ public final class FakePage {
         entries.add(new Entry("e" + (entries.size() + 1), node, form));
       }
     }
+  }
+
+  /** How long after loading the table rows appear. */
+  public Duration rowDelay() {
+    return rowDelay;
+  }
+
+  /** The action of the form that works while an overlay covers the page, or null. */
+  public String overlayAction() {
+    return overlayAction;
   }
 
   /** The page title. */

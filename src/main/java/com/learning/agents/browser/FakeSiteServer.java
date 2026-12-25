@@ -134,7 +134,13 @@ public final class FakeSiteServer implements AutoCloseable {
   static String html(FakePage page) {
     var out =
         new StringBuilder("<!DOCTYPE html><html lang=\"en\"><head><meta charset=\"utf-8\"><title>");
-    out.append(esc(page.title())).append("</title></head><body><main>");
+    out.append(esc(page.title())).append("</title>");
+    if (!page.rowDelay().isZero()) {
+      out.append("<style>tbody{visibility:hidden;animation:show 0s linear ")
+          .append(page.rowDelay().toMillis())
+          .append("ms forwards}@keyframes show{to{visibility:visible}}</style>");
+    }
+    out.append("</head><body><main>");
     boolean inTable = false;
     for (Node node : page.nodes()) {
       boolean row = node instanceof Row;

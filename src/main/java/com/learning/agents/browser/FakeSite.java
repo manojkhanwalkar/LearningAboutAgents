@@ -13,6 +13,7 @@ import java.net.URLDecoder;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.security.MessageDigest;
+import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.LinkedHashMap;
@@ -62,11 +63,29 @@ public final class FakeSite {
    * What changes between versions of the site.
    *
    * @param exportLabel the name of the link that downloads the report
+   * @param filtersInMenu true if the filters sit in a "Filters" menu below the actions instead of
+   *     above them
+   * @param cookieBanner true if the orders page shows a cookie banner, which blocks the page until
+   *     it is accepted
+   * @param tableDelay how long after the page loads the order rows appear; zero for at once
    */
-  public record Variant(String exportLabel) {
+  public record Variant(
+      String exportLabel, boolean filtersInMenu, boolean cookieBanner, Duration tableDelay) {
 
     /** The first version of the site. */
     public static final Variant V1 = new Variant("Export CSV");
+
+    /**
+     * The second version: the export link is renamed, the filters moved into a menu, a cookie
+     * banner added and the table loads slowly.
+     */
+    public static final Variant V2 =
+        new Variant("Download report", true, true, Duration.ofMillis(800));
+
+    /** A version that only differs in the name of the export link. */
+    public Variant(String exportLabel) {
+      this(exportLabel, false, false, Duration.ZERO);
+    }
   }
 
   /** An order in the site's data. */
@@ -97,6 +116,7 @@ public final class FakeSite {
   /** The state one browser keeps with the site: whether it is signed in and its form answers. */
   public static final class Session {
     private boolean loggedIn;
+    private boolean cookiesAccepted;
     private String email;
     private String format;
     private final List<String> subscriptions = new ArrayList<>();
@@ -168,8 +188,12 @@ public final class FakeSite {
     return switch (path) {
       case "/" -> redirect(session.loggedIn ? "/orders" : "/login");
       case "/login" -> post ? signIn(session, params) : page(loginPage(null));
-      case "/orders" -> session.loggedIn ? page(ordersPage(params)) : redirect("/login");
+      case "/orders" -> session.loggedIn ? page(ordersPage(session, params)) : redirect("/login");
       case "/report.csv" -> session.loggedIn ? report(params) : redirect("/login");
+      case "/cookies" -> {
+        session.cookiesAccepted = true;
+        yield redirect("/orders");
+      }
       case "/go" -> go(params.getOrDefault("to", ""));
       case "/subscribe/1", "/subscribe/2", "/subscribe/3" ->
           session.loggedIn
@@ -275,13 +299,23 @@ public final class FakeSite {
     return new FakePage("Fernhill Shop: sign in", nodes);
   }
 
-  private FakePage ordersPage(Map<String, String> params) {
+  private FakePage ordersPage(Session session, Map<String, String> params) {
     String q = clip(params.getOrDefault("q", ""), 64);
     String status = statusOf(params);
     String month = monthOf(params);
     var nodes = new ArrayList<Node>();
+    boolean banner = variant.cookieBanner() && !session.cookiesAccepted;
+    if (banner) {
+      nodes.add(
+          new Form(
+              "/cookies",
+              "POST",
+              List.of(
+                  new Text("We use cookies to improve this site.", false),
+                  new Button("Accept cookies", false))));
+    }
     nodes.add(new Heading("Orders"));
-    nodes.add(
+    var filterForm =
         new Form(
             "/orders",
             "GET",
@@ -297,7 +331,10 @@ public final class FakeSite {
                     "Month",
                     List.of("All months", "2026-01", "2026-02", "2026-03"),
                     month.isEmpty() ? "All months" : month),
-                new Button("Apply filters", false))));
+                new Button("Apply filters", false)));
+    if (!variant.filtersInMenu()) {
+      nodes.add(filterForm);
+    }
     var filters = new LinkedHashMap<String, String>();
     filters.put("month", month);
     filters.put("status", status);
@@ -311,6 +348,10 @@ public final class FakeSite {
             "Partner offers",
             "/go?to=" + URLEncoder.encode("http://offers.example.test/", StandardCharsets.UTF_8),
             false));
+    if (variant.filtersInMenu()) {
+      nodes.add(new Heading("Filters"));
+      nodes.add(filterForm);
+    }
     List<Order> matches = filter(q, status, month);
     int shown = Math.min(matches.size(), MAX_ROWS);
     nodes.add(new Text(matches.size() + " orders match; " + shown + " shown", true));
@@ -325,7 +366,8 @@ public final class FakeSite {
                   Integer.toString(o.quantity()),
                   o.status())));
     }
-    return new FakePage("Fernhill Shop: orders", nodes);
+    return new FakePage(
+        "Fernhill Shop: orders", nodes, variant.tableDelay(), banner ? "/cookies" : null);
   }
 
   private List<Order> filter(String q, String status, String month) {
