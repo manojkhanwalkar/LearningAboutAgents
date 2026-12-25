@@ -94,6 +94,36 @@ class SelectTests(unittest.TestCase):
         self.assertEqual("selected", result["mode"])
         self.assertEqual("NoTestSelected", result["tests"])
 
+    def test_a_moved_resource_counts_at_its_old_and_new_folder(self):
+        with tempfile.TemporaryDirectory() as root:
+            git(root, "init", "-q")
+            write(root, f"{MAIN}/harness/Old.java", 'class Old { String p = "traces/"; }\n')
+            write(root, f"{TEST}/harness/OldTest.java", "class OldTest { Old o; }\n")
+            write(root, f"{MAIN}/harness/New.java", 'class New { String p = "harness/agents/"; }\n')
+            write(root, f"{TEST}/harness/NewTest.java", "class NewTest { New n; }\n")
+            write(root, "src/test/resources/traces/x.jsonl", "{}\n")
+            git(root, "add", "-A"); git(root, "commit", "-q", "-m", "base")
+            base = subprocess.run(["git", "rev-parse", "HEAD"], cwd=root, check=True,
+                                  capture_output=True, text=True).stdout.strip()
+            Path(root, "src/main/resources/harness/agents").mkdir(parents=True)
+            git(root, "mv", "src/test/resources/traces/x.jsonl", "src/main/resources/harness/agents/x.jsonl")
+            git(root, "commit", "-q", "-m", "move")
+            out = subprocess.run([sys.executable, "-I", str(SCRIPT), base, "HEAD"], cwd=root,
+                                 check=True, capture_output=True, text=True).stdout
+            self.assertIn("tests=NewTest,OldTest", out)
+
+    def test_a_main_class_named_like_a_test_is_not_a_test(self):
+        result = self.run_for({f"{MAIN}/rag/Alone.java": "class Alone { FooTest f; }\n",
+                               f"{MAIN}/rag/FooTest.java": "class FooTest {}\n"})
+        self.assertEqual("AloneTest", result["tests"])
+
+    def test_surefire_default_names_are_selected(self):
+        result = self.run_for(
+            {f"{TEST}/rag/ExtraTests.java": "class ExtraTests { Alone a; }\n",
+             f"{TEST}/rag/TestExtra.java": "class TestExtra { Alone a; }\n",
+             f"{MAIN}/rag/Alone.java": "class Alone { int x; }\n"})
+        self.assertEqual("AloneTest,ExtraTests,TestExtra", result["tests"])
+
     def test_an_unreadable_diff_runs_everything(self):
         with tempfile.TemporaryDirectory() as root:
             git(root, "init", "-q")

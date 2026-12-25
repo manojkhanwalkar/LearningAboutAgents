@@ -28,6 +28,8 @@ JAVA_ROOTS = ("src/main/java/", "src/test/java/")
 PACKAGE = "com/learning/agents"
 MAX_TESTS = 400
 NAME = re.compile(r"[A-Za-z0-9_]+")
+# Surefire's default test class patterns.
+SUREFIRE_TEST = re.compile(r"Test.*|.*Tests?|.*TestCase")
 IDENT = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
 # Resource roots. A resource counts as a change to every Java class whose source names its folder
 # (the first two path segments below the root, for example `harness/agents` or `traces`); a resource
@@ -126,7 +128,10 @@ def main() -> int:
         return 0
     sources = load_sources()
     reach = closure(changed, sources)
-    tests = sorted(n for n in reach if n in sources and sources[n][0] and n.endswith("Test"))
+    tests = sorted(n for n in reach if n in sources and sources[n][0] and SUREFIRE_TEST.fullmatch(n))
+    if not all(NAME.fullmatch(t) for t in tests):
+        print("mode=full\nreason=unexpected test class name")
+        return 0
     if len(tests) > MAX_TESTS:
         print(f"mode=full\nreason={len(tests)} test classes selected")
         return 0

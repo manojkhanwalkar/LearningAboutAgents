@@ -41,8 +41,6 @@ jobs:
           java-version: "26"
           cache: maven
 
-      # LLM_BACKEND must stay unset: the samples then use their scripted placeholders, and the
-      # tests that run `main` never call a model.
       - name: Test the test selector
         run: python3 -I .github/scripts/test_select_tests.py
 
@@ -61,6 +59,8 @@ jobs:
             echo "reason=push to main runs the whole suite and the coverage gate" | tee -a "$GITHUB_OUTPUT"
           fi
 
+      # LLM_BACKEND must stay unset: the samples then use their scripted placeholders, and the
+      # tests that run `main` never call a model.
       - name: Build, test, check style and coverage
         env:
           MODE: ${{ steps.select.outputs.mode }}
