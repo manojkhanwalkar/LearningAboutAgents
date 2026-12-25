@@ -31,6 +31,7 @@ that implements it, so read it next to the code and run the sample as you go.
    17. **[Connecting to real systems](part17-real-systems.md)**: tools that call other people's services over HTTP, against local fake services: OAuth device-flow consent with per-tool scopes, step-up, refresh and revocation, with secrets kept out of prompts and traces; rate limits, retries, pagination, idempotency keys and tolerant parsing; signed webhooks, schedules and polling. Read 96, 97, then 98, and end with the question: where do tokens live, and what makes retrying a call safe?
    18. **[Processes and documents](part18-processes-and-documents.md)**: business processes that run for days: a hybrid workflow where code owns state, deadlines and waiting and the LLM drafts and answers, a saga that undoes work across systems with compensating actions, how documents become text an agent can use, and how to keep the index built from them true to its source, re-embedding only what changed. Read 99 to 102 and end with the question: which steps should never be an LLM call, and how do you undo a step in another system?
    19. **[People in the loop](part19-people-in-the-loop.md)**: agents that hand work to people and learn from what they decide: a review queue where items carry sources, confidence and consequences, decisions are tied to the version the reviewer saw, edits are recorded as diffs and only low-risk items are approved in a batch; escalation with clear triggers and a handoff package; and feedback turned into evaluation cases. Read 107, 108, then 109, and end with the question: what does a reviewer need to decide in under a minute, and where do their corrections go?
+   20. **[Capstones](part20-capstones.md)**: working processes that combine earlier chapters, with the model reading and code deciding anything that moves money. Chapter 94 reads PDF invoices, checks sums, the three-way match against purchase order and goods receipt, and duplicates in code, sends exceptions to people and posts the rest as a saga that undoes itself. Read 93, 94, then 95, and end with the question: For each capstone, name the earlier chapter behind every step.
 
 Keep the **[glossary](glossary.md)** open as you read.
 
@@ -52,7 +53,7 @@ Each part opens with a diagram of how its chapters relate, and ends with questio
 
 The chapter numbers are stable ids (the code's comments refer to them); the parts put them in a teaching order.
 
-- **The whole guide**: Parts 1 to 14 in order, then the independent chapters of Part 15 in any order, then Parts 16 to 19 in order. The first three parts give you the vocabulary for the rest.
+- **The whole guide**: Parts 1 to 14 in order, then the independent chapters of Part 15 in any order, then Parts 16 to 20 in order. The first three parts give you the vocabulary for the rest.
 - **One hour**: [Part 1](part1-foundations.md) and [Part 3](part3-workflows.md).
 - **Building a question-answering bot**: Part 1, then chapters 10, 12 and 13 ([Part 2](part2-dependable-calls.md)),
   then [Part 5](part5-retrieval-and-memory.md), then chapter 29 ([Part 10](part10-production.md)).
@@ -162,6 +163,7 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 90 | [Self-improving harness](part16-harness-engineering.md#90-self-improving-harness--harnessevalselfimprovingharness) | `harness.eval.SelfImprovingHarness` | Part 16 |
 | 91 | [Thinking budgets](part4-reasoning.md#91-thinking-budgets--reasoningthinkingbudget) | `reasoning.ThinkingBudget` | Part 4 |
 | 92 | [Memory consolidation](part5-retrieval-and-memory.md#92-memory-consolidation--memorymemoryconsolidation) | `memory.MemoryConsolidation` | Part 5 |
+| 94 | [Invoice processing](part20-capstones.md#94-invoice-processing--capstoneinvoiceprocessing) | `capstone.InvoiceProcessing` | Part 20 |
 | 96 | [OAuth, scopes and secrets](part17-real-systems.md#96-oauth-scopes-and-secrets--integrationsoauthtoolauth) | `integrations.OAuthToolAuth` | Part 17 |
 | 97 | [Real API behaviour](part17-real-systems.md#97-real-api-behaviour--integrationsresilientapiclient) | `integrations.ResilientApiClient` | Part 17 |
 | 98 | [Webhooks and schedules](part17-real-systems.md#98-webhooks-and-schedules--integrationstriggeredagent) | `integrations.TriggeredAgent` | Part 17 |

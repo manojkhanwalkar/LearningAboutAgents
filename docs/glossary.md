@@ -250,3 +250,6 @@
 | **Failure kind** | One of a fixed list of ways an answer went wrong (wrong fact, wrong tone, missed policy, wrong action, too long); a model proposes it and code accepts it only if it is exactly on the list |
 | **Content hash** | A fingerprint (here SHA-256 of the normalized text) of a document or chunk: equal hashes mean equal content, so unchanged text is never embedded again and a renamed file is recognised by its hash |
 | **Tombstone** | A record kept for a deleted item (here its hash, when it went and the new name if it was a rename) so the index remembers it existed; its chunks are gone |
+| **Three-way match** | Checking an invoice against its purchase order (what was agreed) and its goods receipt (what arrived): same vendor, known lines, unit price within a tolerance of the order's and quantity within a tolerance of what was received |
+| **Match tolerance** | How far above the order an invoice may go and still pass, in basis points, compared with integer arithmetic so exactly at the limit passes and one cent over fails |
+| **Recomputed total** | The invoice total code calculates from the extracted lines, used for every decision and posting; the total the model read is only compared with it |
