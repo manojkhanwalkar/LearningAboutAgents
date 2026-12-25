@@ -172,9 +172,9 @@ public record AgentDefinition(
   /**
    * Checks what {@link #parse} guarantees, so a definition built in code cannot skip it: a folded
    * name of {@code [a-z0-9-]{1,32}} (the orchestrator matches the verdict agent and writes the name
-   * into the lead's prompt as it is), one to eight different tools (copied), a {@code maxTurns} from
-   * 1 to {@value #HARD_MAX_TURNS}, and no missing text. The model allow-list is a {@link #parse}
-   * argument and is checked there.
+   * into the lead's prompt as it is), one to eight different tools (copied), a {@code maxTurns}
+   * from 1 to {@value #HARD_MAX_TURNS}, and no missing text. The model allow-list is a {@link
+   * #parse} argument and is checked there.
    *
    * @throws DefinitionException on any problem
    */
