@@ -4,6 +4,7 @@ import com.learning.agents.ingest.ParsedDocument.Kind;
 import com.learning.agents.ingest.ParsedDocument.Section;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.Calendar;
 import java.util.HashMap;
@@ -12,14 +13,22 @@ import java.util.List;
 import java.util.Map;
 import java.util.Set;
 import java.util.regex.Pattern;
+import java.util.zip.InflaterInputStream;
 import org.apache.pdfbox.Loader;
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSBase;
 import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.cos.COSObject;
+import org.apache.pdfbox.cos.COSObjectKey;
+import org.apache.pdfbox.cos.COSStream;
 import org.apache.pdfbox.io.MemoryUsageSetting;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDResources;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
 import org.apache.pdfbox.pdmodel.graphics.PDXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
+import org.apache.pdfbox.rendering.ImageType;
 import org.apache.pdfbox.rendering.PDFRenderer;
 import org.apache.pdfbox.text.PDFTextStripper;
 import org.apache.pdfbox.text.TextPosition;
@@ -28,7 +37,9 @@ import org.apache.pdfbox.text.TextPosition;
  * PDF text with the page structure kept: lines repeated on most pages (headers and footers) are
  * removed, a table becomes Markdown rows and a table split across pages gets its header row again
  * on the next page, and a page with an image but no text layer is flagged as needing OCR (read
- * through {@link Ocr} when an engine is present). PDFBox runs with a bound on main memory.
+ * through {@link Ocr} when an engine is present). A file whose streams decode to more than {@link
+ * #MAX_DECODED_BYTES} is refused, and a page is rendered for OCR only when an engine is present and
+ * only within {@link #MAX_RENDER_PIXELS}.
  */
 public final class PdfExtractor implements Extractor {
 
@@ -40,6 +51,15 @@ public final class PdfExtractor implements Extractor {
 
   /** A page with fewer non-blank characters than this has no text layer. */
   static final int MIN_TEXT_CHARS = 1;
+
+  /** The most pixels in a page rendered for OCR, and in one image on such a page. */
+  static final long MAX_RENDER_PIXELS = 25_000_000L;
+
+  /**
+   * The most bytes all non-image streams of one file may decode to, so a small compressed file
+   * cannot expand into minutes of parsing. Images are decoded only when a page is rendered.
+   */
+  static final long MAX_DECODED_BYTES = 64L * 1024 * 1024;
 
   private static final Pattern CELL_SPLIT = Pattern.compile("\\s*\\t\\s*");
   private static final int RENDER_DPI = 150;
@@ -56,6 +76,10 @@ public final class PdfExtractor implements Extractor {
     var memory = MemoryUsageSetting.setupMainMemoryOnly(limits.pdfMemoryBytes());
     try (PDDocument doc = Loader.loadPDF(bytes, "", null, null, memory.streamCache)) {
       var issues = new ArrayList<String>();
+      if (decodedBytesOver(doc, MAX_DECODED_BYTES)) {
+        issues.add("refused: streams decode to over " + MAX_DECODED_BYTES + " bytes");
+        return new ParsedDocument(name, Kind.PDF, "", "", "", 0, List.of(), 0, issues);
+      }
       int total = doc.getNumberOfPages();
       int count = Math.min(total, limits.maxPages());
       if (count < total) {
@@ -95,11 +119,22 @@ public final class PdfExtractor implements Extractor {
   /** Text for a page with no text layer: from OCR if available, else empty with an issue. */
   private String pageWithoutText(PDDocument doc, int page, List<String> issues) throws IOException {
     PDPage pdPage = doc.getPage(page - 1);
-    if (!hasImage(pdPage)) {
+    long imagePixels = largestImage(pdPage);
+    if (imagePixels < 0) {
       issues.add("blank page " + page);
       return "";
     }
-    BufferedImage image = new PDFRenderer(doc).renderImageWithDPI(page - 1, RENDER_DPI);
+    if (!ocr.available()) {
+      issues.add("needs OCR: page " + page + " has no text layer (skipped)");
+      return "";
+    }
+    PDRectangle box = pdPage.getCropBox();
+    float scale = renderScale(box.getWidth(), box.getHeight());
+    if (imagePixels > MAX_RENDER_PIXELS || scale <= 0) {
+      issues.add("needs OCR: page " + page + " is too large to render (skipped)");
+      return "";
+    }
+    BufferedImage image = new PDFRenderer(doc).renderImage(page - 1, scale, ImageType.GRAY);
     var read = ocr.recognize(image);
     if (read.isPresent()) {
       issues.add("OCR used on page " + page + " (" + ocr.name() + ")");
@@ -109,18 +144,80 @@ public final class PdfExtractor implements Extractor {
     return "";
   }
 
-  private static boolean hasImage(PDPage page) throws IOException {
+  /** The pixels of the page's largest image, or -1 when it has none. */
+  private static long largestImage(PDPage page) throws IOException {
     PDResources resources = page.getResources();
+    long largest = -1;
     if (resources == null) {
-      return false;
+      return largest;
     }
     for (COSName name : resources.getXObjectNames()) {
       PDXObject resource = resources.getXObject(name);
-      if (resource instanceof PDImageXObject) {
+      if (resource instanceof PDImageXObject image) {
+        largest = Math.max(largest, (long) image.getWidth() * image.getHeight());
+      }
+    }
+    return largest;
+  }
+
+  /**
+   * The render scale for a page of {@code width} by {@code height} points: {@code RENDER_DPI}, or
+   * less so the image stays within {@link #MAX_RENDER_PIXELS}; 0 for a page with no area.
+   */
+  static float renderScale(float width, float height) {
+    if (!(width > 0) || !(height > 0)) {
+      return 0;
+    }
+    double scale = RENDER_DPI / 72.0;
+    double pixels = width * scale * height * scale;
+    if (pixels > MAX_RENDER_PIXELS) {
+      scale = Math.sqrt(MAX_RENDER_PIXELS / ((double) width * height));
+    }
+    return (float) scale;
+  }
+
+  /**
+   * Whether the file's non-image streams decode to more than {@code cap} bytes in all. Each stream
+   * is read once, however many pages use it. A {@code FlateDecode} stream is inflated here in
+   * chunks (PDFBox's own decoder buffers the whole result in memory, so it cannot be used to
+   * measure a bomb); a stream with no filter counts its length; other filters are left to PDFBox. A
+   * stream that fails to inflate counts what it gave.
+   */
+  static boolean decodedBytesOver(PDDocument doc, long cap) {
+    long total = 0;
+    byte[] buffer = new byte[8192];
+    for (COSObjectKey key : List.copyOf(doc.getDocument().getXrefTable().keySet())) {
+      COSObject object = doc.getDocument().getObjectFromPool(key);
+      COSBase base = object == null ? null : object.getObject();
+      if (!(base instanceof COSStream stream)
+          || COSName.IMAGE.equals(stream.getCOSName(COSName.SUBTYPE))) {
+        continue;
+      }
+      COSBase filters = stream.getFilters();
+      if (filters == null) {
+        total += Math.max(0, stream.getLength());
+      } else if (isFlateOnly(filters)) {
+        try (InputStream in = new InflaterInputStream(stream.createRawInputStream())) {
+          int read;
+          while (total <= cap && (read = in.read(buffer, 0, buffer.length)) > 0) {
+            total += read;
+          }
+        } catch (IOException e) {
+          // A broken stream is left to the text extraction, which reports it.
+        }
+      }
+      if (total > cap) {
         return true;
       }
     }
     return false;
+  }
+
+  private static boolean isFlateOnly(COSBase filters) {
+    if (filters instanceof COSArray array) {
+      return array.size() == 1 && COSName.FLATE_DECODE.equals(array.getObject(0));
+    }
+    return COSName.FLATE_DECODE.equals(filters);
   }
 
   private static String meta(String value) {
@@ -133,7 +230,8 @@ public final class PdfExtractor implements Extractor {
 
   /**
    * Removes lines that repeat among the first or last {@link #EDGE_LINES} lines of more than half
-   * of the pages that have text (page numbers count as the same line). Needs two such pages.
+   * of the pages that have text (page numbers count as the same line). Needs two such pages. Table
+   * rows (lines with a cell gap) are kept.
    */
   static List<List<String>> removeRepeated(List<List<String>> pages) {
     long textPages = pages.stream().filter(p -> !p.isEmpty()).count();
@@ -144,7 +242,7 @@ public final class PdfExtractor implements Extractor {
     for (var lines : pages) {
       Set<String> keys = new HashSet<>();
       for (int i = 0; i < lines.size(); i++) {
-        if (isEdge(lines, i)) {
+        if (isCandidate(lines, i)) {
           keys.add(Text.lineKey(lines.get(i)));
         }
       }
@@ -155,7 +253,7 @@ public final class PdfExtractor implements Extractor {
       var page = new ArrayList<String>();
       for (int i = 0; i < lines.size(); i++) {
         boolean repeated =
-            isEdge(lines, i) && pagesWith.get(Text.lineKey(lines.get(i))) * 2 > textPages;
+            isCandidate(lines, i) && pagesWith.get(Text.lineKey(lines.get(i))) * 2 > textPages;
         if (!repeated) {
           page.add(lines.get(i));
         }
@@ -165,8 +263,13 @@ public final class PdfExtractor implements Extractor {
     return kept;
   }
 
-  private static boolean isEdge(List<String> lines, int index) {
-    return index < EDGE_LINES || index >= lines.size() - EDGE_LINES;
+  /**
+   * An edge line that is not a table row: rows like {@code 2024\t120\t110} fold to the same key on
+   * every page, so they are never taken for headers or footers.
+   */
+  private static boolean isCandidate(List<String> lines, int index) {
+    boolean edge = index < EDGE_LINES || index >= lines.size() - EDGE_LINES;
+    return edge && lines.get(index).indexOf('\t') < 0;
   }
 
   /** The sections of a document and how many tables they hold. */

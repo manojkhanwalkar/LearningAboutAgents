@@ -15,6 +15,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import org.junit.jupiter.api.Assumptions;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -75,5 +76,18 @@ class TesseractOcrTest {
         runner
             .run(List.of(dir.resolve("no-such-program").toString()), Duration.ofSeconds(1), 10)
             .isEmpty());
+  }
+
+  @Test
+  void theRealRunnerStopsProgramsThatOutliveTheTimeout() {
+    Path sleep = Path.of("/bin/sleep");
+    Assumptions.assumeTrue(Files.isExecutable(sleep), "needs /bin/sleep");
+    long start = System.nanoTime();
+    var out =
+        TesseractOcr.processRunner()
+            .run(List.of(sleep.toString(), "20"), Duration.ofMillis(300), 10);
+    long millis = (System.nanoTime() - start) / 1_000_000;
+    assertTrue(out.isEmpty());
+    assertTrue(millis < 5_000, "took " + millis + " ms");
   }
 }

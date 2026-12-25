@@ -2,19 +2,26 @@ package com.learning.agents.ingest;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.ingest.ParsedDocument.Section;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import org.apache.pdfbox.cos.COSName;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
+import org.apache.pdfbox.pdmodel.PDPageContentStream;
+import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.common.PDStream;
+import org.apache.pdfbox.pdmodel.graphics.image.LosslessFactory;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -186,5 +193,106 @@ class PdfExtractorTest {
   void bytesThatAreNotPdfAreRefused() {
     byte[] junk = "%PDF-1.7 this is not a real pdf".getBytes(StandardCharsets.UTF_8);
     assertThrows(IOException.class, () -> extractor.extract("x.pdf", junk, Limits.defaults()));
+  }
+
+  @Test
+  void tableRowsAtPageEdgesAreNotTakenForFooters() {
+    var pages =
+        List.of(
+            List.of("Report", "2021\t5\t6", "Page 1"),
+            List.of("Report", "2022\t7\t8", "Page 2"),
+            List.of("Report", "2023\t9\t1", "Page 3"));
+    var kept = PdfExtractor.removeRepeated(pages);
+    assertEquals(
+        List.of(List.of("2021\t5\t6"), List.of("2022\t7\t8"), List.of("2023\t9\t1")), kept);
+  }
+
+  /** A one-page PDF of {@code size} points square holding only a small image. */
+  private static byte[] imagePage(float size) throws IOException {
+    try (var doc = new PDDocument()) {
+      var page = new PDPage(new PDRectangle(size, size));
+      doc.addPage(page);
+      var image = new BufferedImage(4, 4, BufferedImage.TYPE_INT_RGB);
+      try (var cs = new PDPageContentStream(doc, page)) {
+        cs.drawImage(LosslessFactory.createFromImage(doc, image), 0, 0, 40, 40);
+      }
+      var out = new ByteArrayOutputStream();
+      doc.save(out);
+      return out.toByteArray();
+    }
+  }
+
+  @Test
+  void pagesAreFlaggedWithoutRenderingWhenNoEngineIsPresent() throws IOException {
+    var unavailable =
+        new Ocr() {
+          @Override
+          public Optional<String> recognize(BufferedImage image) {
+            throw new AssertionError("rendered without an OCR engine");
+          }
+
+          @Override
+          public String name() {
+            return "off";
+          }
+
+          @Override
+          public boolean available() {
+            return false;
+          }
+        };
+    var doc = new PdfExtractor(unavailable).extract("p.pdf", imagePage(14_400), Limits.defaults());
+    assertTrue(doc.issues().get(0).startsWith("needs OCR"), doc.issues().toString());
+  }
+
+  @Test
+  void hugePageIsRenderedWithinThePixelCap() throws IOException {
+    var sizes = new java.util.ArrayList<Long>();
+    var ocr =
+        new Ocr() {
+          @Override
+          public Optional<String> recognize(BufferedImage image) {
+            sizes.add((long) image.getWidth() * image.getHeight());
+            return Optional.empty();
+          }
+
+          @Override
+          public String name() {
+            return "fake";
+          }
+        };
+    new PdfExtractor(ocr).extract("p.pdf", imagePage(14_400), Limits.defaults());
+    assertEquals(1, sizes.size());
+    assertTrue(sizes.get(0) <= PdfExtractor.MAX_RENDER_PIXELS, sizes.toString());
+    assertEquals(150 / 72f, PdfExtractor.renderScale(612, 792), 1e-6);
+    assertEquals(0f, PdfExtractor.renderScale(0, 792));
+  }
+
+  @Test
+  void fileWhoseStreamsDecodeToTooMuchIsRefused() throws IOException {
+    byte[] bytes;
+    try (var doc = new PDDocument()) {
+      var page = new PDPage();
+      doc.addPage(page);
+      var stream = new PDStream(doc);
+      try (var out = stream.createOutputStream(COSName.FLATE_DECODE)) {
+        byte[] spaces = new byte[1 << 20];
+        java.util.Arrays.fill(spaces, (byte) ' ');
+        for (long written = 0;
+            written <= PdfExtractor.MAX_DECODED_BYTES;
+            written += spaces.length) {
+          out.write(spaces);
+        }
+      }
+      page.setContents(stream);
+      var out = new ByteArrayOutputStream();
+      doc.save(out);
+      bytes = out.toByteArray();
+    }
+    assertTrue(bytes.length < Limits.defaults().maxFileBytes());
+    var doc = extractor.extract("bomb.pdf", bytes, Limits.defaults());
+    assertNotNull(doc);
+    assertEquals(0, doc.characters());
+    assertTrue(doc.issues().get(0).startsWith("refused: streams decode"), doc.issues().toString());
   }
 }

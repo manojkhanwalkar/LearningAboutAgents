@@ -12,6 +12,11 @@ public interface Ocr {
   /** A short name for the report. */
   String name();
 
+  /** Whether this engine can read anything; when not, pages are flagged without being rendered. */
+  default boolean available() {
+    return true;
+  }
+
   /** No OCR engine: pages without a text layer are only flagged. */
   static Ocr absent() {
     return new Ocr() {
@@ -23,6 +28,11 @@ public interface Ocr {
       @Override
       public String name() {
         return "none";
+      }
+
+      @Override
+      public boolean available() {
+        return false;
       }
     };
   }

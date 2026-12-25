@@ -8,7 +8,8 @@ package com.learning.agents.ingest;
  * @param maxPages the most PDF pages read per file
  * @param maxChars the most extracted characters kept per file
  * @param maxFiles the most files taken from the input folder
- * @param pdfMemoryBytes the main memory PDFBox may use for one file
+ * @param pdfMemoryBytes the main memory PDFBox may use for its stream cache for one file (decoded
+ *     stream size and rendering have their own caps in {@link PdfExtractor})
  */
 public record Limits(
     long maxFileBytes, int maxPages, int maxChars, int maxFiles, long pdfMemoryBytes) {

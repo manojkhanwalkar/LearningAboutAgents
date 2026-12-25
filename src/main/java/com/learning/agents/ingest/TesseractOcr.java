@@ -20,7 +20,7 @@ import javax.imageio.ImageIO;
 /**
  * OCR through the {@code tesseract} command line program when it is on the PATH. The command has
  * fixed arguments and no shell, the run has a timeout and the output is capped. The binary lookup
- * and the command runner are injected, so tests never start a process.
+ * and the command runner are injected, so tests need no Tesseract.
  */
 public final class TesseractOcr implements Ocr {
 
@@ -106,26 +106,36 @@ public final class TesseractOcr implements Ocr {
     return "tesseract";
   }
 
-  /** The real runner: {@link ProcessBuilder}, no shell, a timeout and a cap on the output. */
+  /**
+   * The real runner: {@link ProcessBuilder}, no shell, a timeout and a cap on the output. The
+   * process is destroyed before the output reader is waited for, so a run that hangs ends at the
+   * timeout.
+   */
   public static CommandRunner processRunner() {
     return (command, timeout, maxOutputBytes) -> {
-      Process process = null;
-      try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+      Process process;
+      try {
         process =
             new ProcessBuilder(command).redirectError(ProcessBuilder.Redirect.DISCARD).start();
-        process.getOutputStream().close();
-        var running = process;
-        var reader = executor.submit(() -> running.getInputStream().readNBytes(maxOutputBytes));
-        byte[] out = reader.get(timeout.toMillis(), TimeUnit.MILLISECONDS);
-        boolean done = process.waitFor(timeout.toMillis(), TimeUnit.MILLISECONDS);
-        return done && process.exitValue() == 0 ? Optional.of(out) : Optional.empty();
-      } catch (TimeoutException | ExecutionException | IOException e) {
+      } catch (IOException e) {
         return Optional.empty();
-      } catch (InterruptedException e) {
-        Thread.currentThread().interrupt();
-        return Optional.empty();
-      } finally {
-        if (process != null) {
+      }
+      long deadline = System.nanoTime() + timeout.toNanos();
+      try (var executor = Executors.newVirtualThreadPerTaskExecutor()) {
+        try {
+          process.getOutputStream().close();
+          var reader = executor.submit(() -> process.getInputStream().readNBytes(maxOutputBytes));
+          byte[] out = reader.get(timeout.toNanos(), TimeUnit.NANOSECONDS);
+          long left = Math.max(0, deadline - System.nanoTime());
+          boolean done = process.waitFor(left, TimeUnit.NANOSECONDS);
+          return done && process.exitValue() == 0 ? Optional.of(out) : Optional.empty();
+        } catch (TimeoutException | ExecutionException | IOException e) {
+          return Optional.empty();
+        } catch (InterruptedException e) {
+          Thread.currentThread().interrupt();
+          return Optional.empty();
+        } finally {
+          // Before the executor closes: closing waits for the reader, which ends with the process.
           process.destroyForcibly();
         }
       }

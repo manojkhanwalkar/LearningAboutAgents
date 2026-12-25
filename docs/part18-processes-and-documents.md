@@ -294,15 +294,21 @@ the structure that gives it meaning (pages, headings, tables, thread order) and 
   the input folder are read: a symbolic link, a directory or a name with a separator is refused, never followed. The
   file count, the size per file (checked before parsing, and the read stops one byte past the cap), the PDF page count
   and the extracted characters are all capped, and each cap shows up in the report instead of silently dropping data.
-  PDFBox runs with a bound on main memory.
+  A PDF is a compression format too: before any page is read, its streams are inflated in small chunks and a file
+  whose streams decode to more than 64 MB is refused, so a 2 MB file cannot expand into gigabytes and minutes of
+  parsing (PDFBox's own decoder keeps the whole result in memory, so it cannot be the one to measure).
 - **One extractor per type** (`Extractor`, `ParsedDocument`). A PDF, an email, a Markdown file and an HTML page each have
   an extractor that returns sections (with page numbers), a table count, metadata (title, author, date) and issues.
 - **PDF** (`PdfExtractor`). Text is read page by page. A line among the first or last two lines of more than half the
   pages is a header or footer and is removed (page numbers count as the same line: digits are folded before comparing).
+  Table rows are never removed this way: once digits are folded, rows such as `2024 | 120 | 110` look alike on every
+  page.
   A wide gap between words marks a table cell, and consecutive tab-separated lines become Markdown rows. When a table
   runs on to the next page, that page's rows get the header row again, so a chunk from page 2 still says what its
   columns are. A page with no text but with an image is marked "needs OCR" and skipped; if a `tesseract` binary is on
-  the PATH it is used (fixed arguments, no shell, a timeout and an output cap), otherwise the report says so. The
+  the PATH it is used (fixed arguments, no shell, a timeout that destroys the process and an output cap), otherwise the
+  report says so and the page is not rendered at all. A page is rendered within 25 million pixels: a 511-byte PDF can
+  declare a page 200 inches square, which at 150 DPI is a 3.6 GB image. The
   difference between "scan" and "blank page" is whether the page holds an image.
 - **Email** (`EmailExtractor`). Headers are parsed (folded lines too); quoted lines, the "On ... wrote:" line, the
   signature after `-- ` and "Sent from my phone" are dropped. The subject minus `Re:` and `Fwd:` is the thread key, and
