@@ -15,7 +15,7 @@ that implements it, so read it next to the code and run the sample as you go.
    1. **[Foundations](part1-foundations.md)**: what an agent is: one call, tools, the loop, the loop as a graph.
    2. **[Making one call dependable](part2-dependable-calls.md)**: structured output, guardrails, memory, retrieval, voting.
    3. **[Workflow patterns](part3-workflows.md)**: chaining, routing, orchestrator, supervisor, human approval.
-   4. **[Reasoning and planning](part4-reasoning.md)**: replanning, Reflexion, Tree of Thoughts.
+   4. **[Reasoning and planning](part4-reasoning.md)**: replanning, Reflexion, Tree of Thoughts, thinking budgets.
    5. **[Retrieval and memory](part5-retrieval-and-memory.md)**: embeddings, corrective RAG, hybrid search, multi-hop, long-term memory.
    6. **[Context engineering](part6-context-engineering.md)**: compaction, skills, sub-agents.
    7. **[Tools and multiple agents](part7-tools-and-agents.md)**: MCP, tool retrieval, code execution, SQL, handoffs, debate, A2A.
@@ -155,3 +155,4 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 88 | [Harness benchmark](part16-harness-engineering.md#88-harness-benchmark--harnessevalharnessbench) | `harness.eval.HarnessBench` | Part 16 |
 | 89 | [Trace debugger](part16-harness-engineering.md#89-trace-debugger--harnessevaltracedebugger) | `harness.eval.TraceDebugger` | Part 16 |
 | 90 | [Self-improving harness](part16-harness-engineering.md#90-self-improving-harness--harnessevalselfimprovingharness) | `harness.eval.SelfImprovingHarness` | Part 16 |
+| 91 | [Thinking budgets](part4-reasoning.md#91-thinking-budgets--reasoningthinkingbudget) | `reasoning.ThinkingBudget` | Part 4 |

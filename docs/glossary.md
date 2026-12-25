@@ -224,3 +224,4 @@
 | **Self-improving harness** | A harness whose configuration (prompt lines, a tool description, a setting) is edited by an optimizer agent from failed-run summaries; the bench, not the agent, decides which edits stay |
 | **Write zone (optimizer)** | The exact list of files an optimizer may change; the graders, the bench and the permission rules are outside it, and a write outside it is refused and logged |
 | **Held-out tasks** | Tasks the optimizer never sees; an edit is kept only if training improves and held-out does not get worse, which catches an edit that copies the training answers |
+| **Thinking budget** | A cap, set by the harness, on how many tokens a model may spend reasoning before it must answer; the thinking is cut at the cap and never counts as the answer |
