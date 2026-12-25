@@ -197,3 +197,9 @@
 | **Test evidence freshness** | Whether the last passing test run came after the last change to the workspace, decided by a version counter that only journalled changes move (a refused write does not) |
 | **Reviewer agent** | A separate model call that reads the task and the final diff, not the author's reasoning, and replies with exactly one `APPROVE:` or `CHANGES:` line; anything else is read as `CHANGES` |
 | **UNVERIFIED** | The label for a run whose finish the stop check still objected to when its block limit released it; it is never approved |
+| **Agent definition** | A file (`name`, `description`, `tools`, `max_turns`, `model`, then a prompt) that configures one subagent; untrusted text, parsed strictly and bounded, with a fixed error message that never echoes the file |
+| **Subagent** | A fresh `AgentLoop` with its own prompt, tools, turn budget and model, started by the lead through `SPAWN:`; only its final summary returns to the lead |
+| **Tool subset** | The tools a subagent's registry holds: those its definition lists and the parent has; any other call is refused as an unknown tool and counted |
+| **Depth limit** | The rule that a subagent cannot start another: it has no spawn tool, and a `SPAWN:` line in its summary is data |
+| **`SPAWN:` / `SPAWN_ALL:`** | The lead's labels for starting one subagent (`SPAWN: name \| task`) or one to three in parallel (`SPAWN_ALL:` then one `name \| task` line each), read strictly by `SpawnReply` |
+| **Run tree** | The printed table of a task: the lead and each subagent run with task, turns, tokens, tools run, refused calls and outcome, whose totals are the sums of the rows |
