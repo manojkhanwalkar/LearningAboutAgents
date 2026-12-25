@@ -121,6 +121,7 @@ public final class DeviceFlowClient {
    *
    * @return the tokens once the user approves
    * @throws ConsentDeclinedException if the user declines, the code expires or polling runs out
+   * @throws UncheckedIOException if the server cannot be reached or answers 429 or 5xx
    */
   public Tokens authorize(Set<String> scopes, ConsentPrompt prompt) {
     var form = new LinkedHashMap<String, String>();
@@ -140,11 +141,15 @@ public final class DeviceFlowClient {
       if (reply.ok()) {
         return tokens(Json.readObject(reply.body()));
       }
+      failIfTransient(reply, "device code poll");
       String error = String.valueOf(Json.readObject(reply.body()).get("error"));
-      if (!error.equals("authorization_pending") && !error.equals("slow_down")) {
+      if (error.equals("slow_down")) {
+        // RFC 8628 section 3.5: the interval grows by 5 seconds for this and every later poll.
+        interval += 5;
+      } else if (!error.equals("authorization_pending")) {
         throw new ConsentDeclinedException("consent was not given (" + error + ")");
       }
-      sleeper.accept(Duration.ofSeconds(error.equals("slow_down") ? interval + 5 : interval));
+      sleeper.accept(Duration.ofSeconds(interval));
     }
     throw new ConsentDeclinedException("consent was not given in time");
   }
@@ -153,6 +158,8 @@ public final class DeviceFlowClient {
    * Trades a refresh token for a new pair (the old pair stops working).
    *
    * @throws ConsentDeclinedException if the server refuses the refresh token (revoked or expired)
+   * @throws UncheckedIOException if the server cannot be reached or answers 429 or 5xx; the refresh
+   *     token is still good, so keep it
    */
   public Tokens refresh(String refreshToken) {
     var form = credentials();
@@ -171,11 +178,24 @@ public final class DeviceFlowClient {
   private Map<String, Object> post(String path, Map<String, String> form, String what) {
     HttpJson.Reply reply = send(path, form);
     trace("POST " + path + " (" + what + ")", reply.status());
+    failIfTransient(reply, what);
     if (!reply.ok()) {
       throw new ConsentDeclinedException(
           what + " refused (" + Json.readObject(reply.body()).get("error") + ")");
     }
     return Json.readObject(reply.body());
+  }
+
+  /**
+   * Throws for a 429 or 5xx: the server is busy or broken, which says nothing about consent, so a
+   * caller keeps its tokens and may try again later instead of asking the user again.
+   */
+  private static void failIfTransient(HttpJson.Reply reply, String what) {
+    if (reply.status() == 429 || reply.status() >= 500) {
+      throw new UncheckedIOException(
+          what + " failed: the authorization server answered " + reply.status(),
+          new IOException("HTTP " + reply.status()));
+    }
   }
 
   private HttpJson.Reply send(String path, Map<String, String> form) {

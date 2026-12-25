@@ -3,6 +3,7 @@ package com.learning.agents.integrations;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
@@ -12,14 +13,21 @@ import com.learning.agents.fakes.OAuthServer;
 import com.learning.agents.fakes.TokenAuthority;
 import com.learning.agents.harness.core.AgentLoop;
 import com.learning.agents.harness.core.StopReason;
+import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileSystems;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.List;
 import java.util.Map;
@@ -118,6 +126,85 @@ class OAuthToolAuthTest {
     assertFalse(fakes.oauth().approve(codes.getLast(), "u-late"), "a used code is gone");
     assertFalse(fakes.oauth().deny("NOPE-NOPE"));
     assertTrue(fakes.oauth().requestedScopes("NOPE-NOPE").isEmpty());
+  }
+
+  @Test
+  void slowDownRaisesTheIntervalForEveryLaterPoll() {
+    var codes = new ArrayList<String>();
+    var sleeps = new ArrayList<Duration>();
+    var client =
+        new DeviceFlowClient(
+            fakes.oauth().baseUri(),
+            http,
+            SecretStore.environment(Map.of(DeviceFlowClient.CLIENT_SECRET, fakes.clientSecret())),
+            clock,
+            d -> {
+              sleeps.add(d);
+              // The first wait is cut short, so the second poll comes too soon.
+              if (sleeps.size() > 1) {
+                clock.advance(d);
+              }
+              if (sleeps.size() == 4) {
+                fakes.oauth().approve(codes.getLast(), "u-slow");
+              }
+            },
+            trace,
+            redactor);
+    client.authorize(Set.of("orders:read"), (uri, code, scopes) -> codes.add(code));
+    assertEquals(
+        List.of(
+            Duration.ofSeconds(5),
+            Duration.ofSeconds(10),
+            Duration.ofSeconds(10),
+            Duration.ofSeconds(10)),
+        sleeps,
+        "after slow_down every later poll waits the longer interval");
+  }
+
+  @Test
+  void busyTokenEndpointKeepsTheTokensForTheNextTry() {
+    var layer = layer();
+    layer.consent(OAuthToolAuth.START_SCOPES);
+    final String refreshToken = tokens.current().orElseThrow().refreshToken();
+    clock.advance(FakeServices.ACCESS_TTL);
+    fakes.oauth().faults().unavailable("/oauth/token", 1);
+    var e = assertThrows(UncheckedIOException.class, tokens::accessToken);
+    assertTrue(e.getMessage().contains("503"), e.getMessage());
+    assertEquals(refreshToken, tokens.current().orElseThrow().refreshToken(), "kept for later");
+    assertFalse(tokens.accessToken().isEmpty());
+    assertEquals(1, tokens.refreshes());
+    assertEquals(1, prompted.get(), "a busy server is not a reason to ask the user again");
+  }
+
+  @Test
+  void anEndlessResponseBodyIsRefusedWithoutReadingItAll() throws Exception {
+    var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    byte[] chunk = new byte[8192];
+    Arrays.fill(chunk, (byte) 'a');
+    server.createContext(
+        "/",
+        ex -> {
+          ex.sendResponseHeaders(200, 0);
+          try (var out = ex.getResponseBody()) {
+            while (true) {
+              out.write(chunk);
+            }
+          } catch (IOException gone) {
+            // The client hung up, as it should.
+          }
+        });
+    server.start();
+    try {
+      var uri = URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/");
+      var e =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(10),
+              () ->
+                  assertThrows(IOException.class, () -> http.send("GET", uri, Map.of(), null, "")));
+      assertTrue(e.getMessage().contains("over " + HttpJson.MAX_RESPONSE_BYTES), e.getMessage());
+    } finally {
+      server.stop(0);
+    }
   }
 
   @Test

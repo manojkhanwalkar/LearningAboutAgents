@@ -41,6 +41,9 @@ public final class OAuthServer extends FakeService {
   /** How long a device code waits for approval. */
   public static final Duration DEVICE_CODE_TTL = Duration.ofMinutes(10);
 
+  /** The seconds a client waits between token polls, unless told to slow down. */
+  public static final int POLL_INTERVAL_SECONDS = 5;
+
   /** The most device codes waiting at once. */
   public static final int MAX_PENDING = 100;
 
@@ -69,6 +72,8 @@ public final class OAuthServer extends FakeService {
     final Instant expiresAt;
     String subject;
     boolean denied;
+    Instant lastPoll;
+    long intervalSeconds = POLL_INTERVAL_SECONDS;
 
     Pending(String userCode, Set<String> scopes, Instant expiresAt) {
       this.userCode = userCode;
@@ -191,7 +196,7 @@ public final class OAuthServer extends FakeService {
     body.put("user_code", userCode);
     body.put("verification_uri", baseUri() + "/device");
     body.put("expires_in", DEVICE_CODE_TTL.toSeconds());
-    body.put("interval", 5);
+    body.put("interval", POLL_INTERVAL_SECONDS);
     return Response.json(200, body);
   }
 
@@ -224,6 +229,16 @@ public final class OAuthServer extends FakeService {
         throw new ApiError(400, "access_denied", "the user declined");
       }
       if (p.subject == null) {
+        // RFC 8628 section 3.5: a client that polls faster than the interval is told to slow
+        // down, and the interval grows by 5 seconds for every later poll of this code.
+        Instant now = clock.instant();
+        boolean tooSoon =
+            p.lastPoll != null && now.isBefore(p.lastPoll.plusSeconds(p.intervalSeconds));
+        p.lastPoll = now;
+        if (tooSoon) {
+          p.intervalSeconds += 5;
+          throw new ApiError(400, "slow_down", "polling too fast");
+        }
         throw new ApiError(400, "authorization_pending", "waiting for the user");
       }
       pending.remove(deviceCode);

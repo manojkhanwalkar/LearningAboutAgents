@@ -61,8 +61,9 @@ a prompt can come back out.
 **How the sample does it.**
 - **Device authorization flow** (`DeviceFlowClient`, RFC 8628). It suits a console program: the client asks for a
   device code with the scopes it wants, shows the user a short code and a page to approve it on (`ConsentPrompt`), and
-  polls the token endpoint at the server's interval until the user approves, declines or the code expires. Polling stops
-  after `MAX_POLLS = 20`. In `main` the "user" approves at once (`OAuthServer.approve` stands in for the browser page);
+  polls the token endpoint at the server's interval until the user approves, declines or the code expires. A client that
+  polls too fast gets `slow_down`, and the interval grows by 5 seconds for that poll and every later one (the fake server
+  enforces this). Polling stops after `MAX_POLLS = 20`. In `main` the "user" approves at once (`OAuthServer.approve` stands in for the browser page);
   tests approve, decline or let the code expire.
 - **Per-tool scopes.** `get_order` needs `orders:read`, `refund_order` needs `refunds:write`. The agent starts with
   read only. When the refund meets `403 insufficient_scope`, `ToolLayer.call` does not hand the model an error to work
@@ -72,7 +73,9 @@ a prompt can come back out.
 - **Refresh and revocation** (`TokenStore`). An access token that expires within `REFRESH_SKEW = 2 minutes` is
   refreshed before it is used. The server rotates refresh tokens, so the old pair dies at once. After a step-up the store
   revokes the pair it replaced. When the user revokes access, the next call gets 401; the store forgets the tokens and
-  the layer asks for consent again (once).
+  the layer asks for consent again (once). A 429 or 5xx from the token endpoint says nothing about consent: the refresh
+  fails with an I/O error and the store keeps the pair for the next try, instead of dropping a live refresh token and
+  asking the user again.
 - **Secrets** (`SecretStore`). An environment implementation and a file implementation: one file per secret, refused
   if group or others can read or write it, if it is a symbolic link or not a regular file, if it is over 4 KB, or if the
   file system has no POSIX permissions (it cannot check, so it does not trust). The client secret is read on every token

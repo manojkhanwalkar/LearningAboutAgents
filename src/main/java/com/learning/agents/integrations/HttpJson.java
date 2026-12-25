@@ -1,6 +1,7 @@
 package com.learning.agents.integrations;
 
 import java.io.IOException;
+import java.io.InputStream;
 import java.net.URI;
 import java.net.URLEncoder;
 import java.net.http.HttpClient;
@@ -20,8 +21,11 @@ import java.util.StringJoiner;
  */
 public final class HttpJson {
 
-  /** The largest response body read; a longer one is cut and flagged as an error. */
-  public static final int MAX_RESPONSE_CHARS = 100_000;
+  /**
+   * The largest response body read, in bytes. Reading stops one byte past it and the call fails, so
+   * a server that sends an endless body cannot fill the client's memory.
+   */
+  public static final int MAX_RESPONSE_BYTES = 100_000;
 
   /**
    * A response.
@@ -76,15 +80,20 @@ public final class HttpJson {
       builder.header("Content-Type", contentType);
       builder.method(method, HttpRequest.BodyPublishers.ofString(body));
     }
-    HttpResponse<String> response =
-        client.send(builder.build(), HttpResponse.BodyHandlers.ofString(StandardCharsets.UTF_8));
+    HttpResponse<InputStream> response =
+        client.send(builder.build(), HttpResponse.BodyHandlers.ofInputStream());
+    byte[] bytes;
+    try (InputStream in = response.body()) {
+      // Closing the stream before its end drops the connection, so the rest is never read.
+      bytes = in.readNBytes(MAX_RESPONSE_BYTES + 1);
+    }
+    if (bytes.length > MAX_RESPONSE_BYTES) {
+      throw new IOException("response body over " + MAX_RESPONSE_BYTES + " bytes");
+    }
     var flat = new HashMap<String, String>();
     response.headers().map().forEach((k, v) -> flat.put(k.toLowerCase(Locale.ROOT), v.get(0)));
-    String text = response.body() == null ? "" : response.body();
-    if (text.length() > MAX_RESPONSE_CHARS) {
-      throw new IOException("response body over " + MAX_RESPONSE_CHARS + " chars");
-    }
-    return new Reply(response.statusCode(), Map.copyOf(flat), text);
+    return new Reply(
+        response.statusCode(), Map.copyOf(flat), new String(bytes, StandardCharsets.UTF_8));
   }
 
   /** Encodes {@code fields} as an {@code application/x-www-form-urlencoded} body. */
