@@ -132,6 +132,9 @@
 | **Prefix cache** | A provider feature that reuses the start of a prompt it has just seen; only text identical from the first character is reused, so a changing line early in the prompt defeats it |
 | **Shared prefix** | The longest start two consecutive prompts have in common; its length (here in characters, then whole tokens) is what a prefix cache can reuse |
 | **Tool design** | Treating a tool as an interface for a model: a clear name, a description that says when to use it with an example, named arguments, errors that say what to try, and bounded output |
+| **Result shaping** | Bounding and describing what a tool returns before it enters the context: head and tail with a marker, collapsed repeats, paging, a JSON summary, binary by type and size, and explicit empty results; it can hide what the model needed |
+| **Omitted-lines marker** | The line `[... 840 lines omitted; call again with offset=120 ...]` between the head and tail of a cut result; the count is exact and the offset names the first omitted line, so following it reads the omitted region |
+| **Page token** | An opaque handle to a server-side record (tool, query, list fingerprint, next position) that continues a list; it works once and a forged, stale or foreign token is refused |
 | **Mistake-proofing** | Making the wrong call harmless or impossible: here a replacement that refuses when its target matches more than once, and says how many times |
 | **Path boundary** | The one place that resolves every model-supplied path against a root and refuses `..`, paths elsewhere and symbolic links, so no tool can leave the workspace |
 | **Closed schema** | A schema that rejects any property it does not list (`additionalProperties: false`), so an extra field is a violation and not ignored |
