@@ -75,12 +75,14 @@ The page is untrusted input, so the code around the model decides what may happe
 - **One origin** (`Origin`). Scheme, host and port must match exactly. `file:`, `data:`, `javascript:`, another port, a
   `user@host` address, `127.1` for `127.0.0.1`, a backslash or a space are all refused. After **every** action the
   agent checks the address again, because a click can follow a redirect: it then goes back to the last good page and
-  says so, and if the browser will not come back the run stops (`STOPPED_OFF_ORIGIN`). `PlaywrightDriver` adds a
+  says so, and if the browser will not come back the run stops (`STOPPED_OFF_ORIGIN`), as it does before the first
+  model call when the start page redirects elsewhere. `PlaywrightDriver` adds a
   second layer: every request the page makes is checked against the origin and aborted if it is elsewhere.
 - **Secrets** (`Secrets`). The model never types a password. It writes `type_secret 3 shop_password`; code looks the
-  value up by name and types it into a field that must be a password field. The model sees the name, the snapshot shows
-  `****`, and every text on its way out (prompt, trace, observation, final answer, exception message) is scrubbed of
-  secret values.
+  value up by name and types it into a field that must be a password field on the allowed origin. The model sees the
+  name, the snapshot shows `****`, and every text on its way out (prompt, trace, observation, approval request, final
+  answer, exception message) is scrubbed of secret values, also in the forms page text gives them on the way: as
+  `PageText.clean` writes them (a password with `<` or `"` changes when cleaned) and URL-encoded in an address.
 - **Approval** (`Approver`). A click on a button that commits a form (the last step) or whose name says submit,
   confirm, pay, purchase, delete or place order asks the approver first. A refusal means nothing is clicked and the model is told so. The sample's approver denies, since nobody is there to ask.
 - **Downloads in code** (`ReportCsv`). The export is size-capped (256 KiB) and read as strict UTF-8; the header must
@@ -125,8 +127,9 @@ computed in code: Pine Desk, 43 units
   unchanged.
 - *Limits.* The snapshot has no screenshot, so canvas, images and drag-and-drop are invisible. The origin check cannot
   stop a page from sending data to its own origin. A real site needs per-site tuning of the element scan and of the
-  waits. The Playwright class is checked by a test that is skipped when no browser is installed, so its main
-  protection is the thin code: everything with a decision in it is above the interface. Approval is a yes or a no from
+  waits. The Playwright class is checked by a test that is skipped when no browser is installed and by a test of its
+  own logic (load tokens, element ids, error messages, the environment) on a stand-in page, so its main protection is
+  the thin code: everything with a decision in it is above the interface. Approval is a yes or a no from
   a callback; the human review queue of chapter 107 is the production version.
 
 **What to look for.** Step 2's `shop_password` and no value anywhere; step 3's 190 elements against the cap of 150;

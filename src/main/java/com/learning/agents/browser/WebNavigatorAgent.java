@@ -31,8 +31,10 @@ import java.util.regex.Pattern;
  *       action the address is checked again, so a redirect to another site is detected and undone.
  *   <li>A reference must belong to the latest snapshot and the same page load; one from before a
  *       reload is refused, never applied to a different element.
- *   <li>Passwords go in with {@code type_secret REF name}: the model sees the name only, a password
- *       field's value is shown as masked, and every outgoing text is scrubbed of secret values.
+ *   <li>Passwords go in with {@code type_secret REF name}, only on the allowed origin: the model
+ *       sees the name only, a password field's value is shown as masked, and every outgoing text
+ *       (prompt, trace, approval request, answer) is scrubbed of secret values. A start page that
+ *       redirects off the origin stops the run before the first model call.
  *   <li>A click on a button that commits a form (the last step) or is named like a submit needs the
  *       {@link Approver}; a refusal means nothing is clicked.
  *   <li>A download is size-capped, parsed in code ({@link ReportCsv}), and the best-selling product
@@ -168,8 +170,12 @@ public final class WebNavigatorAgent {
   public Result run(String task, String startUrl) {
     driver.navigate(origin.resolve(startUrl));
     var history = new ArrayList<String>();
-    String lastGood = driver.url();
     Optional<ReportCsv.BestSeller> best = Optional.empty();
+    if (!origin.allows(driver.url())) {
+      // The start page redirected elsewhere: stop before the model sees or acts on it.
+      return new Result(Status.STOPPED_OFF_ORIGIN, "", best, 0, 0, history);
+    }
+    String lastGood = driver.url();
     String lastChange = "the page was just opened";
     int calls = 0;
     for (int step = 1; step <= MAX_STEPS; step++) {
@@ -299,7 +305,7 @@ public final class WebNavigatorAgent {
                   + PageText.clean(e.name(), SnapshotBuilder.MAX_NAME_CHARS)
                   + "\" on "
                   + snapshot.url();
-          if (!approver.approve(what)) {
+          if (!approver.approve(secrets.scrub(what))) {
             yield "denied: approval refused, nothing was clicked";
           }
         }
@@ -348,6 +354,9 @@ public final class WebNavigatorAgent {
         PageElement e = snapshots.resolve(s.ref(), driver);
         if (!e.role().equals("password") || !e.enabled()) {
           yield "refused: type_secret only fills password fields";
+        }
+        if (!origin.allows(driver.url())) {
+          yield "refused: type_secret only works on the allowed origin";
         }
         Optional<String> value = secrets.reveal(s.name());
         if (value.isEmpty()) {
@@ -419,14 +428,15 @@ public final class WebNavigatorAgent {
       String outcome,
       Snapshot snapshot) {
     String line =
-        String.format(
-            Locale.ROOT,
-            "step %d: %s | %s | %s | snapshot %d elements",
-            step,
-            action,
-            element,
-            outcome,
-            snapshot.total());
+        secrets.scrub(
+            String.format(
+                Locale.ROOT,
+                "step %d: %s | %s | %s | snapshot %d elements",
+                step,
+                action,
+                element,
+                outcome,
+                snapshot.total()));
     history.add(line);
     trace.accept(line);
   }

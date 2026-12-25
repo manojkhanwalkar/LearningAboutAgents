@@ -1,6 +1,11 @@
 package com.learning.agents.browser;
 
+import java.net.URLEncoder;
+import java.nio.charset.StandardCharsets;
+import java.util.Comparator;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
+import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.regex.Pattern;
@@ -9,13 +14,17 @@ import java.util.regex.Pattern;
  * Named secrets the agent types into a page on the model's behalf ({@code type_secret}). The model
  * only ever sees the name. {@link #scrub} removes any value from text on its way out, so a page
  * that echoes a password or an error message that includes one cannot leak it into a prompt or a
- * trace.
+ * trace. Besides the value itself it removes the forms page text takes on its way into a prompt:
+ * the value as {@link PageText#clean} writes it (quotes and brackets replaced, markup escaped) and
+ * as it appears URL-encoded in an address, so a password with {@code <} or {@code "} in it is
+ * scrubbed after cleaning too.
  */
 public final class Secrets {
 
   private static final Pattern NAME = Pattern.compile("[a-z][a-z0-9_]{0,31}");
 
   private final Map<String, String> values;
+  private final List<String> forms;
 
   /**
    * Creates the store.
@@ -32,6 +41,19 @@ public final class Secrets {
       copy.put(name, value);
     });
     this.values = Map.copyOf(copy);
+    var all = new LinkedHashSet<String>();
+    for (String value : copy.values()) {
+      String encoded = URLEncoder.encode(value, StandardCharsets.UTF_8);
+      for (String form : List.of(value, encoded)) {
+        all.add(form);
+        String cleaned = PageText.clean(form, form.length());
+        if (!cleaned.isBlank()) {
+          all.add(cleaned);
+        }
+      }
+    }
+    // Longest first, so a form that contains a shorter one is replaced whole.
+    this.forms = all.stream().sorted(Comparator.comparingInt(String::length).reversed()).toList();
   }
 
   /** The value of a secret, for the agent's {@code type_secret} only. */
@@ -44,11 +66,14 @@ public final class Secrets {
     return values.containsKey(name);
   }
 
-  /** Replaces every secret value in {@code text} with {@code [secret]}. */
+  /**
+   * Replaces every secret value in {@code text}, raw, cleaned for a prompt or URL-encoded, with
+   * {@code [secret]}.
+   */
   public String scrub(String text) {
     String out = text;
-    for (String value : values.values()) {
-      out = out.replace(value, "[secret]");
+    for (String form : forms) {
+      out = out.replace(form, "[secret]");
     }
     return out;
   }

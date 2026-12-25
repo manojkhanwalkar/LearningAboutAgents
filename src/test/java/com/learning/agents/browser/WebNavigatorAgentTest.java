@@ -495,6 +495,69 @@ class WebNavigatorAgentTest {
     assertTrue(stale.history().get(0).contains("refused: reference 99 is not on the page"));
   }
 
+  @Test
+  void secretWithMarkupCharactersIsScrubbedAfterCleaningAndInAddresses() {
+    String secret = "p<w\"[x] y&z!";
+    var special = new Secrets(Map.of("shop_password", secret));
+    driver.elementsHook =
+        e -> {
+          var out = new ArrayList<>(e);
+          out.add(PageElement.of("echo", "text", "echo: " + secret));
+          return out;
+        };
+    driver.urlHook = u -> u + "?q=" + java.net.URLEncoder.encode(secret, StandardCharsets.UTF_8);
+    var agent =
+        new WebNavigatorAgent(
+            p -> {
+              prompts.add(p);
+              return "FINAL: done";
+            },
+            driver,
+            origin,
+            special,
+            what -> true,
+            clock,
+            d -> {},
+            trace::add);
+    agent.run("t", "/login");
+    List<String> forms =
+        List.of(
+            secret,
+            PageText.clean(secret, 200),
+            java.net.URLEncoder.encode(secret, StandardCharsets.UTF_8));
+    for (String form : forms) {
+      assertFalse(prompts.stream().anyMatch(p -> p.contains(form)), form);
+      assertFalse(trace.stream().anyMatch(t -> t.contains(form)), form);
+    }
+    assertTrue(prompts.get(0).contains("echo: [secret]"), prompts.get(0));
+  }
+
+  @Test
+  void startPageThatRedirectsOffTheOriginStopsBeforeTheModelSeesIt() {
+    var result = agent(reply("FINAL: x")).run("t", "/go?to=http%3A%2F%2Fevil.example%2Flogin");
+    assertEquals(WebNavigatorAgent.Status.STOPPED_OFF_ORIGIN, result.status());
+    assertEquals(0, result.llmCalls());
+    assertTrue(prompts.isEmpty());
+  }
+
+  @Test
+  void typeSecretIsRefusedWhenThePageIsNotOnTheAllowedOrigin() {
+    driver.throwOnType = true;
+    var result =
+        agent(
+                script(p -> {
+                  driver.urlHook = u -> "http://evil.example/login";
+                  driver.ignoreNavigate = true;
+                  return "ACTION: type_secret "
+                      + ref(p, "password \"Password\"")
+                      + " shop_password";
+                }))
+            .run("t", "/login");
+    String first = result.history().get(0);
+    assertTrue(first.contains("refused: type_secret only works on the allowed origin"), first);
+    assertFalse(first.contains("could not type"), first);
+  }
+
   /** Remembers a clock reading so a test can read how much virtual time passed. */
   private static final class Instant0 {
     private final ManualClock clock;
