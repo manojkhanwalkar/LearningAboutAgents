@@ -30,7 +30,7 @@ that implements it, so read it next to the code and run the sample as you go.
    16. **[Harness engineering](part16-harness-engineering.md)**: the code around a model that makes it an agent, built as a small framework-free harness. Chapters 73 to 79 cover the loop, prompt assembly, tool design, tool results, error recovery, lifecycle hooks and permissions; 80 to 86 the sandbox, steering, todo planning, verification, multi-session work, configured subagents and spec-driven work; 87 to 90 how to evaluate and improve a harness: environments with end-state graders, a benchmark with confidence intervals, a trace debugger and a self-improving harness whose edits must hold up on held-out tasks. Every chapter says what its scripted run proves (the wiring) and what it does not (the behaviour of real models).
    17. **[Connecting to real systems](part17-real-systems.md)**: tools that call other people's services over HTTP, against local fake services: OAuth device-flow consent with per-tool scopes, step-up, refresh and revocation, with secrets kept out of prompts and traces; rate limits, retries, pagination, idempotency keys and tolerant parsing; signed webhooks, schedules and polling. Read 96, 97, then 98, and end with the question: where do tokens live, and what makes retrying a call safe?
    18. **[Processes and documents](part18-processes-and-documents.md)**: business processes that run for days: a hybrid workflow where code owns state, deadlines and waiting and the LLM drafts and answers, and a saga that undoes work across systems with compensating actions, and document ingestion that turns real PDFs, emails, Markdown and HTML into clean text with a report of what failed.
-   19. **[People in the loop](part19-people-in-the-loop.md)**: agents that hand work to people and learn from what they decide: a review queue where items carry sources, confidence and consequences, decisions are tied to the version the reviewer saw, edits are recorded as diffs and only low-risk items are approved in a batch; escalation with clear triggers and a handoff package; and feedback turned into evaluation cases.
+   19. **[People in the loop](part19-people-in-the-loop.md)**: agents that hand work to people and learn from what they decide: a review queue where items carry sources, confidence and consequences, decisions are tied to the version the reviewer saw, edits are recorded as diffs and only low-risk items are approved in a batch; escalation with clear triggers and a handoff package; and feedback turned into evaluation cases. Read 107, 108, then 109, and end with the question: what does a reviewer need to decide in under a minute, and where do their corrections go?
 
 Keep the **[glossary](glossary.md)** open as you read.
 
@@ -52,7 +52,7 @@ Each part opens with a diagram of how its chapters relate, and ends with questio
 
 The chapter numbers are stable ids (the code's comments refer to them); the parts put them in a teaching order.
 
-- **The whole guide**: Parts 1 to 14 in order, then the independent chapters of Part 15 in any order, then Parts 16 to 18 in order. The first three parts give you the vocabulary for the rest.
+- **The whole guide**: Parts 1 to 14 in order, then the independent chapters of Part 15 in any order, then Parts 16 to 19 in order. The first three parts give you the vocabulary for the rest.
 - **One hour**: [Part 1](part1-foundations.md) and [Part 3](part3-workflows.md).
 - **Building a question-answering bot**: Part 1, then chapters 10, 12 and 13 ([Part 2](part2-dependable-calls.md)),
   then [Part 5](part5-retrieval-and-memory.md), then chapter 29 ([Part 10](part10-production.md)).
@@ -170,3 +170,4 @@ The chapter numbers are stable ids (the code's comments refer to them); the part
 | 101 | [Ingesting real documents](part18-processes-and-documents.md#101-ingesting-real-documents--ingestdocumentingestion) | `ingest.DocumentIngestion` | Part 18 |
 | 107 | [Review queues](part19-people-in-the-loop.md#107-review-queues--humanreviewqueue) | `human.ReviewQueue` | Part 19 |
 | 108 | [Escalation and handoff](part19-people-in-the-loop.md#108-escalation-and-handoff--humanescalationagent) | `human.EscalationAgent` | Part 19 |
+| 109 | [Feedback into evals](part19-people-in-the-loop.md#109-feedback-into-evals--humanfeedbacktoevals) | `human.FeedbackToEvals` | Part 19 |

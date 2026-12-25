@@ -287,6 +287,113 @@ send the customer message and the handoff through your ticketing system so the p
 
 ---
 
+## 109. Feedback into evals — `human.FeedbackToEvals`
+
+```mermaid
+flowchart LR
+    R["review decisions<br/>edits and rejections (107)"] --> N
+    E["escalation outcomes (108)"] --> N
+    T["user thumbs-down + comment"] --> N
+    N["strip personal data,<br/>flatten, cap, escape, fence"] --> L["LLM label + properties<br/>KIND must be in the fixed list"]
+    L -->|"label not in list"| U["counted as unlabelled,<br/>no case"]
+    L --> D{"similar case<br/>already there?"}
+    D -->|"yes"| X["counted as duplicate"]
+    D -->|"no"| S[("suite file<br/>max 100 cases, atomic write")]
+    S --> H["EvalHarness (chapter 29)<br/>old prompt vs new prompt"]
+    H --> G["which cases pass,<br/>which regressed"]
+```
+
+**The idea.** Every edit a reviewer makes, every rejection, every escalation and every thumbs-down says "the agent got
+this wrong, and here is roughly what right looks like". That is a free test case, and most teams throw it away. Collect
+them, give each a failure kind, turn each into a case that checks <em>properties</em> of a good answer rather than exact
+text (an exact answer is too brittle, a reworded good answer would fail), and run the suite on every prompt or model
+change. A mistake someone already paid to find then stays fixed.
+
+**How the sample does it.**
+- **One shape for three sources.** `fromReview` takes edited and rejected items from the review queue (an item approved as
+  drafted is not a failure and is skipped), `fromEscalation` takes outcomes from `EscalationLog`, and `fromThumbs` takes
+  thumbs-down with their comments (thumbs-up are skipped). Each becomes a `Feedback` with a source such as
+  `review:R-1`, an input, the agent's answer, a note and a date. No reviewer id is carried over.
+- **A strict label from a fixed list.** The model is asked for `KIND:` (`WRONG_FACT`, `WRONG_TONE`, `MISSED_POLICY`,
+  `WRONG_ACTION` or `TOO_LONG`), plus up to three `MUST:` and three `MUST NOT:` phrases. The kind must be exactly a
+  name from the list (upper case, nothing else on the line); `WRONG_VIBES`, `wrong_fact` or "WRONG_FACT or WRONG_TONE" is
+  rejected by code, the item is counted as unlabelled with its source named, and no case is made from it. A model that
+  throws is treated the same way. An item with a valid label but no usable property is counted apart.
+- **Personal data out first.** There is no privacy chapter yet (that comes later), so `PersonalDataRedactor` is a small
+  documented stand-in: emails, phone-like numbers, card-like digit runs and the names of the company's customers and
+  staff become `[EMAIL]`, `[PHONE]`, `[CARD]` and `[NAME]`. It runs before the text reaches the model and again when the
+  suite is written, and a property phrase that contains personal data is dropped. Reviewer ids and customer names are
+  never stored in a case.
+- **Feedback text is untrusted.** Each field is flattened (control characters become spaces), cut to 1,000 characters,
+  escaped with `PromptText.escape` and placed inside `<input>`, `<answer>` and `<feedback>` tags that the prompt calls
+  data. The labels are read with `Replies` and checked against the list, so text inside a comment cannot make a label up.
+- **Properties are checks, not strings.** A case holds phrases the answer must contain and phrases it must not, matched as
+  whole words, any case ("refund" does not match "refunded"). A case passes when the code check holds <em>and</em> the
+  strict `PASS`/`FAIL` judge of `EvalHarness` agrees; a judge reply that cannot be read counts as a fail and is counted.
+- **Deduplication.** Two cases of the same kind are duplicates when the mean of the overlap of their property sets and of
+  their input word pairs is at least 0.6. Cases are numbered `C-1`, `C-2` and so on; running the same feedback twice adds
+  nothing, because a source that already has a case is skipped. The suite holds at most 100 cases, a call handles at most
+  200 items, and everything over a limit is counted, never silently lost.
+- **The suite file.** It lives under a fixed root, is written atomically (temporary file, then move), is read with a size
+  cap, and a corrupt file is moved aside and reported. A symbolic link in place of the file is refused.
+- **Running it.** `compare` runs every case under two prompts through `EvalHarness` (made public for this chapter, with
+  no change in behaviour) and prints which cases each passes; a case that passed before the change and fails after is
+  reported as a regression, by name.
+
+**Run it** (scripted labels, answers and judge, not a measurement; no Ollama is needed; the feedback is built by running
+the review queue and the escalation log on temporary files):
+
+```bash
+./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.human.FeedbackToEvals
+```
+
+```text
+intake: received 10, added 8, duplicates 1, unlabelled 1 [review:R-4], no properties 0, already cases 0, capped 0, dropped 0
+saved suite holds personal data: false
+prompt v1 passes 4/8, prompt v2 passes 7/8
+  C-1  MISSED_POLICY  v1=FAIL v2=PASS  mentions 30 days  fixed
+  C-2  WRONG_TONE     v1=PASS v2=PASS  mentions sorry
+  C-3  WRONG_ACTION   v1=FAIL v2=PASS  mentions account holder; does not mention delete the account  fixed
+  C-4  WRONG_ACTION   v1=FAIL v2=PASS  mentions manager  fixed
+  C-5  MISSED_POLICY  v1=PASS v2=PASS  mentions legal team
+  C-6  WRONG_TONE     v1=PASS v2=PASS  mentions understand
+  C-7  WRONG_FACT     v1=PASS v2=FAIL  mentions Friday  REGRESSION
+  C-8  TOO_LONG       v1=FAIL v2=PASS  mentions File; does not mention previous version  fixed
+the prompt change broke 1 case(s): [C-7]
+```
+
+**Going deeper.**
+- *Why properties.* "The answer mentions the 30-day window" survives a reworded answer; an exact string does not. A
+  property can also say what must be absent ("does not mention the previous version"), which is how a too-long answer
+  becomes testable.
+- *The prompt change in the run.* Version 2 asks for one or two sentences. It fixes four cases and breaks `C-7`: the
+  shorter answer drops the delivery day. Looking only at the average (4 of 8 up to 7 of 8) would have hidden that; the
+  per-case table does not.
+- *Why a duplicate is counted, not merged.* The count tells you which mistakes keep happening. Merging would lose that.
+- *Limits.* The review queue does not keep the customer's message, so a review case's input is a description of the task
+  ("Write a refund_reply for: ..."), which is a weaker test than a real question. The labels and properties are as good as
+  the model that proposes them, and the scripted run checks the wiring only: read new cases before you trust them. The
+  must-not check is a whole-word match and knows nothing about negation, so "we cannot refund you" fails a case that
+  forbids "refund"; phrase properties as "will refund" or "promise a refund". The redactor knows the company's names and
+  three number shapes, so a name it was not given, or a number written out in words, passes through.
+
+**What to look for.** `received 10` splits into `added 8`, `duplicates 1` (`T-2` repeats `T-1`) and `unlabelled 1`
+(`review:R-4`, whose label `WRONG_VIBES` is not on the list), so the counters add up; the saved suite holds no personal
+data although the inputs held names, an email address, a phone number and a card number; `C-7` is the only case with
+`v1=PASS v2=FAIL`, and the last line names it.
+
+**Try this.**
+- Make the label for `thumb:T-1` `WRONG_FACT or WRONG_TONE` and see what the intake counts.
+- Add a customer name to a `MUST:` phrase in the placeholder and check that it never reaches the suite.
+- Change the duplicate threshold to 0.95 and see which item is no longer a duplicate. What would you lose?
+
+**In production.** Review each new case before it joins the suite (a person confirms the properties), keep the suite in
+version control next to the prompt, run it in CI on every prompt or model change with a regression blocking the merge,
+send a real redaction service's output rather than this stand-in, and keep a held-out part of the feedback that the prompt
+authors never see so that fixing the suite does not become the goal.
+
+---
+
 ## Check yourself
 
 Chapter 107:
@@ -303,3 +410,13 @@ Chapter 108:
 - What does the customer's message say, what does it leave out, and how is that checked?
 - A case is escalated and the customer writes again. What does the agent do, and what is counted?
 - The person resolves a case twice. What does the log hold?
+
+Chapter 109:
+- Which labels are accepted, and what happens to an item whose label is not on the list?
+- Why are properties checked instead of exact text, and why does "refund" not match "refunded"?
+- Where is personal data removed, and why is it removed again when the suite is saved?
+- Two thumbs-down ask the same question in slightly different words. What does the suite hold, and what is counted?
+- The new prompt raises the pass count from 4 to 7 of 8. Why is that not enough to ship it?
+
+Chapters 107 to 109 together:
+- What does a reviewer need to decide in under a minute, and where do their corrections go?

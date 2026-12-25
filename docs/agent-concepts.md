@@ -106,3 +106,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 101 | [Ingesting real documents](part18-processes-and-documents.md#101-ingesting-real-documents--ingestdocumentingestion) | `ingest.DocumentIngestion` | Part 18 |
 | 107 | [Review queues](part19-people-in-the-loop.md#107-review-queues--humanreviewqueue) | `human.ReviewQueue` | Part 19 |
 | 108 | [Escalation and handoff](part19-people-in-the-loop.md#108-escalation-and-handoff--humanescalationagent) | `human.EscalationAgent` | Part 19 |
+| 109 | [Feedback into evals](part19-people-in-the-loop.md#109-feedback-into-evals--humanfeedbacktoevals) | `human.FeedbackToEvals` | Part 19 |

@@ -246,3 +246,5 @@
 | **Stale version** | The version of an item a reviewer saw is older than the current one; the action is refused so nobody approves text they did not read |
 | **Handoff package** | What an agent gives the person who takes over a case: a summary, the customer's and order's facts, what was tried, why it stopped and a suggested next step, so the customer is not asked again |
 | **Escalation trigger** | A rule that makes an agent stop and hand a case to a person: an amount over its authority, a risk label, a request for a person, low confidence, a step failing twice or frustration over two turns; checked in code where it can be |
+| **Property-based eval case** | A test case made from a piece of feedback: an input plus properties a good answer must have (phrases it must contain and must not contain, whole words, any case) instead of one exact answer; it is run on every prompt or model change |
+| **Failure kind** | One of a fixed list of ways an answer went wrong (wrong fact, wrong tone, missed policy, wrong action, too long); a model proposes it and code accepts it only if it is exactly on the list |
