@@ -193,7 +193,7 @@ class JudgeBiasProbeTest {
   }
 
   @Test
-  void aPairWithOneInvalidReplyIsInvalidNotAScore() {
+  void pairsWithOneInvalidReplyAreInvalidNotScored() {
     // Valid only for the unpadded answer: every length pair is invalid, so there is no shift.
     Function<String, String> padHater =
         p -> BiasEdits.FILLER.stream().anyMatch(p::contains) ? "garbage" : "SCORE: 2\nREASON: r";
