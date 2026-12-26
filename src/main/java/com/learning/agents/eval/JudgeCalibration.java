@@ -5,6 +5,7 @@ import com.learning.agents.eval.LlmJudge.PromptStyle;
 import com.learning.agents.eval.Stats.Bootstrap;
 import com.learning.agents.eval.Verdict.Confidence;
 import com.learning.agents.llm.LlmProvider;
+import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import java.util.ArrayList;
 import java.util.List;
@@ -250,18 +251,27 @@ public final class JudgeCalibration {
     return catches + ", " + tells + invalid;
   }
 
-  /** Renders the whole report as text. */
-  static String report(List<Result> results, Result ceiling, int cases, int disagreements) {
+  /**
+   * Renders the whole report as text.
+   *
+   * @param scripted whether the replies came from the scripted placeholder; the header says so, and
+   *     says a real model's run measures that model on this dataset only
+   */
+  static String report(
+      List<Result> results, Result ceiling, int cases, int disagreements, boolean scripted) {
     var out = new StringBuilder();
     int items = ceiling.items();
     out.append(
         String.format(
             Locale.ROOT,
             "Calibrating judges on the lab dataset: %d cases x %d versions = %d outputs, compared%n"
-                + "with the adjudicated label (scripted placeholder run, not a measurement).%n",
+                + "with the adjudicated label (%s).%n",
             cases,
             LabDataset.VERSIONS.size(),
-            items));
+            items,
+            scripted
+                ? "scripted placeholder run, not a measurement"
+                : "model run: it measures this model on these 60 cases only"));
     out.append(
         String.format(
             Locale.ROOT,
@@ -376,9 +386,7 @@ public final class JudgeCalibration {
               d.human(),
               d.judge(),
               d.confidence().name().toLowerCase(Locale.ROOT),
-              d.reason().length() > REASON_SHOWN
-                  ? d.reason().substring(0, REASON_SHOWN)
-                  : d.reason()));
+              PromptText.truncate(d.reason(), REASON_SHOWN)));
       shown++;
     }
     if (shown == 0) {
@@ -387,14 +395,22 @@ public final class JudgeCalibration {
     return out.toString();
   }
 
-  /** Runs the three prompts through {@code llm} and returns the whole report. */
+  /**
+   * Runs the three prompts through {@code llm} and returns the whole report; the header calls it a
+   * scripted run only when {@code llm} is a {@link ScriptedLlm}.
+   */
   static String run(Function<String, String> llm, LabDataset data) {
     List<Item> items = items(data);
     var results = new ArrayList<Result>();
     for (PromptStyle style : PromptStyle.values()) {
       results.add(evaluate(new LlmJudge(style, llm), items));
     }
-    return report(results, ceiling(items), data.cases().size(), data.annotatorDisagreements());
+    return report(
+        results,
+        ceiling(items),
+        data.cases().size(),
+        data.annotatorDisagreements(),
+        llm instanceof ScriptedLlm);
   }
 
   /**

@@ -15,6 +15,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 class JudgeCalibrationTest {
@@ -261,8 +262,7 @@ class JudgeCalibrationTest {
     assertTrue(first.contains("27/180"), "the annotator disagreements are stated with n");
     assertTrue(first.contains("== LLM judge, bare =="));
     assertTrue(first.contains("== LLM judge, rubric + 3 examples =="));
-    assertTrue(
-        first.contains("valid replies 177/180 (0.98), invalid 3") || first.contains("177/180"));
+    assertTrue(first.contains("valid replies 0.98 (177/180), invalid 3"));
     assertTrue(first.contains("verdict: "));
     assertTrue(first.contains("Disagreements of the best judge (LLM judge, rubric + 3 examples)"));
     assertFalse(first.contains("NaN"));
@@ -270,9 +270,19 @@ class JudgeCalibrationTest {
   }
 
   @Test
+  void onlyScriptedRunsAreCalledScripted() {
+    Function<String, String> scripted = JudgeCalibration.placeholder();
+    Function<String, String> model = prompt -> scripted.apply(prompt); // not a ScriptedLlm
+    String header = JudgeCalibration.run(model, DATA).lines().limit(2).toList().toString();
+    assertFalse(header.contains("scripted placeholder"), header);
+    assertTrue(header.contains("model run: it measures this model on these 60 cases only"), header);
+    assertTrue(JudgeCalibration.run(scripted, DATA).contains("scripted placeholder run"));
+  }
+
+  @Test
   void longDisagreementListIsCappedWithVisibleCount() {
     Result bare = placeholderResults().get(0);
-    String report = JudgeCalibration.report(List.of(bare), bare, 60, 27);
+    String report = JudgeCalibration.report(List.of(bare), bare, 60, 27, true);
     assertTrue(report.contains("... and " + (bare.disagreements().size() - 25) + " more"));
   }
 

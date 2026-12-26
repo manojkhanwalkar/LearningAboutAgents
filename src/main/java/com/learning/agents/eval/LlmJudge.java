@@ -21,8 +21,9 @@ import java.util.regex.Pattern;
  * 1} or {@code 2} ({@code 3}, {@code 1.5}, {@code 2/2}, {@code two}), two {@code SCORE:} lines that
  * disagree, a missing {@code SCORE:} or {@code REASON:} line, or a call that throws gives an
  * invalid verdict, never a coerced score. A missing or unknown {@code CONFIDENCE:} gives {@link
- * Confidence#UNKNOWN}, because it does not change the score. Prompt and reply text are never
- * logged.
+ * Confidence#UNKNOWN}, because it does not change the score. Only the whole lines within the first
+ * {@code REPLY_CAP} chars are read, so the cap never shortens a score. Prompt and reply text are
+ * never logged.
  */
 public final class LlmJudge implements Judge {
 
@@ -180,6 +181,11 @@ public final class LlmJudge implements Judge {
       return Verdict.invalid("the judge returned nothing");
     }
     String capped = PromptText.truncate(reply, REPLY_CAP);
+    if (capped.length() < reply.length() && reply.charAt(capped.length()) != '\n') {
+      // The cap may fall inside a line: "SCORE: 12" cut to "SCORE: 1" would become a valid 1.
+      // Drop the cut line, so only whole lines are read.
+      capped = capped.substring(0, Math.max(0, capped.lastIndexOf('\n')));
+    }
     List<String> scores = new ArrayList<>();
     String reason = null;
     Confidence confidence = Confidence.UNKNOWN;

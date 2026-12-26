@@ -307,9 +307,7 @@ public final class LabDataset {
                 score(one.get("annotator2")),
                 score(one.get("adjudicated"))));
         Labels l = labels.get(version);
-        if (l.disagree()
-            && l.adjudicated() != l.annotator1()
-            && l.adjudicated() != l.annotator2()) {
+        if (l.adjudicated() != l.annotator1() && l.adjudicated() != l.annotator2()) {
           throw new IllegalArgumentException(
               "adjudicated label of " + version + " matches neither annotator");
         }

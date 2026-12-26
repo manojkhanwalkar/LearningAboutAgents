@@ -164,6 +164,9 @@ class LabDatasetTest {
     rejects(wrap(CASE.replace("\"adjudicated\":2", "\"adjudicated\":1.5")), "t-01", "integer");
     rejects(wrap(CASE.replace("\"adjudicated\":2", "\"adjudicated\":\"2\"")), "t-01", "integer");
     rejects(wrap(CASE.replace("\"adjudicated\":1", "\"adjudicated\":0")), "t-01", "neither");
+    // Both annotators said 0; an adjudicated 1 overrules two people who agree.
+    rejects(
+        wrap(CASE.replace("\"adjudicated\":0}", "\"adjudicated\":1}")), "t-01", "v1", "neither");
   }
 
   @Test

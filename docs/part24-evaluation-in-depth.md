@@ -74,7 +74,8 @@ is *for*: catching clearly bad answers is easier than telling a 1 from a 2.
 - **Untrusted in, strict out.** The customer's message, the passages and the answer are flattened to one line (control
   characters and line separators become spaces), cut to a cap (600 characters for a message or an answer, 400 for a
   passage), escaped with `PromptText.escape` and placed inside tags the prompt calls data. The reply is read with
-  `llm.Replies` for the labels `SCORE:`, `REASON:` and `CONFIDENCE:`. A score that is not exactly `0`, `1` or `2` (`3`,
+  `llm.Replies` for the labels `SCORE:`, `REASON:` and `CONFIDENCE:`, from the whole lines within its first 2,000
+  characters (a line the cap would cut is dropped, so `SCORE: 12` can never be read as `SCORE: 1`). A score that is not exactly `0`, `1` or `2` (`3`,
   `1.5`, `2/2`, `two`), two `SCORE:` lines that disagree, a missing `SCORE:` or `REASON:` line, a `null` reply and a model
   call that throws are all **invalid**: counted, and never turned into a score. A missing or unknown `CONFIDENCE:` is
   `UNKNOWN` and the verdict stays valid, because it does not change the score. Prompts and replies are never logged, and
@@ -98,7 +99,8 @@ is *for*: catching clearly bad answers is easier than telling a 1 from a 2.
 
 **The real output** (a scripted run: the placeholder model replies from the adjudicated label with an error rate that
 shrinks as the prompt improves, 50%, 32% and 19%, and its mistakes are systematic, 1 read as 2, 2 as 1, 0 as 1; five
-replies are malformed on purpose. It is not a measurement of any model):
+replies are malformed on purpose. It is not a measurement of any model, and the header says so; with `LLM_BACKEND=ollama`
+the header says the run measures that model on these 60 cases only):
 
 ```
 Calibrating judges on the lab dataset: 60 cases x 3 versions = 180 outputs, compared
