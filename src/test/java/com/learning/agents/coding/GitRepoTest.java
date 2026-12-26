@@ -395,7 +395,7 @@ class GitRepoTest {
     try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
       f.repo.createBranch("feature/x");
       write(f.work.resolve("a.txt"), "a");
-      String before = f.repo.commit("A");
+      final String before = f.repo.commit("A");
       Path teammate = tmp.resolve("teammate");
       try (Git git =
           Git.cloneRepository().setURI(f.bare.toString()).setDirectory(teammate.toFile()).call()) {
