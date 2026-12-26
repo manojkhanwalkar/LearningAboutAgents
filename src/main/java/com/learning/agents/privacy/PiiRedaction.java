@@ -602,6 +602,25 @@ public final class PiiRedaction {
   }
 
   /**
+   * Replaces every personal value with a bare type tag such as {@code [EMAIL]}, without touching
+   * the vault: for text that is never restored, such as the prompts of online judges (chapter 113).
+   * Text longer than {@link #MAX_INPUT_CHARS} cannot be scanned and is replaced whole, so nothing
+   * unscanned gets through.
+   */
+  public String mask(String text) {
+    if (text.length() > MAX_INPUT_CHARS) {
+      return "[UNSCANNED_TEXT]";
+    }
+    var out = new StringBuilder(text.length());
+    int at = 0;
+    for (Span s : detect(text)) {
+      out.append(text, at, s.start()).append('[').append(s.type().name()).append(']');
+      at = s.end();
+    }
+    return out.append(text, at, text.length()).toString();
+  }
+
+  /**
    * Replaces every personal value with its placeholder from the vault. The conversation must have
    * been opened in the vault; otherwise values still disappear, as {@code <TYPE_UNSTORED>}. Typed
    * text that merely looks like a placeholder is neutralised so it can never be restored.

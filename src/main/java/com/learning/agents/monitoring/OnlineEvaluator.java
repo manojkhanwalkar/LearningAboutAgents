@@ -2,11 +2,12 @@ package com.learning.agents.monitoring;
 
 import com.learning.agents.fakes.Json;
 import com.learning.agents.fakes.ManualClock;
-import com.learning.agents.human.PersonalDataRedactor;
 import com.learning.agents.llm.HashingEmbeddingModel;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
+import com.learning.agents.privacy.PiiRedaction;
+import com.learning.agents.privacy.PiiVault;
 import com.learning.agents.service.RolloutMetrics;
 import com.learning.agents.service.TwoProportionTest;
 import dev.langchain4j.data.embedding.Embedding;
@@ -51,9 +52,9 @@ import java.util.regex.Pattern;
  * and the request never waits.
  *
  * <p>Judges see redacted text only: the session text has its control characters flattened, then is
- * redacted (by default {@link PersonalDataRedactor}; pass another {@code UnaryOperator} to change
- * it), then capped, escaped and fenced. A judge must answer exactly {@code PASS} or {@code FAIL};
- * anything else is counted as invalid and is never a pass.
+ * redacted (in {@code main} by chapter 115's rule detectors, {@link PiiRedaction#mask}; any {@code
+ * UnaryOperator} can be passed), then capped, escaped and fenced. A judge must answer exactly
+ * {@code PASS} or {@code FAIL}; anything else is counted as invalid and is never a pass.
  *
  * <p>Results are aggregated per UTC day (counters only, never raw sessions, at most {@link
  * Settings#maxDays()} days kept). Each day is compared with the three days before it: a
@@ -1068,8 +1069,8 @@ public final class OnlineEvaluator implements AutoCloseable {
   public static void main(String[] args) throws IOException {
     System.out.println("Scripted run (seeded, made-up judge labels; not a measurement).");
     Function<String, String> judge = LlmProvider.resolve(placeholder());
-    var redactor = new PersonalDataRedactor();
-    Report report = simulate(7, 1_400, judge, redactor::redact, Path.of("target", "monitoring"));
+    var redactor = PiiRedaction.rulesOnly(new PiiVault(Clock.systemUTC()));
+    Report report = simulate(7, 1_400, judge, redactor::mask, Path.of("target", "monitoring"));
     report.lines().forEach(System.out::println);
     System.out.println();
     if (report.alerts().isEmpty()) {

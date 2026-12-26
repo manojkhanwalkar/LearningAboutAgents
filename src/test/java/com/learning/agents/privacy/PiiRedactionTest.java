@@ -404,4 +404,14 @@ class PiiRedactionTest {
     String trace = text.lines().filter(l -> l.startsWith("The trace holds")).findFirst().orElse("");
     assertFalse(trace.contains("priya.raman@"));
   }
+
+  @Test
+  void maskReplacesValuesWithTypeTagsAndNeverTouchesTheVault() {
+    String text =
+        "Mail jane" + FULL_AT + "example.com, card " + fullwidth("4111 1111 1111 1111") + ".";
+    assertEquals("Mail [EMAIL], card [CARD].", rules.mask(text));
+    assertEquals("no personal data here", rules.mask("no personal data here"));
+    assertTrue(vault.conversationIds().isEmpty());
+    assertEquals("[UNSCANNED_TEXT]", rules.mask("x".repeat(PiiRedaction.MAX_INPUT_CHARS + 1)));
+  }
 }

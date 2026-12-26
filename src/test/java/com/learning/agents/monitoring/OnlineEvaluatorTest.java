@@ -13,6 +13,8 @@ import com.learning.agents.monitoring.OnlineEvaluator.Alert;
 import com.learning.agents.monitoring.OnlineEvaluator.DayMetrics;
 import com.learning.agents.monitoring.OnlineEvaluator.SessionTrace;
 import com.learning.agents.monitoring.OnlineEvaluator.Settings;
+import com.learning.agents.privacy.PiiRedaction;
+import com.learning.agents.privacy.PiiVault;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -540,6 +542,28 @@ class OnlineEvaluatorTest {
           7, perDay, OnlineEvaluator.placeholder(), new PersonalDataRedactor()::redact, null);
     } catch (IOException e) {
       throw new IllegalStateException(e);
+    }
+  }
+
+  @Test
+  void chapterFifteenRedactorCatchesFullwidthEmailInJudgePrompts() {
+    var prompts = new CopyOnWriteArrayList<String>();
+    Function<String, String> judge =
+        prompt -> {
+          prompts.add(prompt);
+          return "PASS";
+        };
+    String fullAt = Character.toString(0xFF20);
+    var redactor = PiiRedaction.rulesOnly(new PiiVault(clock));
+    try (var e =
+        new OnlineEvaluator(judge, redactor::mask, clock, new HashingEmbeddingModel(), ALL)) {
+      e.observe(trace("w1", DAY1, "Mail jane.doe" + fullAt + "example.com please", "ok"));
+      assertTrue(e.awaitIdle(Duration.ofSeconds(5)));
+    }
+    assertEquals(3, prompts.size());
+    for (String prompt : prompts) {
+      assertFalse(prompt.contains("jane.doe"), prompt);
+      assertTrue(prompt.contains("[EMAIL]"), prompt);
     }
   }
 }

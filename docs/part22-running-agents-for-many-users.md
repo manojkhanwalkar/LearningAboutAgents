@@ -420,8 +420,9 @@ notices) and to alert on noise (so that people stop reading alerts).
   counted. The model function has to carry its own timeout: a stuck call holds a worker.
 - **Judges see redacted text only.** Control characters are flattened to spaces first, so a tab or line break inside a
   phone or card number cannot slip past the patterns and be joined back into a clean number afterwards. Then the text is
-  redacted (`UnaryOperator<String>`, by default the earlier `PersonalDataRedactor`; example 83 will replace it with a
-  stronger one through this one argument), flattened again, each field is cut to 800 characters, and the result is
+  redacted (a `UnaryOperator<String>`; `main` passes `PiiRedaction.mask` from chapter 115, whose rule detectors also
+  catch fullwidth digits, look-alike letters and zero-width characters, and replace each value with a bare tag such as
+  `[EMAIL]` without storing it), flattened again, each field is cut to 800 characters, and the result is
   escaped and placed inside a fence the prompt calls data. The redaction runs on the whole text up to 20,000 characters and the cut comes after it, because a
   cut before redaction could leave half an email address that no pattern matches. A longer text, or a redactor that
   throws, skips the sample and counts it: nothing raw ever goes to a model. A test checks that the prompt holds neither
