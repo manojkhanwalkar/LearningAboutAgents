@@ -10,6 +10,7 @@ import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Deque;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -48,6 +49,9 @@ public final class ConfigRollout {
   private final Clock clock;
   private final Deque<Trace> traces = new ArrayDeque<>();
   private final List<Rollout.Decision> decisions = new ArrayList<>();
+  // Sessions begun in the running canary and not yet finished: id -> the version that served it.
+  // A finish is counted only if it matches one, once, so a repeated or forged finish is ignored.
+  private final Map<String, String> openSessions = new LinkedHashMap<>();
   private String stable;
   private Rollout active;
   private int rolloutSeq;
@@ -79,6 +83,7 @@ public final class ConfigRollout {
     }
     active = new Rollout(stable, candidateHash, settings, clock);
     rolloutSeq++;
+    openSessions.clear();
     return active;
   }
 
@@ -92,6 +97,14 @@ public final class ConfigRollout {
     boolean canarying = active != null && active.state() == Rollout.State.CANARY;
     String hash = canarying ? active.assign(sessionId) : stable;
     var trace = new Trace(sessionId, hash, canarying ? rolloutSeq : 0, clock.instant());
+    if (canarying) {
+      if (openSessions.size() >= MAX_TRACES && !openSessions.containsKey(sessionId)) {
+        var oldest = openSessions.keySet().iterator();
+        oldest.next();
+        oldest.remove();
+      }
+      openSessions.put(sessionId, hash);
+    }
     if (traces.size() == MAX_TRACES) {
       traces.removeFirst();
       droppedTraces++;
@@ -101,9 +114,10 @@ public final class ConfigRollout {
   }
 
   /**
-   * Ends a session, feeding the rollout. A session that began outside the current rollout is not
-   * counted in it (it is counted in {@link #ignoredFinishes()}). If the rollout decides, a
-   * promotion makes the candidate the stable version.
+   * Ends a session, feeding the rollout. A session that began outside the current rollout, a second
+   * finish of the same session, and a trace that this service did not hand out (another version, or
+   * a session it never began) are not counted (they are counted in {@link #ignoredFinishes()}). If
+   * the rollout decides, a promotion makes the candidate the stable version.
    *
    * @param trace the trace from {@link #begin}
    * @param success whether the session succeeded
@@ -113,15 +127,20 @@ public final class ConfigRollout {
    */
   public synchronized void finish(
       Trace trace, boolean success, boolean escalated, long costMicros, long latencyMillis) {
-    if (active == null || trace.rolloutId() != rolloutSeq || active.decision().isPresent()) {
+    if (active == null
+        || trace.rolloutId() != rolloutSeq
+        || active.decision().isPresent()
+        || !trace.configHash().equals(openSessions.get(trace.sessionId()))) {
       ignoredFinishes++;
       return;
     }
+    openSessions.remove(trace.sessionId());
     active.record(trace.configHash(), success, escalated, costMicros, latencyMillis);
     active.decision().ifPresent(this::onDecision);
   }
 
   private void onDecision(Rollout.Decision decision) {
+    openSessions.clear();
     if (decisions.size() < MAX_DECISIONS) {
       decisions.add(decision);
     }

@@ -281,15 +281,17 @@ and hoping is the opposite of this.
   theirs) and checks every field. Its **content hash** is SHA-256 over a canonical text in which every field is written
   as `name=length:text`, so a value cannot imitate the end of a field: `["ab", "c"]` and `["a", "bc"]` hash differently,
   and so does one layer that contains text shaped like a second layer. Numbers use `Locale.ROOT`, and `-0.0` is turned
-  into `0.0` so equal values hash alike.
+  into `0.0` so equal values hash alike. A layer with an unpaired surrogate is refused, because UTF-8 would write it as
+  `?` and it would hash like a layer that really has a `?`.
 - **A registry folder** (`ConfigRegistry`). Each version is a file named by its hash, written to a temporary file and
   moved into place atomically. Storing the same config again changes nothing; a file that already exists with other
   content is refused. A load checks that the id is 64 lowercase hex characters before it touches the file system,
-  refuses symlinks and files over 64 KiB, and **recomputes the hash**: a file edited by hand no longer hashes to its own
+  refuses symlinks and files over 256 KiB (room for the largest valid config written with JSON escapes), and **recomputes the hash**: a file edited by hand no longer hashes to its own
   name and raises `TamperedConfigException` instead of being served. The folder holds at most 200 versions.
 - **Sticky assignment** (`Rollout.bucket`). The bucket is the first 8 bytes of SHA-256 over the rollout's salt (the
-  candidate's hash) and the session id, as an unsigned number modulo 100. It is not `String.hashCode`, which is not
-  specified to stay the same between releases and is easy to bias. A session is on the canary when its bucket is below
+  candidate's hash) and the session id, as an unsigned number modulo 100. It is not `String.hashCode`, a 32-bit sum
+  under which ids that differ only in their last character land in neighbouring buckets, so sequential ids would join
+  the canary in runs. A session is on the canary when its bucket is below
   the percent, so it stays on one version for its whole life, a test over 20,000 ids finds between 9% and 11%, and
   raising the percent keeps every earlier canary session on the canary. Using the candidate as the salt means the same
   unlucky sessions are not always the first to try each new version.
@@ -305,8 +307,9 @@ and hoping is the opposite of this.
   sample size it returns `NOT_ENOUGH_DATA`, and the report prints "not enough data yet" rather than a winner. The tests
   check hand-computed values: 60 of 100 against 40 of 100 gives z = 2.8284 and p = 0.004678.
 - **Every trace names its version.** `ConfigRollout.begin` writes a `Trace` with the session id, the config hash and
-  which rollout assigned it; `finish` feeds the result to the rollout only if the session began in that rollout. The
-  trace list is capped at 5,000 and the drops are counted.
+  which rollout assigned it; `finish` feeds the result to the rollout only if the session began in that rollout on that
+  version and has not finished already, so a repeated or forged finish is ignored rather than counted twice. The trace
+  list and the open sessions are each capped at 5,000 and the drops are counted.
 - **No model here.** The simulation draws each session's outcome from a seeded random source with a different rate per
   version, so no agent reply is produced and nothing calls Ollama.
 
@@ -314,7 +317,6 @@ and hoping is the opposite of this.
 hashes shortened):
 
 ```text
-
 Scripted run (seeded, made-up rates; not a measurement).
 Registry holds 3 versions:
   v1 = 7587a8170017
@@ -343,8 +345,8 @@ Traces kept: 2000, dropped: 0, sessions finished outside a running canary: 1007
 - *Why a minimum on both sides.* The canary is the small side. Deciding when the stable side has 400 sessions and the
   canary 6 would act on noise. In the run, each decision comes after the canary's 50th session.
 - *Why the A/B test and the guardrails differ.* The guardrails are a cheap, fixed rule that acts. The test answers a
-  different question, "is this difference more than chance?", and is stricter about small samples: at 50 sessions each
-  the report still says "not enough data yet" when asked for 1,000, and shows what the test would say at 30.
+  different question, "is this difference more than chance?", and is stricter about small samples: with 50 canary
+  sessions the report still says "not enough data yet" when asked for 1,000 on each side, and shows what the test would say at 30.
 - *Why the stable version changes only on promotion.* A rolled-back candidate leaves the stable version untouched, so
   the next candidate is compared against the same baseline.
 - *Limits.* The rates are invented, and the sample ends where the monitoring chapters begin: it does not look at quality
@@ -395,4 +397,4 @@ Chapter 112:
 - Why is the canary chosen by a hash of the session id, and why not `String.hashCode` or a random number per request?
 - What stops the rollout from deciding after six canary sessions?
 - Name two ways a canary can be judged worse. Which one needs a threshold you choose, and which needs a sample size?
-- At 50 sessions each, why does the A/B report say "not enough data yet" while the rollout has already promoted the canary?
+- With 50 canary sessions, why does the A/B report say "not enough data yet" while the rollout has already promoted the canary?

@@ -100,6 +100,44 @@ class ConfigRolloutTest {
   }
 
   @Test
+  void repeatedFinishIsCountedOnce() {
+    var service = new ConfigRollout("old", clock);
+    var rollout = service.startRollout("new", RULES);
+    var t = service.begin("s-1");
+    service.finish(t, false, true, 10, 10);
+    service.finish(t, false, true, 10, 10);
+    assertEquals(1, rollout.stableSnapshot().sessions() + rollout.candidateSnapshot().sessions());
+    assertEquals(1, service.ignoredFinishes());
+  }
+
+  @Test
+  void forgedTraceIsNotCounted() {
+    var service = new ConfigRollout("old", clock);
+    var rollout = service.startRollout("new", RULES);
+    var real = service.begin("s-1");
+    String other = real.configHash().equals("new") ? "old" : "new";
+    service.finish(new ConfigRollout.Trace("s-1", other, 1, clock.instant()), true, false, 1, 1);
+    service.finish(new ConfigRollout.Trace("never", "new", 1, clock.instant()), true, false, 1, 1);
+    assertEquals(0, rollout.stableSnapshot().sessions() + rollout.candidateSnapshot().sessions());
+    assertEquals(2, service.ignoredFinishes());
+    service.finish(real, true, false, 1, 1);
+    assertEquals(1, rollout.stableSnapshot().sessions() + rollout.candidateSnapshot().sessions());
+  }
+
+  @Test
+  void openSessionsAreBounded() {
+    var service = new ConfigRollout("old", clock);
+    var rollout = service.startRollout("new", RULES);
+    var first = service.begin("s-0");
+    for (int i = 1; i <= ConfigRollout.MAX_TRACES; i++) {
+      service.begin("s-" + i);
+    }
+    service.finish(first, true, false, 1, 1);
+    assertEquals(0, rollout.stableSnapshot().sessions() + rollout.candidateSnapshot().sessions());
+    assertEquals(1, service.ignoredFinishes());
+  }
+
+  @Test
   void tracesAreBoundedAndDropsAreCounted() {
     var service = new ConfigRollout("old", clock);
     for (int i = 0; i < ConfigRollout.MAX_TRACES + 7; i++) {
