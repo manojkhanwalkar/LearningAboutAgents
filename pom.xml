@@ -14,13 +14,13 @@
         <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>
         <maven.compiler.release>26</maven.compiler.release>
 
-        <langchain4j.version>1.22.0</langchain4j.version>
-        <langgraph4j.version>1.9.4</langgraph4j.version>
+        <langchain4j.version>1.25.0</langchain4j.version>
+        <langgraph4j.version>1.9.15</langgraph4j.version>
         <!-- Pinned above the version LangChain4j pulls in transitively, to pick up jackson-core/-databind security fixes -->
-        <jackson.version>2.22.4</jackson.version>
+        <jackson.version>2.23.1</jackson.version>
         <slf4j.version>2.0.20</slf4j.version>
         <!-- In-memory database for the SQL agent sample; not managed by a BOM -->
-        <h2.version>2.5.252</h2.version>
+        <h2.version>2.6.260</h2.version>
         <!-- PDF text extraction and test-file generation for the ingest.DocumentIngestion sample -->
         <pdfbox.version>3.0.8</pdfbox.version>
         <!-- Browser automation for the browser.* samples; browsers are downloaded on first use, never by the tests -->
@@ -31,11 +31,11 @@
         <jacoco.version>0.8.16</jacoco.version>
 
         <!-- Google Java Style: format (Spotless + google-java-format), check (Checkstyle google_checks), lint (Error Prone) -->
-        <spotless.version>3.11.0</spotless.version>
+        <spotless.version>3.12.0</spotless.version>
         <google-java-format.version>2.0.0</google-java-format.version>
         <checkstyle-plugin.version>3.6.0</checkstyle-plugin.version>
-        <checkstyle.version>14.4.0</checkstyle.version>
-        <errorprone.version>2.53.0</errorprone.version>
+        <checkstyle.version>14.5.0</checkstyle.version>
+        <errorprone.version>2.54.0</errorprone.version>
 
         <!-- Default entry point for `mvn exec:java`; override with -Dexec.mainClass=... -->
         <exec.mainClass>com.learning.agents.chat.HelloOllama</exec.mainClass>
@@ -152,7 +152,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-compiler-plugin</artifactId>
-                <version>3.15.0</version>
+                <version>3.16.0</version>
                 <configuration>
                     <release>${maven.compiler.release}</release>
                     <parameters>true</parameters>
@@ -227,7 +227,7 @@
             <plugin>
                 <groupId>org.apache.maven.plugins</groupId>
                 <artifactId>maven-surefire-plugin</artifactId>
-                <version>3.6.0</version>
+                <version>3.7.0</version>
             </plugin>
             <!-- Coverage: `./mvnw verify` writes target/site/jacoco/index.html -->
             <plugin>
@@ -274,7 +274,7 @@
             <plugin>
                 <groupId>org.codehaus.mojo</groupId>
                 <artifactId>exec-maven-plugin</artifactId>
-                <version>3.6.4</version>
+                <version>3.8.0</version>
             </plugin>
         </plugins>
     </build>
