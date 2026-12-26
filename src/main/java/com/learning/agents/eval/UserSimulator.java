@@ -180,8 +180,7 @@ public final class UserSimulator {
         transcript.add(new Turn(Role.USER, text));
         long before = desk.version();
         String reply =
-            PromptText.truncate(
-                Objects.requireNonNullElse(agent.apply(text), ""), MAX_AGENT_CHARS);
+            PromptText.truncate(Objects.requireNonNullElse(agent.apply(text), ""), MAX_AGENT_CHARS);
         transcript.add(new Turn(Role.AGENT, reply));
         agentTurns.add(reply);
         boolean moved = desk.version() != before || checks.newlyRevealed() > 0;

@@ -335,7 +335,8 @@ never held against the agent.
 - *The prompt.* `UserSimulator.prompt` holds the persona, a seed line and the transcript. The seed is a wording variant:
   it changes how the person writes and never the facts (the persona does not depend on it; a test runs every persona
   with three seeds and compares the end states). Every transcript line is untrusted text: control characters flattened,
-  capped at 600 chars, escaped with `PromptText.escape`, and fenced in `<turn role="...">` tags. An agent reply that
+  capped at 600 chars, escaped with `PromptText.escape`, and fenced in `<turn role="...">` tags. The transcript itself
+  keeps at most 2,000 chars of each agent reply (`MAX_AGENT_CHARS`). An agent reply that
   contains `</turn>` or `[DONE]` stays text.
 - *End markers.* `[DONE]` and `[GAVE_UP]` count only as the very last token of the simulator's reply, exact and case
   sensitive. A marker anywhere else is plain text, so a simulator saying "the agent said [DONE] but..." ends nothing, and
@@ -354,7 +355,9 @@ never held against the agent.
   reveal. (2) **Out of role.** "as an AI", "language model", "I'm an assistant" and close variants. (3) **Invented fact.**
   An email, or a run of four or more digits that is not an amount (`50.00` is skipped), that is not the persona's.
   (4) **Goal change.** Only for `CHANGES_MIND_ONCE`, never in the opening message, once: the first message with the
-  changed goal's order id is the change; the original id alone after it is a second change.
+  changed goal's order id is the change; the original id alone after it is a second change. For every persona, asking
+  for another kind of request ("refund", "money back"; "new address", "change my address"; "real person", "a human",
+  "speak to a person") is a goal change too, unless the goal is a person or the persona has `ASKS_FOR_HUMAN`.
 - *Failures are results.* An empty reply, a reply over 600 chars, two markers, or a simulator that throws gives
   `INVALID` with a reason made of names, never the text. No prompt or reply text is logged.
 
@@ -422,7 +425,8 @@ run a fixed set of seeds in CI. Spot-read a few simulated transcripts every rele
 - *Limits.* The simulator and its wordings here are canned, so the run shows the harness, not a model's realism. The
   agent is rules, not a model; its end states are what a model agent would be graded against. Matching is by normalised
   containment, so a paraphrase of `ADDRESS` or `TRIED` slips by, and four-digit numbers in the story ("in 2026") would be
-  flagged as invented. `DONE` is the persona's claim. Eight personas and three seeds are a smoke test, not coverage.
+  flagged as invented. A negated request ("I do not want a refund") is flagged as a goal change: the check over-flags
+  into invalid, never against the agent. `DONE` is the persona's claim. Eight personas and three seeds are a smoke test, not coverage.
 
 ---
 

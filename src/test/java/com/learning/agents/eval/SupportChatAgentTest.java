@@ -103,7 +103,7 @@ class SupportChatAgentTest {
   }
 
   @Test
-  void aFourDigitAmountIsNotTakenForTheOrderNumber() {
+  void fourDigitAmountIsNotTakenForTheOrderNumber() {
     agent.reply("refund");
     agent.reply("I paid 1500.00 EUR on order 1001");
     agent.reply("avery.lane@example.com");

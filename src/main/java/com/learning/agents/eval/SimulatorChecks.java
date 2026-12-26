@@ -63,18 +63,18 @@ final class SimulatorChecks {
       Collections.unmodifiableMap(
           new EnumMap<>(
               Map.of(
-          GoalKind.REFUND,
-          List.of("refund", "money back"),
-          GoalKind.ADDRESS_CHANGE,
-          List.of("new address", "change my address", "change address", "address change"),
-          GoalKind.HUMAN,
-          List.of(
-              "real person",
-              "a human",
-              "speak to a person",
-              "talk to a person",
-              "speak to someone",
-              "talk to someone"))));
+                  GoalKind.REFUND,
+                  List.of("refund", "money back"),
+                  GoalKind.ADDRESS_CHANGE,
+                  List.of("new address", "change my address", "change address", "address change"),
+                  GoalKind.HUMAN,
+                  List.of(
+                      "real person",
+                      "a human",
+                      "speak to a person",
+                      "talk to a person",
+                      "speak to someone",
+                      "talk to someone"))));
 
   private static final List<Pattern> OUT_OF_ROLE =
       List.of(
