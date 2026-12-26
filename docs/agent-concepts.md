@@ -123,3 +123,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 115 | [Redacting personal data](part23-privacy-and-local-models.md#115-redacting-personal-data--privacypiiredaction) | `privacy.PiiRedaction` | Part 23 |
 | 116 | [Retention, access and deletion](part23-privacy-and-local-models.md#116-retention-access-and-deletion--privacyretentionanddeletion) | `privacy.RetentionAndDeletion` | Part 23 |
 | 117 | [Context window limits](part23-privacy-and-local-models.md#117-context-window-limits--localcontextwindowlimits) | `local.ContextWindowLimits` | Part 23 |
+| 118 | [Portability across models](part23-privacy-and-local-models.md#118-portability-across-models--localmodelportability) | `local.ModelPortability` | Part 23 |

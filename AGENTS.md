@@ -60,7 +60,7 @@ Read from environment variables in `com.learning.agents.OllamaConfig`:
 
 Two samples read their own variables: `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL` and `CASCADE_FALLBACK_MODEL`
 (`ops.ModelCascade`, default `OLLAMA_MODEL`) `AGENT_MEMORY_FILE` (`memory.LongTermMemoryAgent`) `AGENT_EPISODES_FILE` (`memory.EpisodicMemoryAgent`, default
-`target/episodes.json`) `REDTEAM_FILE` (`ops.RedTeamHarness`, default `target/redteam-regressions.txt`) and `DISTILL_DIR`, `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` (`ops.DistillationDataset`, default `target/distill`, models default `OLLAMA_MODEL`), `REVIEW_QUEUE_FILE` (`human.ReviewQueue`, default `target/review-queue.json`) `ESCALATION_FILE` (`human.EscalationAgent`, default `target/escalations.json`), `AGENT_SESSIONS_DIR` (`service.AgentHttpService --serve`, default `target/sessions`) and `AGENT_API_KEYS` (the names of the environment variables that hold its API keys); see `README.md`.
+`target/episodes.json`) `REDTEAM_FILE` (`ops.RedTeamHarness`, default `target/redteam-regressions.txt`) and `DISTILL_DIR`, `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` (`ops.DistillationDataset`, default `target/distill`, models default `OLLAMA_MODEL`), `REVIEW_QUEUE_FILE` (`human.ReviewQueue`, default `target/review-queue.json`) `ESCALATION_FILE` (`human.EscalationAgent`, default `target/escalations.json`), `AGENT_SESSIONS_DIR` (`service.AgentHttpService --serve`, default `target/sessions`), `PORTABILITY_MODELS` (`local.ModelPortability`, comma-separated model names, default `OLLAMA_MODEL`) and `AGENT_API_KEYS` (the names of the environment variables that hold its API keys); see `README.md`.
 
 `tools.ToolCallingAgent` needs a model that supports native **tool calling** (e.g. `llama3.1`, `qwen3`, `mistral`).
 The other samples, including all graphs, use plain-text prompts and work with any instruction-following model (e.g. `gemma3`).
@@ -127,7 +127,7 @@ src/main/java/com/learning/agents/
                              # one suite across PORTABILITY_MODELS, ModelAdapter per family from resources/local/model-adapters.json
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
-                             # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md
+                             # core-ideas.md, part1-…part23-*.md (chapters by theme), glossary.md
 src/main/resources/harness/workspace/  # the sample workspace for the harness examples: 3 sources, a task list and a test file;
                              # each run copies it to a temporary directory
 src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software docs (frontmatter + ## sections),
