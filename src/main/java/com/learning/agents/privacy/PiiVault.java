@@ -89,12 +89,14 @@ public final class PiiVault {
 
   private static final class Conversation {
     final String owner;
+    final Instant openedAt;
     final Map<String, String> tokenByKey = new LinkedHashMap<>();
     final Map<String, String> valueByToken = new LinkedHashMap<>();
     final Map<PiiRedaction.Type, Integer> counters = new HashMap<>();
 
-    Conversation(String owner) {
+    Conversation(String owner, Instant openedAt) {
       this.owner = owner;
+      this.openedAt = openedAt;
     }
   }
 
@@ -144,7 +146,7 @@ public final class PiiVault {
       refusals++;
       return false;
     }
-    conversations.put(conversationId, new Conversation(owner));
+    conversations.put(conversationId, new Conversation(owner, clock.instant()));
     return true;
   }
 
@@ -232,6 +234,29 @@ public final class PiiVault {
     return conversation == null ? List.of() : List.copyOf(conversation.valueByToken.keySet());
   }
 
+  /** Ids of every open conversation. Package-private: the inventory in chapter 116 lists them. */
+  synchronized List<String> conversationIds() {
+    return List.copyOf(conversations.keySet());
+  }
+
+  /** The owner of a conversation, or null. */
+  synchronized String ownerOf(String conversationId) {
+    var conversation = conversations.get(conversationId);
+    return conversation == null ? null : conversation.owner;
+  }
+
+  /** When a conversation was opened, or null. */
+  synchronized Instant openedAtOf(String conversationId) {
+    var conversation = conversations.get(conversationId);
+    return conversation == null ? null : conversation.openedAt;
+  }
+
+  /** Token to real value for a conversation (empty when unknown). Package-private. */
+  synchronized Map<String, String> mappingOf(String conversationId) {
+    var conversation = conversations.get(conversationId);
+    return conversation == null ? Map.of() : Map.copyOf(conversation.valueByToken);
+  }
+
   /** The real values held for an owner. Package-private: only the deletion sweep needs them. */
   synchronized Set<String> rawValuesOf(String owner) {
     var values = new LinkedHashSet<String>();
@@ -254,6 +279,16 @@ public final class PiiVault {
     int count = removed.valueByToken.size();
     record("delete", conversationId, removed.owner, count);
     return count;
+  }
+
+  /**
+   * Removes a conversation's mapping, like {@link #delete}, and says whether it existed (an empty
+   * mapping counts).
+   */
+  synchronized boolean remove(String conversationId) {
+    boolean existed = conversations.containsKey(conversationId);
+    delete(conversationId);
+    return existed;
   }
 
   /** The audit trail: ids and counts only. */

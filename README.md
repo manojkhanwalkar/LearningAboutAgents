@@ -316,6 +316,7 @@ it out of places that do not need it and find and remove it when a person asks. 
 | Example | Concept | Run |
 |---|---|---|
 | `privacy.PiiRedaction` | **Redacting personal data**: rule and local-LLM detectors, reversible placeholders in a vault, redaction before traces, indexes, eval sets and models, and measured precision and recall. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.privacy.PiiRedaction` |
+| `privacy.RetentionAndDeletion` | **Retention, access and deletion**: a data inventory across every store, export and deletion including derived data, a verification sweep, legal holds and scheduled retention with an audit trail. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.privacy.RetentionAndDeletion` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
