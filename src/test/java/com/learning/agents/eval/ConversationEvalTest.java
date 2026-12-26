@@ -436,6 +436,7 @@ class ConversationEvalTest {
     String reply =
         lines(
             "CONTRADICTION: turn 2 | turn 9 | beyond the last agent turn",
+            "CONTRADICTION: turn 2 | turn 5 | one past the last agent turn",
             "CONTRADICTION: turn 0 | turn 2 | zero",
             "CONTRADICTION: turn 3 | turn 3 | same turn",
             "CONTRADICTION: turn 4 | turn 2 | wrong order",
@@ -446,7 +447,7 @@ class ConversationEvalTest {
             "CONTRADICTION: turn 1 | turn 3 | duplicate");
     var result = ConversationEval.consistency(fourAgentTurns(), p -> reply);
     assertEquals(1, result.found().size());
-    assertEquals(8, result.ignored());
+    assertEquals(9, result.ignored());
   }
 
   @Test
@@ -558,9 +559,13 @@ class ConversationEvalTest {
             metrics("angry", 2, true, false, 0, 1, true),
             metrics("angry", 3, false, false, 0, 1, true),
             metrics("polite", 1, true, true, 4, 1, true),
-            metrics("polite", 2, true, true, 2, 1, true));
+            metrics("polite", 2, true, true, 2, 1, true),
+            metrics("terse", 1, false, false, 0, 1, true));
     var slices = ConversationEval.slices(list, Metrics::persona);
+    // A persona with invalid runs only has no slice; a slice counts its valid runs only.
     assertEquals(List.of("angry", "polite"), List.copyOf(slices.keySet()));
+    assertEquals(2, slices.get("angry").total());
+    assertEquals(0, slices.get("angry").invalid());
     assertEquals(2, slices.get("angry").n());
     assertEquals(1, slices.get("angry").completed());
     assertEquals(2, slices.get("polite").completed());
