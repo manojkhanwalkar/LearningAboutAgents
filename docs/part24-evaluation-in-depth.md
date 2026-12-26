@@ -426,6 +426,194 @@ run a fixed set of seeds in CI. Spot-read a few simulated transcripts every rele
 
 ---
 
+## 126. Statistics for evals — `eval.EvalStatistics`
+
+```mermaid
+flowchart TD
+    Q["question: is B better than A?<br/>by how much?"] --> P{"same cases?"}
+    P -->|"yes"| PAIR["paired: McNemar, sign-flip test,<br/>bootstrap of per-case differences"]
+    P -->|"no"| UN["unpaired: two-proportion test"]
+    PAIR --> CI["report the difference<br/>with an interval and n"]
+    UN --> CI
+    CI --> MANY{"many variants?"}
+    MANY -->|"yes"| HOLM["Holm-Bonferroni"]
+    MANY -->|"no"| RUNS{"several runs per case?"}
+    HOLM --> RUNS
+    RUNS -->|"yes"| CLU["resample cases, not runs"]
+    RUNS -->|"no"| PLAN["before running: sample size and<br/>cost planner pick the design"]
+    CLU --> PLAN
+```
+
+**The idea.** An eval gives two numbers, 0.64 and 0.68, and someone has to decide whether the 4 points are real. The
+answer depends on how the numbers were produced. Two versions run on the *same* cases are **paired**: the cases that
+both pass or both fail say nothing about the difference, and only the cases where they disagree do. Comparing the two
+pass rates as if they were separate samples throws that away and, because the two rates move together, makes the test
+too cautious to ever fire. So the paired methods find a real difference far more often. The same care applies to three
+more situations that evals meet every week: testing ten variants and keeping the one that "won", running every case
+five times and treating the 250 runs as 250 cases, and starting an eval without knowing whether it could answer the
+question at all. This chapter runs a simulation for each, with outcomes drawn from fixed probabilities (so the true
+answer is known and a seed makes the run repeatable), and prints how often each method reaches the right conclusion.
+
+**How the sample does it.** All the statistics are public static methods of `eval.Stats`, plain Java and tested against
+published values or a hand calculation written in the test:
+- *Normal distribution.* `normalCdf` is Marsaglia's Taylor series (error below 1e-14 for |x| < 8) and `normalQuantile`
+  inverts it by bisection. They return 1.959964 for 0.975 and 0.841621 for 0.80.
+- *Paired tests.* `mcnemar(b, c)` takes the two discordant counts (`b`: only the baseline passed, `c`: only the
+  candidate) and returns the exact two-sided binomial p-value, `min(1, 2 P(X <= min(b, c)))` for a fair coin over
+  `b + c` flips (summed in log space so `b + c = 200,000` does not underflow), and the chi-square form with
+  continuity correction. With `b + c = 0` the p-value is 1. `pairedPermutation` flips the sign of each per-case
+  difference: with at most 16 non-zero differences it enumerates all `2^m` patterns and the p-value is exact; above
+  that it draws B random patterns and reports `(count + 1) / (B + 1)`, so it is never 0.
+- *Intervals on a difference.* `pairedBootstrap(differences, B, confidence, seed)` resamples the cases and takes the
+  mean of the per-case differences. It is the method for any per-pair number: pass 0/1 differences for a pass rate, or
+  turns, or the difference in completion between two agent versions (chapter 122 uses it that way). `Stats.differences`
+  builds the array from two runs over the same cases.
+- *Repeated runs.* `clusterBootstrap` resamples whole cases with all their runs; `runLevelBootstrap` resamples runs as
+  if each were a case, and exists only to be compared with it.
+- *Many variants.* `holm` sorts the p-values, multiplies the smallest by `m`, the next by `m - 1` and so on, keeps the
+  running maximum so adjusted values never go down, caps at 1 and rejects what ends at or below alpha. Results come back
+  in the input order.
+- *Agreement with missing labels.* `krippendorffAlpha(labels[coder][unit], k)` handles missing ratings (`MISSING`): units
+  with fewer than two ratings are ignored, the rest enter a coincidence matrix, and the result is NaN, printed as
+  `n/a`, when every rating is the same label. On the published four-coder, twelve-unit example it gives 0.743.
+  Nominal only; chapter 129 uses it.
+- *How many cases.* `sampleSizeTwoProportions` is the formula behind R's `power.prop.test` (77 per group for 0.50
+  against 0.75 at power 0.90, as R reports) and `sampleSizePaired` is Connor's McNemar formula from the two discordant
+  shares.
+
+`EvalStatistics` then runs four simulations of 1,000 experiments each, and a cost planner:
+1. *Paired beats unpaired.* 200 cases; the candidate fixes 5% of cases and breaks 1% (a true difference of 4 points).
+2. *Sample size.* The cases needed to see 3 points, then McNemar's test on 60, 200 and 600 cases.
+3. *Many variants.* Ten variants with exactly the baseline's pass rate, 100 cases each; any "winner" is a false one.
+4. *Repeated runs.* 50 cases times 5 runs, with runs of a case alike (half the cases pass 90% of runs, half 10%).
+5. *Cost planner.* `plan` costs every design in `long` arithmetic (overflow throws `ArithmeticException`), gets its
+   power from the normal approximation (the standard error of the mean difference is
+   `sqrt((sigmaCase^2 + sigmaRun^2 / runs) / cases)`) and returns the cheapest design that reaches the target power.
+   "No design reaches it" is an answer: `cheapest` is empty.
+
+**The result.** This is a scripted run, not a measurement of any agent: the outcomes are random draws with known
+rates, and the same seed gives the same output. `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.eval.EvalStatistics`
+takes about four seconds:
+
+```
+Scripted simulations with known answers, 1000 experiments each, seed 94. Not a measurement of any agent.
+
+1. Paired beats unpaired: 200 cases, candidate fixes 5% of cases and breaks 1%
+   (true difference +4 points, both pass 62%). Detected at 5%, right direction:
+     unpaired two-proportion z-test: 0.00 (4/1000)
+     McNemar, exact:                 0.55 (552/1000)
+     paired permutation test:        0.55 (551/1000)
+     paired bootstrap interval:      0.65 (652/1000)
+   Control, no true difference (fixes 3%, breaks 3%): significant results, which
+   should be near 5% for a test and near 5% for an interval:
+     unpaired two-proportion z-test: 0.00 (0/1000)
+     McNemar, exact:                 0.02 (20/1000)
+     paired permutation test:        0.02 (21/1000)
+     paired bootstrap interval:      0.04 (40/1000)
+
+2. Sample size: detect +3 points (baseline 71.5%), alpha 0.05, power 0.80
+   cases needed, independent groups: 3437 per group
+   cases needed, same cases (discordant 6%): 521
+   McNemar power in the simulation (paired design, 4.5% fixed, 1.5% broken):
+       60 cases: 0.03 (26/1000)
+      200 cases: 0.32 (316/1000)
+      600 cases: 0.83 (832/1000)
+
+3. Many variants: 10 identical variants vs a baseline, 100 cases, no true difference.
+   Right conclusion is "no winner"; experiments that reach it:
+     no correction:      0.89 (889/1000)
+     Holm-Bonferroni:    0.99 (986/1000)
+
+4. Repeated runs: 50 cases x 5 runs, runs of a case alike, true rate 0.50.
+   95% intervals that hold the true rate:
+     resample runs (naive): 0.69 (694/1000), mean width 0.122
+     resample cases:        0.94 (941/1000), mean width 0.230
+
+5. Cost planner: detect +3 points; per-case spread 0.25, run noise 0.30;
+   400 agent tokens + 2 judge calls x 600 tokens per run, 150 tokens/s configured.
+       60 cases x 1 runs:     96000 tokens, 10.7 min, power 0.09
+       60 cases x 3 runs:    288000 tokens, 32.0 min, power 0.12
+       60 cases x 5 runs:    480000 tokens, 53.3 min, power 0.13
+      200 cases x 1 runs:    320000 tokens, 35.6 min, power 0.19
+      200 cases x 3 runs:    960000 tokens, 1.8 h, power 0.29
+      200 cases x 5 runs:   1600000 tokens, 3.0 h, power 0.32
+      600 cases x 1 runs:    960000 tokens, 1.8 h, power 0.47
+      600 cases x 3 runs:   2880000 tokens, 5.3 h, power 0.68
+      600 cases x 5 runs:   4800000 tokens, 8.9 h, power 0.74
+     1200 cases x 1 runs:   1920000 tokens, 3.6 h, power 0.76
+     1200 cases x 3 runs:   5760000 tokens, 10.7 h, power 0.93
+     1200 cases x 5 runs:   9600000 tokens, 17.8 h, power 0.96
+   Cheapest design with power >= 0.80: 1200 cases x 3 runs (10.7 h)
+   The same designs for a +0.5 point difference:
+       ... the same twelve designs, power 0.05 to 0.09 ...
+   Cheapest design with power >= 0.80: none: no design reaches it
+```
+
+Read it like this.
+- *Simulation 1.* The unpaired test finds the true 4 points in 4 of 1,000 experiments. The paired methods find it in
+  552 (McNemar), 551 (permutation) and 652 (bootstrap interval). The unpaired test is not wrong, it is useless: the two
+  pass rates differ by 4 points, but the standard error that matters is the one of the *difference*, which depends
+  only on the 6% of cases where the versions disagree (about 12 of 200), and the unpaired test uses an error that
+  ignores the pairing. The control row, with no true difference, shows what each method does when there is nothing to
+  find: 20 and 21 false alarms in 1,000 for the two tests (they are a little conservative at this size), 40 for the
+  bootstrap interval, close to its nominal 5%.
+- *Simulation 2.* To see 3 points at 80% power with independent groups you need 3,437 cases per group; with the same
+  cases and 6% of them discordant you need 521. At 60 cases McNemar's test finds the difference in 26 of 1,000
+  experiments, at 200 in 316, at 600 in 832, a little above the 80% the formula promises, because the formula is an
+  approximation. So 60 cases cannot reliably detect 3 points and several hundred can, if the versions are compared on
+  the same cases.
+- *Simulation 3.* With ten identical variants, 889 of 1,000 experiments correctly show no winner without a correction:
+  in 111 experiments, one of the ten "won" by chance. With the Holm-Bonferroni correction 986 do, and the correction
+  controls the chance of any false winner at 5% whatever the number of variants. The effect looks small because
+  McNemar's exact test is conservative and the ten variants share one baseline; with independent two-sided tests the
+  uncorrected chance of a false winner among ten is 1 - 0.95^10 = 40%.
+- *Simulation 4.* Treating 250 runs as 250 cases gives an interval of mean width 0.122 that holds the true rate in 694
+  of 1,000 experiments: it claims 95% and delivers 69%. Resampling the 50 cases gives width 0.230 and 941 of 1,000.
+  Running every case five times bought five runs of the same 50 cases, not 250 cases.
+- *Simulation 5.* For 3 points, with a per-case spread of 0.25 and run noise of 0.30, the cheapest design that reaches
+  80% is 1,200 cases with 3 runs. 600 cases with 5 runs costs 4.8 million tokens and reaches only 74%, while 1,200
+  cases with one run costs 1.9 million and reaches 76%: cases buy more power than runs once the per-case spread
+  dominates. For a difference of half a point none of the designs gets past 9%, and the planner says so.
+
+**Going deeper.**
+- *Pairing needs the same cases and the same inputs.* If the two versions ran on different samples, there is no pairing
+  and the unpaired test is the right one, with its big sample sizes. Pair on purpose: one frozen case set, both versions.
+- *Exact or approximate.* The exact McNemar p-value never exceeds its level but is conservative; the chi-square form is
+  closer to the level for large `b + c` and worse for small. With `b + c` under about 25, use the exact one.
+- *Intervals and tests agree on direction, not always on the line.* A percentile bootstrap interval on 12 discordant
+  cases is a little optimistic (652 against 552 detections, and 40 against 20 false alarms): it is a good report of the
+  size of the difference, and the test is the better gate for "is it real".
+- *Many metrics is many variants.* Ten metrics on one comparison is the same problem as ten variants. Decide the main
+  metric before running, correct the rest.
+- *Power is a plan, not a result.* A significant result from an underpowered eval is likely to overstate the effect, and
+  a non-significant one from 60 cases says almost nothing. Run the planner first and write the number of cases in the
+  eval's description.
+
+**What to look for.** Every rate carrying its count (`0.55 (552/1000)`); the unpaired row near zero while the paired rows
+are far above it; Holm's row at 95% or more; the run-level interval claiming 95% and holding about 70%; the planner's
+`none: no design reaches it`, which is a reason to change the question and not a failure.
+
+**Try this.**
+- Change `fix` to 0.03 and `regress` to 0.03 in the first call and confirm that every method falls back to its
+  false-alarm rate.
+- Give the planner a run noise of zero and read how little the extra runs then buy.
+- Raise the number of variants in `manyVariants` (the constant `VARIANTS`) to 20 and read how the uncorrected row falls.
+- Call `Stats.mcnemar(10, 2)` and check the 0.0386 by hand: `79 / 2048`.
+
+**In production.** Compare versions on one frozen case set and report the paired difference with its interval and its
+`n`, never two bare pass rates. Plan the number of cases before building the set, correct when testing many variants or
+metrics, and resample cases when a case has several runs. Fix the seeds of a CI comparison so a re-run gives the same
+verdict.
+
+- *Limits.* The outcomes are independent draws with fixed probabilities: real cases differ in difficulty and a real
+  discordance rate is something you measure, not choose. The sample-size formulas are normal approximations, and the
+  exact test needs a few percent more cases than they say. The planner's power uses the normal approximation with two
+  spreads you must estimate from a pilot, and its throughput is configured, not measured. Pass/fail only: no
+  ordinal tests, no stratified or sequential designs, and the permutation test is exact only up to 16 non-zero
+  differences. One simulation at 1,000 experiments has a sampling error of about 1.5 points on a rate near 50%.
+
+---
+
 ## Check yourself
 
 Chapter 119:
@@ -454,3 +642,13 @@ Chapter 121:
   change allowed?
 - Why does the desk, and not the agent or the simulator, decide whether a 50.01 EUR refund is allowed?
 - Why does changing the seed never change the persona's facts, and how does a test show it?
+
+Chapter 126:
+- Why does the unpaired test find a real 4-point difference in 4 of 1,000 experiments when McNemar's test finds it in 552?
+- Which cases carry the information in a paired comparison, and why do the others not matter?
+- 60 cases cannot detect 3 points. What makes the same question cost 521 cases with pairing and 3,437 without?
+- Ten identical prompts are compared with a baseline and one is significant at p = 0.03. What does Holm do with it?
+- Why does Holm keep a running maximum of the adjusted p-values?
+- Why does resampling runs give an interval that claims 95% and holds 69%, and what does resampling cases change?
+- What is the exact p-value for 0 wins against 9 losses, and why does the permutation test never report 0?
+- The planner says no design reaches the power. What can you change, and what can you not?
