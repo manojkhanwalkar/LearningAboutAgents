@@ -346,6 +346,7 @@ need no model. Follow them in order on the evaluation path in
 | `eval.UserSimulator` | **Simulated users**: personas with goals, hidden facts, styles and patience, plus checks that keep the simulator in role and flag invalid conversations. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.UserSimulator` |
 | `eval.ConversationEval` | **Scoring conversations**: goal completion on end state, user effort, turn-level policy checks, cross-turn consistency and results sliced by persona. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.ConversationEval` |
 | `eval.TestSetDesign` | **Coverage and slices**: a dimension grid, empty-cell report, stratified sampling, regression, challenge and frozen sets, versioning and per-slice results. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.TestSetDesign` |
+| `eval.ContaminationCheck` | **Contamination checks**: canary strings, word-overlap and similarity detectors that find test cases leaked into prompts, skills, memory, corpus, recordings or optimizer output. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.ContaminationCheck` |
 | `eval.EvalStatistics` | **Statistics for evals**: paired tests, intervals on differences, sample-size planning, multiple-comparison correction, case-level bootstrap and a cost planner, each shown on simulations with known answers. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.EvalStatistics` |
 
 Running them against your Ollama server, for example on another machine on your network:
