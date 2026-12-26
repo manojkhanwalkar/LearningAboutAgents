@@ -328,6 +328,7 @@ Read it in [Part 23](docs/part23-privacy-and-local-models.md). Unlike most sampl
 | Example | Concept | Run |
 |---|---|---|
 | `local.ContextWindowLimits` | **Context window limits**: finds where the server cuts prompts, shows the lost system prompt, measures speed against context length and recall by position, and guards the harness against silent truncation. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.local.ContextWindowLimits` |
+| `local.ModelPortability` | **Portability across models**: one suite run across local models and quantizations, failures classified, per-model adapters in configuration, and a suggested fallback order. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.local.ModelPortability` |
 
 Running them against your Ollama server, for example on another machine on your network:
 

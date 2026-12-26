@@ -90,6 +90,7 @@ src/main/java/com/learning/agents/
                              # HarnessBench (the same model under several harness configurations, with Wilson intervals),
                              # TraceDebugger (step through a recorded run, find the first bad step, fork and diff)
   harness/core/              # framework-free harness core: Message, Tool, ToolRegistry, AgentLoop, AgentEvent, StopReason,
+                             # ToolCallReply (the reply protocol's TOOL line, public for other packages),
                              # and the sample workspace (SampleWorkspace, WorkspaceTests); no LangChain4j or LangGraph4j
   ops/                       # evaluation (answers and trajectories), model cascade and retries, observability and budgets,
                              # semantic cache, record and replay
@@ -122,7 +123,8 @@ src/main/java/com/learning/agents/
                              # (placeholders per conversation, access-checked restore) and PiiEvaluation (30 labelled sentences),
                              # RetentionAndDeletion (example 84) with DataStore, StandInStore, SessionDataStore and VaultDataStore
   local/                     # local models (Part 23): ContextWindowLimits (num_ctx cut-off, truncation detector, ContextGuard),
-                             # with a scripted fake local model as its placeholder (example 85)
+                             # with a scripted fake local model as its placeholder (example 85); ModelPortability (example 86):
+                             # one suite across PORTABILITY_MODELS, ModelAdapter per family from resources/local/model-adapters.json
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md
