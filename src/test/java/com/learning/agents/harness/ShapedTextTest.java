@@ -1,6 +1,7 @@
 package com.learning.agents.harness;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import org.junit.jupiter.api.Test;
@@ -37,5 +38,18 @@ class ShapedTextTest {
     assertTrue(ShapedText.shape(null, 600, 20, 3, 5).contains("empty result"));
     org.junit.jupiter.api.Assertions.assertThrows(
         IllegalArgumentException.class, () -> ShapedText.shape("x", 10, 20, 3, 5));
+  }
+
+  @Test
+  void chosenHeadAndTailCountsAreKeptApart() {
+    var lines = new java.util.ArrayList<String>();
+    for (int i = 0; i < 50; i++) {
+      lines.add("line " + i);
+    }
+    String shaped = ShapedText.shape(String.join("\n", lines), 600, 10, 2, 6);
+    assertTrue(shaped.contains("line 1\n"), shaped);
+    assertFalse(shaped.contains("line 2\n"), shaped);
+    assertTrue(shaped.contains("line 44"), shaped);
+    assertFalse(shaped.contains("line 43"), shaped);
   }
 }
