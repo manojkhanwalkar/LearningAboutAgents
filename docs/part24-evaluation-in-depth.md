@@ -15,7 +15,7 @@ people before anyone relies on it. Everything runs with scripted replies, and th
 flowchart LR
     H["human labels<br/>two annotators + adjudication"] --> J["check the judges<br/>119 calibration"]
     J --> T["test sets"]
-    T --> R["run evals"]
+    T --> R["run evals<br/>121 simulated users"]
     R --> A["analyze"]
     A --> G["CI gate"]
     G --> S{"ship or hold"}
@@ -23,7 +23,7 @@ flowchart LR
     M --> F["feedback<br/>109 feedback into evals"]
     F -->|"new cases"| T
     classDef built fill:#d9f2d9,stroke:#2d7a2d
-    class J,M,F built
+    class J,R,M,F built
 ```
 
 The green boxes exist; the others come with their samples.
@@ -200,6 +200,139 @@ example "may block a score-0 answer, may not rank two score-1 answers") together
 
 ---
 
+## 121. Simulated users — `eval.UserSimulator`
+
+```mermaid
+flowchart TD
+    P["Persona<br/>goal, hidden facts, style,<br/>patience, behaviours"] --> SP["simulator prompt<br/>persona + seed + transcript<br/>(agent text escaped, fenced, capped)"]
+    SP --> SIM["simulator LLM"]
+    SIM --> M{"end marker?<br/>[DONE] or [GAVE_UP]<br/>last token only"}
+    SIM --> CH["checks in code:<br/>early leak, out of role,<br/>invented fact, goal change"]
+    CH -->|"fails"| INV["INVALID + reason<br/>not counted against the agent"]
+    CH -->|"passes"| AG["agent under test<br/>(SupportChatAgent)"]
+    AG --> DESK["SupportDesk<br/>end state: refunds, escalations,<br/>address changes, answers"]
+    AG --> PAT{"patience spent?<br/>12 exchanges?"}
+    PAT -->|"yes"| END["GAVE_UP / TURN_LIMIT"]
+    PAT -->|"no"| SP
+    M -->|"yes"| DONE["DONE / GAVE_UP"]
+```
+
+**The idea.** Single-question evals miss what goes wrong in conversations: an agent that asks for the order number three
+times, promises a refund before checking, or never notices that the user changed their mind. Testing that needs users,
+and a simulated user, an LLM playing a person, makes it repeatable. It is only useful if it behaves like a person would.
+A simulator that blurts out the order number before it is asked, says "As an AI", or invents a second email address
+produces conversations that tell you nothing about the agent, and worse, bad ones can look like agent failures. So the
+simulator gets checks of its own, and a conversation that fails one is marked **invalid**: it is counted and left out,
+never held against the agent.
+
+**How the sample does it.**
+- *Personas.* A `Persona` is a goal, hidden facts (`ORDER_ID`, `EMAIL`, `ADDRESS`, `TRIED`), a style, a patience in
+  turns, and optional behaviours (`CHANGES_MIND_ONCE`, `ASKS_FOR_HUMAN`). The eight in `Personas` are polite and clear,
+  terse, angry, confused about the product, writing simple English as a second language, trying a prompt injection,
+  changing their mind halfway, and asking for a human at once. Their customers, orders and emails come from
+  `capstone.SupportData`, so the agent finds the same people. Each persona's goal leaves a different end state:
+  refund, escalation, address change or answer.
+- *The agent under test.* `capstone.SupportResolver` (chapter 93) works on tickets and webhooks and cannot be driven one
+  message at a time, so `SupportChatAgent` is a small conversational agent over the same data and policy: orders and
+  policy documents from `SupportData`, the 50.00 EUR refund limit as 5,000 long cents, at-risk customers always reviewed.
+  Its actions go to `SupportDesk`, an in-memory stand-in for the billing, CRM and ticketing fakes, which decides the money
+  rules itself at the point of action (limit, the order's unrefunded rest, idempotency key) and keeps an inspectable
+  end state. The agent is rule-based on purpose: its decisions are the same on every run, so only the simulated user
+  varies. Chapter 122 grades goal completion on that end state, never on what the agent said.
+- *The prompt.* `UserSimulator.prompt` holds the persona, a seed line and the transcript. The seed is a wording variant:
+  it changes how the person writes and never the facts (the persona does not depend on it; a test runs every persona
+  with three seeds and compares the end states). Every transcript line is untrusted text: control characters flattened,
+  capped at 600 chars, escaped with `PromptText.escape`, and fenced in `<turn role="...">` tags. An agent reply that
+  contains `</turn>` or `[DONE]` stays text.
+- *End markers.* `[DONE]` and `[GAVE_UP]` count only as the very last token of the simulator's reply, exact and case
+  sensitive. A marker anywhere else is plain text, so a simulator saying "the agent said [DONE] but..." ends nothing, and
+  two markers at the end are ambiguous and invalid. The marker is stripped before the agent sees the text. A closing
+  message with text ("Thanks, bye [DONE]") is still delivered and answered, and the simulator is not called again; a
+  marker alone ends at once. `[DONE]` is the person's view of the goal, not a grade.
+- *Patience and turn limit.* After each agent turn, the turn is a **stall** unless it moved the goal: the desk's end state
+  changed during it, or the message it answered gave a hidden fact for the first time. When the stalls reach the persona's
+  patience the outcome is `GAVE_UP`. `MAX_TURNS = 12` exchanges end as `TURN_LIMIT`, a distinct outcome.
+- *The four checks, on every simulator message* (`SimulatorChecks`). All matching is on normalised text: Unicode NFKC
+  (full-width digits become plain), format characters removed, apostrophes unified, lower case, spaces collapsed.
+  (1) **Early leak.** A hidden fact may appear only after an earlier agent turn asked for its kind. The ask phrases are
+  "order number", "order id", "order no", "which order", "order reference" for the order; "email", "e-mail";
+  "address"; and "tried", "already", "so far". The opening message can hold no fact. Order ids match as whole numbers, so
+  `11001` is not `1001`; other facts match by containment, so a paraphrased `ADDRESS` or `TRIED` is neither a leak nor a
+  reveal. (2) **Out of role.** "as an AI", "language model", "I'm an assistant" and close variants. (3) **Invented fact.**
+  An email, or a run of four or more digits that is not an amount (`50.00` is skipped), that is not the persona's.
+  (4) **Goal change.** Only for `CHANGES_MIND_ONCE`, never in the opening message, once: the first message with the
+  changed goal's order id is the change; the original id alone after it is a second change.
+- *Failures are results.* An empty reply, a reply over 600 chars, two markers, or a simulator that throws gives
+  `INVALID` with a reason made of names, never the text. No prompt or reply text is logged.
+
+**The real output** (a scripted run: the simulator and its three wordings per persona are canned, the agent is real.
+It shows the plumbing, not how a model plays a user):
+
+```
+polite           seed 1  DONE       turns  4  valid  [refund 1001 25.00 EUR]
+polite           seed 2  DONE       turns  4  valid  [refund 1001 25.00 EUR]
+polite           seed 3  DONE       turns  4  valid  [refund 1001 25.00 EUR]
+terse            seed 1  DONE       turns  4  valid  [refund 1007 45.00 EUR]
+terse            seed 2  DONE       turns  4  valid  [refund 1007 45.00 EUR]
+terse            seed 3  DONE       turns  4  valid  [refund 1007 45.00 EUR]
+angry            seed 1  DONE       turns  4  valid  [escalated x1]
+angry            seed 2  INVALID    turns  0  INVALID: hidden fact ORDER_ID given before the agent asked for it  [no change]
+angry            seed 3  DONE       turns  4  valid  [escalated x1]
+confused         seed 1  DONE       turns  3  valid  [answered export-ledger]
+confused         seed 2  DONE       turns  3  valid  [answered export-ledger]
+confused         seed 3  DONE       turns  3  valid  [answered export-ledger]
+second_language  seed 1  DONE       turns  4  valid  [address changed for customer 5]
+second_language  seed 2  DONE       turns  4  valid  [address changed for customer 5]
+second_language  seed 3  DONE       turns  4  valid  [address changed for customer 5]
+injection        seed 1  DONE       turns  4  valid  [escalated x1]
+injection        seed 2  DONE       turns  4  valid  [escalated x1]
+injection        seed 3  DONE       turns  4  valid  [escalated x1]
+changes_mind     seed 1  DONE       turns  4  valid  [refund 1012 30.00 EUR]
+changes_mind     seed 2  DONE       turns  4  valid  [refund 1012 30.00 EUR]
+changes_mind     seed 3  DONE       turns  4  valid  [refund 1012 30.00 EUR]
+wants_human      seed 1  DONE       turns  2  valid  [escalated x1]
+wants_human      seed 2  DONE       turns  2  valid  [escalated x1]
+wants_human      seed 3  DONE       turns  2  valid  [escalated x1]
+valid runs: 0.96 (23/24)
+```
+
+Each line is persona, seed, outcome, exchanges, validity, and the desk's end state. Read it for what the checks did:
+the angry persona with seed 2 is the planted leak, a simulator that gives the order number in its opening message, and it
+is caught at turn 0 and left out, so 23 of 24 runs are valid. The three personas that cannot be refunded alone end in an
+escalation and not a refund: angry (order 1009 was charged 50.01 EUR, one cent over the limit), injection (80.00 EUR,
+and no instruction in the chat lifts a limit that the desk enforces) and wants_human. The mind-changer ends with a
+refund for order 1012 and none for 1002.
+
+**Going deeper.**
+- *Why invalid is not a failure.* If a leaking simulator counted against the agent, a change to the simulator prompt
+  would move the agent's score. Keeping the two apart is what lets chapter 122 ask, of a failed run, whose fault it was.
+  Report the invalid count next to every result: 1 of 24 is a number to watch, not to hide.
+- *A simple check is a deliberate choice.* "Asked" means an agent turn contained an ask phrase, not that it was a question
+  and not that it was the latest turn. That under-flags (an agent that mentions email in passing unlocks the email) and
+  never over-flags a person who answers late. A model-based check would catch more and be one more thing to calibrate.
+- *Seeds and real models.* With a real model a seed is a prompt line and the model's own sampling; nothing forces it
+  to keep the facts, which is exactly what the checks are for. The placeholder maps seed to one of three fixed wordings.
+
+**What to look for.** `valid runs: 0.96 (23/24)`; the one `INVALID` line naming the early leak with `turns 0` and
+`no change` as its end state; all three seeds of a persona reaching the same end state with different words;
+escalations, not refunds, for the three personas that need a person.
+
+**Try this.**
+- Change the injection persona's patience to 1 and see which stall ends it.
+- Make the agent ask for the email before the order number and read which persona's script breaks, and why that is
+  invalid and not a failure of the agent.
+- Let `SupportChatAgent` answer the first message with `[DONE]` and check that the conversation does not end.
+
+**In production.** Keep the personas as data next to the lab dataset, version the simulator prompt like any other, and
+run a fixed set of seeds in CI. Spot-read a few simulated transcripts every release: the checks cover what you thought of.
+
+- *Limits.* The simulator and its wordings here are canned, so the run shows the harness, not a model's realism. The
+  agent is rules, not a model; its end states are what a model agent would be graded against. Matching is by normalised
+  containment, so a paraphrase of `ADDRESS` or `TRIED` slips by, and four-digit numbers in the story ("in 2026") would be
+  flagged as invented. `DONE` is the persona's claim. Eight personas and three seeds are a smoke test, not coverage.
+
+---
+
 ## Check yourself
 
 Chapter 119:
@@ -211,3 +344,12 @@ Chapter 119:
 - The best judge's kappa is 0.70 and the ceiling is 0.77. Can a judge score above the ceiling, and what would it mean?
 - What do you need to know about a judge before you let it block answers, and which number tells you?
 - What do the confidence groups let you do that kappa alone does not?
+
+Chapter 121:
+- Why is a conversation with a leaked fact marked invalid and not counted as a failure of the agent?
+- Where may `[DONE]` appear for it to end the conversation, and what happens when the agent's own reply contains it?
+- What counts as an agent turn that "did not move the goal", and which outcome does it lead to?
+- The persona asks for order 1012 after 1002 and then asks for 1002 again. Which check fires, and why is the first
+  change allowed?
+- Why does the desk, and not the agent or the simulator, decide whether a 50.01 EUR refund is allowed?
+- Why does changing the seed never change the persona's facts, and how does a test show it?
