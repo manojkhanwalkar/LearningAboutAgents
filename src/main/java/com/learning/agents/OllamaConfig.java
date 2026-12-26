@@ -109,6 +109,30 @@ public final class OllamaConfig {
   }
 
   /**
+   * A chat model with no retries and explicit sampling options, for samples that measure run-to-run
+   * variation: {@code temperature} and {@code seed} go to Ollama as the {@code temperature} and
+   * {@code seed} options. A {@code null} seed leaves the server's sampling unseeded.
+   *
+   * @throws IllegalArgumentException if {@code temperature} is negative or not a number
+   */
+  public static OllamaChatModel chatModelWithSampling(
+      String modelName, double temperature, Integer seed) {
+    if (Double.isNaN(temperature) || temperature < 0) {
+      throw new IllegalArgumentException("temperature must be >= 0: " + temperature);
+    }
+    return OllamaChatModel.builder()
+        .baseUrl(baseUrl())
+        .modelName(modelName)
+        .maxRetries(0)
+        .temperature(temperature)
+        .seed(seed)
+        .httpClientBuilder(http(CHAT_TIMEOUT))
+        .logRequests(false)
+        .logResponses(false)
+        .build();
+  }
+
+  /**
    * A chat model like {@link #chatModel(String, Integer)} with no retries and an explicit context
    * window: {@code numCtx} goes to Ollama as the {@code num_ctx} option (the builder's {@code
    * numCtx}) and replaces the server's default for this model's requests.

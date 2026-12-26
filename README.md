@@ -348,6 +348,7 @@ need no model. Follow them in order on the evaluation path in
 | `eval.TestSetDesign` | **Coverage and slices**: a dimension grid, empty-cell report, stratified sampling, regression, challenge and frozen sets, versioning and per-slice results. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.TestSetDesign` |
 | `eval.ContaminationCheck` | **Contamination checks**: canary strings, word-overlap and similarity detectors that find test cases leaked into prompts, skills, memory, corpus, recordings or optimizer output. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.ContaminationCheck` |
 | `eval.EvalStatistics` | **Statistics for evals**: paired tests, intervals on differences, sample-size planning, multiple-comparison correction, case-level bootstrap and a cost planner, each shown on simulations with known answers. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.EvalStatistics` |
+| `eval.NondeterminismLab` | **Nondeterminism**: per-case pass rates over repeated runs, variation by temperature, seed, order, parallelism and harness randomness, unstable cases and the runs per case decisions need. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.NondeterminismLab` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
