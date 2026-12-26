@@ -801,25 +801,36 @@ public final class NondeterminismLab {
     out.println(
         String.format(
             Locale.ROOT,
-            "  %-44s %4s  %-16s %6s  %8s  %s",
+            "  %-44s %4s  %-16s %6s  %8s  %8s  %s",
             "source",
             "runs",
             "mean pass rate",
             "spread",
             "changed",
-            "unstable"));
+            "unstable",
+            "errors"));
+    int errors = 0;
     for (Outcomes o : table) {
+      errors += o.errors();
       out.println(
           String.format(
               Locale.ROOT,
-              "  %-44s %4d  %-16s %6s  %5d/%-2d  %d",
+              "  %-44s %4d  %-16s %6s  %5d/%-2d  %8d  %d",
               o.config().name(),
               o.runs(),
               o.overall(),
               Stats.number(o.spread(), 3),
               o.changedCases(),
               o.cases(),
-              o.unstable().size()));
+              o.unstable().size(),
+              o.errors()));
+    }
+    if (errors > 0) {
+      out.println(
+          "  WARNING: "
+              + errors
+              + " model calls threw and were scored as failures; the rates above are not"
+              + " trustworthy until the model answers.");
     }
     Config seeded =
         Config.baseline().withTemperature("seed", 0).withSeedOption("seed", FIXED_SEED_OPTION);

@@ -1038,7 +1038,8 @@ and a real model. A `Config` is the baseline (temperature 0.3, no seed option, g
 with one field changed, and `run` runs every case `runs` times (2 to 1,000) and keeps a `boolean` per case and run.
 - *Per case.* `passes(i)` over the runs; `unstable()` uses integer arithmetic (`10 * passes >= 3 * runs` and
   `10 * passes <= 7 * runs`), so the edges are exact. A failed model call is counted in `errors()` and scored as a
-  failure, never hidden.
+  failure, and the table has an `errors` column and a warning line when any call failed, so a dead server cannot pass for
+  a model that fails every case.
 - *Spread.* Two numbers per row: the mean over cases of the sample standard deviation of the 0/1 outcome
   (`sqrt(c (r - c) / (r (r - 1)))`, zero when every case gives the same result every run, 0.53 for a case at 5 of 10), and
   the number of cases whose outcome *changed* at least once.
@@ -1089,17 +1090,17 @@ Per-case passes of 10 runs (baseline: temperature 0.3):
 Unstable (rate 0.3 to 0.7, both ends included): [lab-03, lab-09, lab-13, lab-19, lab-23, lab-26, lab-29]
 
 One source at a time (spread = mean per-case standard deviation, n - 1):
-  source                                       runs  mean pass rate   spread   changed  unstable
-  baseline                                       10  0.63 (190/300)    0.167     11/30  7
-  temperature 0                                  10  0.64 (191/300)    0.152     10/30  7
-  temperature 0.8                                10  0.61 (184/300)    0.260     18/30  9
-  seed option 42                                 10  0.58 (173/300)    0.088      8/30  0
-  order reversed                                 10  0.64 (191/300)    0.166     11/30  8
-  order shuffled                                 10  0.63 (188/300)    0.182     13/30  6
-  parallel, 4 workers                            10  0.61 (184/300)    0.179     12/30  7
-  harness unseeded                               10  0.64 (192/300)    0.315     22/30  10
-  temperature 0 + seed 42                        10  0.58 (173/300)    0.088      8/30  0
-  temperature 0 + seed 42 + harness unseeded     10  0.61 (184/300)    0.360     25/30  12
+  source                                       runs  mean pass rate   spread   changed  unstable  errors
+  baseline                                       10  0.63 (190/300)    0.167     11/30         7  0
+  temperature 0                                  10  0.64 (191/300)    0.152     10/30         7  0
+  temperature 0.8                                10  0.61 (184/300)    0.260     18/30         9  0
+  seed option 42                                 10  0.58 (173/300)    0.088      8/30         0  0
+  order reversed                                 10  0.64 (191/300)    0.166     11/30         8  0
+  order shuffled                                 10  0.63 (188/300)    0.182     13/30         6  0
+  parallel, 4 workers                            10  0.61 (184/300)    0.179     12/30         7  0
+  harness unseeded                               10  0.64 (192/300)    0.315     22/30        10  0
+  temperature 0 + seed 42                        10  0.58 (173/300)    0.088      8/30         0  0
+  temperature 0 + seed 42 + harness unseeded     10  0.61 (184/300)    0.360     25/30        12  0
 
 Harness share (temperature 0, seed 42, two experiments, same model seed):
   harness seeds fixed:    0 of 300 case runs differ

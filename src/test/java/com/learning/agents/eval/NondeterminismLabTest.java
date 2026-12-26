@@ -411,6 +411,26 @@ class NondeterminismLabTest {
   }
 
   @Test
+  void theReportShowsFailedModelCallsInsteadOfPassingThemOffAsFailures() {
+    ModelFactory down =
+        (config, seed) ->
+            prompt -> {
+              throw new IllegalStateException("model down");
+            };
+    ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+    NondeterminismLab.report(
+        new PrintStream(bytes, true, StandardCharsets.UTF_8), CASES, down, "t");
+    String out = bytes.toString(StandardCharsets.UTF_8);
+    assertTrue(out.contains("0.00 (0/300)"), out);
+    assertTrue(out.contains("unstable  errors"), out);
+    assertTrue(out.contains("WARNING: 3000 model calls threw"), out);
+    ByteArrayOutputStream fine = new ByteArrayOutputStream();
+    NondeterminismLab.report(
+        new PrintStream(fine, true, StandardCharsets.UTF_8), CASES, MODEL, "t");
+    assertFalse(fine.toString(StandardCharsets.UTF_8).contains("WARNING"));
+  }
+
+  @Test
   void ollamaFactoryBuildsModelWithoutCallingIt() {
     assertNotNull(NondeterminismLab.ollama().create(BASE.withSeedOption("s", 7), 1));
     assertNotNull(OllamaConfig.chatModelWithSampling("m", 0, null));
