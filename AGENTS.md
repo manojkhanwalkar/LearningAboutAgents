@@ -45,6 +45,10 @@ non-Java file outside the `harness` and `traces` resources runs the full suite. 
 suite, so it runs on every push to `main`, not on a pull request: run `./mvnw verify` before you open a pull request
 that adds or removes code, and read the coverage line in the run summary after a merge.
 
+Dependabot minor and patch groups merge on their own once the required checks pass
+(`.github/workflows/dependabot-automerge.yml`, which needs the repository setting "Allow auto-merge"); a group with a
+major update gets the `needs-full-review` label and a full review.
+
 ## Ollama configuration
 
 Read from environment variables in `com.learning.agents.OllamaConfig`:
