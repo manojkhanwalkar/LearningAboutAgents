@@ -116,6 +116,7 @@ src/main/java/com/learning/agents/
                              # AgentHttpService (HTTP, server-sent events, limits, API keys; example 78), TenantContext (a ScopedValue
                              # every store, cache and tool requires), MultiTenantAgent with its per-tenant stores, cache, quota and tools
                              # (example 79), ConfigRollout (example 80) with AgentConfig, ConfigRegistry, Rollout, RolloutMetrics and TwoProportionTest
+  monitoring/                # production monitoring (Part 22): OnlineEvaluator (example 81), sampled judges, daily windows, drift alerts
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md

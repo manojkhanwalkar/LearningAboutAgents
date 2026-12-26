@@ -296,6 +296,16 @@ scripted run starts it, calls it over real HTTP and exits; `--serve [port]` keep
 | `service.MultiTenantAgent` | **Multi-tenancy and quotas**: tenant context required by every store, cache and tool, retrieval filtered by tenant, per-tenant rate limits and token quotas, and a cache leak shown and fixed. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.MultiTenantAgent` |
 | `service.ConfigRollout` | **Versioned configs and safe rollouts**: immutable config versions, sticky canary assignment, metric guardrails with automatic rollback, and A/B tests that wait for enough data. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.ConfigRollout` |
 
+**Production monitoring**
+
+Offline evals say the agent was good on your test set; monitoring says whether it is good on today's traffic and what to
+do in the first ten minutes when it is not. Read them in [Part 22](docs/part22-running-agents-for-many-users.md). Both
+run locally on scripted data and need no network.
+
+| Example | Concept | Run |
+|---|---|---|
+| `monitoring.OnlineEvaluator` | **Online evaluation and drift**: code metrics on every session, sampled LLM judges off the request path, daily windows, quality and topic drift checks, and alerts with minimum counts and effect sizes. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.monitoring.OnlineEvaluator` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
