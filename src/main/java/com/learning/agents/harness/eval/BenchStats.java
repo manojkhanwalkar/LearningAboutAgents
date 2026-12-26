@@ -1,5 +1,6 @@
 package com.learning.agents.harness.eval;
 
+import com.learning.agents.eval.Stats;
 import java.util.List;
 import java.util.Locale;
 
@@ -10,7 +11,7 @@ import java.util.Locale;
 public final class BenchStats {
 
   /** The z value of a two-sided 95% interval. */
-  public static final double Z_95 = 1.96;
+  public static final double Z_95 = Stats.Z_95;
 
   private BenchStats() {}
 
@@ -38,21 +39,14 @@ public final class BenchStats {
    * plus or minus" interval it stays inside 0 to 1 and is not zero-width at 0/n or n/n. With {@code
    * n == 0} there is no data and the interval is the whole range, [0, 1], not NaN.
    *
+   * <p>The maths lives in {@link com.learning.agents.eval.Stats#wilson}, shared with the evaluation
+   * chapters; this method delegates to it.
+   *
    * @throws IllegalArgumentException if {@code successes} is not between 0 and {@code n}
    */
   public static Interval wilson(int successes, int n) {
-    if (n < 0 || successes < 0 || successes > n) {
-      throw new IllegalArgumentException("need 0 <= successes <= n");
-    }
-    if (n == 0) {
-      return new Interval(0.0, 1.0);
-    }
-    double p = (double) successes / n;
-    double z2 = Z_95 * Z_95;
-    double denominator = 1 + z2 / n;
-    double centre = (p + z2 / (2.0 * n)) / denominator;
-    double half = Z_95 * Math.sqrt(p * (1 - p) / n + z2 / (4.0 * n * n)) / denominator;
-    return new Interval(Math.max(0.0, centre - half), Math.min(1.0, centre + half));
+    var interval = Stats.wilson(successes, n);
+    return new Interval(interval.low(), interval.high());
   }
 
   /** Returns whether at least one trial of a task succeeded (pass@k). */

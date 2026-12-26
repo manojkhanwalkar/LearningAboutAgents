@@ -125,13 +125,18 @@ src/main/java/com/learning/agents/
   local/                     # local models (Part 23): ContextWindowLimits (num_ctx cut-off, truncation detector, ContextGuard),
                              # with a scripted fake local model as its placeholder (example 85); ModelPortability (example 86):
                              # one suite across PORTABILITY_MODELS, ModelAdapter per family from resources/local/model-adapters.json
+  eval/                      # evaluation in depth (Part 24): LabDataset (strict loader of the 60-case lab dataset), Stats (Wilson, seeded
+                             # bootstrap, Cohen's kappa, ConfusionMatrix), Judge (LlmJudge, HumanLabelJudge, CodeCheckJudge) and
+                             # JudgeCalibration (example 87); every later eval example reads the same dataset
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
-                             # core-ideas.md, part1-…part23-*.md (chapters by theme), glossary.md
+                             # core-ideas.md, part1-…part24-*.md (chapters by theme), glossary.md
 src/main/resources/harness/workspace/  # the sample workspace for the harness examples: 3 sources, a task list and a test file;
                              # each run copies it to a temporary directory
 src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software docs (frontmatter + ## sections),
                              # index.txt and queries.json (labelled questions), loaded by rag.Corpus
+src/main/resources/eval/     # the evaluation lab dataset: lab-cases.json, 60 support cases with the outputs of three agent versions
+                             # and two annotators' and an adjudicated label on a 0-2 rubric, loaded by eval.LabDataset
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
 ```
 
@@ -179,6 +184,8 @@ src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software
 - Parse labelled replies (`ANSWER:`, `FINAL:`, `HANDOFF:`) with `llm.Replies`, not a `(?m)^\W*LABEL:` regex, which is
   quadratic on long replies.
 - Format numbers that leave the program (protocol output, tool results, tested strings) with `Locale.ROOT`.
+- Every reported rate states its sample size (`0.83 (50/60)`); an undefined one (zero denominator, kappa when expected agreement
+  is 1) is `NaN` and prints as `n/a`, never as a number (`eval.Stats.rate`, `Stats.number`).
 - Values kept in graph state must be `Serializable` (records of strings and numbers are fine): LangGraph4j copies
   state between nodes with Java serialization and fails at run time on anything else.
 - Accumulating graph-state keys whose entries can legitimately repeat (worker results, agent scratchpads) use

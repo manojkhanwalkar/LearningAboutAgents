@@ -331,6 +331,18 @@ Read both in [Part 23](docs/part23-privacy-and-local-models.md). Unlike most sam
 | `local.ContextWindowLimits` | **Context window limits**: finds where the server cuts prompts, shows the lost system prompt, measures speed against context length and recall by position, and guards the harness against silent truncation. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.local.ContextWindowLimits` |
 | `local.ModelPortability` | **Portability across models**: one suite run across local models and quantizations, failures classified, per-model adapters in configuration, and a suggested fallback order. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.local.ModelPortability` |
 
+**Evaluation in depth**
+
+The earlier evaluation samples score answers, tool-call paths, retrieval and live traffic. These samples ask whether
+those scores can be trusted. They run on one shared lab dataset (60 cases of the Fernhill support agent, with the outputs
+of three agent versions and labels from two annotators) and on scripted replies, so their numbers can be compared and
+need no model. Follow them in order on the evaluation path in
+[Reading paths](docs/README.md#reading-paths) and read the chapters in [Part 24](docs/part24-evaluation-in-depth.md).
+
+| Example | Concept | Run |
+|---|---|---|
+| `eval.JudgeCalibration` | **Calibrating a judge**: three judge prompts compared with human labels by accuracy, Cohen's kappa, a confusion matrix and confidence, against the agreement between two people. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.JudgeCalibration` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
