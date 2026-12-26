@@ -33,8 +33,11 @@ public final class ConfigRegistry {
     }
   }
 
-  /** Largest config file this registry reads or writes, in bytes. */
-  public static final long MAX_FILE_BYTES = 64 * 1024;
+  /**
+   * Largest config file this registry reads or writes, in bytes: room for the largest valid config
+   * even when every character is written as a six-byte JSON escape.
+   */
+  public static final long MAX_FILE_BYTES = 256 * 1024;
 
   /** Most versions one registry folder holds. */
   public static final int MAX_VERSIONS = 200;

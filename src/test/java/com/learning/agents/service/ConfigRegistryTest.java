@@ -105,8 +105,21 @@ class ConfigRegistryTest {
             List.of(),
             0,
             1);
-    // 32,000 characters fit under the 64 KiB cap, so this is accepted.
+    // 32,000 characters fit under the 256 KiB cap, so this is accepted.
     assertEquals(big.hash(), registry.put(big));
+  }
+
+  @Test
+  void acceptsTheLargestConfigEvenWhenEveryCharacterIsEscaped() {
+    var registry = new ConfigRegistry(dir);
+    var layers = new java.util.ArrayList<String>();
+    for (int i = 0; i < AgentConfig.MAX_LAYERS; i++) {
+      layers.add(String.valueOf((char) (i + 1)).repeat(AgentConfig.MAX_LAYER_CHARS));
+    }
+    // Control characters are written as six-byte JSON escapes: about 192,000 bytes on disk.
+    var big = new AgentConfig(layers, "m", List.of(), 0, 1);
+    assertEquals(big.hash(), registry.put(big));
+    assertEquals(big, registry.load(big.hash()));
   }
 
   @Test

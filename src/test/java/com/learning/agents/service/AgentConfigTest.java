@@ -110,4 +110,17 @@ class AgentConfigTest {
         IllegalArgumentException.class,
         () -> new AgentConfig(List.of("p"), "m", List.of(), 0, 100_001));
   }
+
+  @Test
+  void unpairedSurrogatesAreRefusedBecauseTheyWouldHashLikeQuestionMarks() {
+    // UTF-8 encodes a lone surrogate as '?', so these would share the hash of a layer "?".
+    String high = String.valueOf((char) 0xD800);
+    String low = String.valueOf((char) 0xDC00);
+    assertThrows(IllegalArgumentException.class, () -> sample(List.of(high), List.of()));
+    assertThrows(IllegalArgumentException.class, () -> sample(List.of("a" + low + "b"), List.of()));
+    assertThrows(
+        IllegalArgumentException.class, () -> sample(List.of("ok", "x" + high), List.of()));
+    var emoji = sample(List.of(new String(Character.toChars(0x1F600))), List.of());
+    assertNotEquals(sample(List.of("?"), List.of()).hash(), emoji.hash());
+  }
 }

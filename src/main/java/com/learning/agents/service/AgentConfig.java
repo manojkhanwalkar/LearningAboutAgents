@@ -20,7 +20,8 @@ import java.util.regex.Pattern;
  * The hash is the version's identity in the registry and in every trace.
  *
  * @param promptLayers the system prompt as layers, in order (1 to 8 layers of at most 4,000
- *     characters)
+ *     characters, with no unpaired surrogate: UTF-8 would turn one into {@code ?}, and two
+ *     different configs would then hash alike)
  * @param model the model name, for example {@code llama3.1}
  * @param tools the enabled tool names (at most 16)
  * @param temperature sampling temperature from 0 to 2
@@ -54,7 +55,7 @@ public record AgentConfig(
       throw new IllegalArgumentException("1 to " + MAX_LAYERS + " prompt layers required");
     }
     for (String layer : promptLayers) {
-      if (layer == null || layer.length() > MAX_LAYER_CHARS) {
+      if (layer == null || layer.length() > MAX_LAYER_CHARS || hasUnpairedSurrogate(layer)) {
         throw new IllegalArgumentException("a prompt layer is missing or too long");
       }
     }
@@ -78,6 +79,12 @@ public record AgentConfig(
     promptLayers = List.copyOf(promptLayers);
     tools = tools.stream().distinct().sorted().toList();
     temperature = temperature + 0.0; // turns -0.0 into 0.0 so both hash alike
+  }
+
+  private static boolean hasUnpairedSurrogate(String text) {
+    // codePoints() yields a lone surrogate as its own value; a valid pair becomes one code point.
+    return text.codePoints()
+        .anyMatch(cp -> cp >= Character.MIN_SURROGATE && cp <= Character.MAX_SURROGATE);
   }
 
   /**
