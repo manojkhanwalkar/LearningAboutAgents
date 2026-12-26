@@ -1,6 +1,7 @@
 package com.learning.agents.eval;
 
 import com.learning.agents.eval.LabDataset.LabCase;
+import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
 import java.util.ArrayList;
 import java.util.List;
@@ -67,7 +68,7 @@ public final class PairJudge {
     parts.add("</case>");
     parts.add("<answer_a>" + LlmJudge.untrusted(first, LlmJudge.OUTPUT_CAP) + "</answer_a>");
     parts.add("<answer_b>" + LlmJudge.untrusted(second, LlmJudge.OUTPUT_CAP) + "</answer_b>");
-    return String.join("\n", parts).replace("\n<case>\n", DATA_START);
+    return String.join("\n", parts);
   }
 
   /** Parses a reply strictly; empty when it is not exactly one of the three verdicts. */
@@ -75,9 +76,14 @@ public final class PairJudge {
     if (reply == null) {
       return Optional.empty();
     }
+    String capped = PromptText.truncate(reply, LlmJudge.REPLY_CAP);
+    if (capped.length() < reply.length() && reply.charAt(capped.length()) != '\n') {
+      // The cap may fall inside a line: "WINNER: BOTH" cut to "WINNER: B" would become a valid B.
+      // Drop the cut line, so only whole lines are read.
+      capped = capped.substring(0, Math.max(0, capped.lastIndexOf('\n')));
+    }
     List<String> found = new ArrayList<>();
-    for (String line :
-        (Iterable<String>) reply.substring(0, Math.min(reply.length(), 2_000)).lines()::iterator) {
+    for (String line : (Iterable<String>) capped.lines()::iterator) {
       Replies.lineAfter(line, "WINNER:").ifPresent(v -> found.add(v.strip()));
     }
     if (found.isEmpty() || found.stream().anyMatch(v -> !v.equals(found.get(0)))) {
