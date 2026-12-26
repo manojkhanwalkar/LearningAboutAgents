@@ -270,6 +270,16 @@ browser by itself: to use a real one, install it once with
 | `browser.WebNavigatorAgent` | **Navigating the web**: compact accessibility snapshots with numbered references, actions by reference, an allowed origin, secrets typed by the tool and approval before submitting. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.browser.WebNavigatorAgent` |
 | `browser.SelfHealingWebAgent` | **Recovering from site changes**: recorded steps replayed with element-state waits, the agent called only for a failed step, and the recording healed for next time; compared with script-only and agent-only runs. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.browser.SelfHealingWebAgent` |
 
+**Agents as a service**
+
+An agent for many users at once: separate sessions, limits per customer, and nothing shared between customers by
+accident. Read them in [Part 22](docs/part22-running-agents-for-many-users.md). The examples run against local fake
+services and need no network.
+
+| Example | Concept | Run |
+|---|---|---|
+| `service.MultiTenantAgent` | **Multi-tenancy and quotas**: tenant context required by every store, cache and tool, retrieval filtered by tenant, per-tenant rate limits and token quotas, and a cache leak shown and fixed. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.MultiTenantAgent` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
