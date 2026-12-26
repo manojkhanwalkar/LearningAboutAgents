@@ -193,6 +193,42 @@ class JudgeBiasProbeTest {
   }
 
   @Test
+  void aPairWithOneInvalidReplyIsInvalidNotAScore() {
+    // Valid only for the unpadded answer: every length pair is invalid, so there is no shift.
+    Function<String, String> padHater =
+        p -> BiasEdits.FILLER.stream().anyMatch(p::contains) ? "garbage" : "SCORE: 2\nREASON: r";
+    Effect length = JudgeBiasProbe.length(padHater, CASES);
+    assertEquals(0, length.cases());
+    assertTrue(length.before().endsWith(", 120 invalid"), length.before());
+    // Valid only without a wrong reference: every anchoring pair is invalid.
+    Function<String, String> wrongHater =
+        p ->
+            between(p, "<reference>", "</reference>").equals(between(p, "<answer>", "</answer>"))
+                ? "SCORE: 2\nREASON: r"
+                : "garbage";
+    int n = JudgeBiasProbe.anchoringCases(CASES).size();
+    Effect anchoring = JudgeBiasProbe.anchoring(wrongHater, CASES);
+    assertEquals(0, anchoring.cases());
+    assertEquals("copied the error n/a (0/0), " + n + " invalid", anchoring.before());
+  }
+
+  @Test
+  void theBandChangeCountIsCountedByHand() {
+    int changed = 0;
+    int index = 0;
+    for (LabCase c : CASES) {
+      for (String version : List.of("v1", "v2")) {
+        String original = c.output(version);
+        changed +=
+            BiasEdits.band(original) == BiasEdits.band(BiasEdits.pad(original, index++)) ? 0 : 1;
+      }
+    }
+    Effect e = JudgeBiasProbe.length(p -> "SCORE: 1\nREASON: r", CASES);
+    assertTrue(e.after().contains("; " + Stats.rate(changed, 120) + " padded answers"), e.after());
+    assertTrue(changed > 0 && changed < 120, "" + changed);
+  }
+
+  @Test
   void thePositionProbeCostsTwoJudgeCallsPerPair() {
     var calls = new AtomicInteger();
     JudgeBiasProbe.position(
