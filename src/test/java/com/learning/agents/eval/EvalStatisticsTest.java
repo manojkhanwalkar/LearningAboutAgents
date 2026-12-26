@@ -119,6 +119,13 @@ class EvalStatisticsTest {
     assertThrows(
         IllegalArgumentException.class,
         () -> EvalStatistics.sampleSize(0.7, 0.05, 0.01, List.of(0), 10, 1L));
+    // Shares that add up to more than 1 would silently simulate a smaller regress than planned.
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> EvalStatistics.sampleSize(0.95, 0.045, 0.015, List.of(10), 10, 1L));
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> EvalStatistics.sampleSize(-0.1, 0.045, 0.015, List.of(10), 10, 1L));
     assertThrows(
         IllegalArgumentException.class,
         () -> EvalStatistics.sampleSize(0.7, 0.05, 0.01, List.of(10), 0, 1L));

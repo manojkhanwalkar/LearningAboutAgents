@@ -140,7 +140,8 @@ public final class EvalStatistics {
           || tokensPerJudgeCall < 0
           || centsPerMillionTokens < 0
           || tokensPerSecond < 1) {
-        throw new IllegalArgumentException("token counts and price cannot be negative");
+        throw new IllegalArgumentException(
+            "token counts and price cannot be negative, and throughput must be at least 1");
       }
     }
   }
@@ -193,10 +194,10 @@ public final class EvalStatistics {
       int resamples,
       long seed) {
     requireExperiments(experiments);
-    if (cases < 1 || bothPass < 0 || fix < 0 || regress < 0 || bothPass + fix + regress > 1.0) {
-      throw new IllegalArgumentException(
-          "need cases >= 1 and probabilities adding up to at most 1");
+    if (cases < 1) {
+      throw new IllegalArgumentException("need cases >= 1");
     }
+    requireShares(bothPass, fix, regress);
     boolean directional = fix > regress;
     var random = new SplittableRandom(seed);
     int unpaired = 0;
@@ -256,6 +257,12 @@ public final class EvalStatistics {
     return new boolean[][] {baseline, candidate};
   }
 
+  private static void requireShares(double bothPass, double fix, double regress) {
+    if (!(bothPass >= 0.0 && fix >= 0.0 && regress >= 0.0 && bothPass + fix + regress <= 1.0)) {
+      throw new IllegalArgumentException("need probabilities of at least 0 adding up to at most 1");
+    }
+  }
+
   private static int count(boolean[] flags) {
     int total = 0;
     for (boolean flag : flags) {
@@ -285,6 +292,7 @@ public final class EvalStatistics {
       int experiments,
       long seed) {
     requireExperiments(experiments);
+    requireShares(bothPass, fix, regress);
     long paired = Stats.sampleSizePaired(regress, fix, ALPHA, POWER);
     double baselineRate = bothPass + regress;
     long unpaired =

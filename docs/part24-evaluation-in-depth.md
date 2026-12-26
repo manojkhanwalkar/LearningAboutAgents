@@ -719,14 +719,19 @@ Read it like this.
   bootstrap interval, close to its nominal 5%.
 - *Simulation 2.* To see 3 points at 80% power with independent groups you need 3,437 cases per group; with the same
   cases and 6% of them discordant you need 521. At 60 cases McNemar's test finds the difference in 26 of 1,000
-  experiments, at 200 in 316, at 600 in 832, a little above the 80% the formula promises, because the formula is an
-  approximation. So 60 cases cannot reliably detect 3 points and several hundred can, if the versions are compared on
+  experiments, at 200 in 316, at 600 in 832. The formula promises 80% at 521 cases, and by the same normal
+  approximation 15%, 41% and 85% at 60, 200 and 600; the exact test gets less, most of all on few cases, because it is
+  conservative and the formula is an approximation. So 60 cases cannot reliably detect 3 points and several hundred can, if the versions are compared on
   the same cases.
 - *Simulation 3.* With ten identical variants, 889 of 1,000 experiments correctly show no winner without a correction:
   in 111 experiments, one of the ten "won" by chance. With the Holm-Bonferroni correction 986 do, and the correction
-  controls the chance of any false winner at 5% whatever the number of variants. The effect looks small because
-  McNemar's exact test is conservative and the ten variants share one baseline; with independent two-sided tests the
-  uncorrected chance of a false winner among ten is 1 - 0.95^10 = 40%.
+  controls the chance of any false winner at 5% whatever the number of variants. The uncorrected rate is well below
+  the 1 - 0.95^10 = 40% often quoted, for three reasons. That figure counts any significant difference, and a winner
+  must also be better: only one side of a two-sided 5% test, at most 2.5% per variant, 1 - 0.975^10 = 22% for ten.
+  McNemar's exact test is conservative: on 100 cases with 42% of them discordant its real two-sided level is about
+  3.5%, under 1.8% per side, so about 16% for ten independent tests. And the ten variants share one baseline: when
+  the baseline draws well no variant wins, when it draws badly several win together, so the chance of at least one
+  winner falls to the 11% printed.
 - *Simulation 4.* Treating 250 runs as 250 cases gives an interval of mean width 0.122 that holds the true rate in 694
   of 1,000 experiments: it claims 95% and delivers 69%. Resampling the 50 cases gives width 0.230 and 941 of 1,000.
   Running every case five times bought five runs of the same 50 cases, not 250 cases.

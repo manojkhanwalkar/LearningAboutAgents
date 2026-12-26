@@ -390,9 +390,9 @@ class StatsInferenceTest {
 
   @Test
   void pairedSampleSizeMatchesHandCalculation() {
-    // psi = 0.15 + 0.05 = 0.20, delta = 0.05 - 0.15 in size 0.05... here p01 - p10 = 0.05 with
-    // p10 = 0.075, p01 = 0.125: (1.959964 * sqrt(0.2) + 0.841621 * sqrt(0.2 - 0.0025))^2 / 0.0025
-    // = (0.876553 + 0.374021)^2 / 0.0025 = 625.55, rounded up to 626.
+    // p10 = 0.075, p01 = 0.125: psi = 0.20, delta = 0.05, and
+    // (1.959964 * sqrt(0.2) + 0.841621 * sqrt(0.2 - 0.0025))^2 / 0.0025
+    // = (0.876523 + 0.374026)^2 / 0.0025 = 625.55, rounded up to 626.
     assertEquals(626L, Stats.sampleSizePaired(0.075, 0.125, 0.05, 0.80));
     // psi = 0.06, delta = 0.03: (0.480 + 0.2046)^2 / 0.0009 = 520.9, rounded up to 521.
     assertEquals(521L, Stats.sampleSizePaired(0.015, 0.045, 0.05, 0.80));
