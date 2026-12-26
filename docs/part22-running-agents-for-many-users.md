@@ -385,7 +385,7 @@ flowchart LR
     H -->|"no"| X["done"]
     H -->|"yes"| Q{"bounded queue<br/>has room?"}
     Q -->|"no"| D["dropped and counted"]
-    Q -->|"yes"| R["redact, flatten,<br/>cap, escape, fence"]
+    Q -->|"yes"| R["flatten, redact,<br/>cap, escape, fence"]
     R --> J["judges: groundedness,<br/>policy, tone (PASS or FAIL)"]
     J --> W["day window<br/>counters only"]
     C --> W
@@ -418,10 +418,11 @@ notices) and to alert on noise (so that people stop reading alerts).
   bounded queue. When the queue is full the sample is dropped and counted (`droppedSamples`), and `observe` returns at
   once either way. A test holds the one worker on a latch and checks that requests keep returning and that the drops are
   counted. The model function has to carry its own timeout: a stuck call holds a worker.
-- **Judges see redacted text only.** The text is redacted first (`UnaryOperator<String>`, by default the earlier
-  `PersonalDataRedactor`; example 83 will replace it with a stronger one through this one argument), then control
-  characters are flattened, each field is cut to 800 characters, and the result is escaped and placed inside a fence the
-  prompt calls data. The redaction runs on the whole text up to 20,000 characters and the cut comes after it, because a
+- **Judges see redacted text only.** Control characters are flattened to spaces first, so a tab or line break inside a
+  phone or card number cannot slip past the patterns and be joined back into a clean number afterwards. Then the text is
+  redacted (`UnaryOperator<String>`, by default the earlier `PersonalDataRedactor`; example 83 will replace it with a
+  stronger one through this one argument), flattened again, each field is cut to 800 characters, and the result is
+  escaped and placed inside a fence the prompt calls data. The redaction runs on the whole text up to 20,000 characters and the cut comes after it, because a
   cut before redaction could leave half an email address that no pattern matches. A longer text, or a redactor that
   throws, skips the sample and counts it: nothing raw ever goes to a model. A test checks that the prompt holds neither
   the email nor the phone number from the trace.

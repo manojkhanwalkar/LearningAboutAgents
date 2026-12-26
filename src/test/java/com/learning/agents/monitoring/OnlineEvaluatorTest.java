@@ -172,6 +172,25 @@ class OnlineEvaluatorTest {
   }
 
   @Test
+  void controlCharactersCannotSplitPersonalDataPastTheRedactor() {
+    var prompts = new CopyOnWriteArrayList<String>();
+    Function<String, String> judge =
+        prompt -> {
+          prompts.add(prompt);
+          return "PASS";
+        };
+    try (var e = evaluator(judge, ALL)) {
+      e.observe(trace("c1", DAY1, "Call +44\t20\n7946\t0958", "Card 4111\t1111\t1111\t1111"));
+      assertTrue(e.awaitIdle(Duration.ofSeconds(5)));
+    }
+    assertEquals(3, prompts.size());
+    for (String prompt : prompts) {
+      assertFalse(prompt.contains("7946"), prompt);
+      assertFalse(prompt.contains("4111"), prompt);
+    }
+  }
+
+  @Test
   void redactorFailureAndOversizeTextSkipSampleWithoutCallingModel() {
     var calls = new CopyOnWriteArrayList<String>();
     Function<String, String> judge =

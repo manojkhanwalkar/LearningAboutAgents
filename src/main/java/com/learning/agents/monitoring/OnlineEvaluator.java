@@ -50,10 +50,10 @@ import java.util.regex.Pattern;
  * tone, on a bounded background executor: when its queue is full the sample is dropped and counted,
  * and the request never waits.
  *
- * <p>Judges see redacted text only: the session text is redacted first (by default {@link
- * PersonalDataRedactor}; pass another {@code UnaryOperator} to change it), then flattened, capped,
- * escaped and fenced. A judge must answer exactly {@code PASS} or {@code FAIL}; anything else is
- * counted as invalid and is never a pass.
+ * <p>Judges see redacted text only: the session text has its control characters flattened, then is
+ * redacted (by default {@link PersonalDataRedactor}; pass another {@code UnaryOperator} to change
+ * it), then capped, escaped and fenced. A judge must answer exactly {@code PASS} or {@code FAIL};
+ * anything else is counted as invalid and is never a pass.
  *
  * <p>Results are aggregated per UTC day (counters only, never raw sessions, at most {@link
  * Settings#maxDays()} days kept). Each day is compared with the three days before it: a
@@ -613,9 +613,13 @@ public final class OnlineEvaluator implements AutoCloseable {
     return text.equals("PASS") || text.equals("FAIL") ? text : "INVALID";
   }
 
-  /** Redact first, then flatten control characters, cap and escape. */
+  /**
+   * Flatten control characters, redact, flatten again, then cap and escape. Flattening comes first
+   * so a tab or line break cannot split a phone or card number past the redactor and be joined back
+   * into a clean one afterwards; the second pass covers a redactor that emits them.
+   */
   private String prepare(String text) {
-    String redacted = redactor.apply(text);
+    String redacted = redactor.apply(CONTROL.matcher(text).replaceAll(" "));
     String flat = CONTROL.matcher(redacted).replaceAll(" ");
     return PromptText.escape(PromptText.truncate(flat, MAX_PROMPT_CHARS));
   }
