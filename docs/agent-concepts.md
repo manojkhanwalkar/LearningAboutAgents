@@ -118,3 +118,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 110 | [Serving an agent over HTTP](part22-running-agents-for-many-users.md#110-serving-an-agent-over-http--serviceagenthttpservice) | `service.AgentHttpService` | Part 22 |
 | 111 | [Multi-tenancy and quotas](part22-running-agents-for-many-users.md#111-multi-tenancy-and-quotas--servicemultitenantagent) | `service.MultiTenantAgent` | Part 22 |
 | 112 | [Versioned configs and safe rollouts](part22-running-agents-for-many-users.md#112-versioned-configs-and-safe-rollouts--serviceconfigrollout) | `service.ConfigRollout` | Part 22 |
+| 113 | [Online evaluation and drift](part22-running-agents-for-many-users.md#113-online-evaluation-and-drift--monitoringonlineevaluator) | `monitoring.OnlineEvaluator` | Part 22 |

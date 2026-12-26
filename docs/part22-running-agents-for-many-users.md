@@ -6,8 +6,10 @@ Every sample so far is a `main` method for one person at a terminal. Serving an 
 in their own session, replies streamed as they happen, limits per customer, and prompts and models that change while
 people are using them. This part covers three things: the shape of an agent API (chapter 110), what must be kept apart
 when one service has several customers (chapter 111), and how to roll out a changed prompt or model safely (chapter
-112). Chapters 113 and 114 on production monitoring follow as their samples are built. Everything runs on the loopback
-address with scripted models, and the tests use real HTTP on a free port and never touch the network.
+112). Chapter 113 starts the production monitoring that chapter 114 completes: it scores a sample of live sessions away
+from the request path and alerts when quality or the mix of questions drifts (chapter 114 follows as its sample is built).
+Everything runs on the loopback address with scripted models, and the tests use real HTTP on a free port and never touch
+the network.
 
 ```mermaid
 flowchart LR
@@ -15,6 +17,8 @@ flowchart LR
     A --> C["112 versioned configs and rollouts<br/>canary, metrics, rollback"]
     T -.->|"a tenant id on every request"| C
     C -.->|"every trace carries the config version"| A
+    C --> O["113 online evaluation and drift<br/>sampled judges, daily windows, alerts"]
+    A -.->|"session traces"| O
 ```
 
 ---
@@ -370,6 +374,132 @@ refusing to name a winner.
 every request. Send canary traffic by something stable (a user or account id) rather than a fresh session when users
 compare experiences. Alert on a rollback, and keep a way to roll back by hand that does not need the metrics to agree.
 
+## 113. Online evaluation and drift — `monitoring.OnlineEvaluator`
+
+```mermaid
+flowchart LR
+    S["finished session"] --> C["code metrics<br/>every session, O(1)"]
+    S --> H{"SHA-256 of id<br/>in the 10% sample?"}
+    H -->|"no"| X["done"]
+    H -->|"yes"| Q{"bounded queue<br/>has room?"}
+    Q -->|"no"| D["dropped and counted"]
+    Q -->|"yes"| R["redact, flatten,<br/>cap, escape, fence"]
+    R --> J["judges: groundedness,<br/>policy, tone (PASS or FAIL)"]
+    J --> W["day window<br/>counters only"]
+    C --> W
+    W --> A{"min count AND<br/>min effect size?"}
+    A -->|"yes"| AL["alert that says what changed"]
+    A -->|"no"| Q2["no alert"]
+```
+
+**The idea.** An offline eval says the agent was good on your test set. It cannot say whether it is good on today's
+traffic, and traffic changes: a product launches, a policy is rewritten, a model is updated behind an alias. Monitoring
+is evaluation that never stops: cheap numbers for every session, a judged sample for quality, and a comparison of each
+day with the days before it. The two ways to get it wrong are to watch too little (a week of bad answers before anyone
+notices) and to alert on noise (so that people stop reading alerts).
+
+**How the sample does it.**
+- **Session traces.** `SessionTrace` is the shape example 78 records: ids, tool errors, turns, latency, tokens, cost in
+  micro-dollars (a `long`), whether a person took over, and the question and answer text that the judges read. The
+  constructor refuses a malformed id or a negative count. The simulation runs seven days on an injected clock and a
+  seeded random source; on day 5 a product launch brings "Aurora" questions that the agent handles badly (more
+  escalations, more tool errors, answers with nothing to back them).
+- **Code metrics on every session.** `observe` adds the session to its day window (counters only, so memory does not
+  grow with traffic) and returns. It does no model call and no embedding. At most `maxDays` (14) windows are kept; an older
+  one is evicted and counted, and a trace dated more than a day ahead of the clock is refused, so a bad timestamp cannot
+  push real days out.
+- **A stable 10% sample.** A session is judged when the first eight bytes of the SHA-256 of its id, taken as an unsigned
+  number modulo 10,000, are below 1,000. It is not `String.hashCode`, so sequential ids do not cluster, and the same
+  session is always in or out. A test over 20,000 ids finds between 9.25% and 10.75%, and another recomputes the
+  hash independently.
+- **Judges off the request path.** Sampled sessions go to a `ThreadPoolExecutor` with a fixed number of workers and a
+  bounded queue. When the queue is full the sample is dropped and counted (`droppedSamples`), and `observe` returns at
+  once either way. A test holds the one worker on a latch and checks that requests keep returning and that the drops are
+  counted. The model function has to carry its own timeout: a stuck call holds a worker.
+- **Judges see redacted text only.** The text is redacted first (`UnaryOperator<String>`, by default the earlier
+  `PersonalDataRedactor`; example 83 will replace it with a stronger one through this one argument), then control
+  characters are flattened, each field is cut to 800 characters, and the result is escaped and placed inside a fence the
+  prompt calls data. The redaction runs on the whole text up to 20,000 characters and the cut comes after it, because a
+  cut before redaction could leave half an email address that no pattern matches. A longer text, or a redactor that
+  throws, skips the sample and counts it: nothing raw ever goes to a model. A test checks that the prompt holds neither
+  the email nor the phone number from the trace.
+- **A strict label list.** A judge must answer exactly `PASS` or `FAIL`. `pass`, `PASS because...`, an empty reply and
+  an exception are all `invalid`: counted per judge and day, and never a pass.
+- **Windows and baselines.** Each day is compared with the up to three days before it. Quality uses the existing
+  `TwoProportionTest` on the judge pass rates. Topics use the share of sampled questions in each cluster: each question
+  is embedded (here `HashingEmbeddingModel`) and put with the nearest of four fixed centroids (orders, refunds, account,
+  aurora), or in `other` when nothing is close enough; the distance between today's shares and the baseline's is the
+  total variation distance, half the sum of the absolute differences.
+- **Alerts with a floor.** A quality alert needs at least 50 judged sessions today and in the baseline, a significant
+  difference at the 1% level **and** a fall of at least 10 points; a topic alert needs 50 sampled sessions on each
+  side and a distance of at least 0.20. The text names the change and where the failures are: "groundedness fell from
+  92% to 77% on 140 sampled sessions; 75% of failures are about aurora". Numbers use `Locale.ROOT`.
+- **Rules you can add.** `addRule(name, rule)` takes a function from today's `DayMetrics` and the baseline to an optional
+  alert text. Chapter 114 adds "refunds per ticket over 1" this way.
+- **A file for the dashboard.** `writeMetrics` writes the daily counters as JSON to a plain file name under a folder you
+  give it, through a temporary file and an atomic move. It holds counters, topic names and judge counts, and no session
+  text.
+
+**The real output** (a scripted run: seeded traffic and a placeholder judge whose labels come from a hash of the prompt,
+so it shows the mechanism, not a measurement of any model):
+
+```text
+Scripted run (seeded, made-up judge labels; not a measurement).
+day        sessions  esc%  toolErr  latency  cost/session  judged  ground  policy  tone  invalid  dropped
+2026-03-02      1400    6%       79   2019ms     $0.011024     147     92%     97%  100%        3        0
+2026-03-03      1400    6%       61   1982ms     $0.011016     128     91%     97%  100%        3        0
+2026-03-04      1400    5%       59   1998ms     $0.011077     138     94%     98%  100%        1        0
+2026-03-05      1400    7%       60   2027ms     $0.011082     137     91%     99%  100%        0        0
+2026-03-06      1400   16%      151   2417ms     $0.011078     141     77%     96%  100%        2        0
+2026-03-07      1400   15%      141   2464ms     $0.011062     137     72%     97%  100%        2        0
+2026-03-08      1400   15%      182   2468ms     $0.011006     136     65%     97%  100%        2        0
+metrics written to monitoring/daily-metrics.json
+
+ALERT 2026-03-06 [groundedness-drop] groundedness fell from 92% to 77% on 140 sampled sessions; 75% of failures are about aurora
+ALERT 2026-03-06 [topic-drift] topic mix moved (distance 0.32 on 141 sampled sessions): aurora rose from 0% to 21%
+ALERT 2026-03-07 [groundedness-drop] groundedness fell from 87% to 72% on 137 sampled sessions; 87% of failures are about aurora
+ALERT 2026-03-07 [topic-drift] topic mix moved (distance 0.25 on 137 sampled sessions): aurora rose from 7% to 32%
+ALERT 2026-03-08 [groundedness-drop] groundedness fell from 80% to 65% on 134 sampled sessions; 94% of failures are about aurora
+ALERT 2026-03-08 [topic-drift] topic mix moved (distance 0.20 on 136 sampled sessions): aurora rose from 18% to 38%
+```
+
+Days 1 to 4 stay quiet although the pass rate wobbles by a few points; day 5 fires, and the alert already points at the
+new product. Days 6 and 7 keep firing, but each says "from 87%" and "from 80%" and not "from 92%": the baseline of the
+three days before now includes the bad days. A baseline that moves with the data comes to accept a problem that lasts, so
+a real system also compares with a fixed reference period. The `invalid` column shows replies that were not a clean label (one in 200 here), counted instead of
+being read as a pass.
+
+**Going deeper.**
+- *Why sample and not judge everything.* A judge call costs about as much as the answer it checks. Ten percent
+  gives about 140 verdicts a day here, enough to see a 15-point change; the cheap metrics cover every session. The rate
+  is a setting, and the hash makes a rerun on the same traffic judge the same sessions.
+- *Why a minimum count and a minimum effect size.* The first alone alerts on a trivial change measured over a huge
+  number of sessions; the second alone alerts on a big swing over six sessions. A test with 1,000 sessions a day and a
+  6-point fall checks that a significant but small change stays quiet.
+- *Why drop and count instead of waiting.* A request that waits for a judge turns a slow judge model into a slow product.
+  The count tells you the sample is thinner than planned.
+- *Why topic drift.* Quality scores fall after the questions change, and the topic shares change before. They also
+  explain a fall: "75% of failures are about aurora" is a different next step from "everything got worse".
+- *Limits.* The judges are another model and make mistakes; a judge from the same family as the agent tends to like its
+  answers. Topics are measured on the sampled sessions, not all of them, and the four centroids are fixed: a new topic
+  with no centroid lands in `other`. The redactor is pattern based and not a guarantee. The three-day baseline is
+  blind to slow drift, and nothing corrects for looking at many rules every day, so some false alerts are expected.
+  The simulation's numbers are invented.
+
+**What to look for.** Days 1 to 4 with no `ALERT` lines; the first `ALERT` on 2026-03-06 naming `aurora`; the `invalid`
+column above zero while the pass rates ignore it; `dropped` at 0 because the queue is large enough for 140 samples.
+
+**Try this.**
+- Set `sampleBasisPoints` to 100 (1%) and see that the alert no longer fires: the sample is below the minimum count.
+- Change a judge to answer `pass` in lower case and watch every verdict become `invalid`.
+- Replace the redactor with `text -> text` and read the prompts the judge function receives.
+
+**In production.** Send the daily JSON to the dashboard you already have and page on the alerts, not the table. Keep a
+human-labelled set of sessions to check the judges against, re-check it when you change the judge model, and store the
+judge verdicts with the session id (not the text) so a disputed alert can be traced.
+
+---
+
 ---
 
 ## Check yourself
@@ -400,3 +530,11 @@ Chapter 112:
 - What stops the rollout from deciding after six canary sessions?
 - Name two ways a canary can be judged worse. Which one needs a threshold you choose, and which needs a sample size?
 - With 50 canary sessions, why does the A/B report say "not enough data yet" while the rollout has already promoted the canary?
+
+Chapter 113:
+- Why is the sample chosen by a hash of the session id, and what would `String.hashCode` do to it?
+- What happens to a sampled session when the judge queue is full, and why is that better than waiting?
+- Why is the session text redacted before it is cut to length, and what happens when the redactor fails?
+- A judge replies "PASS, it looks fine". What is counted, and why is that not a pass?
+- Why does an alert need both a minimum count and a minimum effect size? Give a case that each one alone gets wrong.
+- Why do the alerts on days 6 and 7 start from a lower pass rate than the one on day 5, and what would you add to catch a problem that lasts?
