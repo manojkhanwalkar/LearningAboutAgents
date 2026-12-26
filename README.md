@@ -270,6 +270,18 @@ browser by itself: to use a real one, install it once with
 | `browser.WebNavigatorAgent` | **Navigating the web**: compact accessibility snapshots with numbered references, actions by reference, an allowed origin, secrets typed by the tool and approval before submitting. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.browser.WebNavigatorAgent` |
 | `browser.SelfHealingWebAgent` | **Recovering from site changes**: recorded steps replayed with element-state waits, the agent called only for a failed step, and the recording healed for next time; compared with script-only and agent-only runs. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.browser.SelfHealingWebAgent` |
 
+**Coding agents**
+
+A coding agent's work ends in a pull request a person can review: a branch, small commits with clear messages, a
+description with evidence, and no pushes to a protected branch. Read it in
+[Part 21](docs/part21-browsers-and-code.md). Both examples run on a bare Git repository in a temporary folder (through
+Eclipse JGit) and a fake code host with branch protection, pull requests and review threads; nothing touches the network
+or a real remote.
+
+| Example | Concept | Run |
+|---|---|---|
+| `coding.GitWorkflowAgent` | **Git and pull requests**: branch, commits with checked messages, a pull request with test evidence, branch protection, and a rebase conflict resolved and re-tested. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.coding.GitWorkflowAgent` |
+
 **Agents as a service**
 
 Every sample so far is a `main` method for one person at a terminal. Serving an agent means many users at once, each in

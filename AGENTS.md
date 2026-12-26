@@ -95,7 +95,8 @@ src/main/java/com/learning/agents/
                              # semantic cache, record and replay
   fakes/                     # local fake SaaS services on JDK HttpServer, port 0: OAuth server (device flow), billing,
                              # ticketing (signed webhooks), CRM, calendar, task tracker, warehouse; scopes, rate limits,
-                             # cursors, idempotency keys; one seeded company (Company)
+                             # cursors, idempotency keys; one seeded company (Company); the code host (CodeHostService, example 73: a bare Git repository
+                             # behind a JGit receive-pack that enforces branch protection, pull requests, review threads, CI statuses)
   integrations/              # tools that call real services over HTTP: OAuth consent and secrets, resilient clients,
                              # webhooks, schedules and polling (from example 64)
   workflow/                  # long-running business processes: hybrid workflow, sagas with compensation (from example 67)
@@ -107,6 +108,9 @@ src/main/java/com/learning/agents/
   browser/                   # browser agents (Part 21): BrowserDriver (Playwright and in-memory fake), FakeSite and FakeSiteServer (the local test site),
                              # SnapshotBuilder (numbered references), Origin (allowlist), ReportCsv, WebNavigatorAgent (example 71),
                              # SelfHealingWebAgent with RecordedStep, Recording and RecordingStore (example 72)
+  coding/                    # coding agents (Part 21): GitRepo (JGit clone of one local bare remote, hooks and filters refused),
+                             # GitTools (the tools with their rules), CommitChecks, CodingSeed, CodeHostClient, HostTransport,
+                             # GitWorkflowAgent (example 73)
   service/                   # agents as a service (Part 22): TokenBucket (shared rate limit), SessionStore (memory and file),
                              # AgentHttpService (HTTP, server-sent events, limits, API keys; example 78), TenantContext (a ScopedValue
                              # every store, cache and tool requires), MultiTenantAgent with its per-tenant stores, cache, quota and tools
@@ -151,6 +155,11 @@ src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software
   layer: build models with `OllamaConfig.chatModel(name, 0)` when your code retries.
 - Harness examples (`harness/`) build on `harness.core` and share its reply protocol, stop reasons and event stream; events hold
   names and sizes only, and the JShell used by the sample workspace is not a security sandbox.
+- Coding samples (`coding/`) use Eclipse JGit on local folders only: one bare repository is the remote, pushes go through
+  the fake host's receive-pack (the host enforces branch protection, not the client), and no hook, filter driver or
+  command from a repository ever runs (`GitRepo` refuses hook files, command settings, filters, links and submodules).
+  Edits go through `SandboxedWorkspace`; commit and pull request text is checked by `CommitChecks` against the real
+  test result.
 - Browser samples (`browser/`) put their logic above `BrowserDriver` and test it on `FakeBrowserDriver`; only
   `PlaywrightDriver` touches Playwright, never downloads a browser (it always sets `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`
   for the driver) and its test is skipped with a message when no Chromium is installed. Page text is untrusted:
