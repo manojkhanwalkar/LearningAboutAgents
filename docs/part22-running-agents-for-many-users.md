@@ -1,6 +1,6 @@
 # Part 22: Running agents for many users
 
-[Guide home](README.md) · Previous: [Part 21, Beyond APIs: browsers and code](part21-browsers-and-code.md)
+[Guide home](README.md) · Previous: [Part 21, Beyond APIs: browsers and code](part21-browsers-and-code.md) · Next: [Part 23, Privacy and local models](part23-privacy-and-local-models.md)
 
 Every sample so far is a `main` method for one person at a terminal. Serving an agent means many users at once, each
 in their own session, replies streamed as they happen, limits per customer, and prompts and models that change while

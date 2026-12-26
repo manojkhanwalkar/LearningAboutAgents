@@ -3,16 +3,20 @@
 [Guide home](README.md) · Previous: [Part 22, Running agents for many users](part22-running-agents-for-many-users.md)
 
 An agent copies what people tell it into prompts, traces, indexes, caches, memory, eval sets and review queues, and every
-copy is a place where personal data can leak or outlive its purpose. This part covers keeping personal data out of
-places that do not need it (chapter 115) and finding and removing all of it when a person asks, or when its time is up
-(chapter 116). Chapters 117 and 118 on local models follow as their samples are built. Everything runs with scripted
-replies and fictional data, and the tests never touch a network.
+copy is a place where personal data can leak or outlive its purpose; an agent that runs on your own machine also has
+limits that hosted models hide. This part covers keeping personal data out of places that do not need it (chapter 115),
+finding and removing all of it when a person asks, or when its time is up (chapter 116), and the context window of a
+local model (chapter 117). Chapter 118 on differences between model families follows as its sample is built.
+Everything runs with scripted replies and fictional data, and the tests never touch a network. Unlike most samples,
+chapter 117's main lesson needs `LLM_BACKEND=ollama`: the placeholder only shows how the measurement works.
 
 ```mermaid
 flowchart LR
     R["115 redacting personal data<br/>detectors, placeholders, vault"] --> I["116 retention, access and deletion<br/>inventory, export, sweep, holds"]
     R -.->|"placeholders and vault mappings<br/>are derived data to delete"| I
     I -.->|"fewer copies means<br/>less to find"| R
+    L["117 context window limits<br/>num_ctx, truncation, guard"] -.->|"a guard before every call"| H["the harness loop"]
+    L --> Q["118 model differences<br/>(follows as built)"]
 ```
 
 ---
@@ -287,6 +291,102 @@ who may place and lift a hold.
 
 ---
 
+## 117. Context window limits — `local.ContextWindowLimits`
+
+```mermaid
+flowchart LR
+    S["/api/show<br/>supported length, num_ctx"] --> R["print both"]
+    P["instruction + filler docs + question"] --> G{"ContextGuard<br/>estimate <= num_ctx - reserve?"}
+    G -->|"yes"| M["model call"]
+    G -->|"no, drop oldest docs fits"| C["compacted prompt"] --> M
+    G -->|"no, even bare prompt too big"| X["refused with a message"]
+    M --> D{"reported tokens<br/>below the estimate?"}
+    D -->|"yes, beyond tolerance"| T["truncation detected"]
+    D -->|"no"| K["whole prompt was read"]
+```
+
+**The idea.** A model has a maximum context length it was trained for, but the server decides how much of it a request
+may use. Ollama runs each model with `num_ctx`, which can be far smaller than the model supports (older releases
+defaulted to 4096 tokens; newer ones pick a default by available memory, so check yours). A prompt longer than that is
+cut without an error, and it is cut at the start, where the system prompt and the instructions live. The agent then
+answers confidently, ignoring rules it never saw.
+
+**How the sample does it.**
+- **Reading the model** (`ContextWindowLimits.fetchDetails`). A POST to `/api/show` on the base URL from
+  `OllamaConfig`, through `java.net.http` with a connect timeout and a request timeout, only `http` or `https`, the
+  response read through a 1 MiB cap and parsed with Jackson. The supported length is the
+  `<architecture>.context_length` entry of `model_info`, and `num_ctx` is a line of the `parameters` text. When the
+  model has no `num_ctx` line the server's default applies; the sample says so and assumes 4096 for its own arithmetic.
+- **Setting it.** `OllamaConfig.chatModelWithContext(name, numCtx)` builds the model with the LangChain4j builder's
+  `numCtx(...)` option (checked with `javap` on `OllamaChatModel$OllamaChatModelBuilder` in langchain4j-ollama 1.22.0),
+  which is sent as `num_ctx`.
+- **Estimate and detector.** `estimateTokens` is characters divided by 4, rounded up: a rule of thumb for English that
+  is off for code, numbers and other scripts. `isTruncated(reported, estimated, tolerance)` is true when the server's
+  prompt token count (Ollama's `prompt_eval_count`) is more than the tolerance (10%) below the estimate. Equal counts and
+  counts inside the tolerance are not truncation, and the tests check both sides of the line.
+- **The sweep.** Prompts of 5 to 120 filler documents with `End every answer with the word PINEAPPLE.` at the very start
+  and a plain question at the end. The cut-off is the first size whose answer lacks PINEAPPLE.
+- **The position test.** One fact (`The vault code is 7391.`) placed in the first, middle or last of 60 documents, and
+  recall is whether the answer has the code. A server that cuts from the start loses the first, then the middle.
+- **The guard** (`ContextGuard`). Before each call it estimates the rendered prompt and compares it with
+  `num_ctx - reserve` (room for the reply). At exactly the limit the prompt passes; one token over, it drops the oldest
+  documents until it fits, keeping the instruction and the question; if even those do not fit, it refuses with a message
+  made of counts only and never calls the model. A reserve that is not smaller than `num_ctx` is rejected. The repo's
+  `ContextCompactionAgent` compacts an agent's working context over many steps and does not fit one prompt, so the guard
+  uses the simplest compaction that keeps what matters. Documents are untrusted text: escaped, flattened to one line,
+  capped and fenced in `<doc>` tags.
+- **The placeholder** (`FakeLocalModel`). Keeps only the last `num_ctx` tokens of any prompt (at 4 characters each),
+  answers from what is left, and reports the kept count like `prompt_eval_count`. Its timings are scripted from the kept
+  size, not measured. The real path goes only through `LlmProvider` and `OllamaConfig`; with Ollama the first-token column
+  is the total time of the (non-streaming) call.
+
+**What the run prints** (a scripted run on the placeholder, not a measurement; abridged to the lines that matter).
+
+```text
+Model (scripted placeholder) supports 131072 tokens; this server will use num_ctx 2048
+
+Sweep at num_ctx 2048
+docs  estimated  reported  cut?  PINEAPPLE  first-token-ms  tok/s
+  20       1705      1705  no    kept                  253   31.0
+  25       2126      2048  no    LOST                  296   27.5
+  40       3390      2048  yes   LOST                  296   27.5
+The instruction is first lost at 25 documents.
+Fact recall with 60 documents: start no, middle no, end yes (33%)
+
+Sweep at num_ctx 8192
+ 120      10130      8192  yes   LOST                 1064    4.0
+The instruction is first lost at 120 documents.
+Fact recall with 60 documents: start yes, middle yes, end yes (100%)
+
+Guard at num_ctx 2048, reserve 256
+10 documents: PASS; fits: 862 of 1792 tokens
+90 documents: COMPACTED; compacted: dropped 69 oldest documents, 1789 of 1792 tokens
+  instruction kept after the guard
+Tiny window: refused: instruction and question need 20 tokens, budget is 1 (num_ctx 2)
+```
+
+**What to look for.** At 25 documents the prompt is only 4% over the window, so the reported count (2048) is inside the
+10% tolerance and the detector stays silent while the instruction is already gone: the answer is the better signal for a
+small overflow, and the count is the better signal for a large one. Raising `num_ctx` moves the cut-off but speed drops
+(in the scripted numbers, and in real ones, because the cost of a long prompt grows). The guard keeps the instruction at
+every size, and the cost is that old documents are dropped on purpose.
+
+**Try this.**
+- Change `DEFAULT_TOLERANCE_PERCENT` to 2 and see 25 documents flagged.
+- Set the guard's reserve to 2000 and watch more documents dropped.
+- With a real server, run with `LLM_BACKEND=ollama` and compare the printed numbers with these (never share prompts
+  that hold personal data with a model you do not control).
+
+**Limits.** The fake model cuts exactly at `num_ctx` and recalls perfectly inside it; real models also forget facts in
+the middle of a long prompt that does fit, and real tokenizers disagree with the 4-characters rule. The scripted timings
+show a trend, not a speed. The real path was not run for this chapter.
+
+**In production.** Set `num_ctx` explicitly, put a guard in front of every call, record the reported prompt token count
+with each trace, and alert when it is lower than your estimate by more than the tolerance. Never log prompt text for it:
+sizes and counts are enough.
+
+---
+
 ## Check yourself
 
 Chapter 115:
@@ -307,3 +407,10 @@ Chapter 116:
 - Why is a placeholder such as `<EMAIL_1>` only searched for in the user's own conversations?
 - What would you search for if the person asked you to delete everything and gave only a name, and what is the limit?
 
+Chapter 117:
+- Where does Ollama cut a prompt that is longer than `num_ctx`, and what does the model do afterwards?
+- Why does a 4% overflow slip past a 10% detector, and what would you check instead?
+- What does the guard do at exactly `num_ctx` minus the reserve, and one token over?
+- Why is a reserve equal to `num_ctx` rejected?
+- Why is the fact in the middle of the prompt lost later than the one at the start, and what real-model effect does the
+  fake model not show?

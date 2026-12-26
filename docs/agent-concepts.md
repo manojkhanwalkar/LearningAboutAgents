@@ -122,3 +122,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 114 | [Incident drill](part22-running-agents-for-many-users.md#114-incident-drill--monitoringincidentdrill) | `monitoring.IncidentDrill` | Part 22 |
 | 115 | [Redacting personal data](part23-privacy-and-local-models.md#115-redacting-personal-data--privacypiiredaction) | `privacy.PiiRedaction` | Part 23 |
 | 116 | [Retention, access and deletion](part23-privacy-and-local-models.md#116-retention-access-and-deletion--privacyretentionanddeletion) | `privacy.RetentionAndDeletion` | Part 23 |
+| 117 | [Context window limits](part23-privacy-and-local-models.md#117-context-window-limits--localcontextwindowlimits) | `local.ContextWindowLimits` | Part 23 |
