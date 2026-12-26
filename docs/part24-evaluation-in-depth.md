@@ -14,7 +14,7 @@ people before anyone relies on it. Everything runs with scripted replies, and th
 ```mermaid
 flowchart LR
     H["human labels<br/>two annotators + adjudication"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
-    J --> T["test sets<br/>123 coverage and slices"]
+    J --> T["test sets<br/>123 coverage and slices, 125 contamination checks"]
     T --> R["run evals<br/>121 simulated users"]
     R --> A["analyze"]
     A --> G["CI gate"]
@@ -690,6 +690,126 @@ so the example says nothing about wording.
 
 ---
 
+## 125. Contamination checks — `eval.ContaminationCheck`
+
+```mermaid
+flowchart TD
+    F["frozen set<br/>(canary string on every case)"] --> D{"three detectors"}
+    T["scan targets<br/>prompt, few-shot, skill, memory,<br/>corpus, cassette, optimizer output"] --> D
+    D --> E["exact: case id or canary"]
+    D --> W["8-word overlap"]
+    D --> S["embedding similarity"]
+    E --> H["hits: detector, target, case id,<br/>evidence size (never the text)"]
+    W --> H
+    S --> H
+    H --> X{"a frozen case leaked?"}
+    X -->|"yes"| N["exit code 1: the CI gate blocks"]
+    X -->|"no"| Z["exit code 0<br/>(other sets: reported, not failing)"]
+```
+
+**The idea.** A test case that leaks into the system under test stops measuring anything. If a question sits in a
+few-shot example, the model has seen it; if its reference answer sits in a corpus document, retrieval hands over the
+answer; if a recorded reply or an optimizer's output names the customer of a test case, the next run is a memory test.
+The scores go up and nothing got better, and no one notices, because a leak looks like progress. Leaks are also
+quiet: nobody pastes a test case into a prompt on purpose, it arrives through a skill file copied from a ticket, a
+cassette recorded on the test questions, or an optimizer that copies a failing case into the prompt it writes (which
+is what an optimizer is built to do). So the check is automatic, runs over everything the agent can read, and fails
+the build when the **frozen set** (chapter 123, the cases never used for tuning) leaks. Cases of the other sets are
+reported but do not fail the run, because the regression and challenge sets are allowed to guide development; a leak
+there is information, not a violation.
+
+**How the sample does it.**
+- *Targets.* A `ScanTarget` is a kind (`PROMPT`, `FEW_SHOT`, `SKILL`, `MEMORY`, `CORPUS`, `CASSETTE`,
+  `OPTIMIZER_OUTPUT`), a name and a text of at most 200,000 characters. `loadDirectory` and `loadFile` read the real
+  ones read-only: only `.md` and `.txt` files under a root resolved with `toRealPath`, symbolic links not followed
+  (a link, or a file whose real path leaves the root, is skipped), files over 100,000 bytes skipped, at most 200 files.
+  Every skip is counted, not silent. A cassette's JSON escapes are turned back into spaces and quotes first, so it
+  reads like the prompts it holds. The three planted leaks live in in-memory copies; no repository file is touched.
+- *Detector 1, id and canary.* `stampCanaries(cases, seed)` gives every case `CANARY-` and the first 16 hex characters
+  of SHA-256 over `seed:id`: the same seed gives the same canary, and a test checks all 60 frozen canaries exist and
+  differ. A case id counts only as a whole token (`pool-00031` is not found inside `pool-000310`), and a canary only in
+  its exact shape. This detector has no false positives, and nothing to tune. Its hit carries the marker itself as
+  the excerpt, because the marker is not test content.
+- *Detector 2, word overlap.* The text is normalised (NFKC, lower case, punctuation and symbols stripped, whitespace
+  collapsed) and cut into 8-word runs; the runs of every case's question and expected text go into a hash map, and each
+  target is slid over once, so the work is linear in the text, with no pairwise scan. A case text of 4 to 7 words (the
+  frozen questions are about 7) is matched as one whole phrase; a text under 4 words cannot be checked and is counted
+  (`unmatchable`). A run found in more than three cases is *boilerplate* and is left out of the index (the report
+  counts them); a hit's `evidenceSize` is the number of matching runs. A case whose matching runs are all explained
+  by a case that matches strictly more of them is not listed, so a leaked question is not reported along with the
+  other questions of the same template.
+- *Detector 3, embedding similarity.* Targets are cut into passages of 12 words with a step of 6, at most 400 per
+  target (a longer target is cut and counted), each passage is embedded, and the closest case text is taken; a score
+  of 0.80 or more, on the `(cosine + 1) / 2` scale where 0.5 means unrelated, is a hit, one per target and case.
+  The threshold is a measured choice, not a standard (below).
+- *Output and exit code.* `run(frozen, others, targets, embeddings, out)` stamps the canaries, scans, prints a table
+  with a sanitised, capped target name, the case id, the set of the case and the evidence size, and returns 0 (clean),
+  1 (a frozen case leaked) or 2 (nothing to check, duplicate ids across sets, an id with odd characters, over a cap).
+  `main` calls `System.exit` only for a non-zero code, so the CI gate of example 96 can call `run` directly and read
+  the code. A hit never prints the leaked text.
+
+**Run it.** Placeholder-only: `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.ContaminationCheck`. The data
+is the repository's own skills and corpus, a cassette recorded into a temporary folder, a prompt and a memory line,
+checked against the 60 frozen and 120 regression cases of chapter 123. This is a scripted run, not a measurement of
+any agent. The real output:
+
+```
+== Real targets, read only ==
+Scanned 41 targets for 60 frozen and 120 other cases (468 passages embedded, 27 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
+No hits.
+exit code 0
+
+== Three leaks planted in in-memory copies ==
+Scanned 44 targets for 60 frozen and 120 other cases (480 passages embedded, 27 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
+detector       kind              target                        case        set      evidence
+ID_OR_CANARY   OPTIMIZER_OUTPUT  optimizer-round-3             pool-00088  frozen   10 chars
+WORD_OVERLAP   FEW_SHOT          few-shot-refund               pool-00031  frozen   4 matching word runs
+WORD_OVERLAP   CORPUS            corpus/faq-notes.md           pool-00071  frozen   4 matching word runs
+EMBEDDING      FEW_SHOT          few-shot-refund               pool-00031  frozen   score 0.900 over 12 words
+EMBEDDING      CORPUS            corpus/faq-notes.md           pool-00071  frozen   score 0.929 over 12 words
+exit code 1 (a frozen case leaked)
+
+clean run exit code 0, planted run exit code 1
+```
+
+Read it like this.
+- *The clean run.* 41 targets (7 skill files, 31 corpus files, a prompt, a memory line and a cassette) and no
+  hits, with all three detectors on. The repository's skills and corpus do not overlap the frozen set: they are about
+  the fictional company's products, and the frozen questions are customer messages. That is a measured result on these
+  files, not a promise about any other repository.
+- *Leak 1, a question as a few-shot example.* The word-overlap detector finds `pool-00031` (the question, 4 matching
+  8-word runs) and so does the embedding detector (0.900). The canary and id detector says nothing, correctly: the
+  example does not contain the id.
+- *Leak 2, a reference answer in a corpus document.* The three reference answers of the frozen set are shared
+  templates ("Answers from the policy and the order record; no money moves."), so an answer alone names no case and the
+  boilerplate rule drops it: no detector can find a leak that is only shared text. The planted document therefore files
+  the answer under its question, as a FAQ entry does, and both the overlap and the embedding detector find `pool-00071`
+  through the question. A frozen set with case-specific reference answers would also be found by the answer alone.
+- *Leak 3, an optimizer prompt that names a test customer.* Only the id detector fires (`pool-00088`, 10 characters):
+  the optimizer's text shares no 8-word run and no meaning with the case, just its name. This is the case canaries are
+  for. The three planted leaks give three exit-1 reasons from three different detectors, and the planted run exits 1.
+- *The threshold.* On the real files the highest embedding score of any passage against any case was 0.71; the planted
+  leaks scored 0.87 to 0.93. The threshold 0.80 sits between them. With 41 clean targets and three planted leaks this
+  is a gap, not a calibration: a different corpus needs its own clean maximum, and a real embedding model has a
+  different scale.
+
+**Limits, said plainly.**
+- The embedding model of the placeholder run is the hashing model of the repository (shared words, no meaning), so the
+  third detector finds lightly edited copies, not true paraphrases. The test with a changed wording passes, a
+  paraphrase with different words would not. A real embedding model (`LLM_BACKEND=ollama`) finds paraphrases and has
+  its own score scale and false positive rate; this was not run, and the threshold would have to be re-measured.
+- The checks find text that is *in* the targets. A model that memorised a public test set in training is not in any
+  target; canary strings help there only if you can query the model for them, which this sample does not do.
+- The optimizer output is an in-memory text: the repository's prompt optimizer returns its prompts as data and writes
+  no file, so there is nothing to load from disk. A project that stores optimizer output as files loads it with
+  `loadDirectory(Kind.OPTIMIZER_OUTPUT, ...)`.
+- A word run shared by more than three cases is ignored and a case text under four words cannot be matched; both are
+  counted in the report so a reader can see how much was left out (27 runs and 0 texts here).
+- The id detector reads tokens made of letters, digits, `_` and `-`; an id with other characters is refused with exit
+  code 2 rather than half checked.
+
+---
+
 ## 126. Statistics for evals — `eval.EvalStatistics`
 
 ```mermaid
@@ -931,6 +1051,17 @@ Chapter 123:
 - Why can the frozen set not be drawn from the cases of the regression set?
 - Which parts of a case does the content hash cover, and why is each field written with its length?
 - A slice has 8 cases and a pass rate of 0.75. What does the report print, and why is it not compared with another slice?
+
+Chapter 125:
+- Why does the planted optimizer prompt trip only the id detector, and the pasted question trip the other two?
+- What does a canary string cost to add, and what is the one thing it cannot catch?
+- Why is a word run shared by more than three cases left out of the index, and what does that make impossible to find?
+- Why is the overlap detector linear in the text, and what would a pairwise scan cost on 200,000 characters?
+- A leaked question is reported next to the other questions of its template. What rule keeps the list short, and when
+  does it keep two cases that tie?
+- The highest clean score was 0.71 and the planted leaks scored 0.87 or more. Why is a threshold of 0.80 not yet a
+  calibration?
+- A regression-set question appears in a few-shot example. What does `run` return, and why?
 
 Chapter 126:
 - Why does the unpaired test find a real 4-point difference in 4 of 1,000 experiments when McNemar's test finds it in 552?

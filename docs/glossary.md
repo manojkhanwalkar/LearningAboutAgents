@@ -300,3 +300,5 @@
 | **Regression set** | The stable test set run on every change, so a drop means something changed; cases are added or removed only through a versioned change with a reason |
 | **Challenge set** | Hard and new cases the agent is expected to fail at first; it shows where to improve and is not a pass gate until the agent catches up |
 | **Frozen set** | A held-out test set never used for prompt tuning, examples or optimizer input, only for final checks; its content hash and canary strings (chapter 125) let you prove it stayed unseen |
+| **Contamination** | A test case that has leaked into the system under test (a few-shot example, a skill line, a memory, a corpus document, a recording, an optimizer's prompt), so the agent can look the answer up and a higher score no longer means a better agent |
+| **Canary string** | A unique marker (`CANARY-` and 16 hex characters derived from a seed and the case id) stamped on every frozen test case; finding it anywhere outside the test set proves the case leaked, with no false positives |
