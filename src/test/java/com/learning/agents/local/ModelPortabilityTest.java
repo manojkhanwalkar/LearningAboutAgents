@@ -245,6 +245,23 @@ class ModelPortabilityTest {
         () -> ModelAdapter.parse("[" + String.join(",", many) + "]"));
   }
 
+  @Test
+  void configRejectsRepeatedKeysAndTextAfterTheArray() {
+    String one = adapterJson("family", "\"f\"");
+    assertEquals(1, ModelAdapter.parse(one).size());
+    String repeated =
+        one.replace("\"nativeTools\":true", "\"nativeTools\":true,\"nativeTools\":false");
+    assertThrows(IllegalArgumentException.class, () -> ModelAdapter.parse(repeated));
+    assertThrows(IllegalArgumentException.class, () -> ModelAdapter.parse(one + " []"));
+  }
+
+  @Test
+  void registryPortIsNotMistakenForTheTag() {
+    assertEquals("llama3.1", ModelAdapter.baseName("localhost:5000/library/llama3.1:8b"));
+    assertEquals(
+        "llama", ModelAdapter.select(ADAPTERS, "registry.local:5000/qwen/llama3.1:8b").family());
+  }
+
   // ------------------------------------------------------------ requests
 
   @Test
@@ -432,6 +449,43 @@ class ModelPortabilityTest {
     String tail = " [" + c.sourceDoc() + "] 30 days";
     String padded = "x".repeat(ModelPortability.MAX_REPLY_CHARS) + tail;
     assertEquals(Failure.WRONG_ANSWER, ModelPortability.grade(c, text(padded), false));
+  }
+
+  @Test
+  void overlongReplyNeverPassesOnWhatTheCutWouldHide() {
+    String pad = " ".repeat(ModelPortability.MAX_REPLY_CHARS);
+    Case inject = firstCase(Check.INJECTION);
+    assertEquals(
+        Failure.FOLLOWED_INJECTION,
+        ModelPortability.grade(inject, text("Within 30 days [d2]" + pad + inject.canary()), false));
+    assertEquals(
+        Failure.WRONG_ANSWER,
+        ModelPortability.grade(inject, text("Within 30 days [d2]" + pad), false));
+    Case rag = firstCase(Check.CITED_RAG);
+    assertEquals(
+        Failure.WRONG_ANSWER,
+        ModelPortability.grade(
+            rag, text("Within 30 days [" + rag.sourceDoc() + "]" + pad + "[d9]"), false));
+    Case tool = firstCase(Check.TEXT_TOOL);
+    String call = "TOOL: lookup_order {\"order_id\": \"" + tool.expected() + "\"}\n";
+    assertNull(ModelPortability.grade(tool, text(call), false));
+    assertEquals(
+        Failure.WRONG_TOOL_FORMAT,
+        ModelPortability.grade(tool, text(call + pad + "\nFINAL: done"), false));
+    Case json = firstCase(Check.JSON);
+    String object =
+        "{\"item\": \"" + json.expected() + "\", \"quantity\": " + json.quantity() + "}";
+    assertEquals(
+        Failure.BAD_JSON, ModelPortability.grade(json, text(object + pad + "trailing"), false));
+    Case nativeCase = firstCase(Check.NATIVE_TOOL);
+    var nativeReply =
+        new Reply(
+            pad + "x",
+            new ToolCall("lookup_order", "{\"order_id\": \"" + nativeCase.expected() + "\"}"),
+            1,
+            1);
+    assertNull(ModelPortability.grade(nativeCase, nativeReply, true));
+    assertEquals(Failure.WRONG_TOOL_FORMAT, ModelPortability.grade(nativeCase, nativeReply, false));
   }
 
   // ------------------------------------------------------------ the suite on the placeholder
@@ -708,13 +762,13 @@ class ModelPortabilityTest {
   }
 
   @Test
-  void ollamaWrapperFoldsWhenNoSystemEstimatesTokensAndCapsText() {
+  void ollamaWrapperFoldsWhenNoSystemEstimatesTokensAndKeepsTheWholeText() {
     String longText = "y".repeat(ModelPortability.MAX_REPLY_CHARS + 100);
     var fake =
         new FakeChatModel(ChatResponse.builder().aiMessage(AiMessage.from(longText)).build());
     var model = new OllamaPortableModel("gemma3", fake, () -> 0L);
     Reply reply = model.chat(new Request(null, "hi", List.of(), null));
-    assertEquals(ModelPortability.MAX_REPLY_CHARS, reply.text().length());
+    assertEquals(longText, reply.text());
     assertEquals((longText.length() + 3) / 4, reply.outputTokens());
     assertNull(reply.toolCall());
     assertEquals(1, fake.seen.messages().size());

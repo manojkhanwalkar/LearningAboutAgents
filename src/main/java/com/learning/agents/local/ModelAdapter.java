@@ -1,8 +1,11 @@
 package com.learning.agents.local;
 
 import com.fasterxml.jackson.core.JsonProcessingException;
+import com.fasterxml.jackson.core.StreamReadFeature;
+import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.JsonNode;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.fasterxml.jackson.databind.json.JsonMapper;
 import com.learning.agents.local.ModelPortability.Check;
 import java.io.IOException;
 import java.io.InputStream;
@@ -64,7 +67,13 @@ public record ModelAdapter(
   private static final Pattern PREFIX = Pattern.compile("[a-z0-9][a-z0-9._-]{0,63}");
   private static final Set<String> FIELDS =
       Set.of("family", "match", "systemPrompt", "stop", "reminders", "nativeTools");
-  private static final ObjectMapper JSON = new ObjectMapper();
+  // A repeated key would otherwise keep its last value silently, and text after the array would be
+  // ignored; both are refused, like any other typo.
+  private static final ObjectMapper JSON =
+      JsonMapper.builder()
+          .enable(StreamReadFeature.STRICT_DUPLICATE_DETECTION)
+          .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS)
+          .build();
 
   /**
    * The baseline used when no adapter matches, and for every model in the run without adapters:
@@ -123,15 +132,14 @@ public record ModelAdapter(
    * The family part of a model name: lower-cased, without a registry or namespace path (the part up
    * to the last {@code /}) and without the tag after {@code :} (size and quantization), so {@code
    * library/llama3.1:8b-instruct-q4_K_M} and {@code llama3.1:8b-instruct-q8_0} both give {@code
-   * llama3.1}.
+   * llama3.1}. The path is removed first, so a registry with a port ({@code
+   * localhost:5000/llama3.1:8b}) is not mistaken for the tag.
    */
   public static String baseName(String modelName) {
     String name = modelName.strip().toLowerCase(Locale.ROOT);
+    name = name.substring(name.lastIndexOf('/') + 1);
     int colon = name.indexOf(':');
-    if (colon >= 0) {
-      name = name.substring(0, colon);
-    }
-    return name.substring(name.lastIndexOf('/') + 1);
+    return colon >= 0 ? name.substring(0, colon) : name;
   }
 
   /**
