@@ -1,0 +1,60 @@
+# Auto-merge green Dependabot minor and patch groups. GitHub merges the PR only after the
+# repository's required status checks pass (branch protection must require the CI checks, and the
+# repository setting "Allow auto-merge" must be on). A PR that updates any dependency by a major
+# version, or whose update types cannot be read, gets the label `needs-full-review` and is left
+# for the full review of the user's rule 8 and the merge of rule 14.
+#
+# Safety: this runs on pull_request_target so the token can write, therefore it never checks out
+# or runs the pull request's code, and it only acts when the PR's author is Dependabot.
+# Actions are pinned to full commit SHAs; keep them current through Dependabot for Actions.
+# Template: claude-skills templates/dependabot-automerge.yml
+name: Dependabot auto-merge
+
+on:
+  pull_request_target:
+    types: [opened, reopened, synchronize]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  automerge:
+    name: Auto-merge minor and patch groups
+    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Read the update types
+        id: meta
+        uses: dependabot/fetch-metadata@25dd0e34f4fe68f24cc83900b1fe3fe149efef98 # v3.1.0
+        with:
+          github-token: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Decide
+        id: decide
+        env:
+          UPDATES: ${{ steps.meta.outputs.updated-dependencies-json }}
+        run: |
+          set -euo pipefail
+          if [ -z "$UPDATES" ] || [ "$(jq 'length' <<<"$UPDATES")" -eq 0 ]; then
+            echo "safe=false" >> "$GITHUB_OUTPUT"
+          elif jq -e 'all(.[]; .updateType == "version-update:semver-minor" or .updateType == "version-update:semver-patch")' <<<"$UPDATES" >/dev/null; then
+            echo "safe=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "safe=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Enable auto-merge (squash)
+        if: steps.decide.outputs.safe == 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr merge --auto --squash "$PR_URL"
+
+      - name: Label for a full review
+        if: steps.decide.outputs.safe != 'true'
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          PR_URL: ${{ github.event.pull_request.html_url }}
+        run: gh pr edit "$PR_URL" --add-label needs-full-review
