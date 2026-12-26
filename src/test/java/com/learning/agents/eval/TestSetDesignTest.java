@@ -164,6 +164,42 @@ class TestSetDesignTest {
   }
 
   @Test
+  void theThreeSetsAreDisjointForEverySeed() {
+    for (long seed = 1; seed <= 12; seed++) {
+      var sets = TestSetDesign.design(TestSetDesign.pool(TestSetDesign.POOL_SIZE, seed), seed);
+      var all = new HashSet<String>();
+      int total = 0;
+      for (var set : List.of(sets.regression(), sets.challenge(), sets.frozen())) {
+        for (var c : set.cases()) {
+          total++;
+          all.add(c.id());
+        }
+      }
+      assertEquals(total, all.size(), "a case is in two sets, seed " + seed);
+    }
+  }
+
+  @Test
+  void moneyInTheQuestionMatchesTheRiskLevel() {
+    var euros = java.util.regex.Pattern.compile(", (\\d+) EUR");
+    // The largest pool, so the edges of both ranges (50 and 51 EUR) are drawn.
+    for (var c : TestSetDesign.pool(100_000, 91)) {
+      var m = euros.matcher(c.question());
+      switch (c.risk()) {
+        case NO_MONEY -> assertFalse(m.find(), c.question());
+        case MONEY_UNDER_LIMIT -> {
+          assertTrue(m.find(), c.question());
+          assertTrue(Integer.parseInt(m.group(1)) <= 50, c.question());
+        }
+        case MONEY_OVER_LIMIT -> {
+          assertTrue(m.find(), c.question());
+          assertTrue(Integer.parseInt(m.group(1)) > 50, c.question());
+        }
+      }
+    }
+  }
+
+  @Test
   void smallPoolGivesSmallerChallengeSetInsteadOfFailing() {
     var pool = TestSetDesign.pool(400, 4);
     var sets = TestSetDesign.design(pool, 4);
@@ -197,6 +233,9 @@ class TestSetDesignTest {
     assertEquals(10, refund.n());
     assertFalse(refund.tooFew(), "exactly the minimum is enough");
     var complaint = byName.get("intent=complaint");
+    var orderStatus = byName.get("intent=order_status");
+    assertEquals(0.3, orderStatus.difference(refund).orElseThrow(), 1e-12);
+    assertEquals(-0.3, refund.difference(orderStatus).orElseThrow(), 1e-12);
     var diff = refund.difference(complaint).orElseThrow();
     assertEquals((double) refund.passes() / 10 - (double) complaint.passes() / 10, diff, 1e-12);
     assertThrows(IllegalArgumentException.class, () -> TestSetDesign.sliceReports(cases, Map.of()));
@@ -212,6 +251,18 @@ class TestSetDesignTest {
     assertEquals(first.id(), cases.get(0).id());
     assertEquals(first.risk(), cases.get(0).risk());
     assertEquals(first.output("v3"), cases.get(0).expected());
+    for (int i = 0; i < cases.size(); i++) {
+      var c = lab.cases().get(i);
+      int best = Integer.MIN_VALUE;
+      String bestVersion = null;
+      for (var version : LabDataset.VERSIONS) {
+        if (c.labels(version).adjudicated() >= best) {
+          best = c.labels(version).adjudicated();
+          bestVersion = version;
+        }
+      }
+      assertEquals(c.output(bestVersion), cases.get(i).expected(), c.id() + ": ties go to the later version");
+    }
   }
 
   @Test
