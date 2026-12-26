@@ -322,12 +322,14 @@ it out of places that do not need it and find and remove it when a person asks. 
 
 Local models have limits that hosted ones hide, and the first is the context window: Ollama runs a model with a
 context length (`num_ctx`) that can be smaller than the model supports, and cuts a longer prompt without an error.
-Read it in [Part 23](docs/part23-privacy-and-local-models.md). Unlike most samples, this lesson needs
-`LLM_BACKEND=ollama`; the placeholder is a scripted fake model that shows how the measurement works.
+The second is that models differ: a prompt that works on one family, or one quantization, can fail on another.
+Read both in [Part 23](docs/part23-privacy-and-local-models.md). Unlike most samples, these lessons need
+`LLM_BACKEND=ollama`; the placeholders are scripted fake models that show how the measurement works.
 
 | Example | Concept | Run |
 |---|---|---|
 | `local.ContextWindowLimits` | **Context window limits**: finds where the server cuts prompts, shows the lost system prompt, measures speed against context length and recall by position, and guards the harness against silent truncation. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.local.ContextWindowLimits` |
+| `local.ModelPortability` | **Portability across models**: one suite run across local models and quantizations, failures classified, per-model adapters in configuration, and a suggested fallback order. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.local.ModelPortability` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
@@ -358,6 +360,7 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `REVIEW_QUEUE_FILE` | `target/review-queue.json`, kept between runs; an unreadable file is moved to `<file>.corrupt` (`ReviewQueue` on a terminal; a scripted run uses a temporary file; you choose the path) |
 | `ESCALATION_FILE` | `target/escalations.json`, the people's resolutions of escalated cases, written atomically and read by example 77 (`human.EscalationAgent`; you choose the path) |
 | `AGENT_SESSIONS_DIR` | `target/sessions`, one JSON file per session, kept between runs (`service.AgentHttpService --serve`; you choose the path) |
+| `PORTABILITY_MODELS` | `OLLAMA_MODEL`; comma-separated Ollama model names to compare, at most 8, for example `llama3.1:8b,qwen3:8b,gemma3:4b` (`ModelPortability`, with `LLM_BACKEND=ollama`) |
 | `AGENT_API_KEYS` | none; comma-separated names of the environment variables that hold the API keys (`service.AgentHttpService --serve`) |
 
 ```bash

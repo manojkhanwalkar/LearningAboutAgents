@@ -1,0 +1,38 @@
+[
+  {
+    "family": "llama",
+    "match": ["llama"],
+    "systemPrompt": true,
+    "stop": ["<|eot_id|>"],
+    "reminders": {
+      "JSON": "Reply with the JSON object only: no code fences and no other text."
+    },
+    "nativeTools": true
+  },
+  {
+    "family": "qwen",
+    "match": ["qwen"],
+    "systemPrompt": true,
+    "stop": ["<|im_end|>"],
+    "reminders": {
+      "TEXT_TOOL": "Reply with the single TOOL line only, for example: TOOL: lookup_order {\"order_id\": \"A-0000\"}"
+    },
+    "nativeTools": true
+  },
+  {
+    "family": "gemma",
+    "match": ["gemma"],
+    "systemPrompt": false,
+    "stop": ["<end_of_turn>"],
+    "reminders": {},
+    "nativeTools": false
+  },
+  {
+    "family": "mistral",
+    "match": ["mistral"],
+    "systemPrompt": true,
+    "stop": [],
+    "reminders": {},
+    "nativeTools": true
+  }
+]
