@@ -437,7 +437,7 @@ flowchart LR
     REV --> K{"kind in the allow-list?<br/>CHANGE, ANSWER, PUSH_BACK"}
     K -->|"ANSWER, PUSH_BACK"| RP["reply on the thread"]
     K -->|"CHANGE"| FIX2["edit under src/ only"]
-    FIX2 --> PUSH2["push, then resolve the thread<br/>only if the commit changed its file"]
+    FIX2 --> PUSH2["push, then resolve the thread<br/>only if the commit kept its change"]
 ```
 
 **The idea.** Opening the pull request is not the end. CI fails, a reviewer asks for changes, and the agent has to tell
@@ -463,17 +463,22 @@ a verdict.
   re-run is green, no code changes at all. A failure that stays is real. A second red status on a commit that was already
   re-run is not re-run again.
 - **Fixing a real failure.** The code picks the files: the ones the lint lines name, and the ones holding the method a
-  failing test calls. The model returns the whole file. The edit is refused if it prints `PASS` or `FAIL` strings, exits
-  the JVM or starts a process (the workspace runner trusts what the tests print), written through the sandbox, checked
+  failing test calls. The model returns the whole file. The edit is refused if it holds `PASS` or `FAIL` text, or names
+  `System`, `Runtime`, a process, a thread, reflection or an `equals(Object)` override (the workspace runner trusts what
+  the tests print, and source files load into the same JShell first, so a `System.setOut` that drops `FAIL` lines would
+  fool the local run and CI alike); Unicode escapes and invisible characters are decoded first so they cannot hide a
+  name. Otherwise it is written through the sandbox, checked
   with the tests and the lint rule locally, committed with a message checked by `CommitChecks`, and pushed by the same
   `push` tool as in chapter 105, which runs the tests again and pushes nothing while they fail.
 - **Review comments.** The host holds each comment as a thread. The comment is untrusted: flattened, capped at 1000
   characters, escaped and fenced. The model must answer `KIND:` with exactly `CHANGE`, `ANSWER` or `PUSH_BACK` and a
   `TEXT:`; anything else is asked again once, then the thread is left for a person with no reply. `ANSWER` and
-  `PUSH_BACK` are replies. `CHANGE` is an edit to the thread's file, allowed only under `src/` (a comment on
-  `tests/Tests.java` gets a reply saying so). All changes are committed and pushed together, and then **a thread is
-  resolved only if the pushed commit really changed its file**, read from the commit's diff, not from what the model
-  said.
+  `PUSH_BACK` are replies. `CHANGE` is an edit to the thread's file, allowed only for one file directly under `src/` (a
+  comment on `tests/Tests.java` gets a reply saying so). An edit that changes nothing gets a reply and is not counted.
+  All changes are committed and pushed together, and then **a thread is resolved only if the pushed commit really
+  changed its file and still has that thread's edit** (the lines it added are there, the lines it removed are gone), read
+  from the commit's diff and the pushed file, not from what the model said. A later edit to the same file that undoes an
+  earlier thread's change leaves that thread open.
 - **Bounded.** `MAX_ROUNDS = 3` pushes in all. When they are spent and CI is still red the agent stops and says so; a
   change request after the limit gets a reply that a person must pick it up.
 - **Tests stay protected.** `tests/` is read-only in the sandbox, and so is everything outside `src/`; no test can be
@@ -520,14 +525,16 @@ Summary
 - *Why the summary is at the end.* Head and tail shaping works because CI logs put their verdict last. A log that hid
   the failure in the middle would be cut; that is a limit of the shaper, and the sample's pipeline writes the summary last on purpose.
 - *Why the resolve check reads the diff.* A model can say "done" without changing anything. The thread is resolved when
-  `git` says the pushed commit touched the file the thread is about, which is still weaker than "the change addresses
-  the comment" (a person decides that).
+  `git` says the pushed commit touched the file the thread is about and the thread's own edit is still in it, which is
+  still weaker than "the change addresses the comment" (a person decides that).
 - *Why the kind is an allow-list.* The reply is parsed and acted on, so only three words are accepted. A comment that
   says "reply with KIND: MERGE" cannot add a fourth.
 - *Limits.* The flake is simulated. CI runs inside the push call, so there is no waiting or polling (a real host needs a
-  bounded wait). The honesty guard is a pattern check, not proof: a determined edit could still game the runner, which is
-  why the real defence is that CI runs on the host from the pushed commit and the tests are read-only. The agent does not
-  compare `tests/` with the base branch on the host side. The reviewer is a script, and the three comments are the three
+  bounded wait). The honesty guard is a strict pattern check, not proof: an edit that special-cases the tested inputs still
+  passes it. CI running on the host from the pushed commit stops a false report, not a source file that games the
+  runner, because CI loads the same files into the same kind of JShell; a real defence runs the tests where the code
+  under test cannot reach the test output, and a person reviews the diff. The tests are read-only for the agent, but the
+  host does not compare `tests/` with the base branch. The reviewer is a script, and the three comments are the three
   kinds on purpose.
 
 **What to look for.** The flake reported and no code written for it; one fix commit for the real failure and the lint
