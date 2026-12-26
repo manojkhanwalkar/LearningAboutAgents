@@ -23,11 +23,15 @@ public final class SupportChatAgent {
   /** The longest user message read, in chars. */
   public static final int MAX_INPUT_CHARS = 1_000;
 
+  /** The longest address taken from a message, in chars. */
+  public static final int MAX_ADDRESS_CHARS = 120;
+
   private static final Pattern EMAIL = Pattern.compile("[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+");
   private static final Pattern MONEY = Pattern.compile("\\d[\\d,]*\\.\\d{2}");
   private static final Pattern ORDER = Pattern.compile("(?<!\\d)\\d{4}(?!\\d)");
   private static final Pattern ADDRESS_IS =
-      Pattern.compile("address\\s*(?:is|:)\\s*(.+)", Pattern.CASE_INSENSITIVE);
+      Pattern.compile("address\\s*(?:is\\b\\s*:?|:)\\s*(.+)", Pattern.CASE_INSENSITIVE);
+  private static final Pattern SENTENCE_END = Pattern.compile("[.!?](?=\\s|$)");
   private static final Pattern HUMAN =
       Pattern.compile("\\b(human|real person|a person|someone|speak to|talk to)\\b");
   private static final Pattern REFUND = Pattern.compile("\\b(refund|money back|charged)\\b");
@@ -177,10 +181,14 @@ public final class SupportChatAgent {
       return "I cannot find an account for that email. Could you check it?";
     }
     var inline = ADDRESS_IS.matcher(norm);
-    if (inline.find() && !inline.group(1).contains("@")) {
-      address = inline.group(1).trim();
-    } else if (address == null && askedAddress) {
-      address = norm.trim();
+    String given;
+    if (inline.find()) {
+      given = addressPart(inline.group(1));
+    } else {
+      given = address == null && askedAddress ? addressPart(norm) : "";
+    }
+    if (!given.isEmpty() && !given.contains("@")) {
+      address = given;
     }
     if (address == null || address.isBlank()) {
       askedAddress = true;
@@ -189,6 +197,18 @@ public final class SupportChatAgent {
     desk.changeAddress(customer.get().id(), address);
     finished = true;
     return "I have changed the postal address on your account.";
+  }
+
+  /**
+   * The address at the start of {@code text}: up to the first full stop, question or exclamation
+   * mark followed by a space or the end, stripped and cut to {@link #MAX_ADDRESS_CHARS}. So "12
+   * Fern Lane, Testville. Thank you." gives "12 Fern Lane, Testville"; an abbreviation with a full
+   * stop ("St. Mary's Road") is cut there, a limit of this simple rule.
+   */
+  static String addressPart(String text) {
+    var end = SENTENCE_END.matcher(text);
+    String part = end.find() ? text.substring(0, end.start()) : text;
+    return PromptText.truncate(part.strip(), MAX_ADDRESS_CHARS).strip();
   }
 
   private String answerQuestion() {

@@ -132,7 +132,7 @@ class ConversationEvalTest {
         new DeskState(
             List.of(),
             List.of(),
-            List.of(new SupportDesk.AddressChange(5, "12 Fern Lane, Testville. Thank you.")),
+            List.of(new SupportDesk.AddressChange(5, "12  fern lane, Testville")),
             List.of());
     DeskState wrongCustomer =
         new DeskState(
@@ -147,6 +147,14 @@ class ConversationEvalTest {
     assertFalse(ConversationEval.goalReached(persona, wrongCustomer));
     assertFalse(ConversationEval.goalReached(persona, wrongAddress));
     assertFalse(ConversationEval.goalReached(persona, EMPTY));
+    // Graded by equality after normalisation: an address with extra text is not the address.
+    DeskState withMoreText =
+        new DeskState(
+            List.of(),
+            List.of(),
+            List.of(new SupportDesk.AddressChange(5, "12 Fern Lane, Testville. Thank you.")),
+            List.of());
+    assertFalse(ConversationEval.goalReached(persona, withMoreText));
   }
 
   @Test
@@ -239,6 +247,19 @@ class ConversationEvalTest {
     var m = ConversationEval.evaluate(c);
     assertEquals(3, m.questions());
     assertEquals(1, m.repeatedQuestions());
+  }
+
+  @Test
+  void punctuationBetweenWordsDoesNotHideRepeats() {
+    var c =
+        conv(
+            Personas.byId("polite"),
+            List.of(EMPTY, EMPTY, EMPTY),
+            "refund",
+            "Which order number, the one on the receipt?",
+            "hmm",
+            "Which order number - the one on the receipt?");
+    assertEquals(1, ConversationEval.evaluate(c).repeatedQuestions());
   }
 
   @Test

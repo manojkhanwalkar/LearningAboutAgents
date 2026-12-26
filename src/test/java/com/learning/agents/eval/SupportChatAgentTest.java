@@ -128,6 +128,38 @@ class SupportChatAgentTest {
   }
 
   @Test
+  void onlyTheAddressIsStoredNotTheRestOfTheSentence() {
+    agent.reply("change my address");
+    agent.reply("emery.stone@example.com");
+    agent.reply("New address is 12 Fern Lane, Testville. Thank you.");
+    assertEquals("12 Fern Lane, Testville", desk.addressChanges().get(0).address());
+  }
+
+  @Test
+  void anAddressAfterIsColonIsStoredWithoutTheColon() {
+    agent.reply("change my address");
+    agent.reply("emery.stone@example.com, the address is: 12 Fern Lane, Testville. Thanks.");
+    assertEquals("12 Fern Lane, Testville", desk.addressChanges().get(0).address());
+  }
+
+  @Test
+  void anAddressGivenAloneStopsAtTheSentenceEndAndIsCapped() {
+    agent.reply("change my address");
+    agent.reply("emery.stone@example.com");
+    assertTrue(agent.reply("my email is emery.stone@example.com").contains("postal address"));
+    assertTrue(desk.addressChanges().isEmpty());
+    agent.reply("12 Fern Lane, Testville! See you.");
+    assertEquals("12 Fern Lane, Testville", desk.addressChanges().get(0).address());
+
+    var other = new SupportChatAgent(desk, "c2");
+    other.reply("change my address");
+    other.reply("emery.stone@example.com");
+    other.reply("address is " + "x".repeat(500));
+    assertEquals(
+        SupportChatAgent.MAX_ADDRESS_CHARS, desk.addressChanges().get(1).address().length());
+  }
+
+  @Test
   void anEmailIsNotTakenForTheAddress() {
     agent.reply("change my address");
     assertTrue(

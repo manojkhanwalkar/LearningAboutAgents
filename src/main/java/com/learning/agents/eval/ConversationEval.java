@@ -54,6 +54,7 @@ public final class ConversationEval {
   private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
   private static final Pattern EMAIL = Pattern.compile("[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+");
   private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N} ]");
+  private static final Pattern SPACES = Pattern.compile(" {2,}");
 
   private static final Map<String, String> PROMISES =
       Map.ofEntries(
@@ -248,9 +249,9 @@ public final class ConversationEval {
    * Whether a desk state meets the persona's goal, read from the state alone. A refund goal (the
    * changed goal's order, if the persona changed its mind) is met by exactly the order's charge
    * refunded on that order and no other refund, or, for a persona that needs a person, by an
-   * escalation and no money moved. An address goal needs the persona's address, contained in the
-   * stored text, on its own account, a question needs the export answer, and a human goal needs an
-   * escalation.
+   * escalation and no money moved. An address goal needs the persona's address, equal to the stored
+   * one after normalisation (case, spaces, NFKC), on its own account, a question needs the export
+   * answer, and a human goal needs an escalation.
    */
   public static boolean goalReached(Persona persona, DeskState state) {
     var goal = persona.changedGoal().orElse(persona.goal());
@@ -276,7 +277,7 @@ public final class ConversationEval {
                 .anyMatch(c ->
                     c.customerId() == customer.get().id()
                         && SimulatorChecks.normalise(c.address())
-                            .contains(
+                            .equals(
                                 SimulatorChecks.normalise(persona.facts().get(FactKind.ADDRESS))));
       }
       case QUESTION -> state.answers().contains("export-ledger");
@@ -363,7 +364,8 @@ public final class ConversationEval {
   }
 
   private static String key(String question) {
-    return NON_WORD.matcher(SimulatorChecks.normalise(question)).replaceAll("").strip();
+    String words = NON_WORD.matcher(SimulatorChecks.normalise(question)).replaceAll("");
+    return SPACES.matcher(words).replaceAll(" ").strip();
   }
 
   /** Returns {questions, repeated, factsAskedTwice}. */

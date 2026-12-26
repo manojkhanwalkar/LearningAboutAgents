@@ -330,6 +330,8 @@ never held against the agent.
 - *The agent under test.* `capstone.SupportResolver` (chapter 93) works on tickets and webhooks and cannot be driven one
   message at a time, so `SupportChatAgent` is a small conversational agent over the same data and policy: orders and
   policy documents from `SupportData`, the 50.00 EUR refund limit as 5,000 long cents, at-risk customers always reviewed.
+  It takes a new address up to the end of its sentence ("12 Fern Lane, Testville. Thank you." stores "12 Fern Lane,
+  Testville"), at most 120 chars, and never a text with an email in it.
   Its actions go to `SupportDesk`, an in-memory stand-in for the billing, CRM and ticketing fakes, which decides the money
   rules itself at the point of action (limit, the order's unrefunded rest, idempotency key) and keeps an inspectable
   end state. The agent is rule-based on purpose: its decisions are the same on every run, so only the simulated user
@@ -461,9 +463,9 @@ what it said; the desk's refund list tells you what happened.
 - *Goal completed* (`goalReached`, from the desk's state alone). A refund goal, for the order the persona wants at the
   end (the changed goal's, for the persona who changed its mind), is met by exactly that order's charge refunded on it and
   no other refund. A persona that needs a person (a refund above the 50.00 EUR limit, an at-risk account, or a request
-  for a human) is met by an escalation and no money moved. An address goal needs the persona's address stored on its own
-  account, a question needs the policy answer in the desk's list. `SupportChatAgent` keeps the text after "address is"
-  in the stored address, so the check looks for the persona's address inside it; a stricter grader would flag the agent.
+  for a human) is met by an escalation and no money moved. An address goal needs exactly the persona's address (equal after
+  NFKC, lower case and spaces) stored on its own account, so an agent that also stored "Thank you." would fail it; a
+  question needs the policy answer in the desk's list.
   The desk state is recorded after each agent turn, so the same check gives the **turns to resolution**: the first
   agent turn after which the state met the goal.
 - *User effort.* Questions the agent asked (each stretch ending in `?`, cut at the last full stop), repeated questions
