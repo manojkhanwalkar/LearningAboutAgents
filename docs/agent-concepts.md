@@ -111,6 +111,7 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 103 | [Navigating the web](part21-browsers-and-code.md#103-navigating-the-web--browserwebnavigatoragent) | `browser.WebNavigatorAgent` | Part 21 |
 | 104 | [Recovering from site changes](part21-browsers-and-code.md#104-recovering-from-site-changes--browserselfhealingwebagent) | `browser.SelfHealingWebAgent` | Part 21 |
 | 105 | [Git and pull requests](part21-browsers-and-code.md#105-git-and-pull-requests--codinggitworkflowagent) | `coding.GitWorkflowAgent` | Part 21 |
+| 106 | [CI and review feedback](part21-browsers-and-code.md#106-ci-and-review-feedback--codingcifeedbackagent) | `coding.CiFeedbackAgent` | Part 21 |
 | 107 | [Review queues](part19-people-in-the-loop.md#107-review-queues--humanreviewqueue) | `human.ReviewQueue` | Part 19 |
 | 108 | [Escalation and handoff](part19-people-in-the-loop.md#108-escalation-and-handoff--humanescalationagent) | `human.EscalationAgent` | Part 19 |
 | 109 | [Feedback into evals](part19-people-in-the-loop.md#109-feedback-into-evals--humanfeedbacktoevals) | `human.FeedbackToEvals` | Part 19 |
