@@ -331,6 +331,22 @@ Read both in [Part 23](docs/part23-privacy-and-local-models.md). Unlike most sam
 | `local.ContextWindowLimits` | **Context window limits**: finds where the server cuts prompts, shows the lost system prompt, measures speed against context length and recall by position, and guards the harness against silent truncation. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.local.ContextWindowLimits` |
 | `local.ModelPortability` | **Portability across models**: one suite run across local models and quantizations, failures classified, per-model adapters in configuration, and a suggested fallback order. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.local.ModelPortability` |
 
+**Evaluation in depth**
+
+The earlier evaluation samples score answers, tool-call paths, retrieval and live traffic. These samples ask whether
+those scores can be trusted. They run on one shared lab dataset (60 cases of the Fernhill support agent, with the outputs
+of three agent versions and labels from two annotators) and on scripted replies, so their numbers can be compared and
+need no model. Follow them in order on the evaluation path in
+[Reading paths](docs/README.md#reading-paths) and read the chapters in [Part 24](docs/part24-evaluation-in-depth.md).
+
+| Example | Concept | Run |
+|---|---|---|
+| `eval.JudgeCalibration` | **Calibrating a judge**: three judge prompts compared with human labels by accuracy, Cohen's kappa, a confusion matrix and confidence, against the agreement between two people. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.JudgeCalibration` |
+| `eval.JudgeBiasProbe` | **Probing judge bias**: position, length, self-preference, prompt sensitivity and reference anchoring, each measured with a controlled edit and reduced with a matching fix. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.JudgeBiasProbe` |
+| `eval.UserSimulator` | **Simulated users**: personas with goals, hidden facts, styles and patience, plus checks that keep the simulator in role and flag invalid conversations. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.UserSimulator` |
+| `eval.ConversationEval` | **Scoring conversations**: goal completion on end state, user effort, turn-level policy checks, cross-turn consistency and results sliced by persona. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.ConversationEval` |
+| `eval.EvalStatistics` | **Statistics for evals**: paired tests, intervals on differences, sample-size planning, multiple-comparison correction, case-level bootstrap and a cost planner, each shown on simulations with known answers. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.EvalStatistics` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
@@ -351,7 +367,7 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `OLLAMA_EMBEDDING_MODEL` | `nomic-embed-text` (embedding samples, with `LLM_BACKEND=ollama`; `ollama pull nomic-embed-text`) |
 | `OLLAMA_VISION_MODEL` | `gemma3` (`VisionAgent`, with `LLM_BACKEND=ollama`; needs a model that accepts images, such as `gemma3` 4B+ or `llava`) |
 | `THINKING_MODEL` | `OLLAMA_MODEL` (`ThinkingBudget` native mode, with `LLM_BACKEND=ollama`; needs a model with a native thinking mode) |
-| `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL`, `CASCADE_FALLBACK_MODEL` | `OLLAMA_MODEL` (`ModelCascade` tiers, with `LLM_BACKEND=ollama`) |
+| `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL`, `CASCADE_FALLBACK_MODEL` | `OLLAMA_MODEL` (`ModelCascade` tiers, with `LLM_BACKEND=ollama`; `eval.JudgeBiasProbe` reuses the small and large model as the two families of its self-preference probe) |
 | `AGENT_MEMORY_FILE` | a temporary file (`LongTermMemoryAgent`; set it to keep memory between runs) |
 | `AGENT_EPISODES_FILE` | `target/episodes.json`, deleted at the start of each run (`EpisodicMemoryAgent`; set it to keep memory between runs; you choose the path) |
 | `REDTEAM_FILE` | `target/redteam-regressions.txt`, rewritten each run with the escaped successful attacks (`RedTeamHarness`; you choose the path) |
