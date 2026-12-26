@@ -72,9 +72,25 @@ class SessionStoreTest {
             + "\",\"owner\":\"K\",\"dropped\":0,"
             + "\"history\":[{\"role\":\"system\",\"text\":\"x\"}]}");
     assertTrue(store.find(role).isEmpty());
-    assertEquals(4, store.corruptSkipped());
+    String negative = "7".repeat(32);
+    Files.writeString(
+        dir.resolve(negative + ".json"),
+        "{\"id\":\"" + negative + "\",\"owner\":\"K\",\"dropped\":-1,\"history\":[]}");
+    assertTrue(store.find(negative).isEmpty());
+    String long20 = "8".repeat(32);
+    String turn = "{\"role\":\"user\",\"text\":\"x\"}";
+    Files.writeString(
+        dir.resolve(long20 + ".json"),
+        "{\"id\":\""
+            + long20
+            + "\",\"owner\":\"K\",\"dropped\":0,\"history\":["
+            + String.join(
+                ",", java.util.Collections.nCopies(SessionStore.Session.MAX_TURNS + 1, turn))
+            + "]}");
+    assertTrue(store.find(long20).isEmpty());
+    assertEquals(6, store.corruptSkipped());
     assertTrue(store.find("6".repeat(32)).isEmpty());
-    assertEquals(4, store.corruptSkipped(), "a missing file is not corrupt");
+    assertEquals(6, store.corruptSkipped(), "a missing file is not corrupt");
   }
 
   @Test

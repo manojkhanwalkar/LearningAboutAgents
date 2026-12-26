@@ -430,6 +430,19 @@ class AgentHttpServiceTest {
   }
 
   @Test
+  void retryAfterRoundsPartSecondsUp() throws Exception {
+    var service =
+        start(
+            AgentHttpService.placeholder(),
+            fast(Limits.defaults()).withRate(1, Duration.ofMillis(1_500)),
+            new SessionStore.InMemory(10));
+    assertEquals(404, get(service, "/sessions/" + "0".repeat(32), KEY_A).statusCode());
+    var limited = get(service, "/sessions/" + "0".repeat(32), KEY_A);
+    assertEquals(429, limited.statusCode());
+    assertEquals("2", limited.headers().firstValue("Retry-After").orElse(""));
+  }
+
+  @Test
   void anOversizeBodyGets413WhetherSizedOrChunked() throws Exception {
     var service =
         start(
