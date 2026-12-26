@@ -18,11 +18,11 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
-import java.time.ZoneId;
-import java.time.ZoneOffset;
 import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -548,7 +548,9 @@ class MultiTenantAgentTest {
     assertTrue(report.contains("$0.0"));
   }
 
-  /** Returns {@code before} until armed, then for {@code flipAfter} more calls, then {@code after}. */
+  /**
+   * Returns {@code before} until armed, then for {@code flipAfter} more calls, then {@code after}.
+   */
   private static final class FlipClock extends Clock {
     private final Instant before;
     private final Instant after;
@@ -641,8 +643,7 @@ class MultiTenantAgentTest {
   void retryAfterRoundsUpToWholeSeconds() {
     var agent = agent(true, clock);
     agent.registerTenant(
-        "slow",
-        new TenantConfig("x", Set.of(), 1_000, 1, Duration.ofMillis(1_500)));
+        "slow", new TenantConfig("x", Set.of(), 1_000, 1, Duration.ofMillis(1_500)));
     assertEquals(Status.OK, agent.handle("slow", "first question").status());
     var limited = agent.handle("slow", "second question");
     assertEquals(Status.RATE_LIMITED, limited.status());
@@ -668,7 +669,7 @@ class MultiTenantAgentTest {
   }
 
   @Test
-  void onlyKnownToolsRunEvenIfATenantEnablesAnotherName() {
+  void onlyKnownToolsRunEvenWhenEnabledUnderAnotherName() {
     var agent = agent(true, clock);
     agent.registerTenant(
         "odd", new TenantConfig("x", Set.of("delete_all"), 1_000, 3, Duration.ofSeconds(10)));
