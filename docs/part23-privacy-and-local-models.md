@@ -148,6 +148,145 @@ expensive error.
 
 ---
 
+## 116. Retention, access and deletion — `privacy.RetentionAndDeletion`
+
+```mermaid
+flowchart LR
+    I["data inventory<br/>store, finder, retention"] --> X["access request<br/>one JSON file by store"]
+    I --> D["deletion request<br/>every store, derived copies too"]
+    H["legal hold<br/>per record, with a reason"] -.->|"pauses"| D
+    H -.->|"pauses"| R
+    D --> S["verification sweep<br/>identifiers, normalised forms,<br/>placeholders, unregistered copies"]
+    I --> R["retention job<br/>injected clock"]
+    D --> A["audit trail<br/>ids, counts, reasons, no content"]
+    R --> A
+    X --> A
+```
+
+**The idea.** When someone asks "what do you hold about me?" or "delete me", the hard part is not the delete call. It is
+knowing every place the data went. An agent copies a message into a session, a trace, an embedding row, a cache entry, a
+memory fact, an eval case, a review item, a recorded cassette and, with chapter 115, a placeholder mapping. A store that
+nobody wrote down is a store nobody deletes from. So each store registers in a **data inventory**: what it is, how it
+finds one person's records, and how long it may keep them. The same inventory drives the access request, the deletion
+request and the scheduled clean-up, and a **sweep** afterwards checks that the promise held.
+
+**How the sample does it.**
+- **`DataStore`** is the interface every store implements: `name`, `retention` (empty means until deleted), `derived`,
+  `find(userId)`, `all()` and `delete(recordId)`. Two stores are real classes behind thin adapters: `SessionDataStore`
+  wraps the `SessionStore` of example 78 (its own `find` and `delete`) and `VaultDataStore` wraps chapter 115's `PiiVault`
+  (find by owner, delete a conversation's mapping). The others are `StandInStore`s that say which earlier example they
+  stand for (the vector index of example 70, the semantic cache of chapter 32, memory facts, eval cases, review items,
+  cassettes), because those classes keep records inside and have no per-user find or delete method. Retention periods:
+  sessions 90 days, traces 30, embedding rows 90 (a choice: they follow their source documents), cache 7, review items 1
+  year, cassettes 30, vault mappings 90 (a choice, like sessions), memory facts and eval cases until deleted.
+- **Access request** (`export`). One JSON file, `export-<userId>.json`, grouped by store. The user id must match
+  `[a-z0-9][a-z0-9_-]{1,39}`, so no path ever comes from user input; the file is written to a temporary file and moved
+  into place atomically under a fixed root, and a symbolic link at the target is refused. Each record shows its id, kind,
+  time, whether a legal hold keeps it, and its text (cut at 2,000 characters; at most 10,000 records per store, with a
+  `truncated` flag).
+- **Deletion request** (`delete`). Delete the user's records from every store, then sweep. The sweep searches every
+  store, and any unregistered copy you pass in, for the identifiers you give (an email, a phone number, a name), for the
+  real values behind the user's placeholders (read from the vault before it is deleted), for **normalised forms** of each
+  (NFKC, case, spaces, dots and dashes, zero-width characters, so `A.L.I.C.E @ x . y` still matches) and for the user's
+  **placeholders**, which count only in records of the user's own conversation, because `<EMAIL_1>` is a different value in
+  every conversation. An identifier with fewer than 4 letters or digits is refused: it would match everything. The sweep
+  cannot delete an unregistered copy, only report it; that is its job.
+- **Legal hold** (`placeHold`). A hold on one record pauses its deletion, by a request and by the retention job alike, and
+  the hold's reason goes in the audit. A held record is reported as kept, not as a leftover, and the person is not reported
+  gone (`nothingLeft` is false) until it is released. The reason must be plain text, so an email address or a name cannot
+  be smuggled into the audit through it.
+- **Retention job** (`runRetention`). On an injected clock, delete every record whose age is at least its store's
+  retention: a record exactly 7 days old is deleted from a 7-day cache, one second younger is kept. At most 10,000
+  records per store are looked at in one run, and the rest are counted.
+- **Audit trail.** Every export, deletion, hold and retention run writes an entry with the time, the action, the store, the
+  record ids, a count and the reason, and never the deleted content (the test searches the audit for the email, the name
+  and the card number). Record ids are checked to be plain ids so they cannot carry content. Deleting twice is harmless:
+  the second request finds nothing, says so and writes nothing.
+
+**Run it.** There is no model in this sample, so there is no placeholder LLM: the data is seeded and the run is about
+stores, not replies. Session ids are random, so that one id changes from run to run:
+
+```bash
+./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.privacy.RetentionAndDeletion
+```
+
+```
+
+Data inventory (store, retention, kind, stands for)
+  sessions         90 days        primary  SessionStore (example 78)
+  traces           30 days        primary  ConfigRollout traces (example 80)
+  vector-index     90 days        derived  IncrementalIndexer rows (example 70)
+  memory-facts     until deleted  derived  FactStore (example 60)
+  semantic-cache   7 days         derived  SemanticCache (chapter 32)
+  eval-cases       until deleted  derived  FeedbackToEvals (example 77)
+  review-items     365 days       primary  ReviewQueue (example 75)
+  cassettes        30 days        derived  RecordReplayLlm (example 10)
+  pii-vault        90 days        derived  PiiVault (example 83)
+
+Access request: 1726 bytes written to export-alice.json
+Legal hold placed on review-items/review-1
+
+Deletion for alice: 8 records deleted
+  sessions: 1
+  traces: 1
+  vector-index: 1
+  memory-facts: 1
+  semantic-cache: 1
+  eval-cases: 1
+  review-items: 0
+  cassettes: 1
+  pii-vault: 1
+Kept by legal hold: [review-items/review-1]
+Sweep leftovers:
+  backup-copy/row-7 (identifier)
+Second request: 0 deleted, held [review-items/review-1]
+
+Retention after 31 days: {sessions=0, traces=1, vector-index=0, semantic-cache=0, review-items=0, cassettes=0, pii-vault=0}, held []
+
+Audit trail (ids and counts, no content):
+  AuditEntry[at=2026-03-02T09:00:00Z, action=export, store=-, userId=alice, recordIds=[], count=9, reason=access-request]
+  AuditEntry[at=2026-03-02T09:00:00Z, action=hold-placed, store=review-items, userId=-, recordIds=[review-1], count=1, reason=Open dispute 4471 under legal review]
+  AuditEntry[at=2026-03-02T09:00:00Z, action=delete, store=sessions, userId=alice, recordIds=[d0ca9db1f58488e42d0e49c05e01502c], count=1, reason=user-request]
+  ... (one "delete" line per store, then "kept-by-hold" lines)
+  AuditEntry[at=2026-03-02T09:00:00Z, action=kept-by-hold, store=review-items, userId=alice, recordIds=[review-1], count=1, reason=Open dispute 4471 under legal review]
+  AuditEntry[at=2026-04-02T09:00:00Z, action=retention-delete, store=traces, userId=-, recordIds=[trace-2], count=1, reason=retention]
+```
+
+**Going deeper.**
+- *Why derived data is the hard part.* The session is easy to find. The embedding row, the cache entry and the eval case
+  hold a copy or a transform of the same words under another key. Chapter 115 helps twice: derived stores that hold
+  placeholders hold nothing to leak, and the vault's own mappings are what let the sweep search for the values.
+- *Why the sweep is separate from the delete.* Deleting what the inventory finds proves nothing about what the inventory
+  missed. The planted `backup-copy` is not registered, so only the sweep can see it, and in the run it does.
+- *Why holds are checked inside the service.* If the retention job and the deletion request each tested holds on their
+  own, the next job added would forget to. Both go through one private check, and a test shows a held record surviving
+  both. Stores can still be called directly, so a hold binds the code that goes through the service, not a person with
+  database access.
+- *Why the audit stores ids.* An audit trail that quotes what it deleted is itself a copy of the data. Ids and counts are
+  enough to show that a deletion happened and what was touched.
+- *Limits.* The stand-in stores are in memory and have none of the real classes' behaviour. Backups, logs and anything
+  outside the inventory are out of reach, and the sweep only finds what its identifiers describe: a person written
+  about by name only, or an identifier you did not give, is not found. Normalisation covers case, width, separators and
+  invisible characters, not typos or other spellings of a name. A real service also needs to prove who is asking (service
+  authentication is outside this sample), to answer within a legal deadline, and to tell downstream processors.
+
+**What to look for.** `review-items: 0` with `Kept by legal hold` naming the one record the hold kept; the second request
+deleting nothing; the sweep listing `backup-copy/row-7`, the one copy the inventory did not know; the retention run
+deleting only the 30-day trace of another user after 31 days; and no email, name or card number anywhere in the audit.
+
+**Try this.**
+- Remove the hold line from `main` and see `review-items: 1` and an empty `Kept by legal hold`.
+- Register the backup as a store and delete again: its row has no user id, so `find` returns nothing and only the sweep
+  reports it. What would have to be true of a store for the deletion itself to reach that row?
+- Change a retention period to 1 day and watch which records the job deletes.
+
+**In production.** Put the inventory in code review: a new store that does not register is a failed review. Give every
+store a deletion that is tested against a seeded person, and run the sweep as a scheduled job as well as after each
+deletion. Keep the audit in append-only storage, tell the person what you could not delete and why, and decide in advance
+who may place and lift a hold.
+
+---
+
 ## Check yourself
 
 Chapter 115:
@@ -158,3 +297,13 @@ Chapter 115:
   for each?
 - Which kinds of encoded personal data does the sample not find, and what would you do about each?
 - The rules score precision 1.00 and recall 1.00 on five types. Why is that not evidence they find every real value?
+
+Chapter 116:
+- Why does each store register a way to find a user's records, and what happens to a store that is not registered?
+- Which stores hold derived copies in the sample, and how does chapter 115's vault help the sweep find them?
+- A record is exactly as old as its store's retention. Is it deleted, and why does the boundary matter?
+- A legal hold is on one record and a deletion request arrives. What does the report say, what does the audit hold, and
+  can the retention job delete the record anyway?
+- Why is a placeholder such as `<EMAIL_1>` only searched for in the user's own conversations?
+- What would you search for if the person asked you to delete everything and gave only a name, and what is the limit?
+
