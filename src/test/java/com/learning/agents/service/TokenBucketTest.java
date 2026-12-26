@@ -72,6 +72,16 @@ class TokenBucketTest {
   }
 
   @Test
+  void fillingUpDropsTheLeftoverTime() {
+    var bucket = new TokenBucket(1, Duration.ofSeconds(1), clock);
+    assertTrue(bucket.tryTake());
+    clock.advance(Duration.ofMillis(1_500));
+    assertTrue(bucket.tryTake(), "refilled to full; the extra 500 ms is not kept");
+    clock.advance(Duration.ofMillis(500));
+    assertFalse(bucket.tryTake());
+  }
+
+  @Test
   void rejectsBadArguments() {
     assertThrows(
         IllegalArgumentException.class, () -> new TokenBucket(0, Duration.ofSeconds(1), clock));

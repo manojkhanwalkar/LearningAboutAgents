@@ -187,7 +187,8 @@ it is missing, so a forgotten filter cannot quietly turn into "everyone's data".
   caller, not about anyone else.
 - **Rate limit and quota.** Each tenant has a `TokenBucket` (chapter 110's) and a daily token quota on the injected
   clock, with the day being the UTC calendar day. The quota is **reserved before** the model call (the prompt's
-  estimate plus the 100-token output cap), under one lock, and **settled after**: the unused part is given back, and a
+  estimate plus the 100-token output cap), under one lock, and **settled after** on the day it was booked (so a
+  request that runs past midnight never refunds yesterday's tokens from today): the unused part is given back, and a
   cache hit or a failed call costs nothing. A test with 64 threads, repeated 20 times, never grants more than the limit.
   A reservation is checked even for a request that turns out to be a cache hit, so a tenant at its limit is refused
   rather than served from cache.

@@ -25,6 +25,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.concurrent.atomic.AtomicLong;
@@ -367,7 +368,20 @@ public final class MultiTenantAgent {
      * @throws TenantContext.MissingTenantException without a tenant
      * @throws IllegalStateException if the tenant has no limit set
      */
-    public synchronized boolean reserve(long tokens) {
+    public boolean reserve(long tokens) {
+      return reserveOn(tokens).isPresent();
+    }
+
+    /**
+     * Reserves like {@link #reserve} and returns the UTC date the tokens were booked on, read under
+     * the same lock. Pass that date to {@link #refund}: reading the date again after the call could
+     * see the next day if midnight passed in between, and refund yesterday's tokens from today.
+     *
+     * @return the booking date, or empty if the reservation would pass the daily limit
+     * @throws TenantContext.MissingTenantException without a tenant
+     * @throws IllegalStateException if the tenant has no limit set
+     */
+    public synchronized Optional<LocalDate> reserveOn(long tokens) {
       String tenant = TenantContext.require();
       Long limit = limits.get(tenant);
       if (limit == null) {
@@ -375,17 +389,17 @@ public final class MultiTenantAgent {
       }
       Day day = today(tenant);
       if (tokens < 0 || day.used() + tokens > limit) {
-        return false;
+        return Optional.empty();
       }
       days.put(tenant, new Day(day.date(), day.used() + tokens));
-      return true;
+      return Optional.of(day.date());
     }
 
     /**
      * Gives back what a reservation did not use. Does nothing if the day has rolled over since (the
      * new day starts at zero).
      *
-     * @param reservedOn the date the reservation was made, from {@link #today()}
+     * @param reservedOn the date the reservation was booked on, from {@link #reserveOn}
      * @throws TenantContext.MissingTenantException without a tenant
      */
     public synchronized void refund(LocalDate reservedOn, long tokens) {
@@ -452,7 +466,7 @@ public final class MultiTenantAgent {
      */
     public String call(String tool, String argument) {
       String tenant = TenantContext.require();
-      if (!enabled.apply(tenant).contains(tool) || !CUSTOMER_LOOKUP.equals(tool)) {
+      if (!CUSTOMER_LOOKUP.equals(tool) || !enabled.apply(tenant).contains(tool)) {
         throw new ToolException("tool not enabled");
       }
       long id;
@@ -624,13 +638,14 @@ public final class MultiTenantAgent {
     String clean = CONTROL.matcher(question).replaceAll(" ").strip();
     String prompt = buildPrompt(tenant.config(), clean);
     long reserved = estimateTokens(prompt) + MAX_OUTPUT_TOKENS;
-    if (!quota.reserve(reserved)) {
+    Optional<LocalDate> booked = quota.reserveOn(reserved);
+    if (booked.isEmpty()) {
       tenant.usage().quotaRejected();
       return new Result(
           Status.OVER_QUOTA, "daily token quota used up; it resets at 00:00 UTC", false, 0);
     }
     var call = new Call(prompt, new AtomicLong());
-    LocalDate reservedOn = quota.today();
+    LocalDate reservedOn = booked.get();
     SemanticCache.Lookup lookup;
     try {
       lookup = ScopedValue.where(CALL, call).call(() -> cache.lookup(clean));
