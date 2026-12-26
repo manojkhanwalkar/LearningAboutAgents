@@ -59,7 +59,7 @@ Read from environment variables in `com.learning.agents.OllamaConfig`:
 | `THINKING_MODEL` | `OLLAMA_MODEL`, used by `OllamaConfig.thinkingModel()` (a model with a native thinking mode, for `ThinkingBudget`) |
 
 Two samples read their own variables: `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL` and `CASCADE_FALLBACK_MODEL`
-(`ops.ModelCascade`, default `OLLAMA_MODEL`) `AGENT_MEMORY_FILE` (`memory.LongTermMemoryAgent`) `AGENT_EPISODES_FILE` (`memory.EpisodicMemoryAgent`, default
+(`ops.ModelCascade`, default `OLLAMA_MODEL`; `eval.JudgeBiasProbe` reuses the small and large model as two model families) `AGENT_MEMORY_FILE` (`memory.LongTermMemoryAgent`) `AGENT_EPISODES_FILE` (`memory.EpisodicMemoryAgent`, default
 `target/episodes.json`) `REDTEAM_FILE` (`ops.RedTeamHarness`, default `target/redteam-regressions.txt`) and `DISTILL_DIR`, `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` (`ops.DistillationDataset`, default `target/distill`, models default `OLLAMA_MODEL`), `REVIEW_QUEUE_FILE` (`human.ReviewQueue`, default `target/review-queue.json`) `ESCALATION_FILE` (`human.EscalationAgent`, default `target/escalations.json`), `AGENT_SESSIONS_DIR` (`service.AgentHttpService --serve`, default `target/sessions`), `PORTABILITY_MODELS` (`local.ModelPortability`, comma-separated model names, default `OLLAMA_MODEL`) and `AGENT_API_KEYS` (the names of the environment variables that hold its API keys); see `README.md`.
 
 `tools.ToolCallingAgent` needs a model that supports native **tool calling** (e.g. `llama3.1`, `qwen3`, `mistral`).
