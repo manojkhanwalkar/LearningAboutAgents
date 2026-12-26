@@ -4,14 +4,16 @@
 
 Much practical work happens where there is no API: a web app a person uses, a repository a team reviews. This part takes
 an agent to those places. Chapters 103 and 104 are about the browser: how an agent sees a page and acts on it safely,
-and what to do when the site changes under a recorded script. Chapters 105 and 106 on coding agents follow as their
-samples are built. Everything runs on a local fake site, never the public web, and the tests use an in-memory browser,
-so they need neither a real browser nor the network.
+and what to do when the site changes under a recorded script. Chapter 105 is about code: a coding agent whose result
+is a pull request, with checked commits, a protected branch and a rebase conflict. Chapter 106 on CI and review
+feedback follows as its sample is built. Everything runs on local fakes (a site, a bare Git repository and a code host),
+never the public web, and the tests need neither a real browser nor the network.
 
 ```mermaid
 flowchart LR
     S["103 navigating the web<br/>snapshot, references, one origin"] --> H["104 recovering from site changes<br/>recorded steps, agent only where they break"]
     S -.->|"shares the driver, the fake site,<br/>the snapshot and the allowlist"| H
+    H --> G["105 git and pull requests<br/>branch, checked commits, protected main, rebase"]
 ```
 
 ---
@@ -257,6 +259,165 @@ run with 0 calls and 8 replayed steps; the banner never costing a call.
 a site change someone should know about. Review a healed recording before it is trusted for tasks with side effects, and
 never let a repair apply to a step that submits, pays or deletes.
 
+## 105. Git and pull requests — `coding.GitWorkflowAgent`
+
+```mermaid
+flowchart LR
+    T["task"] --> B["create_branch"]
+    B --> E1["edit (model) + run_tests"]
+    E1 --> C1["commit<br/>message checked in code"]
+    C1 --> E2["tests file (model) + run_tests"]
+    E2 --> C2["commit"]
+    C2 --> TM["teammate lands a commit on main"]
+    TM --> R["fetch + rebase"]
+    R -->|"conflict"| X["model proposes resolution<br/>code validates, tests re-run"]
+    X --> R
+    R -->|"done"| P["push<br/>(tests run again; host decides)"]
+    P -->|"main"| N["refused by branch protection"]
+    P -->|"feature branch"| PR["create_pull_request<br/>description checked"]
+```
+
+**The idea.** A coding agent's output is not a changed folder, it is a pull request a person can review: a branch, small
+commits with clear messages, a description that shows evidence, and no push to the protected branch. Other people keep
+working while the agent does, so a conflict is part of the job, not an error. The model writes the text and the code
+edits; everything that must hold, whatever the model says, is checked in code.
+
+**How the sample does it.**
+- **A local remote and a fake host.** `CodingSeed` builds a bare Git repository in a temporary folder with the sample
+  workspace plus `src/Amounts.java`, a money parser whose `parseAmount("12.5")` returns 1205 and which accepts any text.
+  (The sample workspace ships `countWords` broken for another task, so the seed replaces that one file with a fixed
+  copy, in code, to start from green tests.) `CodeHostService` is the fake host over that repository: a JGit
+  receive-pack with a pre-receive hook, plus HTTP routes for pull requests, review threads, protected branches, commit
+  statuses and CI logs (chapter 106 uses the last three). The repository is on disk and the host is on loopback: no
+  network, no real remote.
+- **Protection is where the push lands.** `GitRepo.push` sends the push through `HostTransport`, a JGit transport that
+  talks to the host's receive-pack over in-memory pipes. The host's hook refuses a protected branch and a ref that is
+  not a branch, the receive-pack itself refuses a delete and a non-fast-forward, and the tool returns the host's words.
+  Nothing in the client decides it, so a changed client cannot skip it. The host also needs a live token with the
+  `code:write` scope before it opens a receive-pack.
+- **One remote, nothing from the repository runs.** `GitRepo` clones one local bare folder. No method takes a remote or
+  a URL. Hook files in `.git/hooks`, a filter driver, a `core.hooksPath`, `core.sshCommand` or similar setting make
+  every changing call refuse (JGit skips the pre-commit and commit-msg hooks with `noVerify` but still runs others, so
+  the only safe answer to a hook file is to stop; the sample's own test plants one and shows the refusal). A tree with a
+  `.gitattributes` that names a `filter`, a `.gitmodules`, a submodule or a symbolic link is refused before it is
+  checked out, and again for the upstream commits before a rebase checks them out. Commits are never signed.
+- **Edits through the sandbox.** `GitTools` puts the file tools on a `SandboxedWorkspace` (chapter 80): paths under
+  the root, no links, size caps, a journal with diffs, and `tests/` read-only. On top of that no path may start a
+  segment with `.git`, so the agent cannot touch the repository's own files. The tools are harness.core `Tool`s
+  (`git_status`, `git_diff`, `create_branch`, `commit`, `push`, `create_pull_request`, `read_file`, `write_file`,
+  `run_tests`).
+- **Drafts are checked in code** (`CommitChecks`). The model writes the commit message from the real diff and the real
+  test result, and the code refuses it unless the subject is one line of at most 72 characters, a body is set off by a
+  blank line, it holds no control or invisible character, it contains the exact evidence line (the test command and its
+  real result), and it does not claim the tests pass when the run failed. A refused draft is asked for once more with
+  the reasons; after two refusals the agent stops. The pull request text goes through the same checks.
+- **Tests gate the commit and the push.** A commit is accepted only after a test run of exactly the files being
+  committed (a digest of the tree must match the run). The `push` tool runs the tests again on the committed tree and
+  pushes nothing when they fail. The pull request needs the branch pushed at its current commit.
+- **The rebase.** After two commits (the validation, then `src/ValidationChecks.java` with the new checks) a teammate's
+  commit lands on `main`, trimming the same lines. The agent fetches and rebases, JGit stops with a conflict, and the
+  model gets the conflicted file (fenced, escaped, capped) and returns the whole file. `GitTools.resolveConflict`
+  accepts it only if the path is a conflicted file of this rebase, the text is not empty or too long, no conflict marker
+  line is left and nothing else in the tree changed; then it stages the file, the tests run again with the resolution,
+  and only then does the rebase continue. A resolution that fails any check is asked for once more; after that, or if
+  the tests fail, the rebase is aborted and nothing is pushed.
+
+**The real output** (a scripted run with the placeholder model, not a measurement; the JGit commit ids change from run
+to run):
+
+```text
+Task: Add input validation to the parseAmount method and tests for it.
+
+1. What the agent did
+  create_branch feature/validate-parse-amount: on new branch feature/validate-parse-amount
+  write_file src/Amounts.java: written
+  run_tests: Tests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 11 passed, 0 failed, 0 errors
+  commit: committed 2611dea - Validate the input of parseAmount
+  write_file src/ValidationChecks.java: written
+  run_tests: Tests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 19 passed, 0 failed, 0 errors
+  commit: committed 9f78c16 - Add checks for parseAmount validation
+  a teammate pushed to main while the agent worked
+  rebase onto origin/main: stopped
+  conflict in src/Amounts.java resolved and checked
+  tests with the resolution: Tests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 11 passed, 0 failed, 0 errors
+  rebase continue: ok
+  after the rebase: Tests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 19 passed, 0 failed, 0 errors
+  push: pushed feature/validate-parse-amount to feature/validate-parse-amount at 14c01de
+  create_pull_request: opened pull request #1
+
+2. Git log of the branch
+  14c01de Add checks for parseAmount validation
+  3aacbd5 Validate the input of parseAmount
+  af2e9a7 Trim spaces around amounts
+  4657aee Seed the workspace
+
+3. Conflict resolution diff (from the conflicted text)
+--- a/src/Amounts.java
++++ b/src/Amounts.java
+@@ -1,20 +1,13 @@
+ /** Money helpers. */
+ class Amounts {
+ 
+-<<<<<<< Upstream, based on af2e9a7856063543184924d6a47647aa4b7c3c98
+-  /** Parses an amount such as "12.50" or " 12.50 " into cents; spaces are ignored. */
+-=======
+-  /** Parses an amount such as "12.50" into cents; rejects anything else. */
+->>>>>>> 2611dea Validate the input of parseAmount
++  /** Parses an amount such as "12.50" or " 12.50 " into cents; rejects anything else. */
+   static long parseAmount(String text) {
+-<<<<<<< Upstream, based on af2e9a7856063543184924d6a47647aa4b7c3c98
+-    String[] parts = text.trim().split("\\.");
+-=======
+-    if (text == null || !text.matches("\\d{1,9}(\\.\\d{1,2})?")) {
++    String trimmed = text == null ? "" : text.trim();
++    if (!trimmed.matches("\\d{1,9}(\\.\\d{1,2})?")) {
+       throw new IllegalArgumentException("not an amount");
+     }
+-    String[] parts = text.split("\\.");
+->>>>>>> 2611dea Validate the input of parseAmount
++    String[] parts = trimmed.split("\\.");
+     long whole = Long.parseLong(parts[0]);
+     long fraction = parts.length > 1 ? Long.parseLong((parts[1] + "0").substring(0, 2)) : 0;
+     return whole * 100 + fraction;
+
+4. A push of the branch to main
+  refused: the host refused the push: protected branch main: open a pull request instead of pushing
+
+5. The pull request as the host shows it
+{"id":1,"title":"Validate parseAmount input and add checks","body":"parseAmount now rejects text that is not an amount, reads \"12.5\" as 1250 cents, and has checks for both. Rebased onto the teammate's change to the same lines.\nTests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 19 passed, 0 failed, 0 errors","head":"feature/validate-parse-amount","base":"main","head_sha":"14c01ded189b147ea49d38af63297871f2f70a5e","state":"open","ci":"none"}
+```
+
+**Going deeper.**
+- *Why two small commits.* A reviewer can read the fix and its checks separately, and a conflict on the first commit
+  does not touch the second. The commit message of each is checked against the test run made just before it.
+- *Why the test line is code-made.* The model is told the exact line to include, so it cannot invent a command or a
+  result, and a model that writes "all tests pass" after a red run is refused rather than trusted.
+- *Why the tests run twice.* The first run decides whether the commit is honest, the second (inside `push`) whether the
+  rebased tree still works. After a rebase the tree is not the one the first run tested.
+- *What the model never decides.* The branch and file names, the order of steps, whether to push, which remote, and
+  the protection of `main`. This is a fixed plan around model-written text, not a free tool loop; a model-driven loop
+  could use the same tools (`GitTools.registry()`), but harness.core caps a string argument at 500 characters, so
+  whole files would need a different path (`callJson` shows the capped one).
+- *Limits.* JGit's hook handling means the safe answer is refusal, not skipping. The host runs no CI in this chapter and
+  its pipes stand in for a network. The tests run in JShell, which is not a sandbox: this agent runs only code its own
+  tools wrote. A hostile teammate's commit is checked for filters, submodules and links, not for malicious Java in the
+  source files the tests then load. One conflict file per round and three rounds at most; there is no repair loop for a
+  failing test (chapter 106 adds one for CI).
+
+**What to look for.** The two small commits and the teammate's between them; a conflict the log does not show but the
+diff does; the same evidence line in the commit message and in the pull request; the protected push refused by the host,
+not by the client.
+
+**Try this.**
+- Make the placeholder claim `All tests pass.` after a failing run (change a check so it fails) and read why the
+  commit is refused.
+- Leave a `=======` line in the model's resolution and read the refusal that is fed back to it.
+- Plant a file `.git/hooks/post-commit` in the clone and watch every changing call refuse.
+
+**In production.** Give the agent a token that can push branches but not merge, and let the host (not the agent)
+decide what a protected branch is. Keep the commit author fixed and recognisable, run the agent's tests in a real
+sandbox (a container or a restricted user), and treat a repository's hooks, filters and submodules as untrusted code.
+
 ---
 
 ## Check yourself
@@ -278,3 +439,10 @@ Chapter 104:
 - Why is the cookie banner not a model call, why does the rule refuse cookies instead of accepting them, and how is
   it kept from clicking something else?
 - What is saved after the first hybrid run, where, and how can you tell the second run needs no model call?
+
+Chapter 105:
+- Where is the protection of `main` enforced, and why does that matter if the client is changed?
+- What must a commit message contain, and what does the code do with a message that says the tests pass after a failed run?
+- Why do the tests run before the commit and again inside the push?
+- The model's conflict resolution still has a `=======` line. What happens, and what ends the rebase if it never gets better?
+- Which parts of a cloned repository could make Git run a command, and what does `GitRepo` do about each?
