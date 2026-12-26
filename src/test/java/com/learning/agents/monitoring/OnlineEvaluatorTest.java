@@ -310,6 +310,39 @@ class OnlineEvaluatorTest {
   }
 
   @Test
+  void topicDriftNeedsEnoughBaselineSessionsAndRoundsItsShares() {
+    String order = "Where is my order, the delivery package is late";
+    String aurora = "Pair the Aurora hub with the sensor";
+    var roomy = new Settings(10_000, 1, 64, 5, 0.10, 0.01, 0.20, 14, 0.10);
+    clock.advance(Duration.ofDays(5));
+    try (var e = evaluator(prompt -> "PASS", roomy)) {
+      // Small baseline (3 < 5 sessions) before a clearly different day: no alert.
+      for (int i = 0; i < 3; i++) {
+        e.observe(trace("sb-" + i, DAY1, order, "a"));
+      }
+      for (int i = 0; i < 6; i++) {
+        e.observe(trace("st-" + i, DAY1.plus(Duration.ofDays(1)), aurora, "a"));
+      }
+      assertTrue(e.awaitIdle(Duration.ofSeconds(10)));
+      assertEquals(0, e.droppedSamples());
+      assertTrue(e.evaluateDay("2026-03-03").isEmpty(), e.evaluateDay("2026-03-03").toString());
+    }
+    try (var e = evaluator(prompt -> "PASS", roomy)) {
+      // Enough baseline (6 sessions) before a day that is 4 in 6 Aurora: 67%, rounded.
+      for (int i = 0; i < 6; i++) {
+        e.observe(trace("lb-" + i, DAY1, order, "a"));
+      }
+      for (int i = 0; i < 6; i++) {
+        e.observe(trace("lt-" + i, DAY1.plus(Duration.ofDays(1)), i < 4 ? aurora : order, "a"));
+      }
+      assertTrue(e.awaitIdle(Duration.ofSeconds(10)));
+      var alerts = e.evaluateDay("2026-03-03");
+      assertEquals(1, alerts.size(), alerts.toString());
+      assertTrue(alerts.get(0).text().contains("aurora rose from 0% to 67%"), alerts.toString());
+    }
+  }
+
+  @Test
   void significantButSmallEffectDoesNotAlert() {
     var settings = new Settings(10_000, 2, 2_000, 50, 0.10, 0.05, 0.9, 14, 0.10);
     Function<String, String> judge =
