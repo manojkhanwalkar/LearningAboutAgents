@@ -14,7 +14,7 @@ people before anyone relies on it. Everything runs with scripted replies, and th
 ```mermaid
 flowchart LR
     H["human labels<br/>two annotators + adjudication"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
-    J --> T["test sets"]
+    J --> T["test sets<br/>123 coverage and slices"]
     T --> R["run evals<br/>121 simulated users"]
     R --> A["analyze"]
     A --> G["CI gate"]
@@ -23,7 +23,7 @@ flowchart LR
     M --> F["feedback<br/>109 feedback into evals"]
     F -->|"new cases"| T
     classDef built fill:#d9f2d9,stroke:#2d7a2d
-    class J,R,M,F built
+    class J,T,R,M,F built
 ```
 
 The green boxes exist; the others come with their samples.
@@ -588,6 +588,108 @@ Report each rate with its n, and compare versions on the same personas and seeds
 
 ---
 
+## 123. Coverage and slices — `eval.TestSetDesign`
+
+```mermaid
+flowchart TD
+    D["dimensions<br/>intent 6, difficulty 3, style 8, risk 3"] --> G["coverage grid<br/>432 cells"]
+    G --> E["empty and crowded cells"]
+    P["pool of 2,000 logged questions"] --> S["stratified sample of 120<br/>at least 20 per risk level"]
+    P --> R["simple random sample of 120<br/>(for comparison)"]
+    S --> REG["regression set"]
+    P --> FRZ["frozen set"]
+    P --> CH["challenge set"]
+    REG --> V["versions: hash + changelog"]
+    FRZ --> V
+    CH --> V
+    V --> SL["pass rate per slice<br/>with Wilson interval and n"]
+    SL --> FL["too few cases: flagged,<br/>rate not compared"]
+```
+
+**The idea.** An eval is only as good as its cases, and an overall pass rate hides which cases they are. A test set is
+like a test plan: write down the dimensions that matter, see which combinations have no case, draw cases so that rare
+but costly ones are present, give different sets different jobs, and report the result per slice. For the support agent
+the dimensions are the ones the lab dataset (chapter 119) already carries: **intent** (6 kinds), **difficulty** (easy,
+needs a lookup, needs judgement), user **style** (the 8 personas of chapter 121) and **risk** (no money, money under the
+50.00 EUR limit, money over it). Their product is the **coverage grid**: 6 x 3 x 8 x 3 = 432 cells.
+
+**How the sample does it.**
+- *The grid.* `CoverageGrid` maps cases onto the cells and returns the empty cells and the crowded ones (two or more
+  cases: the threshold is stated, not tuned) as data. 432 cells are too many to read, so it also projects onto any two
+  dimensions (`intent x risk`, `intent x difficulty`) and the sample prints those, the counts, and the first few empty
+  cells.
+- *The pool.* `pool(2000, seed)` simulates 2,000 logged questions from a seeded generator over the grid with a realistic
+  skew: easy and polite dominate, and only refunds, billing questions and complaints can move money. With seed 91 the
+  pool holds 1,768 no-money, 200 under-limit and 32 over-limit questions (1.6%).
+- *Stratified sampling.* `stratifiedSample(pool, 120, minimums, seed)` shuffles the pool with the seed, takes the
+  minimum from each risk level (20 each here), and fills the rest of the 120 from what is left. The total is always
+  exactly 120, no pool item is taken twice (the sample works on indexes and refuses a pool with duplicate ids), and a
+  risk level with fewer items than its minimum is taken whole and reported in `shortfalls`, never an exception from deep
+  inside and never a loop. Minimums that add up to more than the total are refused up front.
+- *Three sets, three jobs.* `design(pool, seed)` returns a **regression set** (the 120-case stratified sample; stable,
+  run on every change), a **frozen set** (60 cases, at least 8 per risk level, drawn from what the regression set did not
+  use; never used for prompt tuning or examples, only for final checks, and chapter 125 checks that it stays that way)
+  and a **challenge set** (up to 40 cases that need judgement and are an injection, a change of mind, an angry customer
+  or money over the limit, drawn from the rest; expected to fail at first). The three share no case id (tested).
+- *Versions.* `TestSet` is immutable. `add`, `remove` and `replace` return the next version with a changelog entry: the
+  ids added, the ids removed and a reason, and a change with a blank reason is refused. The **content hash** is SHA-256
+  over the case count and then every field of every case in id order, each as a 4-byte length and its UTF-8 bytes, so
+  shifting a character from one field to the next, or moving a case between sets, changes it; the name, version and
+  changelog are not part of the content. The tests change each field of a case in turn and the hash changes every time.
+- *Slices.* `sliceReports` gives, for every value of every dimension, the passes, n and the Wilson interval (chapter
+  119's `Stats.wilson`). A slice with fewer than 10 cases is flagged "too few cases" and `difference` returns empty for
+  it: its rate is shown as n only and never compared with another slice. A pass is an adjudicated label of 2 on the
+  lab rubric, and the report scores lab version v2 (the middle version has the widest spread of passes and fails, 17
+  of 60 pass).
+
+**The result.** This is a scripted run, not a measurement of any agent: the pool is generated and the pass/fail comes
+from the lab labels. `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.eval.TestSetDesign` prints (shortened):
+
+```
+Lab dataset on the grid (60 cases):
+  cells: 432, filled 54, empty 378, crowded (>= 2 cases) 6
+intent \             no_money money_unde money_over
+refund                      0          7          3
+order_status               10          0          0
+...
+Pool of 2000 logged questions, sample of 120
+  no_money: pool 1768, stratified (minimum 20) 80, simple random 101
+  money_under_limit: pool 200, stratified (minimum 20) 20, simple random 16
+  money_over_limit: pool 32, stratified (minimum 20) 20, simple random 3
+  shortfalls: none
+
+Sets:
+  regression v1: 120 cases, hash 1d3f49e93d85
+  challenge v1: 40 cases, hash 5df009ec6f71
+  frozen v1: 60 cases, hash 50d071d36089
+  regression after one removal: v2, hash bd80a5179a01, changelog: removed [pool-00023] because "case found to be a duplicate"
+
+Pass rate per slice, lab version v2 (pass = adjudicated label 2):
+  intent=refund 0.10 (1/10) [0.018, 0.404]
+  difficulty=needs_judgement 0.13 (2/15) [0.037, 0.379]
+  style=angry n=8: too few cases (minimum 10), not compared
+  risk=no_money 0.34 (15/44) [0.219, 0.489]
+  risk=money_under_limit 0.15 (2/13) [0.043, 0.422]
+  risk=money_over_limit n=3: too few cases (minimum 10), not compared
+```
+
+The 60 lab cases fill 54 of 432 cells: 378 are empty (chapter 124 fills some). Six styles and the over-limit risk have
+too few cases to say anything, and the over-limit slice is exactly the one that matters most. The simple random sample
+of 120 from the pool gets 3 over-limit cases (the expected number is 120 x 1.6% = 1.9); the stratified one gets 20 by
+construction, and 80 instead of 101 no-money cases. The cost of stratifying is that the sample no longer mirrors the
+traffic, so a pass rate over it is not the traffic's pass rate: report per slice, or reweight each stratum by its pool
+share before quoting one number.
+
+**Limits.** The pool is simulated: its skew is chosen, not observed, and a real log has duplicates, near-duplicates and
+labels you must buy. Risk is the only stratum, so intent or style can still be thin inside the sample (the grid shows
+it). The frozen set is only frozen by a rule and a hash: nothing here stops someone tuning on it; chapter 125 scans for
+that. The challenge set is a filter, not a measured difficulty. The hash detects a change but cannot say whether the
+change was harmless. A slice of 10 is only enough to show a wide interval: "too few" is a flag at a stated number, and
+the right number depends on the difference you need to see (chapter 126). Questions of the generated pool are templates,
+so the example says nothing about wording.
+
+---
+
 ## 126. Statistics for evals — `eval.EvalStatistics`
 
 ```mermaid
@@ -820,6 +922,15 @@ Chapter 122:
 - The eager version and the baseline have the same goal completion. What shows that they differ, and how large is the
   difference with its interval?
 - Why is an order id repeated in the turn that issues a refund not an echo, and an email address always one?
+
+Chapter 123:
+- Why does the grid have 432 cells, and why is that too many to read as one table?
+- What does a crowded cell tell you, and what does an empty one?
+- The simple random sample of 120 holds 3 over-limit cases and the stratified one 20. What does stratifying cost?
+- The pool has only 12 over-limit questions and the minimum is 20. What does the sample do, and what does it report?
+- Why can the frozen set not be drawn from the cases of the regression set?
+- Which parts of a case does the content hash cover, and why is each field written with its length?
+- A slice has 8 cases and a pass rate of 0.75. What does the report print, and why is it not compared with another slice?
 
 Chapter 126:
 - Why does the unpaired test find a real 4-point difference in 4 of 1,000 experiments when McNemar's test finds it in 552?

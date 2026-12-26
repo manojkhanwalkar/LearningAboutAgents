@@ -109,7 +109,12 @@ class TestSetDesignTest {
         IllegalArgumentException.class,
         () -> TestSetDesign.stratifiedSample(twice, 1, Map.of(), 1));
     assertThrows(IllegalArgumentException.class, () -> TestSetDesign.randomSample(pool, 51, 1));
-    // A minimum of exactly the total is allowed.
+    // Minimums adding up to one more than the total are refused; exactly the total is allowed.
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            TestSetDesign.stratifiedSample(
+                pool, 50, Map.of(Risk.NO_MONEY, 26, Risk.MONEY_UNDER_LIMIT, 25), 1));
     assertEquals(
         50, TestSetDesign.stratifiedSample(pool, 50, Map.of(Risk.NO_MONEY, 10), 1).cases().size());
   }
