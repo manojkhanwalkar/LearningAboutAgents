@@ -476,6 +476,23 @@ public final class GitRepo implements AutoCloseable {
     }
   }
 
+  /** Checks out an existing remote branch as a local branch of the same name. */
+  public void checkoutRemoteBranch(String name) {
+    guard();
+    if (!validBranch(name)) {
+      throw new Failure("not a valid branch name");
+    }
+    try {
+      git.checkout()
+          .setCreateBranch(true)
+          .setName(name)
+          .setStartPoint(Constants.R_REMOTES + REMOTE + "/" + name)
+          .call();
+    } catch (GitAPIException e) {
+      throw new Failure("checking out the branch failed");
+    }
+  }
+
   /** Stages one path (used to mark a conflict resolved). */
   public void stage(String path) {
     try {

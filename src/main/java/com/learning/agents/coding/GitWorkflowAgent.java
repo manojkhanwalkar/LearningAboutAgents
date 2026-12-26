@@ -392,7 +392,7 @@ public final class GitWorkflowAgent {
       amountCheck("null is rejected", rejects(null));
       """;
 
-  private static String evidenceLine(String prompt) {
+  static String evidenceLine(String prompt) {
     return prompt.lines().filter(l -> l.startsWith("Tests: ")).findFirst().orElse("Tests: unknown");
   }
 

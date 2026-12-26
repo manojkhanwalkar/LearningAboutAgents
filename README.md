@@ -281,6 +281,7 @@ or a real remote.
 | Example | Concept | Run |
 |---|---|---|
 | `coding.GitWorkflowAgent` | **Git and pull requests**: branch, commits with checked messages, a pull request with test evidence, branch protection, and a rebase conflict resolved and re-tested. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.coding.GitWorkflowAgent` |
+| `coding.CiFeedbackAgent` | **CI and review feedback**: reads shaped CI logs, re-runs suspected flaky tests, fixes real failures, answers review comments (including pushing back), and stops after bounded rounds. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.coding.CiFeedbackAgent` |
 
 **Agents as a service**
 

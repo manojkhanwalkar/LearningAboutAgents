@@ -110,7 +110,8 @@ src/main/java/com/learning/agents/
                              # SelfHealingWebAgent with RecordedStep, Recording and RecordingStore (example 72)
   coding/                    # coding agents (Part 21): GitRepo (JGit clone of one local bare remote, hooks and filters refused),
                              # GitTools (the tools with their rules), CommitChecks, CodingSeed, CodeHostClient, HostTransport,
-                             # GitWorkflowAgent (example 73)
+                             # GitWorkflowAgent (example 73), CiPipeline, CiLog and CiRig (the CI job, its log reader and the scenario),
+                             # CiFeedbackAgent (example 74)
   service/                   # agents as a service (Part 22): TokenBucket (shared rate limit), SessionStore (memory and file),
                              # AgentHttpService (HTTP, server-sent events, limits, API keys; example 78), TenantContext (a ScopedValue
                              # every store, cache and tool requires), MultiTenantAgent with its per-tenant stores, cache, quota and tools
