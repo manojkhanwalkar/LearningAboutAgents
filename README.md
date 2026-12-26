@@ -307,6 +307,16 @@ run locally on scripted data and need no network.
 | `monitoring.OnlineEvaluator` | **Online evaluation and drift**: code metrics on every session, sampled LLM judges off the request path, daily windows, quality and topic drift checks, and alerts with minimum counts and effect sizes. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.monitoring.OnlineEvaluator` |
 | `monitoring.IncidentDrill` | **Incident drill**: alert, kill switch for a tool, config rollback, blast-radius query over traces, reviewed remediation and a drafted postmortem. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.monitoring.IncidentDrill` |
 
+**Privacy and compliance**
+
+Agents copy personal data into prompts, traces, indexes, caches, memory, eval sets and review queues. These samples keep
+it out of places that do not need it and find and remove it when a person asks. Read them in
+[Part 23](docs/part23-privacy-and-local-models.md). Both run locally with scripted replies and need no network.
+
+| Example | Concept | Run |
+|---|---|---|
+| `privacy.PiiRedaction` | **Redacting personal data**: rule and local-LLM detectors, reversible placeholders in a vault, redaction before traces, indexes, eval sets and models, and measured precision and recall. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.privacy.PiiRedaction` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
