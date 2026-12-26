@@ -2,7 +2,6 @@ package com.learning.agents.service;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertThrows;
-import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.fakes.ManualClock;
 import org.junit.jupiter.api.Test;
@@ -41,7 +40,7 @@ class ConfigRolloutRollbackTest {
     assertThrows(IllegalStateException.class, service::rollback);
     long ignored = service.ignoredFinishes();
     run(service, 3, "b-");
-    assertTrue(service.ignoredFinishes() >= ignored);
+    assertEquals(ignored + 3, service.ignoredFinishes());
     assertEquals(V1, service.stable());
     service.startRollout(V3, rules);
   }

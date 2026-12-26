@@ -336,6 +336,92 @@ class IncidentDrillTest {
   }
 
   @Test
+  void refundThatRacedTheTripIsInTheBlastRadius() throws Exception {
+    var drill = drill();
+    drill.promoteBadConfig();
+    clock.advance(Duration.ofMinutes(1));
+    drill.tool().refund("S-T-0040", "T-0040", 3, 1_000);
+    clock.advance(Duration.ofMinutes(1));
+    Instant tripped = drill.killSwitch().trip("refund", "duplicates");
+    // A refund that passed the switch's check just before the trip is stamped at the trip's time.
+    drill.traces().add(new RefundEvent(tripped, "S-T-0040", "T-0040", 3, 1_000, Outcome.ISSUED));
+    clock.advance(Duration.ofMinutes(1));
+    assertEquals(List.of("T-0040"), drill.blastRadius().stream().map(Duplicate::ticketId).toList());
+  }
+
+  @Test
+  void duplicatesDuringTheCanaryAreInTheBlastRadius() throws Exception {
+    var ticking = new TickingClock(T0);
+    var drill = new IncidentDrill(dir, ticking);
+    assertThrows(IllegalStateException.class, drill::blastRadius);
+    drill.promoteBadConfig();
+    Instant start = drill.incidentStart().orElseThrow();
+    assertTrue(start.isBefore(drill.timeline().get(0).at()));
+    drill.traces().add(event(start.plusNanos(1), "T-0050", Outcome.ISSUED));
+    drill.traces().add(event(start.plusNanos(2), "T-0050", Outcome.ISSUED));
+    drill.traces().add(event(start.minusNanos(1), "T-0051", Outcome.ISSUED));
+    drill.traces().add(event(start.plusNanos(1), "T-0051", Outcome.ISSUED));
+    assertEquals(List.of("T-0050"), drill.blastRadius().stream().map(Duplicate::ticketId).toList());
+  }
+
+  @Test
+  void refusedSubmissionLeavesTheTicketToBeQueuedAgain() throws Exception {
+    var drill = drill();
+    var queue = drill.queue();
+    for (int i = 0; i < ReviewQueue.MAX_ITEMS; i++) {
+      queue.submit(
+          new ReviewQueue.Submission(
+              "filler", "item " + i, List.of(), 1.0, "none", 1, 0.1, T0.plusSeconds(3_600)));
+    }
+    var dup = new Duplicate("T-0060", 3, 2, 1_000);
+    assertThrows(ReviewQueue.ReviewException.class, () -> drill.remediation().queue(List.of(dup)));
+    var filler = queue.pending().get(0);
+    queue.approve(filler.id(), filler.version(), "rev-1");
+    clock.advance(Duration.ofMinutes(1));
+    assertEquals(1, queue.purgeDecidedBefore(clock.instant()));
+    assertEquals(1, drill.remediation().queue(List.of(dup)).size());
+    assertTrue(drill.remediation().queue(List.of(dup)).isEmpty());
+  }
+
+  @Test
+  void blockedFirstRefundIsNotTriedAgain() throws Exception {
+    var drill = drill();
+    drill.promoteBadConfig();
+    drill.killSwitch().trip("refund", "test");
+    var result = drill.handle(thanks("T-0070"), () -> {});
+    assertEquals(0, result.refundsIssued());
+    assertTrue(result.escalated());
+    assertEquals(
+        List.of(Outcome.BLOCKED),
+        drill.traces().events().stream().map(RefundEvent::outcome).toList());
+  }
+
+  /** A clock that moves one second on every read, so steps that read it get distinct times. */
+  private static final class TickingClock extends java.time.Clock {
+    private Instant now;
+
+    TickingClock(Instant start) {
+      this.now = start;
+    }
+
+    @Override
+    public java.time.ZoneId getZone() {
+      return java.time.ZoneOffset.UTC;
+    }
+
+    @Override
+    public java.time.Clock withZone(java.time.ZoneId zone) {
+      return this;
+    }
+
+    @Override
+    public synchronized Instant instant() {
+      now = now.plusSeconds(1);
+      return now;
+    }
+  }
+
+  @Test
   void mainRunsTheScriptedDrill() throws IOException {
     IncidentDrill.main(new String[0]);
   }

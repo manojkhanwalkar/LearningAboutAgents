@@ -547,7 +547,10 @@ and escalation rates looked healthy; nothing measured refunds per ticket. In 40 
   window with the start included and the end excluded, keeps only issued refunds, and lists tickets with more than one:
   ticket, customer id, number of refunds and the excess in cents (`long`, printed with `Locale.ROOT`). A test with events
   just before, at and just before the end, and exactly at the end of the window shows that a ticket with one refund inside and
-  one outside is not listed, and a blocked attempt is not counted. The drill finds exactly the 3 seeded tickets.
+  one outside is not listed, and a blocked attempt is not counted. The drill's window (`blastRadius`) starts when the bad
+  config began serving, at the canary rather than the promotion, because canary sessions can refund twice too, and ends at
+  the query rather than at the kill switch, because a refund that passed the switch's check just before the trip is
+  recorded after it. The drill finds exactly the 3 seeded tickets.
 - **Remediation only through a person** (`Remediation`). One `ReviewQueue` item per duplicate ticket, with ids and amounts
   and no names. Nothing is reversed at that point (the test checks the ledger). When a reviewer approves, `applyApproved`
   books the reversal; the amount always comes from the trace and never from edited text; a rejected item reverses nothing;
@@ -569,7 +572,7 @@ Canary promoted the new config; success and escalation looked healthy.
 ALERT after 20 tickets: refunds per ticket rose to 1.15 (23 refunds on 20 tickets)
 Kill switch on at 2026-03-02T09:21:00Z; rolled back to 813cfa7d73c7 (the previous version)
 After the switch: 20 refund attempts blocked, those customers were told a person will follow up.
-Blast radius, window 2026-03-02T09:00:00Z to 2026-03-02T09:21:00Z:
+Blast radius, window 2026-03-02T09:00:00Z to 2026-03-02T09:47:00Z:
   ticket T-0015  customer id 5  refunds 2  excess 32.50
   ticket T-0016  customer id 6  refunds 2  excess 38.50
   ticket T-0017  customer id 7  refunds 2  excess 73.50

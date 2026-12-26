@@ -52,8 +52,8 @@ import java.util.regex.Pattern;
  *       follow up).
  *   <li><b>Roll back.</b> {@link ConfigRollout#rollback()} restores exactly the previous version's
  *       hash.
- *   <li><b>Find everyone affected.</b> {@link TraceLog#duplicates}: tickets with more than one
- *       issued refund in the incident window (start inclusive, end exclusive).
+ *   <li><b>Find everyone affected.</b> {@link #blastRadius}: tickets with more than one issued
+ *       refund from the bad config's canary start up to the query (start inclusive, end exclusive).
  *   <li><b>Fix them, through a person.</b> {@link Remediation} queues one reversal per ticket in
  *       the {@link ReviewQueue}; nothing is reversed until a reviewer approves, and each ticket is
  *       reversed at most once however often approval is applied.
@@ -357,9 +357,11 @@ public final class IncidentDrill {
     public synchronized List<String> queue(List<Duplicate> duplicates) {
       var ids = new ArrayList<String>();
       for (Duplicate d : duplicates) {
-        if (!queued.add(d.ticketId())) {
+        if (queued.contains(d.ticketId())) {
           continue;
         }
+        // Marked as queued only once the queue has taken the item, so a refused submission (a full
+        // queue, a failed write) leaves the ticket to be queued again instead of losing it.
         var item =
             queue.submit(
                 new ReviewQueue.Submission(
@@ -379,6 +381,7 @@ public final class IncidentDrill {
                     2,
                     0.6,
                     clock.instant().plus(Duration.ofHours(24))));
+        queued.add(d.ticketId());
         byItem.put(item.id(), d);
         ids.add(item.id());
       }
@@ -770,6 +773,9 @@ public final class IncidentDrill {
    */
   public Instant promoteBadConfig() {
     var rules = new Rollout.Settings(50, 10, 0.10, 0.08, 150);
+    // The incident starts when the bad config first serves anyone, at the canary, not at the
+    // promotion: canary sessions can refund twice too.
+    final Instant canaryStart = clock.instant();
     rollout.startRollout(badHash, rules);
     for (int i = 0; i < 200 && rollout.stable().equals(goodHash); i++) {
       var trace = rollout.begin("warm-" + i);
@@ -779,9 +785,30 @@ public final class IncidentDrill {
       throw new IllegalStateException("the canary was not promoted");
     }
     Instant at = clock.instant();
-    incidentStart = at;
+    incidentStart = canaryStart;
     note(at, "config " + badHash.substring(0, 12) + " promoted to everyone (canary looked fine)");
     return at;
+  }
+
+  /**
+   * The blast-radius query: tickets refunded more than once from the start of the incident (the
+   * canary start) up to now. The window ends at the query, not at the kill switch: a refund that
+   * passed the switch's check just before the trip is recorded after the trip's time and must still
+   * be found.
+   *
+   * @return the duplicates, ordered by ticket id
+   * @throws IllegalStateException if the bad config was never rolled out
+   */
+  public List<Duplicate> blastRadius() {
+    if (incidentStart == null) {
+      throw new IllegalStateException("no incident to query");
+    }
+    return traces.duplicates(incidentStart, clock.instant());
+  }
+
+  /** When the incident window starts (the canary start of the bad config), or empty. */
+  public Optional<Instant> incidentStart() {
+    return Optional.ofNullable(incidentStart);
   }
 
   /**
@@ -881,11 +908,9 @@ public final class IncidentDrill {
         }
       }
     }
-    Instant windowEnd =
-        drill
-            .killSwitch
-            .trippedAt(REFUND_TOOL)
-            .orElseThrow(() -> new IllegalStateException("the alert never fired"));
+    if (drill.killSwitch.trippedAt(REFUND_TOOL).isEmpty()) {
+      throw new IllegalStateException("the alert never fired");
+    }
     long blocked =
         drill.traces.events().stream().filter(e -> e.outcome() == Outcome.BLOCKED).count();
     lines.add(
@@ -893,9 +918,10 @@ public final class IncidentDrill {
             + blocked
             + " refund attempts blocked, those customers were told a"
             + " person will follow up.");
-    // 4. Blast radius.
-    var duplicates = drill.traces.duplicates(drill.incidentStart, windowEnd);
+    // 4. Blast radius, up to the query (end exclusive, so the clock moves on first).
     clock.advance(Duration.ofMinutes(5));
+    Instant windowEnd = clock.instant();
+    var duplicates = drill.blastRadius();
     drill.note(
         drill.firstDuplicateTime(duplicates),
         "first duplicate refund issued (ticket "
