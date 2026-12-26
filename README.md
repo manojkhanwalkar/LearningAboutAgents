@@ -318,6 +318,17 @@ it out of places that do not need it and find and remove it when a person asks. 
 | `privacy.PiiRedaction` | **Redacting personal data**: rule and local-LLM detectors, reversible placeholders in a vault, redaction before traces, indexes, eval sets and models, and measured precision and recall. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.privacy.PiiRedaction` |
 | `privacy.RetentionAndDeletion` | **Retention, access and deletion**: a data inventory across every store, export and deletion including derived data, a verification sweep, legal holds and scheduled retention with an audit trail. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.privacy.RetentionAndDeletion` |
 
+**Local models**
+
+Local models have limits that hosted ones hide, and the first is the context window: Ollama runs a model with a
+context length (`num_ctx`) that can be smaller than the model supports, and cuts a longer prompt without an error.
+Read it in [Part 23](docs/part23-privacy-and-local-models.md). Unlike most samples, this lesson needs
+`LLM_BACKEND=ollama`; the placeholder is a scripted fake model that shows how the measurement works.
+
+| Example | Concept | Run |
+|---|---|---|
+| `local.ContextWindowLimits` | **Context window limits**: finds where the server cuts prompts, shows the lost system prompt, measures speed against context length and recall by position, and guards the harness against silent truncation. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.local.ContextWindowLimits` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
