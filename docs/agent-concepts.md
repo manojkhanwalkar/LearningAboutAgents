@@ -125,4 +125,5 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 117 | [Context window limits](part23-privacy-and-local-models.md#117-context-window-limits--localcontextwindowlimits) | `local.ContextWindowLimits` | Part 23 |
 | 118 | [Portability across models](part23-privacy-and-local-models.md#118-portability-across-models--localmodelportability) | `local.ModelPortability` | Part 23 |
 | 119 | [Calibrating a judge](part24-evaluation-in-depth.md#119-calibrating-a-judge-against-people--evaljudgecalibration) | `eval.JudgeCalibration` | Part 24 |
+| 120 | [Probing judge bias](part24-evaluation-in-depth.md#120-probing-judge-bias--evaljudgebiasprobe) | `eval.JudgeBiasProbe` | Part 24 |
 | 121 | [Simulated users](part24-evaluation-in-depth.md#121-simulated-users--evalusersimulator) | `eval.UserSimulator` | Part 24 |

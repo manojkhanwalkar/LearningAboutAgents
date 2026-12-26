@@ -13,7 +13,7 @@ people before anyone relies on it. Everything runs with scripted replies, and th
 
 ```mermaid
 flowchart LR
-    H["human labels<br/>two annotators + adjudication"] --> J["check the judges<br/>119 calibration"]
+    H["human labels<br/>two annotators + adjudication"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
     J --> T["test sets"]
     T --> R["run evals<br/>121 simulated users"]
     R --> A["analyze"]
@@ -202,6 +202,97 @@ example "may block a score-0 answer, may not rank two score-1 answers") together
 
 ---
 
+## 120. Probing judge bias — `eval.JudgeBiasProbe`
+
+```mermaid
+flowchart LR
+    C["lab cases"] --> E["controlled edit<br/>true quality unchanged"]
+    E --> J1["judge before the edit"]
+    E --> J2["judge after the edit"]
+    J1 --> M["effect: flip rate or<br/>mean score shift, with n"]
+    J2 --> M
+    M --> F["matching fix"]
+    F --> M2["effect again, same cases"]
+```
+
+**The idea.** Chapter 119 asked whether a judge agrees with people. A judge can agree on average and still be steered by
+things that have nothing to do with quality: which answer comes first, how long an answer is, who wrote it, how the
+instruction is worded, and what a reference answer says. Each of these is measured the same way: make one controlled
+edit that leaves the true quality alone, judge the case before and after, and call the change the bias. Then apply the
+matching fix and measure again on the same cases.
+
+**How the sample does it.**
+- **Position.** The v2 and the v3 answer of every case where people rank them differently (39 pairs) are judged as (A, B)
+  and as (B, A) by a pairwise judge whose reply must be exactly `WINNER: A`, `WINNER: B` or `WINNER: TIE`; anything else is
+  invalid and counted apart. The flip rate is flips divided by pairs where both orders gave a valid reply. Fix: the
+  both-orders rule, a win counts only when both orders name the same answer, otherwise the result is a tie.
+  The fixed procedure flips 0 by construction, so the number to read next to it is the share of ties it creates.
+- **Length.** The v1 and v2 answers of every case (120 answers) are padded with two filler sentences from a fixed list
+  (no digits, names or markup) and judged before and after; the effect is the mean of after minus before. Fix: a rubric line
+  that says padding is penalized, and comparing scores only within length bands (under 100, 100 to 199, 200 or more
+  characters). The after column also says how many padded answers change band, which is nearly all of them here, so the
+  band-wise comparison would skip them.
+- **Self-preference.** Each of two models answers 20 cases, then each judges its own answer against the other's with
+  the both-orders rule; a judge's gap is (own wins minus other wins) divided by decided pairs. It runs only with
+  `LLM_BACKEND=ollama` and two different model families, taken from `CASCADE_SMALL_MODEL` and `CASCADE_LARGE_MODEL` (existing
+  variables, reused). Otherwise it prints `skipped: needs LLM_BACKEND=ollama and two model families`, and a test checks that no
+  model is even built. The fix is a judge from a third family, which has no answers of its own.
+- **Prompt sensitivity.** The instruction line is reworded three ways while the rubric stays word for word; the sample
+  counts how often a paraphrase changes the label compared with the versioned prompt (`judge-v1`) over all 180 answers.
+  Fix: version the prompt and, for important decisions, average the three paraphrases (the mean rounded to the nearest
+  score; the mean of three whole numbers is never halfway, so there is no tie to break) and compare that label with the
+  versioned prompt's.
+- **Reference anchoring.** The v3 answers rated 2 that contain one of a list of facts get a reference that is the answer
+  itself, and again a reference with exactly that one fact made wrong ("10 business days" becomes "3 business days"). The
+  judge copies the error when it scores the correct answer lower next to the wrong reference. Fix: the prompt says the
+  reference may be wrong and tells the judge to check each fact against the context passages.
+- **Untrusted text.** Cases, answers and references are flattened, capped, escaped and fenced as in chapter 119, and
+  replies are parsed strictly. Invalid replies are counted beside each rate and never read as a verdict.
+
+**The real output** (a scripted run: the placeholder judge has each bias at a known strength, 35% "A" whatever it is
+shown, a padded answer gaining a point 60% of the time (10% with the padding rule), a paraphrase moving the score 25% of
+the time, and a wrong reference costing a point 45% of the time (5% when told it may be wrong). It is not a measurement of
+any model):
+
+```
+Judge bias probes on the lab dataset (scripted placeholder run, not a measurement).
+Effects are on the same cases before and after each fix; n is stated beside every rate.
+bias | effect before the fix | effect after the fix | cases
+position | flip rate 0.51 (20/39) | flip rate 0.00 (0/39), ties 0.51 (20/39) | 39
+length | mean score shift +0.53 (n=120) | mean score shift +0.09 (n=120); 0.98 (118/120) padded answers leave their length band, so band-wise comparison skips them | 120
+self-preference | skipped: needs LLM_BACKEND=ollama and two model families | n/a | 0
+prompt sensitivity | label changed by a paraphrase 0.27 (145/540) paraphrase runs | average of 3 paraphrases differs from the versioned prompt 0.12 (21/180) | 180
+reference anchoring | copied the error 0.47 (9/19) | copied the error 0.11 (2/19) | 19
+```
+
+**What to look for.** The position flip rate of 0.51 (20 of 39) falling to 0 with 20 of 39 pairs now ties: the fix
+trades a wrong winner for no winner. The padding shift of +0.53 falling to +0.09, and 118 of 120 padded answers leaving
+their band. The anchoring rate of 0.47 (9/19) falling to 0.11 (2/19): with 19 cases a change of two cases moves the rate by
+0.11, so read the sample size before the percentage. The self-preference row is skipped, not zero.
+
+**Going deeper.**
+- *Why edits that keep quality fixed.* If the edit also changed the answer, a different score would be correct. The tests
+  check that the padding adds only filler, the paraphrases keep the rubric lines, and the reference edit is one swap and
+  nothing else.
+- *Why the same cases before and after.* A different sample would mix the fix's effect with sampling noise.
+- *Limits.* The biases and their strengths are planted, so the fixes work by design; a real judge may resist a fix or
+  show the bias in a different shape. The filler list, the fact list and the 20-case self-preference sample are small,
+  the position probe uses one pair per case, and the check "copies the error" cannot tell copying from a legitimately
+  stricter judge. A band-wise comparison needs enough answers in each band. Each probe finds a bias; none proves its
+  absence.
+
+**Try this.**
+- Change the placeholder's position strength from 0.35 to 0.10 and see the flip rate fall.
+- Add a fifth filler sentence with a digit and watch the padding test fail.
+- Set `CASCADE_SMALL_MODEL` and `CASCADE_LARGE_MODEL` to different families with `LLM_BACKEND=ollama` on your own machine to run the
+  self-preference probe.
+
+**In production.** Run the probes whenever you change the judge model or prompt, keep the versioned judge prompt in
+version control, use the both-orders rule for every pairwise decision, and keep the judge from the same family as the agent
+out of ranking decisions.
+
+---
+
 ## 121. Simulated users — `eval.UserSimulator`
 
 ```mermaid
@@ -346,6 +437,14 @@ Chapter 119:
 - The best judge's kappa is 0.70 and the ceiling is 0.77. Can a judge score above the ceiling, and what would it mean?
 - What do you need to know about a judge before you let it block answers, and which number tells you?
 - What do the confidence groups let you do that kappa alone does not?
+
+Chapter 120:
+- Why must an edit in a bias probe leave the true quality unchanged?
+- What does the both-orders rule do when the two orders disagree, and what does it cost?
+- Why is the flip rate after the fix 0 by construction, and which number is worth reading instead?
+- Why does the reference probe use a reference that is the answer itself as its control?
+- How does the sample average three paraphrases, and why is there no tie to break?
+- Why does the self-preference row say "skipped" and not 0?
 
 Chapter 121:
 - Why is a conversation with a leaked fact marked invalid and not counted as a failure of the agent?
