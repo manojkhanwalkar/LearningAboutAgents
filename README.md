@@ -272,12 +272,14 @@ browser by itself: to use a real one, install it once with
 
 **Agents as a service**
 
-An agent for many users at once: separate sessions, limits per customer, and nothing shared between customers by
-accident. Read them in [Part 22](docs/part22-running-agents-for-many-users.md). The examples run against local fake
-services and need no network.
+Every sample so far is a `main` method for one person at a terminal. Serving an agent means many users at once, each in
+their own session, streamed replies, limits per customer, and changing prompts and models safely. Read them in
+[Part 22](docs/part22-running-agents-for-many-users.md). The service listens on the loopback address only, and the
+scripted run starts it, calls it over real HTTP and exits; `--serve [port]` keeps it running (set `AGENT_API_KEYS` first). The other two run locally and need no network.
 
 | Example | Concept | Run |
 |---|---|---|
+| `service.AgentHttpService` | **Serving an agent over HTTP**: sessions, server-sent event streaming, cancellation, concurrency and size limits, API keys, and a browser page to try it. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.AgentHttpService` |
 | `service.MultiTenantAgent` | **Multi-tenancy and quotas**: tenant context required by every store, cache and tool, retrieval filtered by tenant, per-tenant rate limits and token quotas, and a cache leak shown and fixed. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.MultiTenantAgent` |
 | `service.ConfigRollout` | **Versioned configs and safe rollouts**: immutable config versions, sticky canary assignment, metric guardrails with automatic rollback, and A/B tests that wait for enough data. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.ConfigRollout` |
 
@@ -309,6 +311,8 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` | `OLLAMA_MODEL` (`DistillationDataset` roles, with `LLM_BACKEND=ollama`) |
 | `REVIEW_QUEUE_FILE` | `target/review-queue.json`, kept between runs; an unreadable file is moved to `<file>.corrupt` (`ReviewQueue` on a terminal; a scripted run uses a temporary file; you choose the path) |
 | `ESCALATION_FILE` | `target/escalations.json`, the people's resolutions of escalated cases, written atomically and read by example 77 (`human.EscalationAgent`; you choose the path) |
+| `AGENT_SESSIONS_DIR` | `target/sessions`, one JSON file per session, kept between runs (`service.AgentHttpService --serve`; you choose the path) |
+| `AGENT_API_KEYS` | none; comma-separated names of the environment variables that hold the API keys (`service.AgentHttpService --serve`) |
 
 ```bash
 OLLAMA_MODEL=qwen3 ./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.ToolCallingAgent

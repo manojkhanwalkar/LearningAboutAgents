@@ -60,7 +60,7 @@ Read from environment variables in `com.learning.agents.OllamaConfig`:
 
 Two samples read their own variables: `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL` and `CASCADE_FALLBACK_MODEL`
 (`ops.ModelCascade`, default `OLLAMA_MODEL`) `AGENT_MEMORY_FILE` (`memory.LongTermMemoryAgent`) `AGENT_EPISODES_FILE` (`memory.EpisodicMemoryAgent`, default
-`target/episodes.json`) `REDTEAM_FILE` (`ops.RedTeamHarness`, default `target/redteam-regressions.txt`) and `DISTILL_DIR`, `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` (`ops.DistillationDataset`, default `target/distill`, models default `OLLAMA_MODEL`), `REVIEW_QUEUE_FILE` (`human.ReviewQueue`, default `target/review-queue.json`) and `ESCALATION_FILE` (`human.EscalationAgent`, default `target/escalations.json`); see `README.md`.
+`target/episodes.json`) `REDTEAM_FILE` (`ops.RedTeamHarness`, default `target/redteam-regressions.txt`) and `DISTILL_DIR`, `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` (`ops.DistillationDataset`, default `target/distill`, models default `OLLAMA_MODEL`), `REVIEW_QUEUE_FILE` (`human.ReviewQueue`, default `target/review-queue.json`) `ESCALATION_FILE` (`human.EscalationAgent`, default `target/escalations.json`), `AGENT_SESSIONS_DIR` (`service.AgentHttpService --serve`, default `target/sessions`) and `AGENT_API_KEYS` (the names of the environment variables that hold its API keys); see `README.md`.
 
 `tools.ToolCallingAgent` needs a model that supports native **tool calling** (e.g. `llama3.1`, `qwen3`, `mistral`).
 The other samples, including all graphs, use plain-text prompts and work with any instruction-following model (e.g. `gemma3`).
@@ -107,9 +107,10 @@ src/main/java/com/learning/agents/
   browser/                   # browser agents (Part 21): BrowserDriver (Playwright and in-memory fake), FakeSite and FakeSiteServer (the local test site),
                              # SnapshotBuilder (numbered references), Origin (allowlist), ReportCsv, WebNavigatorAgent (example 71),
                              # SelfHealingWebAgent with RecordedStep, Recording and RecordingStore (example 72)
-  service/                   # agents as a service (Part 22): TokenBucket, TenantContext (a ScopedValue every store, cache and tool requires),
-                             # MultiTenantAgent with its per-tenant stores, cache, quota and tools (example 79);
-                             # ConfigRollout (example 80) with AgentConfig, ConfigRegistry, Rollout, RolloutMetrics and TwoProportionTest
+  service/                   # agents as a service (Part 22): TokenBucket (shared rate limit), SessionStore (memory and file),
+                             # AgentHttpService (HTTP, server-sent events, limits, API keys; example 78), TenantContext (a ScopedValue
+                             # every store, cache and tool requires), MultiTenantAgent with its per-tenant stores, cache, quota and tools
+                             # (example 79), ConfigRollout (example 80) with AgentConfig, ConfigRegistry, Rollout, RolloutMetrics and TwoProportionTest
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md
