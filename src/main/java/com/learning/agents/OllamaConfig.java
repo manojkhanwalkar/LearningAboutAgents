@@ -109,6 +109,29 @@ public final class OllamaConfig {
   }
 
   /**
+   * A chat model like {@link #chatModel(String, Integer)} with no retries and an explicit context
+   * window: {@code numCtx} goes to Ollama as the {@code num_ctx} option (the builder's {@code
+   * numCtx}) and replaces the server's default for this model's requests.
+   *
+   * @throws IllegalArgumentException if {@code numCtx} is not positive
+   */
+  public static OllamaChatModel chatModelWithContext(String modelName, int numCtx) {
+    if (numCtx <= 0) {
+      throw new IllegalArgumentException("numCtx must be > 0: " + numCtx);
+    }
+    return OllamaChatModel.builder()
+        .baseUrl(baseUrl())
+        .modelName(modelName)
+        .maxRetries(0)
+        .numCtx(numCtx)
+        .temperature(0.2)
+        .httpClientBuilder(http(CHAT_TIMEOUT))
+        .logRequests(false)
+        .logResponses(false)
+        .build();
+  }
+
+  /**
    * A chat model with Ollama's native thinking mode on: the model reasons first and the server
    * returns that reasoning separately from the answer ({@code think} and {@code returnThinking}).
    * The model is named by {@code THINKING_MODEL}, or {@link #modelName()} when it is unset; it must

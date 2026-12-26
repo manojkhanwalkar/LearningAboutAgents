@@ -118,3 +118,8 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 110 | [Serving an agent over HTTP](part22-running-agents-for-many-users.md#110-serving-an-agent-over-http--serviceagenthttpservice) | `service.AgentHttpService` | Part 22 |
 | 111 | [Multi-tenancy and quotas](part22-running-agents-for-many-users.md#111-multi-tenancy-and-quotas--servicemultitenantagent) | `service.MultiTenantAgent` | Part 22 |
 | 112 | [Versioned configs and safe rollouts](part22-running-agents-for-many-users.md#112-versioned-configs-and-safe-rollouts--serviceconfigrollout) | `service.ConfigRollout` | Part 22 |
+| 113 | [Online evaluation and drift](part22-running-agents-for-many-users.md#113-online-evaluation-and-drift--monitoringonlineevaluator) | `monitoring.OnlineEvaluator` | Part 22 |
+| 114 | [Incident drill](part22-running-agents-for-many-users.md#114-incident-drill--monitoringincidentdrill) | `monitoring.IncidentDrill` | Part 22 |
+| 115 | [Redacting personal data](part23-privacy-and-local-models.md#115-redacting-personal-data--privacypiiredaction) | `privacy.PiiRedaction` | Part 23 |
+| 116 | [Retention, access and deletion](part23-privacy-and-local-models.md#116-retention-access-and-deletion--privacyretentionanddeletion) | `privacy.RetentionAndDeletion` | Part 23 |
+| 117 | [Context window limits](part23-privacy-and-local-models.md#117-context-window-limits--localcontextwindowlimits) | `local.ContextWindowLimits` | Part 23 |

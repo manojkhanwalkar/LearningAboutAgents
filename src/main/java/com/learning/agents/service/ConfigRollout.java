@@ -53,6 +53,7 @@ public final class ConfigRollout {
   // A finish is counted only if it matches one, once, so a repeated or forged finish is ignored.
   private final Map<String, String> openSessions = new LinkedHashMap<>();
   private String stable;
+  private String previous;
   private Rollout active;
   private int rolloutSeq;
   private long droppedTraces;
@@ -145,8 +146,31 @@ public final class ConfigRollout {
       decisions.add(decision);
     }
     if (decision.state() == Rollout.State.PROMOTED) {
+      previous = stable;
       stable = active.candidate();
     }
+  }
+
+  /**
+   * Rolls back by hand to the version that was stable before the last promotion, whatever the
+   * metrics say: the way out when a problem shows up that the rollout's guardrails do not measure.
+   * A canary that is still running is ended, so the restored version serves everyone. Only one step
+   * back is kept, so a second call is refused rather than flipping between two versions.
+   *
+   * @return the restored version's hash
+   * @throws IllegalStateException if no promotion has happened, or it was already rolled back
+   */
+  public synchronized String rollback() {
+    if (previous == null) {
+      throw new IllegalStateException("no previous version to roll back to");
+    }
+    stable = previous;
+    previous = null;
+    if (active != null && active.state() == Rollout.State.CANARY) {
+      active = null;
+    }
+    openSessions.clear();
+    return stable;
   }
 
   /** The stable version's hash. */
