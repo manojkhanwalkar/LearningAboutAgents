@@ -16,14 +16,14 @@ flowchart LR
     H["human labels<br/>two annotators + adjudication"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
     J --> T["test sets<br/>123 coverage and slices, 125 contamination checks"]
     T --> R["run evals<br/>121 simulated users"]
-    R --> A["analyze"]
+    R --> A["analyze<br/>126 statistics, 127 nondeterminism"]
     A --> G["CI gate"]
     G --> S{"ship or hold"}
     S --> M["monitor<br/>113 online evaluation"]
     M --> F["feedback<br/>109 feedback into evals"]
     F -->|"new cases"| T
     classDef built fill:#d9f2d9,stroke:#2d7a2d
-    class J,T,R,M,F built
+    class J,T,R,A,M,F built
 ```
 
 The green boxes exist; the others come with their samples.
@@ -1003,6 +1003,174 @@ verdict.
 
 ---
 
+## 127. Nondeterminism — `eval.NondeterminismLab`
+
+```mermaid
+flowchart TD
+    C["30 lab cases x 10 runs"] --> R["per-case pass rate"]
+    R --> U["unstable: rate 0.3 to 0.7"]
+    C --> V["vary ONE source at a time"]
+    V --> T["temperature"]
+    V --> S["seed option"]
+    V --> O["case order, parallel"]
+    V --> H["harness randomness<br/>timestamp, flaky fake service"]
+    T --> TAB["table: runs, mean rate, spread, unstable"]
+    S --> TAB
+    O --> TAB
+    H --> TAB
+    TAB --> P["runs per case:<br/>between-case + within-case variance"]
+    P --> K["pass@k and pass^k at that r"]
+```
+
+**The idea.** Run the same case ten times and the agent may pass seven. One run of one case is one draw from a spread,
+and a score built from single draws moves for reasons that have nothing to do with the agent getting better. So measure
+the spread before trusting any run: a case's *pass rate* over repeated runs, and the cases that sit in the middle, which
+this chapter calls **unstable** (a rate from 0.3 to 0.7, both ends included, so 3 of 10 and 7 of 10 are unstable and 2 of
+10 and 8 of 10 are not). Then ask where the spread comes from, because you can only remove what you have found. The
+model is one source: its temperature and its seed. Your own harness is another, and it is the one people forget: a
+timestamp in the prompt, a fake service that returns its rows in a different order each time, a clock, an unseeded random
+number. Harness noise looks exactly like model noise in the results, and unlike model noise you can fix it for free.
+
+**How the sample does it.** `NondeterminismLab` takes the first 30 lab cases and, for each, a reference answer (the
+adjudicated-2 output of version 3, else 2, else 1) and a **code check** built from it: a reply passes if it carries every
+number of the reference, or, when the reference has none, its two longest words. The same check judges the placeholder
+and a real model. A `Config` is the baseline (temperature 0.3, no seed option, given order, serial, harness seeds fixed)
+with one field changed, and `run` runs every case `runs` times (2 to 1,000) and keeps a `boolean` per case and run.
+- *Per case.* `passes(i)` over the runs; `unstable()` uses integer arithmetic (`10 * passes >= 3 * runs` and
+  `10 * passes <= 7 * runs`), so the edges are exact. A failed model call is counted in `errors()` and scored as a
+  failure, never hidden.
+- *Spread.* Two numbers per row: the mean over cases of the sample standard deviation of the 0/1 outcome
+  (`sqrt(c (r - c) / (r (r - 1)))`, zero when every case gives the same result every run, 0.53 for a case at 5 of 10), and
+  the number of cases whose outcome *changed* at least once.
+- *Temperature.* In the placeholder each case has a base success probability, and temperature stretches it away from 0.5
+  by `1.8 - temperature`, kept in [0.02, 0.98]: at 0 a 0.55 case becomes 0.59 and a 0.8 case 0.98, at 0.8 a 0.55 case is
+  0.55 and a 0.8 case 0.8. A case near 0.5 stays near 0.5 whatever the temperature, which is why temperature 0 does not
+  remove variation.
+- *Seed option.* With a seed the placeholder's outcome is a function of the seed and the *whole prompt*, so the same
+  prompt always gives the same outcome. A residual flip of 3% (taken from the run's random stream) stands for what real
+  servers still do: batching, GPU arithmetic, a changed prompt template. A seed *reduces* variation and may not remove it.
+- *Order and parallel.* The placeholder draws from one random stream per run, so reordering the cases changes which case
+  gets which draw. Parallel runs are simulated: a seeded scheduler shuffles each window of 4 cases, so the cases of a
+  window finish in any order. Nothing depends on thread timing, and the tests need no sleeps.
+- *Harness randomness.* The prompt carries a timestamp line and a `SERVICE: ok` or `SERVICE: down` line drawn from the
+  harness's own random source (the service is down 10% of the time, and a down service fails the case). In `FIXED` mode
+  the source is seeded by the case only, so every run sees the same prompt. In `UNSEEDED` mode the seed also depends on
+  the run and on an injected entropy value, as a real unseeded source would.
+- *Untrusted text.* The customer message and the passages go into the prompt escaped, fenced, flattened (no control
+  characters) and capped at 1,000 characters.
+- *Runs per case.* The overall pass rate is the mean of the case rates, so its variance is
+  `(between + within / r) / n`: `between` is the variance of the cases' true pass rates (it does not shrink with more
+  runs), `within` the mean of `p (1 - p)` (it shrinks as `1 / r`). From a pilot of `r0` runs, `within` is the mean of
+  `p-hat (1 - p-hat) r0 / (r0 - 1)` and `between` is the sample variance of the case rates minus `within / r0`, not below
+  zero. The half-width of the 95% interval is `1.96 * sqrt((between + within / r) / n)`, and the plan is the smallest `r`
+  from 1 to 100 that brings it to the wanted width, or "none" with the floor `1.96 * sqrt(between / n)` that more runs
+  cannot get under. Hand check, in the test: four cases with 10, 0, 5 and 5 passes of 10 give between 0.1528, within
+  0.1389, a floor of 0.383, a half-width of 0.4001 at r = 10 and 0.3986 at r = 11, so a width of 0.40 needs 11 runs.
+- *pass@k and pass^k.* From c passes in n runs, `passAtK` is `1 - C(n - c, k) / C(n, k)` and `passPowK` is
+  `C(c, k) / C(n, k)`, computed as products so nothing overflows. For 7 of 10 and k = 3, pass^3 = 210 / 720 = 0.2917 and
+  pass@3 = 1 - 6 / 720 = 0.9917. They are the unbiased forms of the per-trial `BenchStats.passAtK` and `passPowK` of
+  chapter 88 (which look at k given trials).
+
+**The result.** This is a scripted run, not a measurement of any model: the placeholder's success probabilities are fixed
+numbers and the same seeds give the same output. `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.eval.NondeterminismLab`
+takes under a second:
+
+```
+Nondeterminism lab: 30 cases x 10 runs
+Model: scripted placeholder (seeded, not a measurement)
+
+Per-case passes of 10 runs (baseline: temperature 0.3):
+  lab-01 10/10   lab-02  8/10   lab-03  6/10   lab-04 10/10   lab-05  0/10
+  lab-06  1/10   lab-07  8/10   lab-08 10/10   lab-09  3/10   lab-10 10/10
+  lab-11 10/10   lab-12  0/10   lab-13  6/10   lab-14 10/10   lab-15  0/10
+  lab-16  0/10   lab-17  9/10   lab-18 10/10   lab-19  4/10   lab-20 10/10
+  lab-21 10/10   lab-22 10/10   lab-23  7/10   lab-24 10/10   lab-25  0/10
+  lab-26  4/10   lab-27  0/10   lab-28 10/10   lab-29  4/10   lab-30 10/10
+Unstable (rate 0.3 to 0.7, both ends included): [lab-03, lab-09, lab-13, lab-19, lab-23, lab-26, lab-29]
+
+One source at a time (spread = mean per-case standard deviation, n - 1):
+  source                                       runs  mean pass rate   spread   changed  unstable
+  baseline                                       10  0.63 (190/300)    0.167     11/30  7
+  temperature 0                                  10  0.64 (191/300)    0.152     10/30  7
+  temperature 0.8                                10  0.61 (184/300)    0.260     18/30  9
+  seed option 42                                 10  0.58 (173/300)    0.088      8/30  0
+  order reversed                                 10  0.64 (191/300)    0.166     11/30  8
+  order shuffled                                 10  0.63 (188/300)    0.182     13/30  6
+  parallel, 4 workers                            10  0.61 (184/300)    0.179     12/30  7
+  harness unseeded                               10  0.64 (192/300)    0.315     22/30  10
+  temperature 0 + seed 42                        10  0.58 (173/300)    0.088      8/30  0
+  temperature 0 + seed 42 + harness unseeded     10  0.61 (184/300)    0.360     25/30  12
+
+Harness share (temperature 0, seed 42, two experiments, same model seed):
+  harness seeds fixed:    0 of 300 case runs differ
+  harness unseeded:       86 of 300 case runs differ
+
+Runs per case for a half-width of 0.15 on the overall rate (30 cases, pilot 10 runs): between 0.1593, within 0.0785, floor 0.143
+  smallest r = 5; at k = 5 (of the pilot's 10 runs): pass@k 0.78, pass^k 0.47
+Runs per case for a half-width of 0.10 on the overall rate (30 cases, pilot 10 runs): between 0.1593, within 0.0785, floor 0.143
+  no r up to 100 reaches it: the between-case floor is above the width; add cases, not runs
+```
+
+Read it like this.
+- *Per case.* Seven of the 30 cases are unstable in the baseline (6, 3, 6, 4, 7, 4 and 4 of 10 passes). Eleven cases changed
+  outcome at least once, nineteen did not: the single-run score hides all of that.
+- *Temperature.* Temperature 0 lowers the spread from 0.167 to 0.152 and 0.8 raises it to 0.260 (18 cases change instead
+  of 11). Temperature 0 still leaves 10 cases changing and 7 unstable, the ones whose true probability is near 0.5.
+- *Seed option.* A fixed seed cuts the spread to 0.088 and the unstable list to nothing, but 8 cases still changed:
+  that is the 3% residual flip, not the model. The "temperature 0 + seed 42" row equals "seed option 42" here because the
+  seeded draw decides each case and moving the probability from 0.3 to 0 changes no case's outcome: do not read two
+  identical rows as proof that temperature does nothing.
+- *Order and parallel.* Reversed, shuffled and parallel runs move individual cases (the outcomes differ cell by cell)
+  but not the picture: mean rates 0.64, 0.63 and 0.61 against 0.63, spreads 0.166 to 0.182 against 0.167. In the
+  placeholder, order only changes which draw a case gets, so there is no systematic effect, and that is a statement about
+  the placeholder. A real server with a prompt cache or a conversation memory can behave differently: the lab shows how
+  to look, not what you will find.
+- *Harness randomness.* An unseeded harness doubles the spread (0.167 to 0.315) and makes 22 cases change, and on top of
+  a temperature 0 model with a fixed seed it brings back 25 changing cases and 12 unstable ones: noise that reads as "the
+  model is unreliable" and is a timestamp. With the same model seed in two experiments, fixed harness seeds give 0 of 300
+  differing case runs and the unseeded harness gives 86.
+- *Runs per case.* The 30 cases have a between-case variance of 0.159 and a within-case one of 0.079. A half-width of 0.15
+  on the overall rate needs 5 runs per case, where pass@5 is 0.78 and pass^5 is 0.47: the same agent "can" do 78% of the
+  cases and "always does" 47%. A half-width of 0.10 is out of reach at any number of runs, because the floor is 0.143:
+  the interval is now limited by how few and how different the 30 cases are, and the way down is more cases (chapter 126).
+
+**Going deeper.**
+- *Between and within are different problems.* More runs only shrink the within-case part. If your question is about
+  these 30 cases and no others, the between-case term is not noise (the cases are fixed) and the half-width is
+  `1.96 * sqrt(within / (n r))`; if the 30 stand for all cases of that kind, it is. Say which one you are claiming.
+- *Report the spread next to the score.* A pass rate with `n = 300` case runs is not 300 independent observations: the 10
+  runs of a case are alike. Chapter 126's `clusterBootstrap` resamples cases for exactly this reason.
+- *Tolerance for a CI gate.* The spread measured here is what a gate needs to know to tell a regression from noise
+  (chapter 128 takes it as an input).
+- *Real servers.* `OllamaConfig.chatModelWithSampling(model, temperature, seed)` sets the `temperature` and `seed` options
+  (langchain4j-ollama 1.22.0's builder has both). Whether the same seed gives the same reply depends on the server,
+  the hardware and the model's quantization: measure it, as this lab does, rather than assume it.
+
+**What to look for.** Every rate with its count (`0.63 (190/300)`); the unstable list non-empty even at temperature 0;
+the seeded row with its changed cases above zero; an unseeded harness moving the spread by more than any model option;
+and a "no r reaches it" that tells you to add cases.
+
+**Try this.**
+- Add a row with `Order.SHUFFLED` and `parallel` both on and read whether the spreads add up.
+- Change `SERVICE_FAILURE` to 0 and see the harness row fall back to the baseline.
+- Plan for a half-width of 0.143 and 0.145 and watch the runs per case jump.
+- Call `NondeterminismLab.passAtK(7, 10, 3)` and check the 0.9917 by hand.
+
+**In production.** Pin every harness seed and clock in an eval run, record the model's sampling options with the result,
+run each case enough times to know its pass rate and list the unstable ones, and report the spread next to the score.
+Plan the number of runs from a pilot, and when the plan says "none", change the number of cases and not the number of runs.
+
+- *Limits.* **What was not run: the real model.** With `LLM_BACKEND=ollama` the same code asks Ollama for 4,200 replies
+  (10 configurations and 4 more experiments for the harness row, each 30 cases times 10 runs) through the new
+  `OllamaConfig.chatModelWithSampling`, and the code check decides pass; it was never run in this repository, and no
+  number above is a measurement of a model. The placeholder's probabilities and the 1.8 stretch rule are chosen to show
+  each effect, not found. The residual flip, the 10% service failure and the window of 4 workers are stated constants. Parallelism is
+  simulated, not real threads, so thread-timing effects are not shown. The code check is a lexical test (numbers and long
+  words), so a reply that carries the right numbers in the wrong sentence passes. The variance split assumes the pilot's cases
+  are a sample of the cases you care about and uses a normal interval, which is rough at 10 runs and near-0 or near-1 rates.
+
+---
+
 ## Check yourself
 
 Chapter 119:
@@ -1072,3 +1240,14 @@ Chapter 126:
 - Why does resampling runs give an interval that claims 95% and holds 69%, and what does resampling cases change?
 - What is the exact p-value for 0 wins against 9 losses, and why does the permutation test never report 0?
 - The planner says no design reaches the power. What can you change, and what can you not?
+
+Chapter 127:
+- Why is a case that passes 3 of 10 runs unstable and one that passes 2 of 10 not, and why does the code use integer
+  arithmetic for the edges?
+- Temperature 0 and a fixed seed leave some cases changing. Why, and which cases?
+- An unseeded harness raises the spread more than any model option. How would you find out that the noise came from your
+  own timestamp and fake service?
+- Why does the "temperature 0 + seed 42" row equal the "seed 42" row, and what would be a wrong conclusion from that?
+- What does the between-case variance mean for a plan that wants a half-width of 0.10, and what do you change?
+- With 7 passes in 10 runs, what are pass@3 and pass^3, and what does each tell you about the agent?
+- Why are parallel runs simulated by a seeded scheduler and not run on threads?

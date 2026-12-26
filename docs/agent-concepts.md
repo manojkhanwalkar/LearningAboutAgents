@@ -131,3 +131,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 123 | [Coverage and slices](part24-evaluation-in-depth.md#123-coverage-and-slices--evaltestsetdesign) | `eval.TestSetDesign` | Part 24 |
 | 125 | [Contamination checks](part24-evaluation-in-depth.md#125-contamination-checks--evalcontaminationcheck) | `eval.ContaminationCheck` | Part 24 |
 | 126 | [Statistics for evals](part24-evaluation-in-depth.md#126-statistics-for-evals--evalevalstatistics) | `eval.EvalStatistics` | Part 24 |
+| 127 | [Nondeterminism](part24-evaluation-in-depth.md#127-nondeterminism--evalnondeterminismlab) | `eval.NondeterminismLab` | Part 24 |
