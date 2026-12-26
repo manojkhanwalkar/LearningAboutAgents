@@ -404,6 +404,15 @@ class UserSimulatorTest {
   }
 
   @Test
+  void longAgentRepliesAreCutInTheTranscript() {
+    var run =
+        UserSimulator.run(
+            custom(3), 1, script("hi", "hello?"), t -> "z".repeat(50_000), new SupportDesk());
+    assertEquals(UserSimulator.MAX_AGENT_CHARS, run.transcript().get(1).text().length());
+    assertEquals(UserSimulator.MAX_AGENT_CHARS, run.transcript().get(3).text().length());
+  }
+
+  @Test
   void nullAgentReplyIsRecordedAsEmpty() {
     var run = UserSimulator.run(custom(1), 1, script("hi"), t -> null, new SupportDesk());
     assertEquals("", run.transcript().get(1).text());

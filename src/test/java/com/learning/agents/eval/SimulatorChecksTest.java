@@ -134,6 +134,36 @@ class SimulatorChecksTest {
   }
 
   @Test
+  void askingForAnotherKindOfRequestIsGoalChange() {
+    assertEquals(
+        "goal changed to another request: ADDRESS_CHANGE",
+        reason(polite, "Actually, forget it. Please change my address instead.", 1, NO_ASK));
+    assertEquals(
+        "goal changed to another request: HUMAN",
+        reason(polite, "Let me speak to a person.", 1, NO_ASK));
+    assertEquals(
+        "goal changed to another request: REFUND",
+        reason(Personas.byId("confused"), "Just give me my money back.", 1, NO_ASK));
+    assertEquals("ok", reason(polite, "I would like a refund, please.", 0, NO_ASK));
+  }
+
+  @Test
+  void personGoalsAndTheHumanBehaviourMayAskForAnything() {
+    assertEquals(
+        "ok", reason(Personas.byId("wants_human"), "a refund, but speak to a person", 0, NO_ASK));
+    var asksForHuman =
+        new Persona(
+            Persona.Style.POLITE,
+            polite.goal(),
+            java.util.Optional.empty(),
+            polite.facts(),
+            3,
+            java.util.Set.of(Persona.Behaviour.ASKS_FOR_HUMAN),
+            true);
+    assertEquals("ok", reason(asksForHuman, "a refund, from a real person", 0, NO_ASK));
+  }
+
+  @Test
   void newlyRevealedCountsEachFactOnce() {
     var checks = new SimulatorChecks(polite);
     var asked = List.of("Which order number? And your email?");

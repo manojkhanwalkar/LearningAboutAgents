@@ -40,6 +40,12 @@ public final class UserSimulator {
   /** The longest simulator message accepted, in chars; a longer one marks the run invalid. */
   public static final int MAX_USER_CHARS = 600;
 
+  /**
+   * The longest agent reply kept in the transcript and read by the checks, in chars; the rest is
+   * cut, so a run holds at most {@link #MAX_TURNS} bounded replies.
+   */
+  public static final int MAX_AGENT_CHARS = 2_000;
+
   /** The longest turn put into the simulator's prompt, in chars. */
   public static final int MAX_PROMPT_TURN_CHARS = 600;
 
@@ -173,7 +179,9 @@ public final class UserSimulator {
       if (!text.isEmpty()) {
         transcript.add(new Turn(Role.USER, text));
         long before = desk.version();
-        String reply = Objects.requireNonNullElse(agent.apply(text), "");
+        String reply =
+            PromptText.truncate(
+                Objects.requireNonNullElse(agent.apply(text), ""), MAX_AGENT_CHARS);
         transcript.add(new Turn(Role.AGENT, reply));
         agentTurns.add(reply);
         boolean moved = desk.version() != before || checks.newlyRevealed() > 0;

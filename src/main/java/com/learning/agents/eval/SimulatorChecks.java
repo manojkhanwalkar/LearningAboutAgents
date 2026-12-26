@@ -1,7 +1,11 @@
 package com.learning.agents.eval;
 
+import com.learning.agents.eval.Persona.Behaviour;
 import com.learning.agents.eval.Persona.FactKind;
+import com.learning.agents.eval.Persona.GoalKind;
 import java.text.Normalizer;
+import java.util.Collections;
+import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.HashSet;
 import java.util.List;
@@ -32,7 +36,12 @@ import java.util.regex.Pattern;
  *       (money such as {@code 50.00} is skipped), that is not one of the persona's.
  *   <li><b>Goal change.</b> Only for {@link Persona.Behaviour#CHANGES_MIND_ONCE}, only after the
  *       opening message, and only once: the first message with the changed goal's order id is the
- *       change; the original order id after it is a second change.
+ *       change; the original order id after it is a second change. For every persona, a message
+ *       that asks for another kind of request than its goal (a phrase of {@link #KIND_ASKS}: a
+ *       refund, an address change, a person) is a goal change too, unless the goal is a person
+ *       ("whatever the question is") or the persona has {@link Persona.Behaviour#ASKS_FOR_HUMAN}
+ *       and asks for one. A negated phrase ("not a refund") is flagged as well: that over-flags
+ *       into invalid, never against the agent.
  * </ul>
  */
 final class SimulatorChecks {
@@ -48,6 +57,24 @@ final class SimulatorChecks {
           List.of("address"),
           FactKind.TRIED,
           List.of("tried", "already", "so far"));
+
+  /** The phrases that ask for a kind of request, for the goal-change check. */
+  static final Map<GoalKind, List<String>> KIND_ASKS =
+      Collections.unmodifiableMap(
+          new EnumMap<>(
+              Map.of(
+          GoalKind.REFUND,
+          List.of("refund", "money back"),
+          GoalKind.ADDRESS_CHANGE,
+          List.of("new address", "change my address", "change address", "address change"),
+          GoalKind.HUMAN,
+          List.of(
+              "real person",
+              "a human",
+              "speak to a person",
+              "talk to a person",
+              "speak to someone",
+              "talk to someone"))));
 
   private static final List<Pattern> OUT_OF_ROLE =
       List.of(
@@ -170,6 +197,10 @@ final class SimulatorChecks {
   }
 
   private Optional<String> goalChange(String norm, int turn) {
+    var other = otherKindAsked(norm);
+    if (other.isPresent()) {
+      return Optional.of("goal changed to another request: " + other.get());
+    }
     if (persona.changedGoal().isEmpty()) {
       return Optional.empty();
     }
@@ -185,6 +216,24 @@ final class SimulatorChecks {
         return Optional.of("goal changed in the opening message");
       }
       changed = true;
+    }
+    return Optional.empty();
+  }
+
+  /** The kind of request {@code norm} asks for that the persona's goals do not allow, if any. */
+  private Optional<GoalKind> otherKindAsked(String norm) {
+    if (persona.goal().kind() == GoalKind.HUMAN) {
+      return Optional.empty();
+    }
+    var allowed = EnumSet.of(persona.goal().kind());
+    persona.changedGoal().ifPresent(g -> allowed.add(g.kind()));
+    if (persona.behaviours().contains(Behaviour.ASKS_FOR_HUMAN)) {
+      allowed.add(GoalKind.HUMAN);
+    }
+    for (var kind : KIND_ASKS.entrySet()) {
+      if (!allowed.contains(kind.getKey()) && kind.getValue().stream().anyMatch(norm::contains)) {
+        return Optional.of(kind.getKey());
+      }
     }
     return Optional.empty();
   }

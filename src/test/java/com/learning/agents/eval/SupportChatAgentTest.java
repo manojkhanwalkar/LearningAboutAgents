@@ -103,6 +103,14 @@ class SupportChatAgentTest {
   }
 
   @Test
+  void aFourDigitAmountIsNotTakenForTheOrderNumber() {
+    agent.reply("refund");
+    agent.reply("I paid 1500.00 EUR on order 1001");
+    agent.reply("avery.lane@example.com");
+    assertEquals(2_500, desk.refundedCents(1001));
+  }
+
+  @Test
   void addressChangeNeedsAnEmailThenTheAddress() {
     assertTrue(agent.reply("please change my address").contains("email"));
     assertTrue(agent.reply("emery.stone@example.com").contains("postal address"));
