@@ -60,7 +60,7 @@ Read from environment variables in `com.learning.agents.OllamaConfig`:
 
 Two samples read their own variables: `CASCADE_SMALL_MODEL`, `CASCADE_LARGE_MODEL` and `CASCADE_FALLBACK_MODEL`
 (`ops.ModelCascade`, default `OLLAMA_MODEL`) `AGENT_MEMORY_FILE` (`memory.LongTermMemoryAgent`) `AGENT_EPISODES_FILE` (`memory.EpisodicMemoryAgent`, default
-`target/episodes.json`) `REDTEAM_FILE` (`ops.RedTeamHarness`, default `target/redteam-regressions.txt`) and `DISTILL_DIR`, `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` (`ops.DistillationDataset`, default `target/distill`, models default `OLLAMA_MODEL`), `REVIEW_QUEUE_FILE` (`human.ReviewQueue`, default `target/review-queue.json`) and `ESCALATION_FILE` (`human.EscalationAgent`, default `target/escalations.json`); see `README.md`.
+`target/episodes.json`) `REDTEAM_FILE` (`ops.RedTeamHarness`, default `target/redteam-regressions.txt`) and `DISTILL_DIR`, `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` (`ops.DistillationDataset`, default `target/distill`, models default `OLLAMA_MODEL`), `REVIEW_QUEUE_FILE` (`human.ReviewQueue`, default `target/review-queue.json`) `ESCALATION_FILE` (`human.EscalationAgent`, default `target/escalations.json`), `AGENT_SESSIONS_DIR` (`service.AgentHttpService --serve`, default `target/sessions`) and `AGENT_API_KEYS` (the names of the environment variables that hold its API keys); see `README.md`.
 
 `tools.ToolCallingAgent` needs a model that supports native **tool calling** (e.g. `llama3.1`, `qwen3`, `mistral`).
 The other samples, including all graphs, use plain-text prompts and work with any instruction-following model (e.g. `gemma3`).
@@ -95,7 +95,8 @@ src/main/java/com/learning/agents/
                              # semantic cache, record and replay
   fakes/                     # local fake SaaS services on JDK HttpServer, port 0: OAuth server (device flow), billing,
                              # ticketing (signed webhooks), CRM, calendar, task tracker, warehouse; scopes, rate limits,
-                             # cursors, idempotency keys; one seeded company (Company)
+                             # cursors, idempotency keys; one seeded company (Company); the code host (CodeHostService, example 73: a bare Git repository
+                             # behind a JGit receive-pack that enforces branch protection, pull requests, review threads, CI statuses)
   integrations/              # tools that call real services over HTTP: OAuth consent and secrets, resilient clients,
                              # webhooks, schedules and polling (from example 64)
   workflow/                  # long-running business processes: hybrid workflow, sagas with compensation (from example 67)
@@ -107,6 +108,14 @@ src/main/java/com/learning/agents/
   browser/                   # browser agents (Part 21): BrowserDriver (Playwright and in-memory fake), FakeSite and FakeSiteServer (the local test site),
                              # SnapshotBuilder (numbered references), Origin (allowlist), ReportCsv, WebNavigatorAgent (example 71),
                              # SelfHealingWebAgent with RecordedStep, Recording and RecordingStore (example 72)
+  coding/                    # coding agents (Part 21): GitRepo (JGit clone of one local bare remote, hooks and filters refused),
+                             # GitTools (the tools with their rules), CommitChecks, CodingSeed, CodeHostClient, HostTransport,
+                             # GitWorkflowAgent (example 73), CiPipeline, CiLog and CiRig (the CI job, its log reader and the scenario),
+                             # CiFeedbackAgent (example 74)
+  service/                   # agents as a service (Part 22): TokenBucket (shared rate limit), SessionStore (memory and file),
+                             # AgentHttpService (HTTP, server-sent events, limits, API keys; example 78), TenantContext (a ScopedValue
+                             # every store, cache and tool requires), MultiTenantAgent with its per-tenant stores, cache, quota and tools
+                             # (example 79), ConfigRollout (example 80) with AgentConfig, ConfigRegistry, Rollout, RolloutMetrics and TwoProportionTest
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md
@@ -147,6 +156,11 @@ src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software
   layer: build models with `OllamaConfig.chatModel(name, 0)` when your code retries.
 - Harness examples (`harness/`) build on `harness.core` and share its reply protocol, stop reasons and event stream; events hold
   names and sizes only, and the JShell used by the sample workspace is not a security sandbox.
+- Coding samples (`coding/`) use Eclipse JGit on local folders only: one bare repository is the remote, pushes go through
+  the fake host's receive-pack (the host enforces branch protection, not the client), and no hook, filter driver or
+  command from a repository ever runs (`GitRepo` refuses hook files, command settings, filters, links and submodules).
+  Edits go through `SandboxedWorkspace`; commit and pull request text is checked by `CommitChecks` against the real
+  test result.
 - Browser samples (`browser/`) put their logic above `BrowserDriver` and test it on `FakeBrowserDriver`; only
   `PlaywrightDriver` touches Playwright, never downloads a browser (it always sets `PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1`
   for the driver) and its test is skipped with a message when no Chromium is installed. Page text is untrusted:

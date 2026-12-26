@@ -270,6 +270,32 @@ browser by itself: to use a real one, install it once with
 | `browser.WebNavigatorAgent` | **Navigating the web**: compact accessibility snapshots with numbered references, actions by reference, an allowed origin, secrets typed by the tool and approval before submitting. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.browser.WebNavigatorAgent` |
 | `browser.SelfHealingWebAgent` | **Recovering from site changes**: recorded steps replayed with element-state waits, the agent called only for a failed step, and the recording healed for next time; compared with script-only and agent-only runs. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.browser.SelfHealingWebAgent` |
 
+**Coding agents**
+
+A coding agent's work ends in a pull request a person can review: a branch, small commits with clear messages, a
+description with evidence, and no pushes to a protected branch. Read it in
+[Part 21](docs/part21-browsers-and-code.md). Both examples run on a bare Git repository in a temporary folder (through
+Eclipse JGit) and a fake code host with branch protection, pull requests and review threads; nothing touches the network
+or a real remote.
+
+| Example | Concept | Run |
+|---|---|---|
+| `coding.GitWorkflowAgent` | **Git and pull requests**: branch, commits with checked messages, a pull request with test evidence, branch protection, and a rebase conflict resolved and re-tested. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.coding.GitWorkflowAgent` |
+| `coding.CiFeedbackAgent` | **CI and review feedback**: reads shaped CI logs, re-runs suspected flaky tests, fixes real failures, answers review comments (including pushing back), and stops after bounded rounds. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.coding.CiFeedbackAgent` |
+
+**Agents as a service**
+
+Every sample so far is a `main` method for one person at a terminal. Serving an agent means many users at once, each in
+their own session, streamed replies, limits per customer, and changing prompts and models safely. Read them in
+[Part 22](docs/part22-running-agents-for-many-users.md). The service listens on the loopback address only, and the
+scripted run starts it, calls it over real HTTP and exits; `--serve [port]` keeps it running (set `AGENT_API_KEYS` first). The other two run locally and need no network.
+
+| Example | Concept | Run |
+|---|---|---|
+| `service.AgentHttpService` | **Serving an agent over HTTP**: sessions, server-sent event streaming, cancellation, concurrency and size limits, API keys, and a browser page to try it. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.AgentHttpService` |
+| `service.MultiTenantAgent` | **Multi-tenancy and quotas**: tenant context required by every store, cache and tool, retrieval filtered by tenant, per-tenant rate limits and token quotas, and a cache leak shown and fixed. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.MultiTenantAgent` |
+| `service.ConfigRollout` | **Versioned configs and safe rollouts**: immutable config versions, sticky canary assignment, metric guardrails with automatic rollback, and A/B tests that wait for enough data. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.ConfigRollout` |
+
 Running them against your Ollama server, for example on another machine on your network:
 
 ```bash
@@ -298,6 +324,8 @@ gets the fallback reply. Use `LLM_BACKEND=ollama` to try your own prompts.
 | `DISTILL_TEACHER_MODEL`, `DISTILL_STUDENT_MODEL` | `OLLAMA_MODEL` (`DistillationDataset` roles, with `LLM_BACKEND=ollama`) |
 | `REVIEW_QUEUE_FILE` | `target/review-queue.json`, kept between runs; an unreadable file is moved to `<file>.corrupt` (`ReviewQueue` on a terminal; a scripted run uses a temporary file; you choose the path) |
 | `ESCALATION_FILE` | `target/escalations.json`, the people's resolutions of escalated cases, written atomically and read by example 77 (`human.EscalationAgent`; you choose the path) |
+| `AGENT_SESSIONS_DIR` | `target/sessions`, one JSON file per session, kept between runs (`service.AgentHttpService --serve`; you choose the path) |
+| `AGENT_API_KEYS` | none; comma-separated names of the environment variables that hold the API keys (`service.AgentHttpService --serve`) |
 
 ```bash
 OLLAMA_MODEL=qwen3 ./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.ToolCallingAgent

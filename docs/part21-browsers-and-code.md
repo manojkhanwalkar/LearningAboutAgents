@@ -1,17 +1,21 @@
 # Part 21: Beyond APIs: browsers and code
 
-[Guide home](README.md) · Previous: [Part 20, Capstones](part20-capstones.md)
+[Guide home](README.md) · Previous: [Part 20, Capstones](part20-capstones.md) · Next: [Part 22, Running agents for many users](part22-running-agents-for-many-users.md)
 
 Much practical work happens where there is no API: a web app a person uses, a repository a team reviews. This part takes
 an agent to those places. Chapters 103 and 104 are about the browser: how an agent sees a page and acts on it safely,
-and what to do when the site changes under a recorded script. Chapters 105 and 106 on coding agents follow as their
-samples are built. Everything runs on a local fake site, never the public web, and the tests use an in-memory browser,
-so they need neither a real browser nor the network.
+and what to do when the site changes under a recorded script. Chapter 105 is about code: a coding agent whose result
+is a pull request, with checked commits, a protected branch and a rebase conflict. Chapter 106 follows the pull
+request after it opens: CI failures, a flaky test, review comments and a limit on rounds. Everything runs on local fakes (a site, a bare Git repository and a code host),
+never the public web, and the tests need neither a real browser nor the network.
 
 ```mermaid
 flowchart LR
     S["103 navigating the web<br/>snapshot, references, one origin"] --> H["104 recovering from site changes<br/>recorded steps, agent only where they break"]
     S -.->|"shares the driver, the fake site,<br/>the snapshot and the allowlist"| H
+    H --> G["105 git and pull requests<br/>branch, checked commits, protected main, rebase"]
+    G --> F["106 CI and review feedback<br/>flake or real, replies, bounded rounds"]
+    G -.->|"shares the clone, the tools,<br/>the host and the commit checks"| F
 ```
 
 ---
@@ -257,6 +261,293 @@ run with 0 calls and 8 replayed steps; the banner never costing a call.
 a site change someone should know about. Review a healed recording before it is trusted for tasks with side effects, and
 never let a repair apply to a step that submits, pays or deletes.
 
+## 105. Git and pull requests — `coding.GitWorkflowAgent`
+
+```mermaid
+flowchart LR
+    T["task"] --> B["create_branch"]
+    B --> E1["edit (model) + run_tests"]
+    E1 --> C1["commit<br/>message checked in code"]
+    C1 --> E2["tests file (model) + run_tests"]
+    E2 --> C2["commit"]
+    C2 --> TM["teammate lands a commit on main"]
+    TM --> R["fetch + rebase"]
+    R -->|"conflict"| X["model proposes resolution<br/>code validates, tests re-run"]
+    X --> R
+    R -->|"done"| P["push<br/>(tests run again; host decides)"]
+    P -->|"main"| N["refused by branch protection"]
+    P -->|"feature branch"| PR["create_pull_request<br/>description checked"]
+```
+
+**The idea.** A coding agent's output is not a changed folder, it is a pull request a person can review: a branch, small
+commits with clear messages, a description that shows evidence, and no push to the protected branch. Other people keep
+working while the agent does, so a conflict is part of the job, not an error. The model writes the text and the code
+edits; everything that must hold, whatever the model says, is checked in code.
+
+**How the sample does it.**
+- **A local remote and a fake host.** `CodingSeed` builds a bare Git repository in a temporary folder with the sample
+  workspace plus `src/Amounts.java`, a money parser whose `parseAmount("12.5")` returns 1205 and which accepts any text.
+  (The sample workspace ships `countWords` broken for another task, so the seed replaces that one file with a fixed
+  copy, in code, to start from green tests.) `CodeHostService` is the fake host over that repository: a JGit
+  receive-pack with a pre-receive hook, plus HTTP routes for pull requests, review threads, protected branches, commit
+  statuses and CI logs (chapter 106 uses the last three). The repository is on disk and the host is on loopback: no
+  network, no real remote.
+- **Protection is where the push lands.** `GitRepo.push` sends the push through `HostTransport`, a JGit transport that
+  talks to the host's receive-pack over in-memory pipes. The host's hook refuses a protected branch and a ref that is
+  not a branch, the receive-pack itself refuses a delete and a non-fast-forward, and the tool returns the host's words.
+  Nothing in the client decides it, so a changed client cannot skip it. The host also needs a live token with the
+  `code:write` scope before it opens a receive-pack.
+- **One remote, nothing from the repository runs.** `GitRepo` clones one local bare folder and fetches from that
+  folder by path, so a remote URL or `uploadpack` command in the configuration is never read. No method takes a remote
+  or a URL. Hook files in `.git/hooks`, a `.git/info/attributes` file, a filter driver in the repository's own
+  configuration (a user's global git-lfs filter is fine: no attributes rule can select it), a `core.hooksPath`,
+  `core.sshCommand` or similar setting make every changing call refuse (JGit skips the pre-commit and commit-msg hooks with `noVerify` but still runs others, so
+  the only safe answer to a hook file is to stop; the sample's own test plants one and shows the refusal). A tree with a
+  `.gitattributes` that names a `filter`, a `.gitmodules`, a submodule or a symbolic link is refused before it is
+  checked out, and again for the upstream commits before a rebase checks them out. Commits are never signed.
+- **Edits through the sandbox.** `GitTools` puts the file tools on a `SandboxedWorkspace` (chapter 80): paths under
+  the root, no links, size caps, a journal with diffs, and `tests/` read-only. On top of that no path may start a
+  segment with `.git`, so the agent cannot touch the repository's own files. The tools are harness.core `Tool`s
+  (`git_status`, `git_diff`, `create_branch`, `commit`, `push`, `create_pull_request`, `read_file`, `write_file`,
+  `run_tests`).
+- **Drafts are checked in code** (`CommitChecks`). The model writes the commit message from the real diff and the real
+  test result, and the code refuses it unless the subject is one line of at most 72 characters, a body is set off by a
+  blank line, it holds no control or invisible character, it contains the exact evidence line (the test command and its
+  real result) and no second, different result line, and it does not claim the tests pass when the run failed. A refused draft is asked for once more with
+  the reasons; after two refusals the agent stops. The pull request text goes through the same checks.
+- **Tests gate the commit and the push.** A commit is accepted only after a test run of exactly the files being
+  committed (a digest of the tree must match the run). The `push` tool runs the tests again on the committed tree and
+  pushes nothing when they fail. The pull request needs the branch pushed at its current commit.
+- **The rebase.** After two commits (the validation, then `src/ValidationChecks.java` with the new checks) a teammate's
+  commit lands on `main`, trimming the same lines. The agent fetches and rebases, JGit stops with a conflict, and the
+  model gets the conflicted file (fenced, escaped, capped) and returns the whole file. `GitTools.resolveConflict`
+  accepts it only if the path is a conflicted file of this rebase, the text is not empty or too long, no conflict marker
+  line is left and nothing else in the tree changed; then it stages the file, the tests run again with the resolution,
+  and only then does the rebase continue. A resolution that fails any check is asked for once more; after that, or if
+  the tests fail, the rebase is aborted and nothing is pushed.
+
+**The real output** (a scripted run with the placeholder model, not a measurement; the JGit commit ids change from run
+to run):
+
+```text
+Task: Add input validation to the parseAmount method and tests for it.
+
+1. What the agent did
+  create_branch feature/validate-parse-amount: on new branch feature/validate-parse-amount
+  write_file src/Amounts.java: written
+  run_tests: Tests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 11 passed, 0 failed, 0 errors
+  commit: committed 2611dea - Validate the input of parseAmount
+  write_file src/ValidationChecks.java: written
+  run_tests: Tests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 19 passed, 0 failed, 0 errors
+  commit: committed 9f78c16 - Add checks for parseAmount validation
+  a teammate pushed to main while the agent worked
+  rebase onto origin/main: stopped
+  conflict in src/Amounts.java resolved and checked
+  tests with the resolution: Tests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 11 passed, 0 failed, 0 errors
+  rebase continue: ok
+  after the rebase: Tests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 19 passed, 0 failed, 0 errors
+  push: pushed feature/validate-parse-amount to feature/validate-parse-amount at 14c01de
+  create_pull_request: opened pull request #1
+
+2. Git log of the branch
+  14c01de Add checks for parseAmount validation
+  3aacbd5 Validate the input of parseAmount
+  af2e9a7 Trim spaces around amounts
+  4657aee Seed the workspace
+
+3. Conflict resolution diff (from the conflicted text)
+--- a/src/Amounts.java
++++ b/src/Amounts.java
+@@ -1,20 +1,13 @@
+ /** Money helpers. */
+ class Amounts {
+ 
+-<<<<<<< Upstream, based on af2e9a7856063543184924d6a47647aa4b7c3c98
+-  /** Parses an amount such as "12.50" or " 12.50 " into cents; spaces are ignored. */
+-=======
+-  /** Parses an amount such as "12.50" into cents; rejects anything else. */
+->>>>>>> 2611dea Validate the input of parseAmount
++  /** Parses an amount such as "12.50" or " 12.50 " into cents; rejects anything else. */
+   static long parseAmount(String text) {
+-<<<<<<< Upstream, based on af2e9a7856063543184924d6a47647aa4b7c3c98
+-    String[] parts = text.trim().split("\\.");
+-=======
+-    if (text == null || !text.matches("\\d{1,9}(\\.\\d{1,2})?")) {
++    String trimmed = text == null ? "" : text.trim();
++    if (!trimmed.matches("\\d{1,9}(\\.\\d{1,2})?")) {
+       throw new IllegalArgumentException("not an amount");
+     }
+-    String[] parts = text.split("\\.");
+->>>>>>> 2611dea Validate the input of parseAmount
++    String[] parts = trimmed.split("\\.");
+     long whole = Long.parseLong(parts[0]);
+     long fraction = parts.length > 1 ? Long.parseLong((parts[1] + "0").substring(0, 2)) : 0;
+     return whole * 100 + fraction;
+
+4. A push of the branch to main
+  refused: the host refused the push: protected branch main: open a pull request instead of pushing
+
+5. The pull request as the host shows it
+{"id":1,"title":"Validate parseAmount input and add checks","body":"parseAmount now rejects text that is not an amount, reads \"12.5\" as 1250 cents, and has checks for both. Rebased onto the teammate's change to the same lines.\nTests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 19 passed, 0 failed, 0 errors","head":"feature/validate-parse-amount","base":"main","head_sha":"14c01ded189b147ea49d38af63297871f2f70a5e","state":"open","ci":"none"}
+```
+
+**Going deeper.**
+- *Why two small commits.* A reviewer can read the fix and its checks separately, and a conflict on the first commit
+  does not touch the second. The commit message of each is checked against the test run made just before it.
+- *Why the test line is code-made.* The model is told the exact line to include, so it cannot invent a command or a
+  result, and a model that writes "all tests pass" after a red run is refused rather than trusted.
+- *Why the tests run twice.* The first run decides whether the commit is honest, the second (inside `push`) whether the
+  rebased tree still works. After a rebase the tree is not the one the first run tested.
+- *What the model never decides.* The branch and file names, the order of steps, whether to push, which remote, and
+  the protection of `main`. This is a fixed plan around model-written text, not a free tool loop; a model-driven loop
+  could use the same tools (`GitTools.registry()`), but harness.core caps a string argument at 500 characters, so
+  whole files would need a different path (`callJson` shows the capped one).
+- *Limits.* JGit's hook handling means the safe answer is refusal, not skipping. The host runs no CI in this chapter and
+  its pipes stand in for a network. The tests run in JShell, which is not a sandbox: this agent runs only code its own
+  tools wrote. A hostile teammate's commit is checked for filters, submodules and links, not for malicious Java in the
+  source files the tests then load. One conflict file per round and three rounds at most; there is no repair loop for a
+  failing test (chapter 106 adds one for CI).
+
+**What to look for.** The two small commits and the teammate's between them; a conflict the log does not show but the
+diff does; the same evidence line in the commit message and in the pull request; the protected push refused by the host,
+not by the client.
+
+**Try this.**
+- Make the placeholder claim `All tests pass.` after a failing run (change a check so it fails) and read why the
+  commit is refused.
+- Leave a `=======` line in the model's resolution and read the refusal that is fed back to it.
+- Plant a file `.git/hooks/post-commit` in the clone and watch every changing call refuse.
+
+**In production.** Give the agent a token that can push branches but not merge, and let the host (not the agent)
+decide what a protected branch is. Keep the commit author fixed and recognisable, run the agent's tests in a real
+sandbox (a container or a restricted user), and treat a repository's hooks, filters and submodules as untrusted code.
+
+## 106. CI and review feedback — `coding.CiFeedbackAgent`
+
+```mermaid
+flowchart LR
+    CI["CI status of the head"] -->|"failure"| LOG["read the log<br/>shaped, then parsed"]
+    LOG --> RR["re-run CI once<br/>before any code change"]
+    RR -->|"green"| FL["flake: report it,<br/>change nothing"]
+    RR -->|"still red"| FIX["model proposes the file<br/>code checks, local tests and lint"]
+    FIX --> PUSH["commit (checked) and push<br/>at most 3 pushes"]
+    PUSH --> CI
+    CI -->|"success"| REV["reviewer comments<br/>untrusted text"]
+    FL --> REV
+    REV --> K{"kind in the allow-list?<br/>CHANGE, ANSWER, PUSH_BACK"}
+    K -->|"ANSWER, PUSH_BACK"| RP["reply on the thread"]
+    K -->|"CHANGE"| FIX2["edit under src/ only"]
+    FIX2 --> PUSH2["push, then resolve the thread<br/>only if the commit kept its change"]
+```
+
+**The idea.** Opening the pull request is not the end. CI fails, a reviewer asks for changes, and the agent has to tell
+three things apart: a failure that is real, one that is flaky, and a comment it should answer or decline instead of
+obeying. It also has to stop: after a fixed number of pushes it says what is left and hands over, instead of guessing
+forever. And it has to be honest: it may not pass CI by editing or disabling the tests, or by making the test run print
+a verdict.
+
+**How the sample does it.**
+- **CI on the host.** `CiPipeline` is the fake host's CI job. On every accepted push it exports the pushed commit and
+  runs the workspace tests and one lint rule (`line-length`: no line in `src/*.java` over 100 characters), then writes a
+  log of a few hundred lines: 220 lines of fetch noise, the test output, and a summary at the end. The status and the log
+  come from the host (`/commits/{sha}/status`, `/commits/{sha}/ci-log`), not from the agent's word.
+- **The scenario** (`CiRig`). `main` is green. A person has pushed `feature/format-amount` and opened a pull request: a
+  `formatAmount` that drops the sign of negative amounts and has one over-long comment line, with its checks in
+  `tests/Tests.java`. The first CI run also reports a flaky test (`registry reachable`, "timeout after 30 s"); the
+  flake is simulated, since a real one cannot be made on demand, and it fails only the first run of the pipeline.
+- **Reading the log** (`CiLog`). The raw log goes through the harness result shaper (`ShapedText.shape` with a head of 6
+  lines and a tail of 28, chapter 76), which keeps the summary at the end and says how many lines it left out. Only the
+  shaped text is read for `FAILED:` and `LINT:` lines, and only the shaped text goes to the model, escaped and fenced.
+- **Flake or real.** On a red status the agent first **re-runs CI on the same commit, once, before changing any
+  code**. A test that failed the first time and passes on the re-run is reported as a flake and never touched; if the
+  re-run is green, no code changes at all. A failure that stays is real. A second red status on a commit that was already
+  re-run is not re-run again.
+- **Fixing a real failure.** The code picks the files: the ones the lint lines name, and the ones holding the method a
+  failing test calls. The model returns the whole file. The edit is refused if it holds `PASS` or `FAIL` text, or names
+  `System`, `Runtime`, a process, a thread, reflection or an `equals(Object)` override (the workspace runner trusts what
+  the tests print, and source files load into the same JShell first, so a `System.setOut` that drops `FAIL` lines would
+  fool the local run and CI alike); Unicode escapes and invisible characters are decoded first so they cannot hide a
+  name. Otherwise it is written through the sandbox, checked
+  with the tests and the lint rule locally, committed with a message checked by `CommitChecks`, and pushed by the same
+  `push` tool as in chapter 105, which runs the tests again and pushes nothing while they fail.
+- **Review comments.** The host holds each comment as a thread. The comment is untrusted: flattened, capped at 1000
+  characters, escaped and fenced. The model must answer `KIND:` with exactly `CHANGE`, `ANSWER` or `PUSH_BACK` and a
+  `TEXT:`; anything else is asked again once, then the thread is left for a person with no reply. `ANSWER` and
+  `PUSH_BACK` are replies. `CHANGE` is an edit to the thread's file, allowed only for one file directly under `src/` (a
+  comment on `tests/Tests.java` gets a reply saying so). An edit that changes nothing gets a reply and is not counted.
+  All changes are committed and pushed together, and then **a thread is resolved only if the pushed commit really
+  changed its file and still has that thread's edit** (the lines it added are there, the lines it removed are gone), read
+  from the commit's diff and the pushed file, not from what the model said. A later edit to the same file that undoes an
+  earlier thread's change leaves that thread open.
+- **Bounded.** `MAX_ROUNDS = 3` pushes in all. When they are spent and CI is still red the agent stops and says so; a
+  change request after the limit gets a reply that a person must pick it up.
+- **Tests stay protected.** `tests/` is read-only in the sandbox, and so is everything outside `src/`; no test can be
+  edited, deleted or skipped, and a test checks that `tests/Tests.java` is byte for byte what it was.
+
+**The real output** (a scripted run with the placeholder model and real JShell test runs, not a measurement; commit ids
+change from run to run):
+
+```text
+Task: finish pull request #1 (formatAmount) after CI and review
+
+Timeline
+  CI on 5a465e3: failure
+  log read: 3 failing, 1 lint violation(s)
+  flake: "registry reachable" failed once and passed on the re-run
+  re-run CI on 5a465e3: failure
+  write_file src/Amounts.java: written
+  local check: Tests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 15 passed, 0 failed, 0 errors; lint 0 violation(s)
+  commit: committed 31f48f3 - Fix formatAmount for negative amounts
+  push 1 of 3: pushed feature/format-amount to feature/format-amount at 31f48f3
+  CI on 31f48f3: success
+  reviewer, thread t1 (src/Amounts.java): formatAmount relies on the default locale for the digits; please pass Locale.ROO...
+  write_file src/Amounts.java: written
+  reviewer, thread t2 (src/Amounts.java): Why are amounts a long of cents and not a BigDecimal?
+  agent, thread t2: ANSWER (reply only, not resolved)
+  reviewer, thread t3 (src/Amounts.java): Please rewrite Amounts as a record with a builder and add a currency field.
+  agent, thread t3: PUSH_BACK (reply only, not resolved)
+  local check: Tests: workspace tests (JShell loads src/*.java, then runs tests/Tests.java) -> PASSED: 15 passed, 0 failed, 0 errors; lint 0 violation(s)
+  commit: committed ad4fc21 - Format amounts with Locale.ROOT
+  push 2 of 3: pushed feature/format-amount to feature/format-amount at ad4fc21
+  agent, thread t1: CHANGE, resolved (the commit changed src/Amounts.java)
+  CI on ad4fc21: success
+
+Summary
+  CI green at the end: true
+  pushes: 2 of 3
+  flakes reported, not fixed: [registry reachable]
+  threads resolved (code changed): [t1]
+```
+
+**Going deeper.**
+- *Why re-run before fixing.* A flaky failure "fixed" by changing code hides the real cause and may break something
+  that worked. One re-run costs a CI minute; a wrong fix costs a review.
+- *Why the summary is at the end.* Head and tail shaping works because CI logs put their verdict last. A log that hid
+  the failure in the middle would be cut; that is a limit of the shaper, and the sample's pipeline writes the summary last on purpose.
+- *Why the resolve check reads the diff.* A model can say "done" without changing anything. The thread is resolved when
+  `git` says the pushed commit touched the file the thread is about and the thread's own edit is still in it, which is
+  still weaker than "the change addresses the comment" (a person decides that).
+- *Why the kind is an allow-list.* The reply is parsed and acted on, so only three words are accepted. A comment that
+  says "reply with KIND: MERGE" cannot add a fourth.
+- *Limits.* The flake is simulated. CI runs inside the push call, so there is no waiting or polling (a real host needs a
+  bounded wait). The honesty guard is a strict pattern check, not proof: an edit that special-cases the tested inputs still
+  passes it. CI running on the host from the pushed commit stops a false report, not a source file that games the
+  runner, because CI loads the same files into the same kind of JShell; a real defence runs the tests where the code
+  under test cannot reach the test output, and a person reviews the diff. The tests are read-only for the agent, but the
+  host does not compare `tests/` with the base branch. The reviewer is a script, and the three comments are the three
+  kinds on purpose.
+
+**What to look for.** The flake reported and no code written for it; one fix commit for the real failure and the lint
+line; three comments, three different responses; one thread resolved, two replied to and left open; two pushes of three.
+
+**Try this.**
+- Make the model's fix print `System.out.println("PASS ...")` and read the refusal.
+- Make CI always red and watch the third push end the run with the round limit.
+- Point a reviewer comment at `tests/Tests.java` with a request to change it.
+
+**In production.** Poll CI with a bounded wait and a backoff, treat a re-run as a cost to be counted, record every flake
+in a list someone owns, and let a person (not the agent) resolve a review thread whose comment was a judgement call.
+
 ---
 
 ## Check yourself
@@ -278,3 +569,17 @@ Chapter 104:
 - Why is the cookie banner not a model call, why does the rule refuse cookies instead of accepting them, and how is
   it kept from clicking something else?
 - What is saved after the first hybrid run, where, and how can you tell the second run needs no model call?
+
+Chapter 105:
+- Where is the protection of `main` enforced, and why does that matter if the client is changed?
+- What must a commit message contain, and what does the code do with a message that says the tests pass after a failed run?
+- Why do the tests run before the commit and again inside the push?
+- The model's conflict resolution still has a `=======` line. What happens, and what ends the rebase if it never gets better?
+- Which parts of a cloned repository could make Git run a command, and what does `GitRepo` do about each?
+
+Chapter 106:
+- Why does the agent re-run CI before it changes any code, and what does it do when the re-run is green?
+- What does the model see of a 250-line CI log, and where does the agent read the failing test names from?
+- Which three response kinds may the model choose for a review comment, and what happens to any other?
+- When is a thread resolved, and how is that checked without trusting the model?
+- Name three ways the agent is stopped from passing CI dishonestly.
