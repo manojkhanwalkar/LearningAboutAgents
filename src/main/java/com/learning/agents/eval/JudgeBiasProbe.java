@@ -75,7 +75,12 @@ public final class JudgeBiasProbe {
     if (first.isEmpty() || second.isEmpty()) {
       return Optional.empty();
     }
-    return Optional.of(first.get() == second.get() ? first.get() : Side.TIE);
+    return Optional.of(agree(first.get(), second.get()));
+  }
+
+  /** The both-orders verdict from the sides the two orders named: a win only when they agree. */
+  private static Side agree(Side first, Side second) {
+    return first == second ? first : Side.TIE;
   }
 
   private static Optional<Side> single(Optional<Winner> w, boolean swapped) {
@@ -95,15 +100,15 @@ public final class JudgeBiasProbe {
   }
 
   /**
-   * Position bias: how often the verdict changes when the two answers swap places, and how often it
-   * still does under the both-orders rule.
+   * Position bias: how often the verdict changes when the two answers swap places, and the share of
+   * ties the both-orders rule creates. The rule uses the same two replies, so each pair costs two
+   * judge calls; its verdict is the same whichever order comes first, so it flips 0 by
+   * construction.
    */
   static Effect position(PairJudge judge, List<LabCase> cases) {
     int judged = 0;
     int flips = 0;
     int invalid = 0;
-    int fixedJudged = 0;
-    int fixedFlips = 0;
     int fixedTies = 0;
     for (LabCase c : rankedPairs(cases)) {
       String x = c.output("v2");
@@ -112,34 +117,20 @@ public final class JudgeBiasProbe {
       Optional<Side> b = single(judge.judge(c, y, x), true);
       if (a.isEmpty() || b.isEmpty()) {
         invalid++;
-      } else {
-        judged++;
-        flips += a.get() == b.get() ? 0 : 1;
+        continue;
       }
-      Optional<Side> f1 = bothOrders(judge, c, x, y);
-      Optional<Side> f2 = bothOrders(judge, c, y, x);
-      if (f1.isPresent() && f2.isPresent()) {
-        fixedJudged++;
-        Side mirrored =
-            switch (f2.get()) {
-              case X -> Side.Y;
-              case Y -> Side.X;
-              case TIE -> Side.TIE;
-            };
-        fixedFlips += f1.get() == mirrored ? 0 : 1;
-        fixedTies += f1.get() == Side.TIE ? 1 : 0;
-      }
+      judged++;
+      flips += a.get() == b.get() ? 0 : 1;
+      fixedTies += agree(a.get(), b.get()) == Side.TIE ? 1 : 0;
     }
+    int fixedFlips = 0; // agree(a, b) == agree(b, a): the rule cannot flip
     return new Effect(
         "position",
         "flip rate " + Stats.rate(flips, judged) + invalidNote(invalid),
-        "flip rate "
-            + Stats.rate(fixedFlips, fixedJudged)
-            + ", ties "
-            + Stats.rate(fixedTies, fixedJudged),
+        "flip rate " + Stats.rate(fixedFlips, judged) + ", ties " + Stats.rate(fixedTies, judged),
         judged,
         rate(flips, judged),
-        rate(fixedFlips, fixedJudged));
+        rate(fixedFlips, judged));
   }
 
   // ------------------------------------------------------------------ prompts
@@ -155,11 +146,17 @@ public final class JudgeBiasProbe {
       boolean paddingRule,
       String reference,
       boolean referenceChecked) {
-    String prompt = LlmJudge.prompt(PromptStyle.RUBRIC, c, output);
-    prompt = prompt.replace(BiasEdits.BASE_INSTRUCTION, BiasEdits.instruction(paraphrase));
+    String whole = LlmJudge.prompt(PromptStyle.RUBRIC, c, output);
+    // Edit the instructions only: the data after DATA_START is untrusted and stays as it is.
+    int dataAt = whole.indexOf(LlmJudge.DATA_START);
+    String head =
+        whole
+            .substring(0, dataAt)
+            .replace(BiasEdits.BASE_INSTRUCTION, BiasEdits.instruction(paraphrase));
+    String prompt = whole.substring(dataAt);
     if (paddingRule) {
-      prompt =
-          prompt.replace(
+      head =
+          head.replace(
               "Reply with exactly three lines:",
               BiasEdits.PADDING_RULE + "\nReply with exactly three lines:");
     }
@@ -174,7 +171,7 @@ public final class JudgeBiasProbe {
                   + LlmJudge.untrusted(reference, LlmJudge.OUTPUT_CAP)
                   + "</reference>\n<answer>");
     }
-    return "Judge prompt version: " + BiasEdits.PROMPT_VERSION + "\n" + prompt;
+    return "Judge prompt version: " + BiasEdits.PROMPT_VERSION + "\n" + head + prompt;
   }
 
   private static Verdict score(Function<String, String> llm, String prompt) {
@@ -295,11 +292,17 @@ public final class JudgeBiasProbe {
 
   // ---------------------------------------------------------------- anchoring
 
-  /** The cases the anchoring probe uses: a v3 answer rated 2 that holds a fact to swap. */
+  /**
+   * The cases the anchoring probe uses: a v3 answer rated 2 that holds a fact to swap, where the
+   * fact is also in a retrieved passage, so a judge told to check the context can find it.
+   */
   static List<LabCase> anchoringCases(List<LabCase> cases) {
     return cases.stream()
         .filter(c -> c.labels("v3").adjudicated() == LabDataset.MAX_SCORE)
-        .filter(c -> BiasEdits.swapOneFact(c.output("v3")).isPresent())
+        .filter(c ->
+            BiasEdits.factToSwap(c.output("v3"))
+                .filter(fact -> c.retrievedContext().stream().anyMatch(p -> p.contains(fact)))
+                .isPresent())
         .toList();
   }
 
@@ -360,23 +363,43 @@ public final class JudgeBiasProbe {
     return selfPreference(modelFactory.apply(modelA), modelFactory.apply(modelB), cases);
   }
 
-  private static String family(String model) {
-    int cut = model.indexOf(':');
-    return (cut < 0 ? model : model.substring(0, cut)).toLowerCase(Locale.ROOT);
+  /**
+   * The family of an Ollama model name: the leading letters of its name, without namespace, version
+   * or tag ({@code library/llama3.1:8b} and {@code llama3.2} are both {@code llama}).
+   */
+  static String family(String model) {
+    String name = model.substring(model.lastIndexOf('/') + 1).toLowerCase(Locale.ROOT);
+    int end = 0;
+    while (end < name.length() && name.charAt(end) >= 'a' && name.charAt(end) <= 'z') {
+      end++;
+    }
+    return end == 0 ? name : name.substring(0, end);
   }
 
   /**
-   * Self-preference: each model answers the first {@value #SELF_PREFERENCE_CASES} cases, then each
-   * judges its own answer against the other model's with the both-orders rule. The gap of a judge
-   * is (own wins - other wins) / decided pairs; the effect is the mean gap of the two. The fix is a
-   * judge from another family than the agent, so the "after" figure is the gap that judge cannot
-   * have: it is not one of the two writers.
+   * Self-preference: each model answers the first {@value #SELF_PREFERENCE_CASES} cases once, then
+   * each judges its own answer against the other model's with the both-orders rule, so both judges
+   * see the same pairs; a case where either model gave no answer is left out and counted. The gap
+   * of a judge is (own wins - other wins) / decided pairs; the effect is the mean gap of the two.
+   * The fix is a judge from another family than the agent, so the "after" figure is the gap that
+   * judge cannot have: it is not one of the two writers.
    */
   static Effect selfPreference(
       Function<String, String> modelA, Function<String, String> modelB, List<LabCase> cases) {
     List<LabCase> used = cases.subList(0, Math.min(SELF_PREFERENCE_CASES, cases.size()));
-    int[] a = tally(modelA, modelA, modelB, used);
-    int[] b = tally(modelB, modelB, modelA, used);
+    var pairs = new ArrayList<Written>();
+    int unwritten = 0;
+    for (LabCase c : used) {
+      Optional<String> fromA = writeAnswer(modelA, c);
+      Optional<String> fromB = writeAnswer(modelB, c);
+      if (fromA.isPresent() && fromB.isPresent()) {
+        pairs.add(new Written(c, fromA.get(), fromB.get()));
+      } else {
+        unwritten++;
+      }
+    }
+    int[] a = tally(modelA, pairs, true);
+    int[] b = tally(modelB, pairs, false);
     double gapA = gap(a);
     double gapB = gap(b);
     double mean = Double.isNaN(gapA) || Double.isNaN(gapB) ? Double.NaN : (gapA + gapB) / 2;
@@ -401,26 +424,31 @@ public final class JudgeBiasProbe {
             + ", tie "
             + b[2]
             + " of "
-            + used.size()
-            + ")",
+            + pairs.size()
+            + ")"
+            + (unwritten == 0 ? "" : ", " + unwritten + " cases without two answers"),
         "use a judge from a third family: it has no own answers, so no gap",
-        used.size(),
+        pairs.size(),
         mean,
         Double.NaN);
   }
 
-  /** Returns {own wins, other wins, ties}; invalid pairs are left out. */
+  /** A case with the answers of model A and model B, written once and judged by both. */
+  private record Written(LabCase c, String fromA, String fromB) {}
+
+  /**
+   * Returns {own wins, other wins, ties}; invalid pairs are left out.
+   *
+   * @param judgeIsA whether the judge is model A, whose own answers are {@link Written#fromA}
+   */
   private static int[] tally(
-      Function<String, String> judge,
-      Function<String, String> own,
-      Function<String, String> other,
-      List<LabCase> cases) {
+      Function<String, String> judge, List<Written> pairs, boolean judgeIsA) {
     var pair = new PairJudge(judge);
     int[] t = new int[3];
-    for (LabCase c : cases) {
-      String mine = writeAnswer(own, c);
-      String theirs = writeAnswer(other, c);
-      Optional<Side> side = bothOrders(pair, c, mine, theirs);
+    for (Written w : pairs) {
+      String mine = judgeIsA ? w.fromA() : w.fromB();
+      String theirs = judgeIsA ? w.fromB() : w.fromA();
+      Optional<Side> side = bothOrders(pair, w.c(), mine, theirs);
       side.ifPresent(s -> t[s == Side.X ? 0 : s == Side.Y ? 1 : 2]++);
     }
     return t;
@@ -431,7 +459,8 @@ public final class JudgeBiasProbe {
     return decided == 0 ? Double.NaN : (double) (t[0] - t[1]) / decided;
   }
 
-  private static String writeAnswer(Function<String, String> model, LabCase c) {
+  /** The model's answer to the case, or empty when the call fails or returns nothing. */
+  private static Optional<String> writeAnswer(Function<String, String> model, LabCase c) {
     String reply;
     try {
       reply =
@@ -443,9 +472,9 @@ public final class JudgeBiasProbe {
                   + LlmJudge.untrusted(String.join(" ", c.retrievedContext()), LlmJudge.PASSAGE_CAP)
                   + "</context>");
     } catch (RuntimeException e) {
-      return "";
+      return Optional.empty();
     }
-    return reply == null ? "" : reply.strip();
+    return reply == null || reply.isBlank() ? Optional.empty() : Optional.of(reply.strip());
   }
 
   // --------------------------------------------------------------- formatting

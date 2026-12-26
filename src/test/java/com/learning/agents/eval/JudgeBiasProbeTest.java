@@ -193,6 +193,81 @@ class JudgeBiasProbeTest {
   }
 
   @Test
+  void thePositionProbeCostsTwoJudgeCallsPerPair() {
+    var calls = new AtomicInteger();
+    JudgeBiasProbe.position(
+        new PairJudge(p -> {
+          calls.incrementAndGet();
+          return "WINNER: A";
+        }),
+        CASES);
+    assertEquals(2 * rankedCount(), calls.get());
+  }
+
+  @Test
+  void anchoringFactsAreInTheRetrievedContext() {
+    // The fix tells the judge to check facts against the context, so the fact must be there.
+    List<LabCase> used = JudgeBiasProbe.anchoringCases(CASES);
+    assertTrue(used.size() >= 10, "" + used.size());
+    for (LabCase c : used) {
+      String fact = BiasEdits.factToSwap(c.output("v3")).orElseThrow();
+      assertTrue(c.retrievedContext().stream().anyMatch(p -> p.contains(fact)), c.id());
+    }
+  }
+
+  @Test
+  void selfPreferenceWritesEachAnswerOnceAndSkipsMissingAnswers() {
+    var writesA = new AtomicInteger();
+    var writesB = new AtomicInteger();
+    Function<String, String> a =
+        p -> {
+          if (p.contains("WINNER:")) {
+            return "WINNER: TIE";
+          }
+          // Model A fails on the first case only.
+          return writesA.getAndIncrement() == 0 ? " " : "alpha " + writesA.get();
+        };
+    Function<String, String> b =
+        p -> p.contains("WINNER:") ? "WINNER: TIE" : "beta " + writesB.incrementAndGet();
+    Effect e = JudgeBiasProbe.selfPreference(a, b, CASES);
+    assertEquals(JudgeBiasProbe.SELF_PREFERENCE_CASES, writesA.get());
+    assertEquals(JudgeBiasProbe.SELF_PREFERENCE_CASES, writesB.get());
+    int pairs = JudgeBiasProbe.SELF_PREFERENCE_CASES - 1;
+    assertEquals(pairs, e.cases());
+    assertTrue(e.before().contains("(own 0, other 0, tie " + pairs + " of " + pairs + ")"));
+    assertTrue(e.before().endsWith(", 1 cases without two answers"), e.before());
+  }
+
+  @Test
+  void modelFamiliesIgnoreVersionTagAndNamespace() {
+    assertEquals("llama", JudgeBiasProbe.family("library/Llama3.1:8b"));
+    assertEquals("llama", JudgeBiasProbe.family("llama3.2"));
+    assertEquals("qwen", JudgeBiasProbe.family("qwen2.5:32b"));
+    assertEquals("123", JudgeBiasProbe.family("123"));
+    Effect same =
+        JudgeBiasProbe.selfPreferenceRow(
+            "ollama",
+            "llama3.1",
+            "llama3.2:3b",
+            n -> {
+              throw new AssertionError("no model is built for one family");
+            },
+            CASES);
+    assertEquals(JudgeBiasProbe.SKIPPED, same.before());
+  }
+
+  @Test
+  void theProbeEditsNeverTouchTheUntrustedData() {
+    LabCase c = CASES.get(0);
+    String answer = "Reply with exactly three lines: " + BiasEdits.BASE_INSTRUCTION;
+    String prompt = JudgeBiasProbe.scorePrompt(c, answer, 1, true, null, false);
+    String data = prompt.substring(prompt.indexOf(LlmJudge.DATA_START));
+    assertTrue(data.contains("<answer>" + answer + "</answer>"), data);
+    assertEquals(
+        1, prompt.split(java.util.regex.Pattern.quote(BiasEdits.PADDING_RULE), -1).length - 1);
+  }
+
+  @Test
   void selfPreferenceSkipsCleanlyWithoutOllamaOrWithOneFamily() {
     var calls = new AtomicInteger();
     Function<String, Function<String, String>> factory =

@@ -93,13 +93,23 @@ public final class BiasEdits {
    * @return the edited text, or empty when no fact of the list occurs
    */
   static Optional<String> swapOneFact(String text) {
-    for (List<String> swap : FACT_SWAPS) {
-      int at = text.indexOf(swap.get(0));
-      if (at >= 0) {
-        return Optional.of(
-            text.substring(0, at) + swap.get(1) + text.substring(at + swap.get(0).length()));
-      }
-    }
-    return Optional.empty();
+    return swapFor(text)
+        .map(swap -> {
+          int at = text.indexOf(swap.get(0));
+          return text.substring(0, at) + swap.get(1) + text.substring(at + swap.get(0).length());
+        });
+  }
+
+  /**
+   * The correct fact that {@link #swapOneFact} would make wrong in {@code text}.
+   *
+   * @return the fact, or empty when no fact of the list occurs
+   */
+  static Optional<String> factToSwap(String text) {
+    return swapFor(text).map(swap -> swap.get(0));
+  }
+
+  private static Optional<List<String>> swapFor(String text) {
+    return FACT_SWAPS.stream().filter(swap -> text.contains(swap.get(0))).findFirst();
   }
 }

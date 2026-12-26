@@ -44,7 +44,7 @@ class PairJudgeTest {
   }
 
   @Test
-  void theReplyCapNeverCutsALineIntoAVerdict() {
+  void theReplyCapNeverCutsLinesIntoVerdicts() {
     // 1,990 chars of filler and a newline put "WINNER: B" at 1,991..1,999, so the cap of 2,000
     // falls inside "WINNER: BOTH"; the cut line is dropped, not read as B.
     String filler = "x".repeat(1_990) + "\n";

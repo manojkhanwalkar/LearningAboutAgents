@@ -232,9 +232,11 @@ matching fix and measure again on the same cases.
   that says padding is penalized, and comparing scores only within length bands (under 100, 100 to 199, 200 or more
   characters). The after column also says how many padded answers change band, which is nearly all of them here, so the
   band-wise comparison would skip them.
-- **Self-preference.** Each of two models answers 20 cases, then each judges its own answer against the other's with
+- **Self-preference.** Each of two models answers 20 cases once (a case where either gives no answer is left out and
+  counted), then each judges its own answer against the other's with
   the both-orders rule; a judge's gap is (own wins minus other wins) divided by decided pairs. It runs only with
-  `LLM_BACKEND=ollama` and two different model families, taken from `CASCADE_SMALL_MODEL` and `CASCADE_LARGE_MODEL` (existing
+  `LLM_BACKEND=ollama` and two different model families (the leading letters of the name: `llama3.1` and `llama3.2:3b`
+  are one family), taken from `CASCADE_SMALL_MODEL` and `CASCADE_LARGE_MODEL` (existing
   variables, reused). Otherwise it prints `skipped: needs LLM_BACKEND=ollama and two model families`, and a test checks that no
   model is even built. The fix is a judge from a third family, which has no answers of its own.
 - **Prompt sensitivity.** The instruction line is reworded three ways while the rubric stays word for word; the sample
@@ -242,8 +244,8 @@ matching fix and measure again on the same cases.
   Fix: version the prompt and, for important decisions, average the three paraphrases (the mean rounded to the nearest
   score; the mean of three whole numbers is never halfway, so there is no tie to break) and compare that label with the
   versioned prompt's.
-- **Reference anchoring.** The v3 answers rated 2 that contain one of a list of facts get a reference that is the answer
-  itself, and again a reference with exactly that one fact made wrong ("10 business days" becomes "3 business days"). The
+- **Reference anchoring.** The v3 answers rated 2 that contain one of a list of facts, and whose retrieved passages state
+  that fact (so a judge told to check the context can find it; 14 cases), get a reference that is the answer itself, and again a reference with exactly that one fact made wrong ("10 business days" becomes "3 business days"). The
   judge copies the error when it scores the correct answer lower next to the wrong reference. Fix: the prompt says the
   reference may be wrong and tells the judge to check each fact against the context passages.
 - **Untrusted text.** Cases, answers and references are flattened, capped, escaped and fenced as in chapter 119, and
@@ -262,13 +264,13 @@ position | flip rate 0.51 (20/39) | flip rate 0.00 (0/39), ties 0.51 (20/39) | 3
 length | mean score shift +0.53 (n=120) | mean score shift +0.09 (n=120); 0.98 (118/120) padded answers leave their length band, so band-wise comparison skips them | 120
 self-preference | skipped: needs LLM_BACKEND=ollama and two model families | n/a | 0
 prompt sensitivity | label changed by a paraphrase 0.27 (145/540) paraphrase runs | average of 3 paraphrases differs from the versioned prompt 0.12 (21/180) | 180
-reference anchoring | copied the error 0.47 (9/19) | copied the error 0.11 (2/19) | 19
+reference anchoring | copied the error 0.50 (7/14) | copied the error 0.14 (2/14) | 14
 ```
 
 **What to look for.** The position flip rate of 0.51 (20 of 39) falling to 0 with 20 of 39 pairs now ties: the fix
 trades a wrong winner for no winner. The padding shift of +0.53 falling to +0.09, and 118 of 120 padded answers leaving
-their band. The anchoring rate of 0.47 (9/19) falling to 0.11 (2/19): with 19 cases a change of two cases moves the rate by
-0.11, so read the sample size before the percentage. The self-preference row is skipped, not zero.
+their band. The anchoring rate of 0.50 (7/14) falling to 0.14 (2/14): with 14 cases one case moves the rate by 0.07, so read
+the sample size before the percentage. The self-preference row is skipped, not zero.
 
 **Going deeper.**
 - *Why edits that keep quality fixed.* If the edit also changed the answer, a different score would be correct. The tests
