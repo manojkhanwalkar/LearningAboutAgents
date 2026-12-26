@@ -130,4 +130,16 @@ class PiiVaultTest {
     assertEquals(2, vault.auditTrail().get(0).count());
     assertTrue(vault.toString().contains("conversations=2"));
   }
+
+  @Test
+  void overlongValueIsUnrestorableAndCallerIdsAreNeverAuditedRaw() {
+    vault.open("c1", "owner");
+    String longValue = "a".repeat(PiiVault.MAX_VALUE_CHARS + 1);
+    assertEquals("<PERSON_UNSTORED>", vault.tokenFor("c1", PiiRedaction.Type.PERSON, longValue));
+    assertEquals("<PERSON_1>", vault.tokenFor("c1", PiiRedaction.Type.PERSON, "a".repeat(200)));
+    vault.restore("c1", "alice@example.com", "<PERSON_1>");
+    var last = vault.auditTrail().get(vault.auditTrail().size() - 1);
+    assertEquals("restore-denied", last.action());
+    assertEquals("(invalid-id)", last.requester());
+  }
 }

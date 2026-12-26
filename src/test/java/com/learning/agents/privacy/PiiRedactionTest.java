@@ -245,6 +245,13 @@ class PiiRedactionTest {
   }
 
   @Test
+  void oneCharacterModelValueIsIgnoredAndCounted() {
+    var redaction = withModel(prompt -> "PERSON|a");
+    assertEquals(List.of(), redaction.detect("a cat and a dog"));
+    assertEquals(1, redaction.ignoredModelLines());
+  }
+
+  @Test
   void valuesAreStillRemovedWhenTheConversationIsNotOpen() {
     assertEquals("mail <EMAIL_UNSTORED>", rules.redact("nope", "mail a@b.example"));
     assertEquals(1, vault.refusals());
