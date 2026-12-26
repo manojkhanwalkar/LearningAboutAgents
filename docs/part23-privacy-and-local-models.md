@@ -1,6 +1,6 @@
 # Part 23: Privacy and local models
 
-[Guide home](README.md) · Previous: [Part 22, Running agents for many users](part22-running-agents-for-many-users.md)
+[Guide home](README.md) · Previous: [Part 22, Running agents for many users](part22-running-agents-for-many-users.md) · Next: [Part 24, Evaluation in depth](part24-evaluation-in-depth.md)
 
 An agent copies what people tell it into prompts, traces, indexes, caches, memory, eval sets and review queues, and every
 copy is a place where personal data can leak or outlive its purpose; an agent that runs on your own machine also has
