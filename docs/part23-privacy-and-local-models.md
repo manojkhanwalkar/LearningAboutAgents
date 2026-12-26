@@ -186,14 +186,15 @@ request and the scheduled clean-up, and a **sweep** afterwards checks that the p
 - **Access request** (`export`). One JSON file, `export-<userId>.json`, grouped by store. The user id must match
   `[a-z0-9][a-z0-9_-]{1,39}`, so no path ever comes from user input; the file is written to a temporary file and moved
   into place atomically under a fixed root, and a symbolic link at the target is refused. Each record shows its id, kind,
-  time, whether a legal hold keeps it, and its text (cut at 2,000 characters; at most 10,000 records per store, with a
-  `truncated` flag).
+  time, whether a legal hold keeps it, and its text (cut at 2,000 characters, marked `textTruncated`; at most 10,000
+  records per store; either cut sets the file's `truncated` flag, so the person is never handed a silently partial copy).
 - **Deletion request** (`delete`). Delete the user's records from every store, then sweep. The sweep searches every
   store, and any unregistered copy you pass in, for the identifiers you give (an email, a phone number, a name), for the
   real values behind the user's placeholders (read from the vault before it is deleted), for **normalised forms** of each
   (NFKC, case, spaces, dots and dashes, zero-width characters, so `A.L.I.C.E @ x . y` still matches) and for the user's
   **placeholders**, which count only in records of the user's own conversation, because `<EMAIL_1>` is a different value in
-  every conversation. An identifier with fewer than 4 letters or digits is refused: it would match everything. The sweep
+  every conversation. The export file is itself a copy of everything about the person, so the deletion removes it too
+  (store `exports`). An identifier with fewer than 4 letters or digits is refused: it would match everything. The sweep
   cannot delete an unregistered copy, only report it; that is its job.
 - **Legal hold** (`placeHold`). A hold on one record pauses its deletion, by a request and by the retention job alike, and
   the hold's reason goes in the audit. A held record is reported as kept, not as a leftover, and the person is not reported
@@ -230,7 +231,7 @@ Data inventory (store, retention, kind, stands for)
 Access request: 1726 bytes written to export-alice.json
 Legal hold placed on review-items/review-1
 
-Deletion for alice: 8 records deleted
+Deletion for alice: 9 records deleted
   sessions: 1
   traces: 1
   vector-index: 1
@@ -240,6 +241,7 @@ Deletion for alice: 8 records deleted
   review-items: 0
   cassettes: 1
   pii-vault: 1
+  exports: 1
 Kept by legal hold: [review-items/review-1]
 Sweep leftovers:
   backup-copy/row-7 (identifier)

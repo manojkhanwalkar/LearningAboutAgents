@@ -182,6 +182,30 @@ class RetentionAndDeletionTest {
   }
 
   @Test
+  void exportSaysWhenRecordTextWasCut() throws IOException {
+    cache.add(item("cache-long", "alice", null, "x".repeat(5_000)));
+    var doc = Json.readObject(Files.readString(service.export("alice")));
+    assertEquals(true, doc.get("truncated"));
+    assertTrue(Files.readString(service.export("alice")).contains("\"textTruncated\":true"));
+  }
+
+  @Test
+  void deletionAlsoDeletesTheUsersExportFile() {
+    Path file = service.export("alice");
+    Path bobs = service.export("bob");
+    var report = deleteAlice(List.of());
+    assertFalse(Files.exists(file), "the access export is a copy of the person's data");
+    assertTrue(Files.exists(bobs));
+    assertEquals(1, report.deleted().get("exports"));
+    assertTrue(
+        service.auditTrail().stream()
+            .anyMatch(e -> e.action().equals("delete") && e.store().equals("exports")));
+    int audit = service.auditTrail().size();
+    assertEquals(0, deleteAlice(List.of()).deletedTotal());
+    assertEquals(audit, service.auditTrail().size());
+  }
+
+  @Test
   void storeWithTooManyRecordsMakesTheExportSayTruncated() throws IOException {
     var big = new BigStore(RetentionAndDeletion.MAX_RECORDS + 3);
     service.register(big);

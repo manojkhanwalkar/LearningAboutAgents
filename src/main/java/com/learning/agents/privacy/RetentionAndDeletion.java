@@ -284,7 +284,11 @@ public final class RetentionAndDeletion {
         entry.put("kind", item.kind());
         entry.put("createdAt", String.valueOf(item.createdAt()));
         entry.put("heldByLegalHold", held(store.name(), item.id()));
-        entry.put("text", PromptText.truncate(item.text(), MAX_EXPORT_TEXT));
+        String text = item.text() == null ? "" : item.text();
+        boolean cut = text.length() > MAX_EXPORT_TEXT;
+        truncated |= cut;
+        entry.put("textTruncated", cut);
+        entry.put("text", PromptText.truncate(text, MAX_EXPORT_TEXT));
         records.add(entry);
       }
       total += records.size();
@@ -295,7 +299,7 @@ public final class RetentionAndDeletion {
     document.put("generatedAt", clock.instant().toString());
     document.put("truncated", truncated);
     document.put("stores", grouped);
-    Path target = root.resolve("export-" + userId + ".json").normalize();
+    Path target = exportFile(userId);
     if (!target.startsWith(root) || Files.isSymbolicLink(target)) {
       throw new IllegalStateException("export target is not a plain file under the root");
     }
@@ -310,13 +314,18 @@ public final class RetentionAndDeletion {
     return target;
   }
 
+  private Path exportFile(String userId) {
+    return root.resolve("export-" + userId + ".json").normalize();
+  }
+
   // ---- deletion and sweep ----------------------------------------------------------------
 
   /**
    * Deletes everything held about {@code userId} from every store, then runs the verification
    * sweep. Records under a legal hold stay and are listed. The needles for the sweep are the given
    * identifiers, the real values behind the user's placeholders in the vault (taken before they are
-   * deleted) and the user's placeholders.
+   * deleted) and the user's placeholders. The user's access export file, if one was written, is
+   * deleted too (reported as store {@code exports}).
    *
    * @param identifiers the person's raw identifiers (an email, a phone number, a name) to look for
    *     in every copy; each at least {@link #MIN_IDENTIFIER} characters once normalised
@@ -370,6 +379,15 @@ public final class RetentionAndDeletion {
       if (!ids.isEmpty()) {
         record("delete", store.name(), userId, ids, ids.size(), "user-request");
       }
+    }
+    // The access export is itself a copy of everything about the person: delete it too.
+    try {
+      if (Files.deleteIfExists(exportFile(userId))) {
+        deleted.put("exports", 1);
+        record("delete", "exports", userId, List.of("export-" + userId), 1, "user-request");
+      }
+    } catch (IOException e) {
+      throw new UncheckedIOException(e);
     }
     var leftovers = sweep(needles, placeholders, extraCopies);
     return new DeletionReport(
