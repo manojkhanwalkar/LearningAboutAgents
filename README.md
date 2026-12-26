@@ -305,6 +305,7 @@ run locally on scripted data and need no network.
 | Example | Concept | Run |
 |---|---|---|
 | `monitoring.OnlineEvaluator` | **Online evaluation and drift**: code metrics on every session, sampled LLM judges off the request path, daily windows, quality and topic drift checks, and alerts with minimum counts and effect sizes. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.monitoring.OnlineEvaluator` |
+| `monitoring.IncidentDrill` | **Incident drill**: alert, kill switch for a tool, config rollback, blast-radius query over traces, reviewed remediation and a drafted postmortem. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.monitoring.IncidentDrill` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
