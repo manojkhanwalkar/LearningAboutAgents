@@ -342,6 +342,7 @@ need no model. Follow them in order on the evaluation path in
 | Example | Concept | Run |
 |---|---|---|
 | `eval.JudgeCalibration` | **Calibrating a judge**: three judge prompts compared with human labels by accuracy, Cohen's kappa, a confusion matrix and confidence, against the agreement between two people. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.JudgeCalibration` |
+| `eval.UserSimulator` | **Simulated users**: personas with goals, hidden facts, styles and patience, plus checks that keep the simulator in role and flag invalid conversations. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.UserSimulator` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
