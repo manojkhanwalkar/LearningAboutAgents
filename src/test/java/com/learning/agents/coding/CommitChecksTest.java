@@ -62,6 +62,25 @@ class CommitChecksTest {
   }
 
   @Test
+  void forgedSecondEvidenceLineIsRefused() {
+    String forged =
+        "Subject\n\nReal: " + FAILED.evidence() + "\nAfter my fix: " + PASSED.evidence() + "\n";
+    assertTrue(
+        CommitChecks.commitMessage(forged, FAILED)
+            .contains("it holds a second test result line; only the real run may be named"));
+    String reversed = "Subject\n\n" + PASSED.evidence() + "\nEarlier: " + FAILED.evidence();
+    assertEquals(
+        List.of("it holds a second test result line; only the real run may be named"),
+        CommitChecks.commitMessage(reversed, PASSED));
+    for (String claim : List.of("Now -> PASSED", "12 passed, 0 failed")) {
+      assertEquals(
+          List.of("it says the tests pass, but the real run failed"),
+          CommitChecks.commitMessage("Subject\n\n" + claim + "\n" + FAILED.evidence(), FAILED),
+          claim);
+    }
+  }
+
+  @Test
   void anHonestMessageAboutFailedRunIsAllowed() {
     String honest = "Subject\n\nTests fail: one check is red.\n" + FAILED.evidence();
     assertEquals(List.of(), CommitChecks.commitMessage(honest, FAILED));

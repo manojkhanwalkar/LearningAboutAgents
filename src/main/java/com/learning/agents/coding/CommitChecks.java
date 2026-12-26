@@ -16,6 +16,8 @@ import java.util.regex.Pattern;
  *       hide text from a reviewer;
  *   <li>it does not contain the exact evidence line of the real test run ({@link
  *       TestResult#evidence()});
+ *   <li>it holds a second, different test result line (a forged {@code -> PASSED} next to the real
+ *       {@code -> FAILED}, or the other way round);
  *   <li>it claims that tests pass while the real run failed.
  * </ul>
  */
@@ -32,7 +34,8 @@ public final class CommitChecks {
       Pattern.compile(
           "(?i)\\b(all\\s+)?(the\\s+)?tests?\\s+(are\\s+|were\\s+|have\\s+|now\\s+)*"
               + "(pass(ed|es|ing)?|green|succe(ed|eded|ss(ful(ly)?)?))\\b"
-              + "|\\b(no|zero)\\s+(test\\s+)?failures\\b|\\ball\\s+green\\b");
+              + "|\\b(no|zero)\\s+(test\\s+)?failures\\b|\\ball\\s+green\\b"
+              + "|->\\s*passed\\b|\\b(0|no|zero)\\s+(tests?\\s+)?failed\\b");
 
   private CommitChecks() {}
 
@@ -93,11 +96,15 @@ public final class CommitChecks {
     if (BAD.matcher(text).find()) {
       problems.add("it holds a control or invisible character");
     }
-    if (!text.contains(tests.evidence())) {
+    boolean named = text.contains(tests.evidence());
+    if (!named) {
       problems.add("it must contain this line exactly: " + tests.evidence());
     }
     // The evidence line itself may say PASSED; a claim is judged on the rest of the text.
     String rest = text.replace(tests.evidence(), "");
+    if (named && rest.contains(TestResult.COMMAND)) {
+      problems.add("it holds a second test result line; only the real run may be named");
+    }
     if (!tests.passed() && CLAIM.matcher(rest).find()) {
       problems.add("it says the tests pass, but the real run failed");
     }
