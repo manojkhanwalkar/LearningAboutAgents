@@ -264,7 +264,8 @@ public final class TestSetDesign {
       throw new IllegalArgumentException(
           "minimums add up to " + minimumSum + ", more than the total " + total);
     }
-    var order = shuffled(pool.size(), new SplittableRandom(seed));
+    var rnd = new SplittableRandom(seed);
+    var order = shuffled(pool.size(), rnd);
     var strata = new EnumMap<Risk, List<Integer>>(Risk.class);
     for (var risk : Risk.values()) {
       strata.put(risk, new ArrayList<>());
@@ -283,7 +284,9 @@ public final class TestSetDesign {
         shortfalls.put(risk, minimum - take);
       }
     }
-    for (int index : order) {
+    // A second, independent shuffle: walking the first one would never reach the items of a stratum
+    // that sit before its minimum's cut, so the rest would not be a simple random draw.
+    for (int index : shuffled(pool.size(), rnd)) {
       if (picked.size() >= total) {
         break;
       }

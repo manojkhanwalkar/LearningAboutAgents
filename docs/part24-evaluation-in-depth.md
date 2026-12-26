@@ -622,7 +622,7 @@ needs a lookup, needs judgement), user **style** (the 8 personas of chapter 121)
   skew: easy and polite dominate, and only refunds, billing questions and complaints can move money. With seed 91 the
   pool holds 1,768 no-money, 200 under-limit and 32 over-limit questions (1.6%).
 - *Stratified sampling.* `stratifiedSample(pool, 120, minimums, seed)` shuffles the pool with the seed, takes the
-  minimum from each risk level (20 each here), and fills the rest of the 120 from what is left. The total is always
+  minimum from each risk level (20 each here), and fills the rest of the 120 from what is left with a second, independent shuffle (walking the first one would never pick the items of a stratum that its minimum already took, and the rest would not be a random draw). The total is always
   exactly 120, no pool item is taken twice (the sample works on indexes and refuses a pool with duplicate ids), and a
   risk level with fewer items than its minimum is taken whole and reported in `shortfalls`, never an exception from deep
   inside and never a loop. Minimums that add up to more than the total are refused up front.
@@ -653,16 +653,16 @@ refund                      0          7          3
 order_status               10          0          0
 ...
 Pool of 2000 logged questions, sample of 120
-  no_money: pool 1768, stratified (minimum 20) 80, simple random 101
-  money_under_limit: pool 200, stratified (minimum 20) 20, simple random 16
+  no_money: pool 1768, stratified (minimum 20) 75, simple random 101
+  money_under_limit: pool 200, stratified (minimum 20) 25, simple random 16
   money_over_limit: pool 32, stratified (minimum 20) 20, simple random 3
   shortfalls: none
 
 Sets:
-  regression v1: 120 cases, hash 1d3f49e93d85
-  challenge v1: 40 cases, hash 5df009ec6f71
-  frozen v1: 60 cases, hash 50d071d36089
-  regression after one removal: v2, hash bd80a5179a01, changelog: removed [pool-00023] because "case found to be a duplicate"
+  regression v1: 120 cases, hash dbde081908dd
+  challenge v1: 40 cases, hash 04d1109940d5
+  frozen v1: 60 cases, hash 2f521675df93
+  regression after one removal: v2, hash 66777666e7b4, changelog: removed [pool-00028] because "case found to be a duplicate"
 
 Pass rate per slice, lab version v2 (pass = adjudicated label 2):
   intent=refund 0.10 (1/10) [0.018, 0.404]
@@ -676,7 +676,7 @@ Pass rate per slice, lab version v2 (pass = adjudicated label 2):
 The 60 lab cases fill 54 of 432 cells: 378 are empty (chapter 124 fills some). Six styles and the over-limit risk have
 too few cases to say anything, and the over-limit slice is exactly the one that matters most. The simple random sample
 of 120 from the pool gets 3 over-limit cases (the expected number is 120 x 1.6% = 1.9); the stratified one gets 20 by
-construction, and 80 instead of 101 no-money cases. The cost of stratifying is that the sample no longer mirrors the
+construction, and 75 instead of 101 no-money cases. The cost of stratifying is that the sample no longer mirrors the
 traffic, so a pass rate over it is not the traffic's pass rate: report per slice, or reweight each stratum by its pool
 share before quoting one number.
 

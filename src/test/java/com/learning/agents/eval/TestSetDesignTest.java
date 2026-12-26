@@ -74,8 +74,24 @@ class TestSetDesignTest {
               .counts()
               .get(Risk.MONEY_OVER_LIMIT);
     }
-    assertEquals(20 * 20, stratifiedOver, "exactly the minimum when the rest is random");
+    assertTrue(stratifiedOver >= 20 * 20, "never below the minimum, got " + stratifiedOver);
     assertTrue(randomOver < 20 * 6, "random draws average under 6 per sample, got " + randomOver);
+  }
+
+  @Test
+  void theRestOfTheSampleIsARandomDrawFromWhatIsLeft() {
+    var pool = TestSetDesign.pool(TestSetDesign.POOL_SIZE, 91);
+    // After 20 per risk level the 60 remaining places come from 1,748 no-money, 180 under-limit and
+    // 12 over-limit items, so a sample holds 20 + 60 * 180 / 1,940 = 25.6 under-limit cases on
+    // average (20 when the rest is walked in the order that picked the minimums).
+    int under = 0;
+    for (long seed = 1; seed <= 40; seed++) {
+      under +=
+          TestSetDesign.stratifiedSample(pool, 120, minimums(20), seed)
+              .counts()
+              .get(Risk.MONEY_UNDER_LIMIT);
+    }
+    assertTrue(under > 40 * 23 && under < 40 * 28, "mean under-limit " + under / 40.0);
   }
 
   @Test
