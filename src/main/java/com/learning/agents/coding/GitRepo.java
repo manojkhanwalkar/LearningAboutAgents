@@ -24,6 +24,7 @@ import org.eclipse.jgit.api.ResetCommand.ResetType;
 import org.eclipse.jgit.api.Status;
 import org.eclipse.jgit.api.errors.GitAPIException;
 import org.eclipse.jgit.diff.DiffEntry;
+import org.eclipse.jgit.errors.ConfigInvalidException;
 import org.eclipse.jgit.lib.Constants;
 import org.eclipse.jgit.lib.NullProgressMonitor;
 import org.eclipse.jgit.lib.ObjectId;
@@ -32,6 +33,7 @@ import org.eclipse.jgit.lib.Repository;
 import org.eclipse.jgit.lib.RepositoryState;
 import org.eclipse.jgit.revwalk.RevCommit;
 import org.eclipse.jgit.revwalk.RevWalk;
+import org.eclipse.jgit.storage.file.FileBasedConfig;
 import org.eclipse.jgit.transport.FetchResult;
 import org.eclipse.jgit.transport.PushResult;
 import org.eclipse.jgit.transport.RefSpec;
@@ -41,6 +43,7 @@ import org.eclipse.jgit.transport.URIish;
 import org.eclipse.jgit.treewalk.CanonicalTreeParser;
 import org.eclipse.jgit.treewalk.FileTreeIterator;
 import org.eclipse.jgit.treewalk.TreeWalk;
+import org.eclipse.jgit.util.FS;
 
 /**
  * A local clone of the one remote this agent may use, driven through JGit (chapter 105).
@@ -210,7 +213,8 @@ public final class GitRepo implements AutoCloseable {
    * post-checkout, post-rewrite), so a hook file is a reason to stop, not something to skip.
    */
   private void guard() {
-    Path hooks = git.getRepository().getDirectory().toPath().resolve("hooks");
+    Path gitDir = git.getRepository().getDirectory().toPath();
+    Path hooks = gitDir.resolve("hooks");
     if (Files.isDirectory(hooks)) {
       try (var files = Files.list(hooks)) {
         if (files.anyMatch(p -> !p.getFileName().toString().endsWith(".sample"))) {
@@ -220,10 +224,23 @@ public final class GitRepo implements AutoCloseable {
         throw new Failure("cannot check the hooks folder");
       }
     }
-    var config = git.getRepository().getConfig();
-    if (!config.getSubsections("filter").isEmpty() || !config.getSubsections("alias").isEmpty()) {
+    if (Files.exists(gitDir.resolve("info").resolve("attributes"), LinkOption.NOFOLLOW_LINKS)) {
+      throw new Failure("refused: the repository has its own attributes file");
+    }
+    // Filter drivers and aliases count only when the repository's own file defines them. A user's
+    // global filter (git-lfs installs one in ~/.gitconfig) runs only for a path an attributes rule
+    // selects, and every attributes source is refused: the tree (checkTree), info/attributes and
+    // core.attributesFile below.
+    var own = new FileBasedConfig(gitDir.resolve("config").toFile(), FS.DETECTED);
+    try {
+      own.load();
+    } catch (IOException | ConfigInvalidException e) {
+      throw new Failure("cannot read the repository configuration");
+    }
+    if (!own.getSubsections("filter").isEmpty() || !own.getSubsections("alias").isEmpty()) {
       throw new Failure("refused: the repository configures a command");
     }
+    var config = git.getRepository().getConfig();
     for (String[] key : RISKY_CONFIG) {
       if (config.getString(key[0], null, key[1]) != null
           || config.getSubsections(key[0]).stream()
@@ -515,13 +532,16 @@ public final class GitRepo implements AutoCloseable {
     }
   }
 
-  /** Fetches the branches of the remote, never tags. */
+  /** Fetches the branches of the bare folder, never tags. */
   public void fetch() {
     guard();
     try {
       FetchResult result =
           git.fetch()
-              .setRemote(REMOTE)
+              // The bare folder itself, not the configured remote: its url, uploadpack command and
+              // insteadOf rewrites in a configuration are never read.
+              .setRemote(bare.toString())
+              .setRefSpecs(new RefSpec("+refs/heads/*:refs/remotes/" + REMOTE + "/*"))
               .setTagOpt(TagOpt.NO_TAGS)
               .setCheckFetchedObjects(true)
               .setRemoveDeletedRefs(false)

@@ -275,6 +275,63 @@ class GitRepoTest {
   }
 
   @Test
+  void globalFilterDriverOfTheUserDoesNotStopTheAgentButInfoAttributesDoes() throws Exception {
+    // git-lfs puts exactly this in ~/.gitconfig; it must not make every call refuse.
+    Path userConfig = tmp.resolve("user.gitconfig");
+    write(userConfig, "[filter \"lfs\"]\n\tclean = git-lfs clean -- %f\n\trequired = true\n");
+    var previous = org.eclipse.jgit.util.SystemReader.getInstance();
+    org.eclipse.jgit.util.SystemReader.setInstance(
+        new org.eclipse.jgit.util.SystemReader.Delegate(previous) {
+          @Override
+          public org.eclipse.jgit.storage.file.FileBasedConfig openUserConfig(
+              org.eclipse.jgit.lib.Config parent, org.eclipse.jgit.util.FS fs) {
+            return new org.eclipse.jgit.storage.file.FileBasedConfig(
+                parent, userConfig.toFile(), fs);
+          }
+        });
+    try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
+      assertEquals(
+          "git-lfs clean -- %f",
+          f.repo.repositoryForTest().getConfig().getString("filter", "lfs", "clean"));
+      f.repo.createBranch("feature/x");
+      write(f.work.resolve("a.txt"), "a");
+      assertNotNull(f.repo.commit("A"));
+      Files.createDirectories(f.work.resolve(".git/info"));
+      write(f.work.resolve(".git/info/attributes"), "* filter=lfs\n");
+      write(f.work.resolve("b.txt"), "b");
+      var e = assertThrows(GitRepo.Failure.class, () -> f.repo.commit("B"));
+      assertEquals("refused: the repository has its own attributes file", e.getMessage());
+    } finally {
+      org.eclipse.jgit.util.SystemReader.setInstance(previous);
+    }
+  }
+
+  @Test
+  void fetchReadsTheBareFolderNeverTheConfiguredUrlOrCommand() throws Exception {
+    Path marker = tmp.resolve("upload-pack-ran");
+    for (String[] remote :
+        new String[][] {
+          {null, "touch " + marker + "; git-upload-pack"}, {"ssh://203.0.113.1/remote.git", null}
+        }) {
+      Path dir = Files.createDirectory(tmp.resolve("f" + (remote[0] == null ? "cmd" : "url")));
+      try (var f = new CodingFixture(dir, CodingFixture.PASSING)) {
+        var config = f.repo.repositoryForTest().getConfig();
+        if (remote[0] != null) {
+          config.setString("remote", "origin", "url", remote[0]);
+        }
+        if (remote[1] != null) {
+          config.setString("remote", "origin", "uploadpack", remote[1]);
+        }
+        config.save();
+        String teammate = CodingSeed.teammateCommit(f.bare, dir.resolve("teammate"));
+        f.repo.fetch();
+        assertEquals(teammate, f.repo.remoteSha("main"));
+        assertFalse(Files.exists(marker), "no configured command may run");
+      }
+    }
+  }
+
+  @Test
   void rebaseConflictIsStoppedResolvedAndContinued() throws Exception {
     try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
       f.repo.createBranch("feature/x");

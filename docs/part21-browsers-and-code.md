@@ -297,9 +297,11 @@ edits; everything that must hold, whatever the model says, is checked in code.
   not a branch, the receive-pack itself refuses a delete and a non-fast-forward, and the tool returns the host's words.
   Nothing in the client decides it, so a changed client cannot skip it. The host also needs a live token with the
   `code:write` scope before it opens a receive-pack.
-- **One remote, nothing from the repository runs.** `GitRepo` clones one local bare folder. No method takes a remote or
-  a URL. Hook files in `.git/hooks`, a filter driver, a `core.hooksPath`, `core.sshCommand` or similar setting make
-  every changing call refuse (JGit skips the pre-commit and commit-msg hooks with `noVerify` but still runs others, so
+- **One remote, nothing from the repository runs.** `GitRepo` clones one local bare folder and fetches from that
+  folder by path, so a remote URL or `uploadpack` command in the configuration is never read. No method takes a remote
+  or a URL. Hook files in `.git/hooks`, a `.git/info/attributes` file, a filter driver in the repository's own
+  configuration (a user's global git-lfs filter is fine: no attributes rule can select it), a `core.hooksPath`,
+  `core.sshCommand` or similar setting make every changing call refuse (JGit skips the pre-commit and commit-msg hooks with `noVerify` but still runs others, so
   the only safe answer to a hook file is to stop; the sample's own test plants one and shows the refusal). A tree with a
   `.gitattributes` that names a `filter`, a `.gitmodules`, a submodule or a symbolic link is refused before it is
   checked out, and again for the upstream commits before a rebase checks them out. Commits are never signed.
@@ -311,7 +313,7 @@ edits; everything that must hold, whatever the model says, is checked in code.
 - **Drafts are checked in code** (`CommitChecks`). The model writes the commit message from the real diff and the real
   test result, and the code refuses it unless the subject is one line of at most 72 characters, a body is set off by a
   blank line, it holds no control or invisible character, it contains the exact evidence line (the test command and its
-  real result), and it does not claim the tests pass when the run failed. A refused draft is asked for once more with
+  real result) and no second, different result line, and it does not claim the tests pass when the run failed. A refused draft is asked for once more with
   the reasons; after two refusals the agent stops. The pull request text goes through the same checks.
 - **Tests gate the commit and the push.** A commit is accepted only after a test run of exactly the files being
   committed (a digest of the tree must match the run). The `push` tool runs the tests again on the committed tree and
