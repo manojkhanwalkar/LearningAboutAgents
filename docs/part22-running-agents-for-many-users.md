@@ -2,18 +2,147 @@
 
 [Guide home](README.md) · Previous: [Part 21, Beyond APIs: browsers and code](part21-browsers-and-code.md)
 
-Every sample so far was one person at a terminal. Serving an agent means many users at once, each with their own
-session, streamed replies, limits per customer, and changes to prompts and models while people are using it. This part
-covers those: chapter 110 on serving an agent over HTTP, chapter 111 on keeping customers apart, and chapter 112 on
-rolling out changes safely. Chapters 113 and 114 on production monitoring follow as their samples are built. Everything
-runs against local fake services and needs no network.
+Every sample so far is a `main` method for one person at a terminal. Serving an agent means many users at once, each
+in their own session, replies streamed as they happen, limits per customer, and prompts and models that change while
+people are using them. This part covers three things: the shape of an agent API (chapter 110), what must be kept apart
+when one service has several customers (chapter 111), and how to roll out a changed prompt or model safely (chapter
+112). Chapters 113 and 114 on production monitoring follow as their samples are built. Everything runs on the loopback
+address with scripted models, and the tests use real HTTP on a free port and never touch the network.
 
 ```mermaid
 flowchart LR
-    H["110 serving over HTTP<br/>sessions, streaming, limits, API keys"] --> T["111 multi-tenancy<br/>tenant context, quotas, cache leak"]
-    T --> R["112 safe rollouts<br/>versions, canary, rollback"]
-    H -.->|"shares the token bucket"| T
+    A["110 serving an agent over HTTP<br/>sessions, streaming, limits, keys"] --> T["111 multi-tenancy and quotas<br/>tenant context on every store, cache and tool"]
+    A --> C["112 versioned configs and rollouts<br/>canary, metrics, rollback"]
+    T -.->|"a tenant id on every request"| C
+    C -.->|"every trace carries the config version"| A
 ```
+
+---
+
+## 110. Serving an agent over HTTP — `service.AgentHttpService`
+
+```mermaid
+flowchart LR
+    C["client<br/>X-Api-Key"] --> G{"checks, in order<br/>host, headers, key,<br/>rate, owner, body"}
+    G -->|"refused"| E["short JSON error<br/>401 403 404 413 429 431"]
+    G -->|"ok"| S{"one run per session?<br/>run slot free?"}
+    S -->|"no"| E2["409 or 429<br/>with Retry-After"]
+    S -->|"yes"| R["run thread<br/>AgentLoop"]
+    R -->|"AgentEvent"| Q["bounded frame queue"]
+    Q --> W["handler thread<br/>writes server-sent events,<br/>heartbeat, timeout"]
+    W -->|"write fails"| X["cancel the run"]
+    CA["POST cancel"] --> X
+    X --> R
+    R --> P["history saved<br/>(memory or file)"]
+```
+
+**The idea.** An agent API is more than a function behind a URL. A run takes seconds and has steps worth showing, so the
+reply is a stream of events. A run costs money, so the server must say no when it is busy, and stop a run nobody is
+waiting for. Callers are not trusted: they bring a key, their own sessions, and sometimes a body that is too big or
+never ends. The sample is a small server on the JDK's `HttpServer` that does the lot with the harness loop from Part 16.
+
+**How the sample does it.**
+- **Endpoints.** `POST /sessions` makes a session and returns its id. `POST /sessions/{id}/messages` takes
+  `{"text": "..."}` and streams the run. `POST /sessions/{id}/cancel` stops the run in progress. `GET /sessions/{id}`
+  returns the history. `GET /health` needs no key. `GET /`, `/app.js` and `/app.css` are the browser page. The server
+  binds to `127.0.0.1` only, and each request runs on a virtual thread.
+- **The stream** is server-sent events: lines `event: name` and `data: {...}`, then a blank line. The harness's
+  `AgentEvent`s become `turn`, `tool_call`, `tool_result` (the size of the result, never its text), `rejected` and
+  `stopped`. The final answer then arrives as `text` events of at most 24 characters, and a `done` event closes the
+  stream. The data is one line of JSON, and JSON escapes every line break, so model text with a newline in it cannot
+  begin a new field (a test sends exactly that). The loop returns its answer only when the run ends, so the chunks are
+  a replay of a finished answer, not live tokens; chapter 24's `llm.StreamingLlm` is the way to get those.
+- **Keys.** Every `/sessions` call needs `X-Api-Key`. The valid keys are secrets in the `SecretStore` of chapter 96,
+  named at start-up. The presented key is hashed with SHA-256 and compared with each configured key's hash using
+  `MessageDigest.isEqual`, over all keys, so neither the length nor the position of a match shows in the time. Missing
+  or wrong gives 401 with one fixed message; the key is never logged or echoed.
+- **Ownership.** A session belongs to the key that made it. Any other key gets 404 on history, messages and cancel, the
+  same answer as for an id that does not exist, so a key cannot learn which ids are real. Ids are 128 random bits from
+  `SecureRandom`, checked against a strict pattern (32 hex digits) before any lookup or file path.
+- **Limits** (each has a test): at most `maxRuns` runs at once, then 429 with `Retry-After: 1`. One run per session, a
+  second message gets 409, decided by one atomic `putIfAbsent`; a test fires six at once and exactly one starts. A
+  `TokenBucket` per key (the class shared with chapter 111): 429 with `Retry-After` in whole seconds, computed from the
+  bucket. A body over the cap gets 413, whether the client states its size or sends it in chunks; the read is bounded
+  (`readNBytes(max + 1)`, never an unbounded read) and has a deadline, so a client that stalls mid-body is cut off.
+  More than the allowed number or size of headers gets 431. A run has a timeout. The store holds at most N sessions and
+  *refuses* the next one (429), never evicting a stranger's quietly. A session keeps its last 20 turns of 2000
+  characters, and the history says how many older turns it dropped.
+- **Cancel and disconnect.** The run owns a virtual thread; the handler thread drains a bounded queue of frames and
+  writes them. A cancel call, the timeout, or a failed write interrupts the run's thread, and the harness loop stops at
+  the start of its next turn (chapter 73). A client that closed its connection is found by the heartbeat, a comment line
+  `: ping` sent when the stream is idle, whose write fails. Cancellation is cooperative: a model call already in flight
+  finishes first, and a run that ignores the interrupt keeps its run slot until it returns, so the limit counts real
+  work. The client is answered after a short grace period either way.
+- **Errors say little.** Every error is `{"error": "..."}` with a fixed message. A model that throws gives "the run
+  failed" in the stream and the exception's class name in the log, never its message (it may hold prompt text). A run
+  that is cancelled, times out or ends without an answer says so in an `error` event before `done`.
+- **The page** is served with `Content-Security-Policy` (scripts and styles only from the same origin, no inline
+  script), `X-Content-Type-Options: nosniff`, `Cache-Control: no-store` and no CORS header. It checks the `Host` header,
+  which stops a web page reaching the service through a rebound DNS name. `EventSource` cannot send a header, and a key
+  in a URL ends up in logs and history, so the page reads the stream with `fetch` and sends the key in a header, kept
+  only in the page's memory. Model text goes in with `textContent`, never `innerHTML`. Native labelled controls, a
+  visible focus ring, and an `aria-live` region for the streamed answer make it usable by keyboard and screen reader.
+- **Sessions on disk.** `SessionStore.FileStore` writes one JSON file per session under one folder, to a temporary
+  name and then an atomic move, so a crash leaves the old file or the new one. It reads only a regular file (never a
+  link) of at most 512 KiB, checks every field, and counts and skips a file that fails. `AGENT_SESSIONS_DIR` sets the
+  folder (default `target/sessions`).
+- **The agent sees one message.** `AgentLoop.run` takes one task, so each call starts fresh and the history is kept for
+  the client. Feeding old turns back is a design choice with a cost (tokens, and untrusted text carried forward).
+
+**The real output** (a scripted run that starts the service and calls it over HTTP, not a measurement; the session id
+differs on every run):
+
+```text
+POST /sessions with a wrong key -> 401
+POST /sessions -> 201 (id 32 hex)
+POST .../messages -> 200, the event stream:
+  event: turn
+  data: {"seq":1,"turn":1}
+  event: tool_call
+  data: {"seq":2,"tool":"add","argChars":18}
+  event: tool_result
+  data: {"seq":3,"tool":"add","resultChars":2,"outcome":"TOOL_OK"}
+  event: turn
+  data: {"seq":4,"turn":2}
+  event: stopped
+  data: {"seq":5,"reason":"FINAL_ANSWER"}
+  event: text
+  data: {"chunk":"The sum of 12 and 30 is "}
+  event: text
+  data: {"chunk":"42, worked out by the ad"}
+  event: text
+  data: {"chunk":"d tool."}
+  event: done
+  data: {"status":"completed"}
+GET /sessions/{id} -> 200 {"id":"...","droppedTurns":0,"history":[{"text":"What is 12 plus 30?","role":"user"}, ...]}
+stats: Stats[started=1, ended={COMPLETED=1, ...}, busy=0, rateLimited=0, unauthorized=1, sessionsRefused=0, persistFailures=0]
+```
+
+To use the page, set `AGENT_API_KEYS` to the names of environment variables that hold keys, set those variables, and run
+`./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.AgentHttpService -Dexec.args="--serve 8080"`.
+
+**Going deeper.**
+- *Why a bounded queue between the run and the socket.* The run must never wait on a slow client, and the client must
+  never see events out of order. One queue, written by the run and read by one thread, gives both. A run produces at
+  most about 50 events and 170 chunks, far under the cap, so a full queue is a bug that fails the run.
+- *Why 404 and not 403 for another key's session.* A 403 confirms the id exists. Same answer for "not yours" and "not
+  there" leaves nothing to probe.
+- *Why refuse sessions instead of evicting.* Evicting the oldest would let one caller push another's session out.
+- *Limits.* The JDK server has no cap on open connections; a reverse proxy or the operating system must provide one.
+  The body deadline closes the exchange on a timer. The loop keeps one run to one thread and no state between runs, so
+  scaling out means a shared session store and sticky routing for a running stream. Keys are compared as digests, but
+  nothing rotates them. There is no TLS: it listens on loopback, and a real deployment puts TLS in front.
+
+**What to look for.** The order of the events, with sizes where a result would be; the 401 that never says why; the
+`stopped` event before the chunks.
+
+**Try this.**
+- Set the run limit to 1, start two long runs and read the 429 and its `Retry-After`.
+- Close the browser tab during a run and watch the run end as `DISCONNECTED` in the stats.
+- Put a symbolic link in the sessions folder and see the file counted as corrupt, not read.
+
+**In production.** Put TLS and a connection limit in front, rotate keys, send the counters to your monitoring, and
+decide how much history the agent should see on each call.
 
 ---
 
@@ -239,6 +368,16 @@ compare experiences. Alert on a rollback, and keep a way to roll back by hand th
 ---
 
 ## Check yourself
+
+Chapter 110:
+- Why does the stream carry the size of a tool result and not the result, and what stops model text from adding a field
+  to an event?
+- What happens, step by step, when a client closes its tab in the middle of a run, and why can the run still hold its
+  slot for a while?
+- A second key asks for the first key's session. What does it get, and why not 403?
+- Six messages arrive for one session at once. Which line decides who runs, and what do the others get?
+- Why does the page not use `EventSource`, and where does the key live?
+- Which limits protect memory, and what does each do when it is reached?
 
 Chapter 111:
 - Why does every store require a tenant context instead of taking a tenant id argument, and what happens without one?
