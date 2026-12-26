@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.local.ContextWindowLimits.Action;
@@ -405,6 +406,59 @@ class ContextWindowLimitsTest {
       hold.countDown();
       server.stop(0);
     }
+  }
+
+  @Test
+  void fetchGivesUpOnServerThatStallsTheBody() throws IOException {
+    var hold = new CountDownLatch(1);
+    var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    server.createContext(
+        "/api/show",
+        exchange -> {
+          try {
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(200, 0);
+            exchange.getResponseBody().write('{');
+            exchange.getResponseBody().flush();
+            hold.await();
+          } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+          } catch (IOException e) {
+            // the client gave up
+          } finally {
+            exchange.close();
+          }
+        });
+    server.start();
+    try {
+      var e =
+          assertTimeoutPreemptively(
+              Duration.ofSeconds(5),
+              () ->
+                  assertThrows(
+                      IllegalStateException.class,
+                      () ->
+                          ContextWindowLimits.fetchDetails(
+                              url(server), "m", SHORT, Duration.ofMillis(300))));
+      assertTrue(e.getMessage().contains("failed"));
+    } finally {
+      hold.countDown();
+      server.stop(0);
+    }
+  }
+
+  @Test
+  void compactionOfManyLargeDocumentsIsNotQuadratic() {
+    var docs = new ArrayList<String>();
+    for (int i = 0; i < ContextWindowLimits.MAX_DOCS; i++) {
+      docs.add("x".repeat(ContextWindowLimits.MAX_DOC_CHARS));
+    }
+    var parts = new PromptParts("Be brief.", docs, "Why?");
+    var guard = new ContextGuard(4_096, 256);
+    var decision = assertTimeoutPreemptively(Duration.ofSeconds(5), () -> guard.check(parts));
+    assertEquals(Action.COMPACTED, decision.action());
+    assertTrue(decision.estimatedTokens() <= guard.budget());
+    assertEquals(ContextWindowLimits.MAX_DOCS - 3, decision.droppedDocs());
   }
 
   @Test

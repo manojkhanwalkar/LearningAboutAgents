@@ -326,9 +326,7 @@ public final class ContextWindowLimits {
     public String render() {
       var sb = new StringBuilder(instruction).append("\n\n");
       for (String doc : docs) {
-        sb.append("<doc>")
-            .append(PromptText.escape(flatten(PromptText.truncate(doc, MAX_DOC_CHARS))))
-            .append("</doc>\n");
+        sb.append(renderDoc(doc));
       }
       return sb.append("\nQuestion: ")
           .append(PromptText.escape(flatten(PromptText.truncate(question, MAX_QUESTION_CHARS))))
@@ -338,6 +336,13 @@ public final class ContextWindowLimits {
     PromptParts withDocs(List<String> newDocs) {
       return new PromptParts(instruction, newDocs, question);
     }
+  }
+
+  /** One document as {@link PromptParts#render} writes it: capped, flattened, escaped, fenced. */
+  private static String renderDoc(String doc) {
+    return "<doc>"
+        + PromptText.escape(flatten(PromptText.truncate(doc, MAX_DOC_CHARS)))
+        + "</doc>\n";
   }
 
   private static String flatten(String text) {
@@ -536,11 +541,15 @@ public final class ContextWindowLimits {
         return new Decision(
             Action.PASS, full, estimate, 0, "fits: " + estimate + " of " + budget + " tokens");
       }
+      // The estimate depends only on length, so find how many to drop from the documents' rendered
+      // lengths and render once: re-rendering per dropped document is quadratic in their number.
       List<String> docs = parts.docs();
+      long length = full.length();
       for (int drop = 1; drop <= docs.size(); drop++) {
-        String text = parts.withDocs(docs.subList(drop, docs.size())).render();
-        int tokens = estimateTokens(text);
-        if (tokens <= budget) {
+        length -= renderDoc(docs.get(drop - 1)).length();
+        if ((length + CHARS_PER_TOKEN - 1) / CHARS_PER_TOKEN <= budget) {
+          String text = parts.withDocs(docs.subList(drop, docs.size())).render();
+          int tokens = estimateTokens(text);
           return new Decision(
               Action.COMPACTED,
               text,
