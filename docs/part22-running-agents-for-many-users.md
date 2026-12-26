@@ -123,6 +123,121 @@ close to its quota before it is refused.
 
 ---
 
+## 112. Versioned configs and safe rollouts — `service.ConfigRollout`
+
+```mermaid
+flowchart LR
+    C["AgentConfig<br/>(immutable)"] --> H["SHA-256 of a<br/>canonical text"]
+    H --> R["registry file<br/>named by the hash"]
+    S["session id"] --> B["bucket 0-99<br/>(SHA-256 of salt + id)"]
+    B -->|"bucket < 10"| CAN["canary version"]
+    B -->|"otherwise"| STA["stable version"]
+    CAN --> M["metrics per version"]
+    STA --> M
+    M --> D{"minimum sessions<br/>on both sides?"}
+    D -->|"no"| W["keep watching"]
+    D -->|"guardrail breached"| RB["ROLLED_BACK<br/>stable serves everyone"]
+    D -->|"all held"| PR["PROMOTED<br/>canary serves everyone"]
+```
+
+**The idea.** A new prompt, model or tool set changes what the agent does for every user, so it is a deployment and
+should be handled like one: stored as a version that can never change, shown first to a small share of sessions, watched
+against the current version, and withdrawn automatically if it does worse. A person editing a prompt in a settings page
+and hoping is the opposite of this.
+
+**How the sample does it.**
+- **An immutable version** (`AgentConfig`). A record of prompt layers, model name, tool set, temperature and output cap.
+  The constructor copies the lists (a tool set is sorted and de-duplicated, because it has no order; prompt layers keep
+  theirs) and checks every field. Its **content hash** is SHA-256 over a canonical text in which every field is written
+  as `name=length:text`, so a value cannot imitate the end of a field: `["ab", "c"]` and `["a", "bc"]` hash differently,
+  and so does one layer that contains text shaped like a second layer. Numbers use `Locale.ROOT`, and `-0.0` is turned
+  into `0.0` so equal values hash alike.
+- **A registry folder** (`ConfigRegistry`). Each version is a file named by its hash, written to a temporary file and
+  moved into place atomically. Storing the same config again changes nothing; a file that already exists with other
+  content is refused. A load checks that the id is 64 lowercase hex characters before it touches the file system,
+  refuses symlinks and files over 64 KiB, and **recomputes the hash**: a file edited by hand no longer hashes to its own
+  name and raises `TamperedConfigException` instead of being served. The folder holds at most 200 versions.
+- **Sticky assignment** (`Rollout.bucket`). The bucket is the first 8 bytes of SHA-256 over the rollout's salt (the
+  candidate's hash) and the session id, as an unsigned number modulo 100. It is not `String.hashCode`, which is not
+  specified to stay the same between releases and is easy to bias. A session is on the canary when its bucket is below
+  the percent, so it stays on one version for its whole life, a test over 20,000 ids finds between 9% and 11%, and
+  raising the percent keeps every earlier canary session on the canary. Using the candidate as the salt means the same
+  unlucky sessions are not always the first to try each new version.
+- **Metrics per version** (`RolloutMetrics`). Only counters: sessions, successes, escalations, cost in whole
+  micro-dollars (a `long`, never a `double`) and latency, so memory does not grow with traffic. The chapter 113 and 114
+  samples can reuse the class.
+- **A rule for rolling back** (`Rollout`). Nothing is decided until **both** versions have at least `minSessions`
+  sessions. Then the canary is rolled back if its escalation rate is higher by more than the allowed rise, its success
+  rate lower by more than the allowed drop, or its cost per session over the allowed share of the stable version's.
+  Otherwise it is promoted. The decision is made once and a later bad run does not undo it.
+- **An A/B test that waits** (`TwoProportionTest`). It compares two rates with the pooled two-proportion z-test
+  (`z = (p1 - p2) / sqrt(p(1 - p)(1/n1 + 1/n2))`, two-sided p-value from the normal distribution). Below the minimum
+  sample size it returns `NOT_ENOUGH_DATA`, and the report prints "not enough data yet" rather than a winner. The tests
+  check hand-computed values: 60 of 100 against 40 of 100 gives z = 2.8284 and p = 0.004678.
+- **Every trace names its version.** `ConfigRollout.begin` writes a `Trace` with the session id, the config hash and
+  which rollout assigned it; `finish` feeds the result to the rollout only if the session began in that rollout. The
+  trace list is capped at 5,000 and the drops are counted.
+- **No model here.** The simulation draws each session's outcome from a seeded random source with a different rate per
+  version, so no agent reply is produced and nothing calls Ollama.
+
+**The real output** (a scripted run of 2,000 sessions with a seed and made-up rates, not a measurement of any model;
+hashes shortened):
+
+```text
+
+Scripted run (seeded, made-up rates; not a measurement).
+Registry holds 3 versions:
+  v1 = 7587a8170017
+  v2 = 3ff110f000c4
+  v3 = fa3eeb57728d
+
+Canary v2 against v1: PROMOTED (no guardrail breached after the minimum number of sessions)
+  v1  n=420 success=72.4% escalated=13.3% cost=$0.000450 latency=1094 ms
+  v2  n=50 success=92.0% escalated=4.0% cost=$0.000433 latency=986 ms
+  A/B on success (canary first), at least 1000 sessions each: not enough data yet
+  A/B on success (canary first), at least 30 sessions each: first is higher (z=3.01, p=0.0026)
+Canary v3 against v2: ROLLED_BACK (escalation rate rose by more than the allowed amount)
+  v2  n=473 success=85.2% escalated=7.2% cost=$0.000430 latency=1001 ms
+  v3  n=50 success=74.0% escalated=26.0% cost=$0.000436 latency=975 ms
+  A/B on success (canary first), at least 1000 sessions each: not enough data yet
+  A/B on success (canary first), at least 30 sessions each: second is higher (z=-2.06, p=0.0393)
+
+Version serving everyone at the end: v2
+Traces kept: 2000, dropped: 0, sessions finished outside a running canary: 1007
+```
+
+**Going deeper.**
+- *Why hash a canonical text and not the JSON file.* Two serialisations of the same config (key order, spacing) would
+  hash differently, and two different configs must never hash alike. The canonical text has one form, and the file is only
+  a storage format that is checked against it on load.
+- *Why a minimum on both sides.* The canary is the small side. Deciding when the stable side has 400 sessions and the
+  canary 6 would act on noise. In the run, each decision comes after the canary's 50th session.
+- *Why the A/B test and the guardrails differ.* The guardrails are a cheap, fixed rule that acts. The test answers a
+  different question, "is this difference more than chance?", and is stricter about small samples: at 50 sessions each
+  the report still says "not enough data yet" when asked for 1,000, and shows what the test would say at 30.
+- *Why the stable version changes only on promotion.* A rolled-back candidate leaves the stable version untouched, so
+  the next candidate is compared against the same baseline.
+- *Limits.* The rates are invented, and the sample ends where the monitoring chapters begin: it does not look at quality
+  beyond success, escalation, cost and latency. Thresholds are per-rollout settings with no statistical correction for
+  looking repeatedly, so a rollout with a small minimum can still be fooled by noise; the minimum has to be sized for the
+  traffic. The registry and the rollout live in one process. Cost per session is an average, so one very expensive
+  session can hide in it.
+
+**What to look for.** `Canary v2 ... PROMOTED` and `Canary v3 ... ROLLED_BACK` with a reason that names the rule; the
+v3 canary count stopping at 50 and the stable version staying on v2; and the two A/B lines for the same data, one
+refusing to name a winner.
+
+**Try this.**
+- Change v3's escalation rate to 0.10 and see it promoted instead.
+- Raise the minimum to 200 sessions and see the canary still running at the end of the 2,000 sessions.
+- Edit one character of a file in the registry folder and call `load`: the tamper check refuses it.
+
+**In production.** Keep the registry in version control or object storage with write-once rules, and log the hash on
+every request. Send canary traffic by something stable (a user or account id) rather than a fresh session when users
+compare experiences. Alert on a rollback, and keep a way to roll back by hand that does not need the metrics to agree.
+
+---
+
 ## Check yourself
 
 Chapter 111:
@@ -133,3 +248,11 @@ Chapter 111:
 - Why is the quota reserved before the model call, and what is given back afterwards?
 - When does a tenant's daily quota reset, and which clock decides?
 - How does a test show that each tenant's tool call carried that tenant's own credential?
+
+Chapter 112:
+- Why is a config's hash computed over a canonical text with lengths, and what would go wrong with plain concatenation?
+- How does the registry notice that someone edited a stored version by hand?
+- Why is the canary chosen by a hash of the session id, and why not `String.hashCode` or a random number per request?
+- What stops the rollout from deciding after six canary sessions?
+- Name two ways a canary can be judged worse. Which one needs a threshold you choose, and which needs a sample size?
+- At 50 sessions each, why does the A/B report say "not enough data yet" while the rollout has already promoted the canary?
