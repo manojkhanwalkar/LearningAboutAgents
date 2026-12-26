@@ -108,7 +108,8 @@ src/main/java/com/learning/agents/
                              # SnapshotBuilder (numbered references), Origin (allowlist), ReportCsv, WebNavigatorAgent (example 71),
                              # SelfHealingWebAgent with RecordedStep, Recording and RecordingStore (example 72)
   service/                   # agents as a service (Part 22): TokenBucket, TenantContext (a ScopedValue every store, cache and tool requires),
-                             # MultiTenantAgent with its per-tenant stores, cache, quota and tools (example 79)
+                             # MultiTenantAgent with its per-tenant stores, cache, quota and tools (example 79);
+                             # ConfigRollout (example 80) with AgentConfig, ConfigRegistry, Rollout, RolloutMetrics and TwoProportionTest
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md

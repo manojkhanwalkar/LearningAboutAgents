@@ -279,6 +279,7 @@ services and need no network.
 | Example | Concept | Run |
 |---|---|---|
 | `service.MultiTenantAgent` | **Multi-tenancy and quotas**: tenant context required by every store, cache and tool, retrieval filtered by tenant, per-tenant rate limits and token quotas, and a cache leak shown and fixed. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.MultiTenantAgent` |
+| `service.ConfigRollout` | **Versioned configs and safe rollouts**: immutable config versions, sticky canary assignment, metric guardrails with automatic rollback, and A/B tests that wait for enough data. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.service.ConfigRollout` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
