@@ -127,4 +127,5 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 119 | [Calibrating a judge](part24-evaluation-in-depth.md#119-calibrating-a-judge-against-people--evaljudgecalibration) | `eval.JudgeCalibration` | Part 24 |
 | 120 | [Probing judge bias](part24-evaluation-in-depth.md#120-probing-judge-bias--evaljudgebiasprobe) | `eval.JudgeBiasProbe` | Part 24 |
 | 121 | [Simulated users](part24-evaluation-in-depth.md#121-simulated-users--evalusersimulator) | `eval.UserSimulator` | Part 24 |
+| 122 | [Scoring conversations](part24-evaluation-in-depth.md#122-scoring-conversations--evalconversationeval) | `eval.ConversationEval` | Part 24 |
 | 126 | [Statistics for evals](part24-evaluation-in-depth.md#126-statistics-for-evals--evalevalstatistics) | `eval.EvalStatistics` | Part 24 |

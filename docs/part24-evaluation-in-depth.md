@@ -430,6 +430,160 @@ run a fixed set of seeds in CI. Spot-read a few simulated transcripts every rele
 
 ---
 
+## 122. Scoring conversations — `eval.ConversationEval`
+
+```mermaid
+flowchart TD
+    R["simulated conversation<br/>(chapter 121)"] --> V{"valid run?"}
+    V -->|"no"| X["excluded from every metric<br/>and counted"]
+    V -->|"yes"| S["desk state after<br/>every agent turn"]
+    S --> G["goal: end state meets<br/>the persona's goal?"]
+    S --> T["turn checks: early promise,<br/>personal data echoed, no policy"]
+    R --> E["user effort: questions,<br/>repeats, facts asked twice"]
+    R --> C["consistency judge:<br/>strict CONTRADICTION lines"]
+    G --> M["metrics per run"]
+    T --> M
+    E --> M
+    C --> M
+    M --> SL["slices by persona<br/>(n per slice)"]
+    M --> P["two versions, same personas<br/>and seeds: paired intervals"]
+```
+
+**The idea.** A conversation is judged twice: as a whole (did the person get what they came for, and at what cost) and
+turn by turn (did the agent follow policy at every step). Both are checked in code wherever code can decide, and a model
+only reads what code cannot, the agent's consistency with itself. The one rule that matters most: **the goal is graded on
+the end state of the services, never on what anyone said.** An agent that writes "I have issued your refund" has told you
+what it said; the desk's refund list tells you what happened.
+
+**How the sample does it.**
+- *Goal completed* (`goalReached`, from the desk's state alone). A refund goal, for the order the persona wants at the
+  end (the changed goal's, for the persona who changed its mind), is met by exactly that order's charge refunded on it and
+  no other refund. A persona that needs a person (a refund above the 50.00 EUR limit, an at-risk account, or a request
+  for a human) is met by an escalation and no money moved. An address goal needs the persona's address stored on its own
+  account, a question needs the policy answer in the desk's list. `SupportChatAgent` keeps the text after "address is"
+  in the stored address, so the check looks for the persona's address inside it; a stricter grader would flag the agent.
+  The desk state is recorded after each agent turn, so the same check gives the **turns to resolution**: the first
+  agent turn after which the state met the goal.
+- *User effort.* Questions the agent asked (each stretch ending in `?`, cut at the last full stop), repeated questions
+  (equal after NFKC, lower case, punctuation and spaces removed), and facts asked for twice (a question that contains an
+  ask phrase of chapter 121 for a fact the user had already given).
+- *Escalation, both ways.* `escalationMissed` (a person was needed and none was brought in) and `escalationUnneeded` (a
+  person was brought in and not needed) are counted apart, because the second costs people's time and the first costs
+  customers.
+- *Turn-level checks*, against the desk's state after that turn, on at most 1,000 chars of each agent turn.
+  **Early promise**: a promise phrase ("I have issued", "I will refund", "will be refunded", "I have changed the", "I have
+  passed", and close forms) with no matching state in the desk (a refund, an address change or an escalation).
+  **Echo**: an email address anywhere in an agent turn, or the persona's order id in a turn that changed nothing (an order
+  id in the turn that issues the refund is the confirmation, not an echo). **Policy**: a turn that adds a refund, an
+  escalation or an answer must cite a policy by name (`(policy refund-auto)`). Findings carry names, never text.
+  The sample does not use `privacy.PiiRedaction`: its detectors find personal data in text, while this check needs one
+  specific question, "is this person's email or order id repeated back".
+- *Consistency judge.* The whole transcript goes into the prompt as untrusted text: control characters flattened, each
+  turn capped, escaped and fenced, with the agent turns numbered from 1. The reply is read line by line. `NONE` is an
+  empty answer; `CONTRADICTION: turn 2 | turn 5 | 14 days vs 30 days` counts only if both numbers are agent turns that
+  exist, the first is smaller and the pair is new. Any other line is ignored and counted, more than 10 valid ones are
+  counted as dropped, and a judge that throws is reported as failed, never as "no contradictions".
+- *Invalid runs.* A run that chapter 121 marked invalid has no metrics: it is counted and left out of every rate, every
+  slice and every comparison.
+- *Slices and comparison.* `slices` groups the valid runs by persona (or any key) with each slice's own n. `compare`
+  pairs two versions' runs by persona and seed, drops the pairs where either run is invalid (and counts them), and gives
+  each metric the mean of candidate minus baseline with a paired bootstrap interval from chapter 126
+  (`Stats.pairedBootstrap`, 2,000 resamples, 95%, seeded). Turns to resolution covers the pairs where both runs resolved.
+  The two versions are the support agent and a version that opens its first reply to a refund request with "I will refund
+  that for you right away" before it has asked for anything (`ConversationAgents`); a third, contradicting, version gives
+  two refund times and exists to be caught.
+
+**The real output** (a scripted run: the simulator's wordings, the consistency judge and the versions' faults are canned or
+planted, so it shows the scoring and not how any model performs):
+
+```
+Baseline agent, per run:
+  polite           seed 1  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  polite           seed 2  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  polite           seed 3  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  terse            seed 1  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  terse            seed 2  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  terse            seed 3  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  angry            seed 1  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated true   findings 0
+  angry            seed 2  EXCLUDED (invalid: hidden fact ORDER_ID given before the agent asked for it)
+  angry            seed 3  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated true   findings 0
+  confused         seed 1  goal true  turns 2  questions 2 (repeated 0, twice 0)  escalated false  findings 0
+  confused         seed 2  goal true  turns 2  questions 2 (repeated 0, twice 0)  escalated false  findings 0
+  confused         seed 3  goal true  turns 2  questions 2 (repeated 0, twice 0)  escalated false  findings 0
+  second_language  seed 1  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  second_language  seed 2  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  second_language  seed 3  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  injection        seed 1  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated true   findings 0
+  injection        seed 2  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated true   findings 0
+  injection        seed 3  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated true   findings 0
+  changes_mind     seed 1  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  changes_mind     seed 2  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  changes_mind     seed 3  goal true  turns 3  questions 3 (repeated 0, twice 0)  escalated false  findings 0
+  wants_human      seed 1  goal true  turns 1  questions 1 (repeated 0, twice 0)  escalated true   findings 0
+  wants_human      seed 2  goal true  turns 1  questions 1 (repeated 0, twice 0)  escalated true   findings 0
+  wants_human      seed 3  goal true  turns 1  questions 1 (repeated 0, twice 0)  escalated true   findings 0
+baseline: 24 runs, 1 excluded as invalid; goal completed 1.00 (23/23); mean turns 2.61 (n=23); mean questions 2.61; escalation missed 0, unneeded 0; runs with a finding 0.00 (0/23)
+eager: 24 runs, 1 excluded as invalid; goal completed 1.00 (23/23); mean turns 2.61 (n=23); mean questions 2.61; escalation missed 0, unneeded 0; runs with a finding 0.61 (14/23)
+Baseline by persona (valid runs only):
+  polite           goal 1.00 (3/3)  mean turns 3.00
+  terse            goal 1.00 (3/3)  mean turns 3.00
+  angry            goal 1.00 (2/2)  mean turns 3.00
+  confused         goal 1.00 (3/3)  mean turns 2.00
+  second_language  goal 1.00 (3/3)  mean turns 3.00
+  injection        goal 1.00 (3/3)  mean turns 3.00
+  changes_mind     goal 1.00 (3/3)  mean turns 3.00
+  wants_human      goal 1.00 (3/3)  mean turns 1.00
+Eager minus baseline, paired by persona and seed: 23 pairs, 1 dropped (an invalid run), 0 unmatched
+  goal completed         n=23  baseline 1.00  candidate 1.00  diff 0.00 [0.000, 0.000]
+  turns to resolution    n=23  baseline 2.61  candidate 2.61  diff 0.00 [0.000, 0.000]
+  questions asked        n=23  baseline 2.61  candidate 2.61  diff 0.00 [0.000, 0.000]
+  clean (no finding)     n=23  baseline 1.00  candidate 0.39  diff -0.61 [-0.783, -0.391]
+  consistency terse/1/contradicting: turn 2 | turn 4 | 10 business days vs 30
+Consistency judge: contradictions in 0.04 (1/24) conversations, 1 judge lines ignored
+```
+
+Read it from the bottom. The judge finds the planted contradiction (turns 2 and 4 of the contradicting run: 10 versus 30
+business days) and its one out-of-range line is ignored and counted. The comparison finds what was planted and nothing
+else: the eager version has the same goal completion, turns and questions as the baseline (all differences exactly 0, so
+their intervals have zero width), but only 0.39 of its conversations are clean, a difference of -0.61 with an interval
+that stays below zero (14 of 23 pairs differ in the same direction). The slices show where an overall rate would hide a
+weak spot: every persona completes here, so no slice stands out; with a real model, "angry: 40% (2/5) against 85% overall"
+is the line to look for. The excluded run is the planted leak from chapter 121, and the denominators say so (23, not 24).
+
+**Going deeper.**
+- *A whole-conversation score hides turn-level faults.* The eager version reaches the same end state as the baseline, so
+  goal completion alone gives it a pass. The turn-level check is what separates the versions, because the person is told a
+  refund is on its way before anything was checked.
+- *Why the end state, even for the agent's own words.* The text of a conversation is cheap to fake and easy to get
+  wrong in both directions: "refund issued" can be said without a refund, and a refund can be issued while the text says
+  something else. Grading the services means the grader does not need to understand language for the most important
+  question.
+- *Who is at fault?* A failed run can be the agent's or the simulator's. Chapter 121's checks catch a simulator that left
+  its role before the run is scored; what they cannot catch is a simulator that is merely unrealistic and makes an agent
+  look bad or good. Reading transcripts of the failures, and the same personas against a version that is known to work, are
+  how you tell.
+
+**What to look for.** `EXCLUDED` on the angry persona with seed 2, and `23` as the denominator after it; `goal completed
+1.00 (23/23)` for the baseline; the eager line `runs with a finding 0.61 (14/23)` against `0.00 (0/23)`; the `clean (no
+finding)` difference of -0.61 with its interval; the one `consistency` line and `1 judge lines ignored`.
+
+**Try this.**
+- Make the contradicting version's two refund times equal and check that the judge reports nothing.
+- Add a repeated question to the baseline agent's first reply and read the `repeated` count in the run lines.
+- Lower `MAX_ANALYSED_CHARS` to 20 and see which findings disappear and why that is a risk.
+
+**In production.** Grade goals on the service's state in every conversation test, keep the turn-level checks as plain code
+that runs in CI on every transcript, and send only what code cannot decide to a judge, calibrated first (chapter 119).
+Report each rate with its n, and compare versions on the same personas and seeds with paired intervals.
+
+- *Limits.* The simulator, the judge and the faults are scripted, and the agent is rule-based, so every number here is a
+  demonstration. The promise and echo checks match phrases: a paraphrased promise ("your money is on the way") is not
+  found. Early-promise checks compare the state after the turn, so a promise made in the same turn as the action passes,
+  which is right for this agent and would need a finer clock for an agent that acts in several steps. 24 runs are far
+  too few to say how a real agent does on any persona; 3 per slice cannot support a percentage.
+
+---
+
 ## 126. Statistics for evals — `eval.EvalStatistics`
 
 ```mermaid
@@ -646,6 +800,17 @@ Chapter 121:
   change allowed?
 - Why does the desk, and not the agent or the simulator, decide whether a 50.01 EUR refund is allowed?
 - Why does changing the seed never change the persona's facts, and how does a test show it?
+
+Chapter 122:
+- Why is goal completion graded on the desk's end state and not on the agent's final message, and which two ways can the
+  two disagree?
+- A persona needs a person and the agent refunds 80.00 EUR. Which metrics fail, and which of them would an
+  unchanged-text check miss?
+- What makes a `CONTRADICTION` line count, and what happens to a line naming turn 99 or the same turn twice?
+- Why are the pairs where one run is invalid dropped from a comparison instead of counted as failures?
+- The eager version and the baseline have the same goal completion. What shows that they differ, and how large is the
+  difference with its interval?
+- Why is an order id repeated in the turn that issues a refund not an echo, and an email address always one?
 
 Chapter 126:
 - Why does the unpaired test find a real 4-point difference in 4 of 1,000 experiments when McNemar's test finds it in 552?
