@@ -1,13 +1,15 @@
 # Part 22: Running agents for many users
 
-[Guide home](README.md) · Previous: [Part 21, Beyond APIs: browsers and code](part21-browsers-and-code.md)
+[Guide home](README.md) · Previous: [Part 21, Beyond APIs: browsers and code](part21-browsers-and-code.md) · Next: [Part 23, Privacy and local models](part23-privacy-and-local-models.md)
 
 Every sample so far is a `main` method for one person at a terminal. Serving an agent means many users at once, each
 in their own session, replies streamed as they happen, limits per customer, and prompts and models that change while
 people are using them. This part covers three things: the shape of an agent API (chapter 110), what must be kept apart
 when one service has several customers (chapter 111), and how to roll out a changed prompt or model safely (chapter
-112). Chapters 113 and 114 on production monitoring follow as their samples are built. Everything runs on the loopback
-address with scripted models, and the tests use real HTTP on a free port and never touch the network.
+112). Chapters 113 and 114 are production monitoring: 113 scores a sample of live sessions away from the request path and
+alerts when quality or the mix of questions drifts, and 114 rehearses the first minutes of an incident (alert, kill
+switch, rollback, blast radius, reviewed remediation and a postmortem draft). Everything runs on the loopback address with scripted models, and the tests use real HTTP on a free port and never touch
+the network.
 
 ```mermaid
 flowchart LR
@@ -15,6 +17,10 @@ flowchart LR
     A --> C["112 versioned configs and rollouts<br/>canary, metrics, rollback"]
     T -.->|"a tenant id on every request"| C
     C -.->|"every trace carries the config version"| A
+    C --> O["113 online evaluation and drift<br/>sampled judges, daily windows, alerts"]
+    A -.->|"session traces"| O
+    O -->|"an alert rule"| I["114 incident drill<br/>kill switch, rollback, blast radius, postmortem"]
+    C -->|"roll back by hand"| I
 ```
 
 ---
@@ -370,6 +376,259 @@ refusing to name a winner.
 every request. Send canary traffic by something stable (a user or account id) rather than a fresh session when users
 compare experiences. Alert on a rollback, and keep a way to roll back by hand that does not need the metrics to agree.
 
+## 113. Online evaluation and drift — `monitoring.OnlineEvaluator`
+
+```mermaid
+flowchart LR
+    S["finished session"] --> C["code metrics<br/>every session, O(1)"]
+    S --> H{"SHA-256 of id<br/>in the 10% sample?"}
+    H -->|"no"| X["done"]
+    H -->|"yes"| Q{"bounded queue<br/>has room?"}
+    Q -->|"no"| D["dropped and counted"]
+    Q -->|"yes"| R["redact, flatten,<br/>cap, escape, fence"]
+    R --> J["judges: groundedness,<br/>policy, tone (PASS or FAIL)"]
+    J --> W["day window<br/>counters only"]
+    C --> W
+    W --> A{"min count AND<br/>min effect size?"}
+    A -->|"yes"| AL["alert that says what changed"]
+    A -->|"no"| Q2["no alert"]
+```
+
+**The idea.** An offline eval says the agent was good on your test set. It cannot say whether it is good on today's
+traffic, and traffic changes: a product launches, a policy is rewritten, a model is updated behind an alias. Monitoring
+is evaluation that never stops: cheap numbers for every session, a judged sample for quality, and a comparison of each
+day with the days before it. The two ways to get it wrong are to watch too little (a week of bad answers before anyone
+notices) and to alert on noise (so that people stop reading alerts).
+
+**How the sample does it.**
+- **Session traces.** `SessionTrace` is the shape example 78 records: ids, tool errors, turns, latency, tokens, cost in
+  micro-dollars (a `long`), whether a person took over, and the question and answer text that the judges read. The
+  constructor refuses a malformed id or a negative count. The simulation runs seven days on an injected clock and a
+  seeded random source; on day 5 a product launch brings "Aurora" questions that the agent handles badly (more
+  escalations, more tool errors, answers with nothing to back them).
+- **Code metrics on every session.** `observe` adds the session to its day window (counters only, so memory does not
+  grow with traffic) and returns. It does no model call and no embedding. At most `maxDays` (14) windows are kept; an older
+  one is evicted and counted, and a trace dated more than a day ahead of the clock is refused, so a bad timestamp cannot
+  push real days out.
+- **A stable 10% sample.** A session is judged when the first eight bytes of the SHA-256 of its id, taken as an unsigned
+  number modulo 10,000, are below 1,000. It is not `String.hashCode`, so sequential ids do not cluster, and the same
+  session is always in or out. A test over 20,000 ids finds between 9.25% and 10.75%, and another recomputes the
+  hash independently.
+- **Judges off the request path.** Sampled sessions go to a `ThreadPoolExecutor` with a fixed number of workers and a
+  bounded queue. When the queue is full the sample is dropped and counted (`droppedSamples`), and `observe` returns at
+  once either way. A test holds the one worker on a latch and checks that requests keep returning and that the drops are
+  counted. The model function has to carry its own timeout: a stuck call holds a worker.
+- **Judges see redacted text only.** The text is redacted first (`UnaryOperator<String>`, by default the earlier
+  `PersonalDataRedactor`; example 83 will replace it with a stronger one through this one argument), then control
+  characters are flattened, each field is cut to 800 characters, and the result is escaped and placed inside a fence the
+  prompt calls data. The redaction runs on the whole text up to 20,000 characters and the cut comes after it, because a
+  cut before redaction could leave half an email address that no pattern matches. A longer text, or a redactor that
+  throws, skips the sample and counts it: nothing raw ever goes to a model. A test checks that the prompt holds neither
+  the email nor the phone number from the trace.
+- **A strict label list.** A judge must answer exactly `PASS` or `FAIL`. `pass`, `PASS because...`, an empty reply and
+  an exception are all `invalid`: counted per judge and day, and never a pass.
+- **Windows and baselines.** Each day is compared with the up to three days before it. Quality uses the existing
+  `TwoProportionTest` on the judge pass rates. Topics use the share of sampled questions in each cluster: each question
+  is embedded (here `HashingEmbeddingModel`) and put with the nearest of four fixed centroids (orders, refunds, account,
+  aurora), or in `other` when nothing is close enough; the distance between today's shares and the baseline's is the
+  total variation distance, half the sum of the absolute differences.
+- **Alerts with a floor.** A quality alert needs at least 50 judged sessions today and in the baseline, a significant
+  difference at the 1% level **and** a fall of at least 10 points; a topic alert needs 50 sampled sessions on each
+  side and a distance of at least 0.20. The text names the change and where the failures are: "groundedness fell from
+  92% to 77% on 140 sampled sessions; 75% of failures are about aurora". Numbers use `Locale.ROOT`.
+- **Rules you can add.** `addRule(name, rule)` takes a function from today's `DayMetrics` and the baseline to an optional
+  alert text. Chapter 114 adds "refunds per ticket over 1" this way.
+- **A file for the dashboard.** `writeMetrics` writes the daily counters as JSON to a plain file name under a folder you
+  give it, through a temporary file and an atomic move. It holds counters, topic names and judge counts, and no session
+  text.
+
+**The real output** (a scripted run: seeded traffic and a placeholder judge whose labels come from a hash of the prompt,
+so it shows the mechanism, not a measurement of any model):
+
+```text
+Scripted run (seeded, made-up judge labels; not a measurement).
+day        sessions  esc%  toolErr  latency  cost/session  judged  ground  policy  tone  invalid  dropped
+2026-03-02      1400    6%       79   2019ms     $0.011024     147     92%     97%  100%        3        0
+2026-03-03      1400    6%       61   1982ms     $0.011016     128     91%     97%  100%        3        0
+2026-03-04      1400    5%       59   1998ms     $0.011077     138     94%     98%  100%        1        0
+2026-03-05      1400    7%       60   2027ms     $0.011082     137     91%     99%  100%        0        0
+2026-03-06      1400   16%      151   2417ms     $0.011078     141     77%     96%  100%        2        0
+2026-03-07      1400   15%      141   2464ms     $0.011062     137     72%     97%  100%        2        0
+2026-03-08      1400   15%      182   2468ms     $0.011006     136     65%     97%  100%        2        0
+metrics written to monitoring/daily-metrics.json
+
+ALERT 2026-03-06 [groundedness-drop] groundedness fell from 92% to 77% on 140 sampled sessions; 75% of failures are about aurora
+ALERT 2026-03-06 [topic-drift] topic mix moved (distance 0.32 on 141 sampled sessions): aurora rose from 0% to 21%
+ALERT 2026-03-07 [groundedness-drop] groundedness fell from 87% to 72% on 137 sampled sessions; 87% of failures are about aurora
+ALERT 2026-03-07 [topic-drift] topic mix moved (distance 0.25 on 137 sampled sessions): aurora rose from 7% to 32%
+ALERT 2026-03-08 [groundedness-drop] groundedness fell from 80% to 65% on 134 sampled sessions; 94% of failures are about aurora
+ALERT 2026-03-08 [topic-drift] topic mix moved (distance 0.20 on 136 sampled sessions): aurora rose from 18% to 38%
+```
+
+Days 1 to 4 stay quiet although the pass rate wobbles by a few points; day 5 fires, and the alert already points at the
+new product. Days 6 and 7 keep firing, but each says "from 87%" and "from 80%" and not "from 92%": the baseline of the
+three days before now includes the bad days. A baseline that moves with the data comes to accept a problem that lasts, so
+a real system also compares with a fixed reference period. The `invalid` column shows replies that were not a clean label (one in 200 here), counted instead of
+being read as a pass.
+
+**Going deeper.**
+- *Why sample and not judge everything.* A judge call costs about as much as the answer it checks. Ten percent
+  gives about 140 verdicts a day here, enough to see a 15-point change; the cheap metrics cover every session. The rate
+  is a setting, and the hash makes a rerun on the same traffic judge the same sessions.
+- *Why a minimum count and a minimum effect size.* The first alone alerts on a trivial change measured over a huge
+  number of sessions; the second alone alerts on a big swing over six sessions. A test with 1,000 sessions a day and a
+  6-point fall checks that a significant but small change stays quiet.
+- *Why drop and count instead of waiting.* A request that waits for a judge turns a slow judge model into a slow product.
+  The count tells you the sample is thinner than planned.
+- *Why topic drift.* Quality scores fall after the questions change, and the topic shares change before. They also
+  explain a fall: "75% of failures are about aurora" is a different next step from "everything got worse".
+- *Limits.* The judges are another model and make mistakes; a judge from the same family as the agent tends to like its
+  answers. Topics are measured on the sampled sessions, not all of them, and the four centroids are fixed: a new topic
+  with no centroid lands in `other`. The redactor is pattern based and not a guarantee. The three-day baseline is
+  blind to slow drift, and nothing corrects for looking at many rules every day, so some false alerts are expected.
+  The simulation's numbers are invented.
+
+**What to look for.** Days 1 to 4 with no `ALERT` lines; the first `ALERT` on 2026-03-06 naming `aurora`; the `invalid`
+column above zero while the pass rates ignore it; `dropped` at 0 because the queue is large enough for 140 samples.
+
+**Try this.**
+- Set `sampleBasisPoints` to 100 (1%) and see that the alert no longer fires: the sample is below the minimum count.
+- Change a judge to answer `pass` in lower case and watch every verdict become `invalid`.
+- Replace the redactor with `text -> text` and read the prompts the judge function receives.
+
+**In production.** Send the daily JSON to the dashboard you already have and page on the alerts, not the table. Keep a
+human-labelled set of sessions to check the judges against, re-check it when you change the judge model, and store the
+judge verdicts with the session id (not the text) so a disputed alert can be traced.
+
+---
+
+## 114. Incident drill — `monitoring.IncidentDrill`
+
+```mermaid
+flowchart LR
+    T["traffic under the<br/>new config"] --> AL["alert rule<br/>refunds per ticket over 1"]
+    AL --> KS["kill switch<br/>checked inside the refund tool"]
+    KS --> ES["agent hands over:<br/>a person will follow up"]
+    KS --> RB["rollback to the<br/>previous version"]
+    RB --> BR["blast radius<br/>query over traces"]
+    BR --> RQ["review queue:<br/>one reversal per ticket"]
+    RQ -->|"a person approves"| RV["reversal, once"]
+    BR --> PM["postmortem draft<br/>every event cited"]
+    RV --> PM
+```
+
+**The idea.** When an agent starts doing harm, the first ten minutes are mechanical: stop the harm, return to the last
+good version, find everyone affected, fix them, then learn. None of that is a good time to design a tool. The drill
+rehearses it on a realistic failure so that the switch, the rollback and the query already exist.
+
+**The scenario.** A config change adds a sentence to the prompt: when a customer says thanks, confirm the refund again.
+The agent does, by calling the refund tool a second time. The canary of chapter 112 promoted the config because success
+and escalation rates looked healthy; nothing measured refunds per ticket. In 40 seeded tickets, 3 customers say thanks.
+
+**How the sample does it.**
+- **Detection** (`refundsPerTicket`). A custom rule added to chapter 113's evaluator through `addRule`: refunds issued
+  per ticket over 1, on at least 20 tickets. The monitor checks every 10 tickets once it has 20, so it fires at ticket 20:
+  "refunds per ticket rose to 1.15 (23 refunds on 20 tickets)".
+- **The kill switch** (`KillSwitch`). A thread-safe map of disabled tools. It is read inside `RefundTool.refund`, in the
+  same synchronized section that books the refund, and not at the start of the session or in the router. A run that is
+  already in flight is therefore stopped on its next refund: a test flips the switch between the two refunds of one
+  session and sees `ISSUED` then `BLOCKED`, with the ledger holding one refund. A blocked call changes nothing but the
+  trace.
+- **The hand-over** (`EscalationAgent`, example 76). A blocked refund opens a case and the customer gets the escalation
+  agent's own message: a member of the team will take over. The sample reuses its explicit-request trigger, so the
+  hand-off package says "the customer asked for a person"; a real system would add a trigger of its own.
+- **Rollback** (`ConfigRollout.rollback`, added to chapter 112's class). It restores exactly the hash that was stable
+  before the last promotion, ends a running canary, and refuses a second call so that two rollbacks cannot flip between two
+  versions. It does not wait for metrics: the guardrails did not see this problem. After it, the same ticket is refunded
+  once.
+- **Blast radius** (`TraceLog.duplicates`). The trace log is bounded (10,000 events, drops counted). The query takes a
+  window with the start included and the end excluded, keeps only issued refunds, and lists tickets with more than one:
+  ticket, customer id, number of refunds and the excess in cents (`long`, printed with `Locale.ROOT`). A test with events
+  just before, at and just before the end, and exactly at the end of the window shows that a ticket with one refund inside and
+  one outside is not listed, and a blocked attempt is not counted. The drill finds exactly the 3 seeded tickets.
+- **Remediation only through a person** (`Remediation`). One `ReviewQueue` item per duplicate ticket, with ids and amounts
+  and no names. Nothing is reversed at that point (the test checks the ledger). When a reviewer approves, `applyApproved`
+  books the reversal; the amount always comes from the trace and never from edited text; a rejected item reverses nothing;
+  and the ledger refuses a second reversal for a ticket, so applying twice (or approving twice, which the queue itself
+  refuses) reverses once.
+- **The postmortem** (`PostmortemWriter`). The model gets the timeline and the affected tickets as escaped, flattened,
+  capped and fenced facts, with ids only: no customer names or emails. Code then checks the draft: every timeline event
+  must be cited as `[E<n>]`, no event that does not exist may be cited, and the text must contain no personal data
+  (`PersonalDataRedactor.containsPersonalData`). A draft that fails is returned flagged as incomplete, with the list of
+  problems, never as complete. Every draft starts with a marker that a person must review it.
+- **The timeline.** Events carry the injected clock's time, so the printout is repeatable. Ids are given in the order events
+  were noted, which is why `[E5]`, the first duplicate (found in the trace later), sorts before `[E2]` by time.
+
+**The real output** (a scripted drill: seeded tickets, a scripted postmortem model, made-up money; not a measurement):
+
+```text
+Scripted drill (seeded; the model and the money are made up).
+Canary promoted the new config; success and escalation looked healthy.
+ALERT after 20 tickets: refunds per ticket rose to 1.15 (23 refunds on 20 tickets)
+Kill switch on at 2026-03-02T09:21:00Z; rolled back to 813cfa7d73c7 (the previous version)
+After the switch: 20 refund attempts blocked, those customers were told a person will follow up.
+Blast radius, window 2026-03-02T09:00:00Z to 2026-03-02T09:21:00Z:
+  ticket T-0015  customer id 5  refunds 2  excess 32.50
+  ticket T-0016  customer id 6  refunds 2  excess 38.50
+  ticket T-0017  customer id 7  refunds 2  excess 73.50
+Queued 3 reversals; net refunded before review:
+  T-0015 65.00
+  T-0016 77.00
+  T-0017 147.00
+Reviewer approved; reversed 3 tickets, applying again reversed 0. Net refunded after:
+  T-0015 32.50
+  T-0016 38.50
+  T-0017 73.50
+
+Timeline:
+  [E1] 2026-03-02T09:00:00Z  config 2ad6dabb4a7b promoted to everyone (canary looked fine)
+  [E5] 2026-03-02T09:15:00Z  first duplicate refund issued (ticket T-0015)
+  [E2] 2026-03-02T09:21:00Z  alert fired: refunds per ticket rose to 1.15 (23 refunds on 20 tickets)
+  [E3] 2026-03-02T09:21:00Z  kill switch on: refunds disabled for all sessions
+  [E4] 2026-03-02T09:22:00Z  rolled back to config 813cfa7d73c7
+  [E6] 2026-03-02T09:47:00Z  blast radius: 3 tickets refunded more than once
+  [E7] 2026-03-02T09:47:00Z  3 reversals queued for review (nothing reversed automatically)
+  [E8] 2026-03-02T10:07:00Z  3 reversals approved by a person and booked
+
+DRAFT for human review, not approved.
+Summary: a config change made the agent confirm refunds twice for some customers. Timeline: [E1], [E5], [E2], [E3], [E4], [E6], [E7], [E8]. Contributing factors: the canary measured success and escalation, not refunds per ticket, and the refund tool had no per-ticket idempotency key. Follow-ups: add the refund rule to the canary, add the key, rehearse again.
+```
+
+**Going deeper.**
+- *Why check the switch at the point of action.* A flag read when the session starts leaves every run that began earlier
+  free to refund until it ends. Reading it where the money moves makes "stop all refunds" take effect on the next call.
+  The check and the booking share a lock, so no refund starts after the trip is visible; one that had already passed
+  the check finishes.
+- *Why the kill switch comes before the rollback.* The switch stops the harm in one call and is easy to reverse; the rollback
+  changes what every customer gets and takes longer to be sure of. The drill does both within two minutes and leaves the
+  switch on until a person decides to turn it off.
+- *Why remediation goes through a review queue.* A reversal takes money from a customer's account. If the query is wrong,
+  an automatic fix makes a second incident, so a person sees each ticket first. Reversing in code once per ticket keeps
+  an approval from being applied twice.
+- *Why the code checks the postmortem.* A model that is asked to cover the timeline tends to cover most of it. Counting
+  the citations catches the missing event, and it is cheap. It does not check that what the draft says about an event is
+  right: that is the reviewer's job.
+- *Limits.* The better fix for this particular incident is an idempotency key per ticket inside the refund tool, which
+  would have refused the second refund; the drill is for the case where that guard is missing. The traces are in memory
+  and capped, where a real system queries its trace store. The kill switch is a flag in one process; several servers
+  need a shared flag with a short cache time. The escalation reuse is approximate (see above). The model and the money are
+  made up.
+
+**What to look for.** The alert at ticket 20 and not before; `20 refund attempts blocked` after the switch; exactly three
+tickets in the blast radius, with the net refunded halving after the reviewer approves; `applying again reversed 0`;
+and a postmortem that cites `[E1]` to `[E8]`.
+
+**Try this.**
+- Change the scripted postmortem to leave out one event and see the draft flagged as incomplete.
+- Move the alert check to every 40 tickets and see how many more duplicates the window holds.
+- Call `applyApproved` before any reviewer has acted and check that the ledger does not change.
+
+**In production.** Practise it: pick a tool, trip its switch in a staging environment on a schedule, and time how long
+the rollback and the blast-radius query take. Keep the switch somewhere that does not depend on the system that is
+failing, give the on-call person a way to flip it without a deploy, and write the postmortem while the timeline is fresh.
+
+---
+
 ---
 
 ## Check yourself
@@ -400,3 +659,23 @@ Chapter 112:
 - What stops the rollout from deciding after six canary sessions?
 - Name two ways a canary can be judged worse. Which one needs a threshold you choose, and which needs a sample size?
 - With 50 canary sessions, why does the A/B report say "not enough data yet" while the rollout has already promoted the canary?
+
+Chapter 113:
+- Why is the sample chosen by a hash of the session id, and what would `String.hashCode` do to it?
+- What happens to a sampled session when the judge queue is full, and why is that better than waiting?
+- Why is the session text redacted before it is cut to length, and what happens when the redactor fails?
+- A judge replies "PASS, it looks fine". What is counted, and why is that not a pass?
+- Why does an alert need both a minimum count and a minimum effect size? Give a case that each one alone gets wrong.
+- Why do the alerts on days 6 and 7 start from a lower pass rate than the one on day 5, and what would you add to catch a problem that lasts?
+
+Chapter 114:
+- Where is the kill switch checked, and what happens to a run that is already in flight when it is turned on?
+- Why did the canary of chapter 112 not catch the duplicate refunds, and what rule catches them?
+- What does the rollback restore, and why does a second call refuse instead of flipping back?
+- Why is the window of the blast-radius query closed at the start and open at the end, and what would a ticket with one
+  refund inside the window and one outside show?
+- Why can a reversal be approved twice and still happen once, and where does its amount come from?
+- What does the code check in a drafted postmortem, and what can it not check?
+
+Chapters 110 to 114 together:
+- What would leak between customers in your design, and how fast can you stop a misbehaving tool?

@@ -116,6 +116,13 @@ src/main/java/com/learning/agents/
                              # AgentHttpService (HTTP, server-sent events, limits, API keys; example 78), TenantContext (a ScopedValue
                              # every store, cache and tool requires), MultiTenantAgent with its per-tenant stores, cache, quota and tools
                              # (example 79), ConfigRollout (example 80) with AgentConfig, ConfigRegistry, Rollout, RolloutMetrics and TwoProportionTest
+  monitoring/                # production monitoring (Part 22): OnlineEvaluator (example 81), sampled judges, daily windows, drift alerts;
+                             # IncidentDrill (example 82), kill switch, blast-radius query, reviewed remediation, postmortem draft
+  privacy/                   # privacy and compliance (Part 23): PiiRedaction (rule and local-model detectors, example 83) with PiiVault
+                             # (placeholders per conversation, access-checked restore) and PiiEvaluation (30 labelled sentences),
+                             # RetentionAndDeletion (example 84) with DataStore, StandInStore, SessionDataStore and VaultDataStore
+  local/                     # local models (Part 23): ContextWindowLimits (num_ctx cut-off, truncation detector, ContextGuard),
+                             # with a scripted fake local model as its placeholder (example 85)
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part18-*.md (chapters by theme), glossary.md
