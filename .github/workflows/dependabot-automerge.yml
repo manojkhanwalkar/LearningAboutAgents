@@ -4,14 +4,15 @@
 # version, or whose update types cannot be read, gets the label `needs-full-review` and is left
 # for the full review of the user's rule 8 and the merge of rule 14.
 #
-# Safety: this runs on pull_request_target so the token can write, therefore it never checks out
-# or runs the pull request's code, and it only acts when the PR's author is Dependabot.
+# Safety: this runs on pull_request (the documented Dependabot auto-merge pattern; pull_request_target
+# produced startup_failure runs here), never checks out or runs the pull request's code, and only
+# acts when the actor is Dependabot.
 # Actions are pinned to full commit SHAs; keep them current through Dependabot for Actions.
 # Template: claude-skills templates/dependabot-automerge.yml
 name: Dependabot auto-merge
 
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, reopened, synchronize]
 
 permissions:
@@ -21,7 +22,7 @@ permissions:
 jobs:
   automerge:
     name: Auto-merge minor and patch groups
-    if: github.event.pull_request.user.login == 'dependabot[bot]'
+    if: github.actor == 'dependabot[bot]'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     steps:
