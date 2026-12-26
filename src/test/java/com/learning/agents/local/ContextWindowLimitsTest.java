@@ -462,6 +462,50 @@ class ContextWindowLimitsTest {
   }
 
   @Test
+  void compactionUsesTheRoundedUpEstimate() {
+    // "I\n\n" + docs + "\nQuestion: Q" is 15 chars; each 181-char doc renders as 193. Dropping one
+    // leaves 401 chars, 101 tokens rounded up: one over the budget, so two must go.
+    var docs = List.of("a".repeat(181), "b".repeat(181), "c".repeat(181));
+    var decision = new ContextGuard(100, 0).check(new PromptParts("I", docs, "Q"));
+    assertEquals(Action.COMPACTED, decision.action());
+    assertEquals(2, decision.droppedDocs());
+    assertEquals(52, decision.estimatedTokens());
+  }
+
+  @Test
+  void questionIsCappedAtItsOwnLimit() {
+    String rendered =
+        new PromptParts("I", List.of(), "q".repeat(ContextWindowLimits.MAX_DOC_CHARS)).render();
+    assertTrue(rendered.endsWith("q".repeat(ContextWindowLimits.MAX_QUESTION_CHARS)));
+    assertFalse(rendered.contains("q".repeat(ContextWindowLimits.MAX_QUESTION_CHARS + 1)));
+  }
+
+  @Test
+  void parseNeedsSpaceAfterNumCtx() {
+    assertEquals(
+        0, ContextWindowLimits.parseShow("{\"parameters\":\"num_ctx2048\"}").configuredNumCtx());
+  }
+
+  @Test
+  void fetchRefusesClientErrorsAndHostlessUrls() throws IOException {
+    var missing = server(404, "{}", null);
+    try {
+      var e =
+          assertThrows(
+              IllegalStateException.class,
+              () -> ContextWindowLimits.fetchDetails(url(missing), "m", SHORT, SHORT));
+      assertTrue(e.getMessage().contains("404"));
+    } finally {
+      missing.stop(0);
+    }
+    var hostless =
+        assertThrows(
+            IllegalStateException.class,
+            () -> ContextWindowLimits.fetchDetails("http:/nohost", "m", SHORT, SHORT));
+    assertTrue(hostless.getMessage().contains("host"));
+  }
+
+  @Test
   void fetchRefusesOtherSchemes() {
     assertThrows(
         IllegalStateException.class,
@@ -516,7 +560,7 @@ class ContextWindowLimitsTest {
     assertEquals("ok", reply.text());
     assertEquals(321, reply.promptTokens());
     assertTrue(reply.firstTokenMs() >= 1);
-    assertTrue(reply.tokensPerSecond() > 0);
+    assertEquals(12 * 1000.0 / reply.firstTokenMs(), reply.tokensPerSecond(), 1e-9);
     dev.langchain4j.model.chat.ChatModel silent =
         new dev.langchain4j.model.chat.ChatModel() {
           @Override
