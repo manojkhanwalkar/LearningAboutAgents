@@ -137,6 +137,38 @@ class PiiRedactionTest {
         types("4111" + Character.toString(0x2028) + "1111 1111 1111"));
   }
 
+  private static String digitsOutsideTokens(String redacted) {
+    return redacted.replaceAll("<[A-Z_]+_(?:\\d+|UNSTORED)>", "").replaceAll("[^0-9]", "");
+  }
+
+  @Test
+  void cardAfterShortNumberInTheSameRunIsCaught() {
+    vault.open("z", "user-z");
+    assertEquals("1. <CARD_1>", rules.redact("z", "1. 4111 1111 1111 1111"));
+    assertEquals("CVV 123 <CARD_1>", rules.redact("z", "CVV 123 4111 1111 1111 1111"));
+    assertEquals("Ref 7 <CARD_2>", rules.redact("z", "Ref 7 5500 0000 0000 0004"));
+  }
+
+  @Test
+  void spacedDashesAndCrlfWithSpaceInsideValuesAreCaught() {
+    assertEquals(List.of(PiiRedaction.Type.CARD), types("4111 - 1111 - 1111 - 1111"));
+    assertEquals(List.of(PiiRedaction.Type.CARD), types("4111 1111 \r\n1111 1111"));
+    assertEquals(List.of(PiiRedaction.Type.PHONE), types("+1 - 555 - 010 - 4477"));
+    assertEquals(List.of(PiiRedaction.Type.IBAN), types("GB82 - WEST - 1234 - 5698 - 7654 - 32"));
+  }
+
+  @Test
+  void runTogetherNumbersLeaveNoDigitsInClearText() {
+    for (String text :
+        List.of(
+            "call 2026-03-02 07700900123",
+            "020 7946 0321 07700 900123",
+            "Call 020 7946 0321 - 07700 900123")) {
+      assertEquals("", digitsOutsideTokens(rules.redact("z", text)), text);
+    }
+    assertEquals(List.of(), types("The number 4111 1111 1111 1112 was mistyped."));
+  }
+
   @Test
   void encodedFormsAreDocumentedLimit() {
     assertEquals(List.of(), types("alice%40example.com"));

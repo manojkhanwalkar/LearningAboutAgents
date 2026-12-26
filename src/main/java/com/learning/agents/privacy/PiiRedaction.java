@@ -36,7 +36,8 @@ import java.util.regex.Pattern;
  * zero-width and other format characters and combining marks are dropped, and any space or line
  * separator becomes a space or newline. Each found span is mapped back to the original text, so the
  * original (with its odd characters) is what gets replaced. Card, phone and IBAN values may contain
- * up to two spaces, dots, dashes, brackets or line breaks between characters.
+ * up to three spaces, dots, dashes, brackets or line breaks between characters (so {@code " - "}
+ * and {@code " \r\n"} gaps are caught).
  *
  * <p>Limits, stated so nobody relies on more than this gives:
  *
@@ -92,7 +93,7 @@ public final class PiiRedaction {
   private static final int MAX_MODEL_VALUE = 100;
   private static final int MAX_OCCURRENCES = 20;
   private static final int MAX_DIGITS = 40;
-  private static final int MAX_GAP = 2;
+  private static final int MAX_GAP = 3;
   private static final String SEPARATORS = " .-\n\r()";
 
   private static final Pattern EMAIL =
@@ -404,10 +405,9 @@ public final class PiiRedaction {
       if (next > 0) {
         take(taken, i, next);
         i = next;
-      } else if (count >= 13 && count <= 19 && !tooLong) {
-        i =
-            pos[count - 1]
-                + 1; // a Luhn-failing card-like run is skipped whole, not cut into phones
+      } else if (!tooLong && cardShaped(pos, count)) {
+        // a Luhn-failing card-shaped run is skipped whole, not cut into phones
+        i = pos[count - 1] + 1;
       } else {
         i = pos[0] + 1;
       }
@@ -417,17 +417,31 @@ public final class PiiRedaction {
   /** Records a card or phone for the run and returns its end offset, or 0 when it is neither. */
   private static int classifyRun(
       String t, int[] pos, int count, boolean tooLong, List<Found> found) {
-    for (int len = Math.min(count, 19); len >= 13; len--) {
-      var digits = new StringBuilder();
-      for (int k = 0; k < len; k++) {
-        digits.append(t.charAt(pos[k]));
+    // A card may follow a short number in the same run ("1. 4111 1111 1111 1111", "CVV 123 4111
+    // ..."), so every group start is tried, not only the first digit.
+    for (int from = 0; from + 13 <= count; from++) {
+      if (from > 0 && pos[from] == pos[from - 1] + 1) {
+        continue;
       }
-      if (luhn(digits.toString())) {
-        found.add(new Found(Type.CARD, pos[0], pos[len - 1] + 1));
-        return pos[len - 1] + 1;
+      for (int len = Math.min(count - from, 19); len >= 13; len--) {
+        var digits = new StringBuilder();
+        for (int k = from; k < from + len; k++) {
+          digits.append(t.charAt(pos[k]));
+        }
+        if (luhn(digits.toString())) {
+          // a card that ends inside a digit group takes the rest of the group, so no tail of a
+          // run-together number is left in clear text
+          int last = from + len - 1;
+          while (last + 1 < count && pos[last + 1] == pos[last] + 1) {
+            last++;
+          }
+          int end = pos[last] + 1;
+          found.add(new Found(Type.CARD, pos[from], end));
+          return end;
+        }
       }
     }
-    if (tooLong || count < 8 || count > 15) {
+    if (tooLong || count < 8 || (count >= 13 && count <= 19 && cardShaped(pos, count))) {
       return 0;
     }
     int first = pos[0];
@@ -437,11 +451,38 @@ public final class PiiRedaction {
     if (ISO_DATE.matcher(t.substring(first, last)).matches()) {
       return 0;
     }
-    if (plus || hasSeparator || count >= 10) {
+    // Over 15 digits with separators is several numbers run together (two phones): fail closed
+    // and redact the whole run rather than leave part of it in clear text.
+    if ((count <= 15 && (plus || hasSeparator || count >= 10)) || (count > 15 && hasSeparator)) {
       found.add(new Found(Type.PHONE, plus ? first - 1 : first, last));
       return last;
     }
     return 0;
+  }
+
+  /**
+   * True for a run that looks like a card number: one group of 13 to 19 digits, groups of four, or
+   * the 4-6-5 and 4-6-4 groupings.
+   */
+  private static boolean cardShaped(int[] pos, int count) {
+    if (count < 13 || count > 19) {
+      return false;
+    }
+    var groups = new ArrayList<Integer>();
+    int size = 1;
+    for (int k = 1; k < count; k++) {
+      if (pos[k] == pos[k - 1] + 1) {
+        size++;
+      } else {
+        groups.add(size);
+        size = 1;
+      }
+    }
+    groups.add(size);
+    return groups.size() == 1
+        || groups.stream().allMatch(g -> g == 4)
+        || groups.equals(List.of(4, 6, 5))
+        || groups.equals(List.of(4, 6, 4));
   }
 
   // ---- model detector ---------------------------------------------------------------------
@@ -589,13 +630,16 @@ public final class PiiRedaction {
    *
    * @return the redacted text that was stored
    */
-  public synchronized String traceEntry(String conversationId, String text) {
+  public String traceEntry(String conversationId, String text) {
+    // redact (which may call the model) outside the lock, so one slow call does not stall others
     String safe = redact(conversationId, text);
-    if (trace.size() >= MAX_TRACE) {
-      trace.removeFirst();
-      droppedTrace++;
+    synchronized (this) {
+      if (trace.size() >= MAX_TRACE) {
+        trace.removeFirst();
+        droppedTrace++;
+      }
+      trace.addLast(safe);
     }
-    trace.addLast(safe);
     return safe;
   }
 

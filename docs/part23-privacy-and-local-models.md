@@ -54,8 +54,9 @@ index leaks nothing, and deleting a person later (chapter 116) has less to find.
   (NFKC), digits of other scripts are ASCII digits, every dash is `-`, zero-width and other format characters and
   combining marks are dropped, odd spaces and line separators become spaces and newlines, and a short table of Cyrillic
   and Greek look-alike letters becomes Latin. Each found span is mapped back to offsets in the **original** text, so the
-  original, with its odd characters inside, is what is replaced. Card, phone and IBAN values may have up to two spaces,
-  dots, dashes, brackets or line breaks between characters, so a value split over two lines is still found.
+  original, with its odd characters inside, is what is replaced. Card, phone and IBAN values may have up to three spaces,
+  dots, dashes, brackets or line breaks between characters, so `4111 - 1111 - 1111 - 1111` and a value split over two
+  lines are still found.
 - **A local-model detector** for names and street addresses, which rules cannot do. It takes a `Function<String, String>`
   (run it on the local model so the text does not leave the machine). Its reply is untrusted: each line must be
   `PERSON|<text>` or `ADDRESS|<text>`, and the text must be an exact, whole-word substring of the input. Anything else
@@ -131,8 +132,11 @@ miss and a false alarm, which is why it is a second layer and not a replacement.
 - *Limits.* Values in words ("four one one one"), spelled out ("alice at example dot com"), URL-encoded (`%40`) or in
   base64 are not detected; decode before redacting if your inputs can contain them. The look-alike table is short. A
   Luhn-valid 13 to 19 digit number is treated as a card even when it is an order number. An 8 or 9 digit run with no
-  separator is not a phone. Only one national ID format is covered. Two numbers separated by a single space can merge into
-  one long run; the scanner tries the longest valid card prefix first, but a number that is not valid as a card stays.
+  separator is not a phone. Only one national ID format is covered. Two numbers separated by a space can merge into one
+  long run (`1. 4111 1111 1111 1111`, or two phone numbers in a row). The scanner tries a card at every group start, a card
+  that ends inside a digit group takes the rest of the group, and a run of more than 15 digits with separators that holds
+  no card is redacted whole as a phone: it over-redacts rather than leave part of a number in clear text. Separators other
+  than spaces, dots, dashes, brackets and line breaks (`/`, `_`, a Hangul filler) split a value and are not caught.
   The vault is in memory; a real one is an encrypted store with its own retention.
 
 **What to look for.** The same text three ways: the model and the trace see only tokens, the owner sees real values, and
