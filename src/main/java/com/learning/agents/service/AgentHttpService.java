@@ -63,9 +63,10 @@ import org.slf4j.LoggerFactory;
  * {@code tool_call}, {@code tool_result} (sizes only), {@code rejected}, {@code stopped}, {@code
  * text} (the answer in small chunks), {@code error} and a last {@code done} event; {@code POST
  * /sessions/{id}/cancel} stops the current run; {@code GET /sessions/{id}} returns the history;
- * {@code GET /health} needs no key; {@code GET /}, {@code /app.js} and {@code /app.css} serve the
- * browser page. Every event's data is one line of JSON, so a newline inside model text can never
- * start a new field.
+ * {@code DELETE /sessions/{id}} erases a session and frees its place (409 while it runs); {@code
+ * GET /health} needs no key; {@code GET /}, {@code /app.js} and {@code /app.css} serve the browser
+ * page. Every event's data is one line of JSON, so a newline inside model text can never start a
+ * new field.
  *
  * <p><b>Who may do what.</b> Every {@code /sessions} call needs an {@code X-Api-Key} header that
  * matches one of the configured secrets in the {@link SecretStore} (compared as SHA-256 digests
@@ -506,7 +507,9 @@ public final class AgentHttpService implements AutoCloseable {
     Matcher messages = MESSAGES.matcher(path);
     Matcher cancel = CANCEL.matcher(path);
     if (session.matches()) {
-      if (allow(ex, "GET")) {
+      if (ex.getRequestMethod().equals("DELETE")) {
+        withSession(ex, session.group(1), (key, s) -> delete(ex, s));
+      } else if (allow(ex, "GET, DELETE")) {
         withSession(ex, session.group(1), (key, s) -> json(ex, 200, history(s)));
       }
     } else if (messages.matches()) {
@@ -625,6 +628,27 @@ public final class AgentHttpService implements AutoCloseable {
     }
   }
 
+  /**
+   * Deletes a session that has no run in progress. A marker in the active map for the duration
+   * keeps a message from starting a run on a session that is being deleted.
+   */
+  private void delete(HttpExchange ex, SessionStore.Session s) throws IOException {
+    var marker = new ActiveRun();
+    if (active.putIfAbsent(s.id(), marker) != null) {
+      error(ex, 409, "a run is in progress for this session");
+      return;
+    }
+    try {
+      if (sessions.delete(s.id())) {
+        send(ex, 204, new byte[0]);
+      } else {
+        error(ex, 404, "no such session");
+      }
+    } finally {
+      active.remove(s.id(), marker);
+    }
+  }
+
   private void message(HttpExchange ex, SessionStore.Session s) throws IOException {
     String type = ex.getRequestHeaders().getFirst("Content-Type");
     if (type == null || !type.toLowerCase(Locale.ROOT).startsWith("application/json")) {
@@ -693,9 +717,16 @@ public final class AgentHttpService implements AutoCloseable {
 
   private void stream(HttpExchange ex, SessionStore.Session s, String text, ActiveRun run)
       throws IOException {
-    started.incrementAndGet();
     ex.getResponseHeaders().set("Content-Type", "text/event-stream; charset=utf-8");
-    ex.sendResponseHeaders(200, 0);
+    try {
+      ex.sendResponseHeaders(200, 0);
+    } catch (IOException e) {
+      // The run has not started, so nothing else would give back its slot and its session.
+      active.remove(s.id(), run);
+      runSlots.release();
+      throw e;
+    }
+    started.incrementAndGet();
     OutputStream out = ex.getResponseBody();
     BlockingQueue<Frame> frames = new LinkedBlockingQueue<>(MAX_FRAMES);
     Thread.ofVirtual().name("agent-run").start(() -> execute(s, text, run, frames));
@@ -880,11 +911,12 @@ public final class AgentHttpService implements AutoCloseable {
 
   // ---- responses ----
 
-  private boolean allow(HttpExchange ex, String method) throws IOException {
-    if (ex.getRequestMethod().equals(method)) {
+  /** Answers 405 unless the request uses the first of {@code methods} (a list for Allow). */
+  private boolean allow(HttpExchange ex, String methods) throws IOException {
+    if (ex.getRequestMethod().equals(methods.split(",", 2)[0])) {
       return true;
     }
-    ex.getResponseHeaders().set("Allow", method);
+    ex.getResponseHeaders().set("Allow", methods);
     error(ex, 405, "method not allowed");
     return false;
   }

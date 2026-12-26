@@ -732,6 +732,11 @@ class AgentHttpServiceTest {
           }
 
           @Override
+          public boolean delete(String id) {
+            return inner.delete(id);
+          }
+
+          @Override
           public int count() {
             return inner.count();
           }
@@ -763,6 +768,52 @@ class AgentHttpServiceTest {
     assertTrue(text.contains("with a wrong key -> 401"), text);
     assertTrue(text.contains("event: done"), text);
     assertTrue(text.contains("stats: "), text);
+  }
+
+  @Test
+  void cancelledRunIsStillSavedInFileStore(@TempDir Path dir) throws Exception {
+    var gate = new Gate(false);
+    var service = start(gate, fast(Limits.defaults()), new SessionStore.FileStore(dir, 10));
+    String id = newSession(service, KEY_A);
+    var run = postAsync(service, "/sessions/" + id + "/messages", KEY_A, message("hi"));
+    assertTrue(gate.entered.tryAcquire(10, TimeUnit.SECONDS));
+    assertEquals(202, post(service, "/sessions/" + id + "/cancel", KEY_A, "").statusCode());
+    run.get(10, TimeUnit.SECONDS);
+    assertEquals(Status.CANCELLED, nextEnd().status());
+    assertEquals(0, service.stats().persistFailures(), "the interrupt broke the file write");
+    String history = get(service, "/sessions/" + id, KEY_A).body();
+    assertTrue(history.contains("(no answer: cancelled)"), history);
+  }
+
+  @Test
+  void deletingSessionFreesStoreAndOnlyItsOwnerMayDoIt() throws Exception {
+    var gate = new Gate(false);
+    var service = start(gate, fast(Limits.defaults()), new SessionStore.InMemory(1));
+    String id = newSession(service, KEY_A);
+    assertEquals(429, post(service, "/sessions", KEY_A, "").statusCode());
+    assertEquals(404, delete(service, "/sessions/" + id, KEY_B).statusCode());
+    final var run = postAsync(service, "/sessions/" + id + "/messages", KEY_A, message("hi"));
+    assertTrue(gate.entered.tryAcquire(10, TimeUnit.SECONDS));
+    assertEquals(409, delete(service, "/sessions/" + id, KEY_A).statusCode());
+    gate.release.countDown();
+    run.get(10, TimeUnit.SECONDS);
+    nextEnd();
+    var deleted = delete(service, "/sessions/" + id, KEY_A);
+    assertEquals(204, deleted.statusCode());
+    assertEquals("", deleted.body());
+    assertEquals(404, get(service, "/sessions/" + id, KEY_A).statusCode());
+    assertEquals(404, delete(service, "/sessions/" + id, KEY_A).statusCode());
+    newSession(service, KEY_B);
+  }
+
+  private HttpResponse<String> delete(AgentHttpService service, String path, String key)
+      throws Exception {
+    var request =
+        HttpRequest.newBuilder(URI.create(url(service, path)))
+            .header("X-Api-Key", key)
+            .DELETE()
+            .build();
+    return client.send(request, BodyHandlers.ofString());
   }
 
   private String raw(AgentHttpService service, String request) throws IOException {

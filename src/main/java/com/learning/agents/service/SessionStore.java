@@ -62,6 +62,14 @@ public interface SessionStore {
    */
   void save(Session session) throws IOException;
 
+  /**
+   * Deletes a session, which frees its place in the store and erases its history.
+   *
+   * @return true if the session existed (false also for an id that is not a valid id)
+   * @throws IOException if a file store cannot delete the file
+   */
+  boolean delete(String id) throws IOException;
+
   /** Returns how many sessions are stored. */
   int count();
 
@@ -138,6 +146,11 @@ public interface SessionStore {
     @Override
     public synchronized void save(Session session) {
       sessions.replace(session.id(), session);
+    }
+
+    @Override
+    public synchronized boolean delete(String id) {
+      return sessions.remove(id) != null;
     }
 
     @Override
@@ -274,6 +287,14 @@ public interface SessionStore {
       } finally {
         Files.deleteIfExists(temp);
       }
+    }
+
+    @Override
+    public synchronized boolean delete(String id) throws IOException {
+      if (id == null || !ID.matcher(id).matches()) {
+        return false;
+      }
+      return Files.deleteIfExists(root.resolve(id + ".json"));
     }
 
     @Override

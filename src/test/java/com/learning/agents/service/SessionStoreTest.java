@@ -107,6 +107,23 @@ class SessionStoreTest {
   }
 
   @Test
+  void deleteRemovesTheFileAndFreesItsPlace() throws IOException {
+    var store = new SessionStore.FileStore(dir, 1);
+    String id = store.create("KEY_A").orElseThrow().id();
+    assertTrue(store.create("KEY_A").isEmpty());
+    assertFalse(store.delete("../" + id));
+    assertTrue(store.delete(id));
+    assertFalse(Files.exists(dir.resolve(id + ".json")));
+    assertTrue(store.find(id).isEmpty());
+    assertFalse(store.delete(id));
+    assertTrue(store.create("KEY_A").isPresent());
+    var memory = new SessionStore.InMemory(1);
+    String kept = memory.create("KEY_A").orElseThrow().id();
+    assertTrue(memory.delete(kept));
+    assertFalse(memory.delete(kept));
+  }
+
+  @Test
   void anOversizeSessionIsNotWritten() throws IOException {
     var store = new SessionStore.FileStore(dir, 50);
     var session = store.create("KEY_A").orElseThrow();

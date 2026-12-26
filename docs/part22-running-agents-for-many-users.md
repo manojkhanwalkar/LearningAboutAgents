@@ -44,7 +44,8 @@ never ends. The sample is a small server on the JDK's `HttpServer` that does the
 **How the sample does it.**
 - **Endpoints.** `POST /sessions` makes a session and returns its id. `POST /sessions/{id}/messages` takes
   `{"text": "..."}` and streams the run. `POST /sessions/{id}/cancel` stops the run in progress. `GET /sessions/{id}`
-  returns the history. `GET /health` needs no key. `GET /`, `/app.js` and `/app.css` are the browser page. The server
+  returns the history, and `DELETE /sessions/{id}` erases it and frees its place in the store (409 while a run is in
+  progress). `GET /health` needs no key. `GET /`, `/app.js` and `/app.css` are the browser page. The server
   binds to `127.0.0.1` only, and each request runs on a virtual thread.
 - **The stream** is server-sent events: lines `event: name` and `data: {...}`, then a blank line. The harness's
   `AgentEvent`s become `turn`, `tool_call`, `tool_result` (the size of the result, never its text), `rejected` and
@@ -65,7 +66,7 @@ never ends. The sample is a small server on the JDK's `HttpServer` that does the
   bucket. A body over the cap gets 413, whether the client states its size or sends it in chunks; the read is bounded
   (`readNBytes(max + 1)`, never an unbounded read) and has a deadline, so a client that stalls mid-body is cut off.
   More than the allowed number or size of headers gets 431. A run has a timeout. The store holds at most N sessions and
-  *refuses* the next one (429), never evicting a stranger's quietly. A session keeps its last 20 turns of 2000
+  *refuses* the next one (429), never evicting a stranger's quietly; a client frees its own with `DELETE`. A session keeps its last 20 turns of 2000
   characters, and the history says how many older turns it dropped.
 - **Cancel and disconnect.** The run owns a virtual thread; the handler thread drains a bounded queue of frames and
   writes them. A cancel call, the timeout, or a failed write interrupts the run's thread, and the harness loop stops at
@@ -131,7 +132,8 @@ To use the page, set `AGENT_API_KEYS` to the names of environment variables that
 - *Limits.* The JDK server has no cap on open connections; a reverse proxy or the operating system must provide one.
   The body deadline closes the exchange on a timer. The loop keeps one run to one thread and no state between runs, so
   scaling out means a shared session store and sticky routing for a running stream. Keys are compared as digests, but
-  nothing rotates them. There is no TLS: it listens on loopback, and a real deployment puts TLS in front.
+  nothing rotates them. Sessions do not expire: a client deletes its own, and nothing else removes old history (an
+  idle-session expiry and a per-key session quota, chapter 111, are the next steps). There is no TLS: it listens on loopback, and a real deployment puts TLS in front.
 
 **What to look for.** The order of the events, with sizes where a result would be; the 401 that never says why; the
 `stopped` event before the chunks.
