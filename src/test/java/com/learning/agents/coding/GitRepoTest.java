@@ -391,6 +391,29 @@ class GitRepoTest {
   }
 
   @Test
+  void upstreamCommitWithFilterDriverIsRefusedBeforeTheRebaseChecksItOut() throws Exception {
+    try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
+      f.repo.createBranch("feature/x");
+      write(f.work.resolve("a.txt"), "a");
+      String before = f.repo.commit("A");
+      Path teammate = tmp.resolve("teammate");
+      try (Git git =
+          Git.cloneRepository().setURI(f.bare.toString()).setDirectory(teammate.toFile()).call()) {
+        write(teammate.resolve(".gitattributes"), "*.java filter=evil\n");
+        git.add().addFilepattern(".gitattributes").call();
+        git.commit().setMessage("attrs").setNoVerify(true).setSign(false).call();
+        git.push().setRemote(f.bare.toString()).add("main").call();
+      }
+      f.repo.fetch();
+      var e = assertThrows(GitRepo.Failure.class, () -> f.repo.rebaseOnto("main"));
+      assertEquals("refused: .gitattributes names a filter driver", e.getMessage());
+      assertFalse(f.repo.rebasing());
+      assertEquals(before, f.repo.headSha());
+      assertFalse(Files.exists(f.work.resolve(".gitattributes")), "nothing was checked out");
+    }
+  }
+
+  @Test
   void branchPushLandsAndPushToMainIsRefusedByTheHost() throws Exception {
     try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
       f.repo.createBranch("feature/x");
