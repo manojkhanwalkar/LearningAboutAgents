@@ -1,6 +1,6 @@
 # Part 21: Beyond APIs: browsers and code
 
-[Guide home](README.md) · Previous: [Part 20, Capstones](part20-capstones.md)
+[Guide home](README.md) · Previous: [Part 20, Capstones](part20-capstones.md) · Next: [Part 22, Running agents for many users](part22-running-agents-for-many-users.md)
 
 Much practical work happens where there is no API: a web app a person uses, a repository a team reviews. This part takes
 an agent to those places. Chapters 103 and 104 are about the browser: how an agent sees a page and acts on it safely,
