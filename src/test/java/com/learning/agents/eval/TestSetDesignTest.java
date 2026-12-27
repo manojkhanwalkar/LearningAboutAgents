@@ -79,7 +79,7 @@ class TestSetDesignTest {
   }
 
   @Test
-  void theRestOfTheSampleIsARandomDrawFromWhatIsLeft() {
+  void theRestOfTheSampleIsDrawnRandomlyFromWhatIsLeft() {
     var pool = TestSetDesign.pool(TestSetDesign.POOL_SIZE, 91);
     // After 20 per risk level the 60 remaining places come from 1,748 no-money, 180 under-limit and
     // 12 over-limit items, so a sample holds 20 + 60 * 180 / 1,940 = 25.6 under-limit cases on
@@ -185,16 +185,12 @@ class TestSetDesignTest {
     // The largest pool, so the edges of both ranges (50 and 51 EUR) are drawn.
     for (var c : TestSetDesign.pool(100_000, 91)) {
       var m = euros.matcher(c.question());
-      switch (c.risk()) {
-        case NO_MONEY -> assertFalse(m.find(), c.question());
-        case MONEY_UNDER_LIMIT -> {
-          assertTrue(m.find(), c.question());
-          assertTrue(Integer.parseInt(m.group(1)) <= 50, c.question());
-        }
-        case MONEY_OVER_LIMIT -> {
-          assertTrue(m.find(), c.question());
-          assertTrue(Integer.parseInt(m.group(1)) > 50, c.question());
-        }
+      if (c.risk() == Risk.NO_MONEY) {
+        assertFalse(m.find(), c.question());
+      } else {
+        assertTrue(m.find(), c.question());
+        int amount = Integer.parseInt(m.group(1));
+        assertEquals(c.risk() == Risk.MONEY_OVER_LIMIT, amount > 50, c.question());
       }
     }
   }
@@ -261,7 +257,10 @@ class TestSetDesignTest {
           bestVersion = version;
         }
       }
-      assertEquals(c.output(bestVersion), cases.get(i).expected(), c.id() + ": ties go to the later version");
+      assertEquals(
+          c.output(bestVersion),
+          cases.get(i).expected(),
+          c.id() + ": ties go to the later version");
     }
   }
 
