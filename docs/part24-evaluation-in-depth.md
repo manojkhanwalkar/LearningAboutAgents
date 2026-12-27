@@ -14,7 +14,7 @@ people before anyone relies on it. Everything runs with scripted replies, and th
 ```mermaid
 flowchart LR
     H["human labels<br/>two annotators + adjudication"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
-    J --> T["test sets<br/>123 coverage and slices, 125 contamination checks"]
+    J --> T["test sets<br/>123 coverage and slices, 124 synthetic cases,<br/>125 contamination checks"]
     T --> R["run evals<br/>121 simulated users"]
     R --> A["analyze<br/>126 statistics, 127 nondeterminism"]
     A --> G["CI gate"]
@@ -690,6 +690,126 @@ so the example says nothing about wording.
 
 ---
 
+## 124. Synthetic test cases — `eval.SyntheticCases`
+
+```mermaid
+flowchart TD
+    G["empty cell from chapter 123<br/>+ 2 facts sampled from the corpus"] --> W["generator writes<br/>QUESTION / FACT / EXPECT"]
+    W --> C1{"strict format?"}
+    C1 -->|"no"| R1["rejected: malformed"]
+    C1 -->|"yes"| C2{"document in the top 3<br/>search hits?"}
+    C2 -->|"no"| R2["rejected: not retrievable"]
+    C2 -->|"yes"| C3{"similar to an existing<br/>or accepted question?"}
+    C3 -->|"yes"| R3["rejected: duplicate"]
+    C3 -->|"no"| C4{"second model's answer<br/>has every property?"}
+    C4 -->|"no"| R4["rejected: answer fails properties"]
+    C4 -->|"yes"| A["accepted, origin synthetic gen-v1<br/>easy if the baseline always solves it"]
+    A --> S["20% to a person for a spot check"]
+    R1 --> STOP{"rejected above 15%?"}
+    R2 --> STOP
+    R3 --> STOP
+    R4 --> STOP
+    STOP -->|"yes"| END["stop this cell"]
+```
+
+**The idea.** Chapter 123 found 378 empty cells. A model can write questions for them, but a generated case can be
+unanswerable (the facts it needs are not in the documents), wrong (the property it says a good answer has is false),
+a duplicate of a case you have, or so easy that it tells you nothing. A synthetic case that slips through does worse
+than nothing: it makes the set look bigger while measuring noise. So every candidate is checked before it joins a set,
+every rejection has a named reason, every kept case is labelled as synthetic, and results are reported for real and
+synthetic cases apart so a gap between them is visible.
+
+**How the sample does it.**
+- *The prompt.* For each attempt in a cell the generator gets the cell's description, the generator version
+  (`gen-v1`) and two documents of the shared corpus drawn with a seed. The documents are untrusted text: control
+  characters become spaces, each is cut to 400 characters, `&`, `<` and `>` are escaped and each sits inside a
+  `<fact>` tag the prompt calls data, never instructions.
+- *The reply format.* Three labelled lines read with `llm.Replies.lineAfter`: `QUESTION:` (10 to 300 characters),
+  `FACT:` (the id of the document that answers it: lower-case letters, digits, hyphens) and `EXPECT:` (1 to 4 phrases
+  separated by `|`, each 2 to 80 characters with a letter or digit, which a good answer must contain). The reply is cut
+  at 4,000 characters first, the first line with each label counts and other lines are ignored. Anything else is
+  rejected as `malformed`, and counted.
+- *Check 1, retrievable.* The question is searched with the chapter 12 search (`rag.KeywordRetriever`, TF-IDF) over
+  the corpus. If the document named by `FACT:` is not among the top 3 hits, no agent that retrieves with this search
+  could answer the question: `not_retrievable`. This runs before any model call, so it costs nothing.
+- *Check 2, duplicate.* The question is embedded with `LlmProvider.resolveEmbeddings(Corpus.embeddingModel())` and
+  compared with every existing case's question and every question already accepted in the run. The score is the cosine
+  mapped to 0 to 1, `(cosine + 1) / 2`; at 0.95 or more it is a `duplicate`. The threshold comes from the corpus's own
+  numbers with this placeholder embedding: the 20 labelled corpus questions never score above 0.930 against each other,
+  and the planted reworded question scores 0.990. (Questions that share the lab dataset's template wording are close
+  too: two lab messages score 0.972, which is why the threshold is not lower.) With a real embedding model the numbers
+  differ and the threshold has to be measured again.
+- *Check 3, the second model.* The question goes to an answering model with the top 3 documents as context (escaped,
+  fenced, capped at 800 characters each). `ANSWER_FAILS_PROPERTIES` unless the answer contains every `EXPECT:` phrase.
+  The comparison is in code: both sides are NFKC-normalised, lower-cased, stripped of punctuation and compared as whole
+  words, so `29` is not found inside `129`.
+- *Easy, not rejected.* A case that passes is kept. A baseline agent, with no context, answers it three times; if all
+  three answers have the properties the case is marked `easy`. Easy cases are valid but should not decide whether a
+  version is better.
+- *Origin.* Each accepted case is a `TestCase` (chapter 123) with origin `SYNTHETIC` and generator version `gen-v1`,
+  and id `syn-<cell>-<attempt>`.
+- *Spot check.* A fifth of the accepted cases, rounded up, go to a person (chapter 129 builds that workflow):
+  `(accepted + 4) / 5` in integers, so 0 accepted gives 0, 1 gives 1, 5 gives 1, 6 gives 2. The draw is seeded.
+- *Stop rule.* After every candidate, once at least 5 have been tried in the cell, generation for the cell stops if
+  `rejected x 100 > tried x 15`: strictly above 15%, so exactly 15% (3 of 20) goes on and 4 of 26 (15.4%) stops.
+  The check runs after each case, not after the batch, so a bad cell costs at most a few calls. Because a single
+  rejection among 5 or 6 candidates is already above 15%, the minimum count is a real trade-off: lower and the rule
+  stops on noise, higher and a bad cell runs longer. The calls are bounded: at most `cells x attempts` generator
+  calls (20 cells, 50 attempts) and 3 baseline calls plus one answering call per accepted candidate.
+- *Reporting.* `byOrigin` counts passes for real and synthetic cases separately, each with its n and a Wilson
+  interval.
+
+**The result.** This is a scripted run, not a measurement of any model: the generator replies, the answering model
+(which repeats the context it was given) and the baseline (which knows two facts) are scripts, and the questions come
+from the corpus's labelled queries. Three cells are filled, the first empty cell of the product, billing and account
+intents. `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.eval.SyntheticCases`:
+
+```
+Generator gen-v1, 3 empty cells, up to 8 attempts each; duplicate threshold 0.95, stop above 15% rejected from attempt 5
+
+product_question/easy/polite/money_under_limit: 8 attempts, accepted 7 (1 easy), rejected 1
+  duplicate: 1
+  attempt 7 rejected as duplicate: similarity 0.990 >= 0.95
+
+billing_question/easy/polite/money_under_limit: 5 attempts, accepted 3 (0 easy), rejected 2, STOPPED by the rejection rule
+  malformed: 1
+  not_retrievable: 1
+  attempt 2 rejected as not_retrievable: document ledger-pricing not in the top 3 of 1 hits
+  attempt 4 rejected as malformed: reply is not QUESTION, FACT and EXPECT lines
+
+account_access/easy/polite/money_under_limit: 8 attempts, accepted 7 (1 easy), rejected 1
+  answer_fails_properties: 1
+  attempt 8 rejected as answer_fails_properties: a required phrase is missing from the answer
+
+Spot check: 4 of 17 accepted: [syn-01-01, syn-01-05, syn-03-01, syn-03-02]
+
+Results by origin (pass = lab label 2 for real, properties met for synthetic):
+  real 0.28 (17/60) [0.185, 0.408]
+  synthetic 0.12 (2/17) [0.033, 0.343]
+```
+
+(The full output also prints a zero for each reason that did not fire.) The planted cases are each caught by their own
+check: a reworded copy of an accepted question, a question about a football league with a document that cannot answer
+it, a reply with no `EXPECT:` line, and a wrong expected property ("five days per week" for the remote-work policy).
+The second cell shows the stop rule: 2 rejections in 5 candidates is 40%, so the remaining three attempts are not
+made. The last block is the point of reporting apart: the baseline passes 17 of 60 real cases and 2 of 17 synthetic
+ones. With 17 synthetic cases the intervals overlap, so this gap is not
+established; the point is that the two numbers are printed apart, each with its n, so a real gap would show instead
+of being averaged into one rate. Here the difference only reflects how the script was written.
+
+**Limits.** The placeholder cases are corpus questions, not questions shaped by the cell's intent, style or risk: a
+real generator is asked for those and nothing here checks it obeyed (a cell's "angry" or "over the limit" is not
+verified). The corpus is the shared Fernhill Software documents, not the lab dataset's support company, so these
+cases extend coverage of the grid, not of that company's policies. The answering check is only as strong as its
+phrases: a right answer worded differently fails, a wrong answer that happens to contain the phrases passes, and the
+placeholder answering model just repeats the context. The retrievability check uses a keyword search; an agent with
+better retrieval could answer cases it rejects. The easy test uses one deterministic baseline; with a real model three
+runs can disagree, and "always solved" then means three out of three. The duplicate threshold was tuned on this
+corpus with a placeholder embedding. The spot check names which cases to look at; the people and the labels come in
+chapter 129. Nothing here was run against a real model.
+
+---
+
 ## 125. Contamination checks — `eval.ContaminationCheck`
 
 ```mermaid
@@ -1220,6 +1340,17 @@ Chapter 123:
 - Why can the frozen set not be drawn from the cases of the regression set?
 - Which parts of a case does the content hash cover, and why is each field written with its length?
 - A slice has 8 cases and a pass rate of 0.75. What does the report print, and why is it not compared with another slice?
+
+Chapter 124:
+- Why is a synthetic case that the checks cannot catch worse than having no case?
+- Which check runs first, and why does it need no model call?
+- Why is the facts text escaped, fenced and capped before it goes into the generator's prompt?
+- A generated case says a good answer contains "49 euros", the document says 29. Which check catches it, and what does
+  the second model have to do for that?
+- Why is an easy case kept and marked, not rejected?
+- 15 cases are accepted. How many go to the spot check, and why is the size computed with integers?
+- 3 of 20 candidates are rejected, then 4 of 26. What does the stop rule do each time?
+- Why are the pass rates printed separately for real and synthetic cases?
 
 Chapter 125:
 - Why does the planted optimizer prompt trip only the id detector, and the pasted question trip the other two?
