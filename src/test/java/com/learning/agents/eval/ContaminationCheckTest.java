@@ -256,8 +256,8 @@ class ContaminationCheckTest {
   void plantedLeaksAreFoundByTheirDetectorsAndCleanTargetsAreNot() throws IOException {
     var leakedQuestion = STAMPED.get(0);
     var leakedAnswer = STAMPED.get(1);
+    final var leakedCustomer = STAMPED.get(2);
     var clean = cleanTargets();
-    var leakedCustomer = STAMPED.get(2);
     assertTrue(scan(clean).hits().isEmpty(), "clean targets must have no hits");
 
     var planted = new ArrayList<>(clean);
@@ -403,8 +403,8 @@ class ContaminationCheckTest {
     var leaky = new ArrayList<>(cleanTargets());
     leaky.add(target(Kind.FEW_SHOT, "fs", "Customer: " + REGRESSION.get(0).question()));
     int code = ContaminationCheck.run(FROZEN, Map.of("regression", REGRESSION), leaky, MODEL, ps);
-    assertEquals(0, code);
     var printed = text(ps, out);
+    assertEquals(0, code);
     assertTrue(printed.contains(REGRESSION.get(0).id()));
     assertTrue(printed.contains("regression"));
   }
@@ -458,6 +458,48 @@ class ContaminationCheckTest {
             THRESHOLD);
     var ids = report.hitsOn(Detector.WORD_OVERLAP, "p").stream().map(h -> h.caseId()).toList();
     assertEquals(List.of("c-full"), ids);
+  }
+
+  @Test
+  void frozenQuestionInsideLongerCaseOfAnotherSetStaysListed() {
+    var question = "alpha beta gamma delta epsilon zeta eta theta iota kappa";
+    var frozen = caseWith("fz-1", question, "xa1 xb2 xc3 xd4");
+    var longer = caseWith("rg-1", question + " lambda mu nu xi", "ya1 yb2 yc3 yd4");
+    var out = new ByteArrayOutputStream();
+    var ps = new PrintStream(out, true, StandardCharsets.UTF_8);
+    int code =
+        ContaminationCheck.run(
+            List.of(frozen),
+            Map.of("regression", List.of(longer)),
+            List.of(target(Kind.PROMPT, "p", question + " lambda mu nu xi")),
+            MODEL,
+            ps);
+    assertEquals(1, code);
+    assertTrue(text(ps, out).contains("fz-1"));
+  }
+
+  @Test
+  void embeddingModelThatFailsGivesExitTwoNotLeakOrPass() {
+    var failing =
+        new dev.langchain4j.model.embedding.EmbeddingModel() {
+          @Override
+          public dev.langchain4j.model.output.Response<
+                  List<dev.langchain4j.data.embedding.Embedding>>
+              embedAll(List<dev.langchain4j.data.segment.TextSegment> segments) {
+            throw new IllegalStateException("model down: secret text");
+          }
+        };
+    var out = new ByteArrayOutputStream();
+    var ps = new PrintStream(out, true, StandardCharsets.UTF_8);
+    int code =
+        ContaminationCheck.run(
+            FROZEN,
+            Map.of(),
+            List.of(target(Kind.PROMPT, "p", "one two three four five")),
+            failing,
+            ps);
+    assertEquals(2, code);
+    assertFalse(text(ps, out).contains("secret text"));
   }
 
   @Test

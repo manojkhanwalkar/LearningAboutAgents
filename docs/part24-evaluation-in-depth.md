@@ -856,15 +856,17 @@ there is information, not a violation.
   frozen questions are about 7) is matched as one whole phrase; a text under 4 words cannot be checked and is counted
   (`unmatchable`). A run found in more than three cases is *boilerplate* and is left out of the index (the report
   counts them); a hit's `evidenceSize` is the number of matching runs. A case whose matching runs are all explained
-  by a case that matches strictly more of them is not listed, so a leaked question is not reported along with the
-  other questions of the same template.
+  by a case of the same set that matches strictly more of them is not listed, so a leaked question is not reported
+  along with the other questions of the same template. A frozen question that sits inside a longer regression
+  question is still listed: only a case of its own set can hide it.
 - *Detector 3, embedding similarity.* Targets are cut into passages of 12 words with a step of 6, at most 400 per
   target (a longer target is cut and counted), each passage is embedded, and the closest case text is taken; a score
   of 0.80 or more, on the `(cosine + 1) / 2` scale where 0.5 means unrelated, is a hit, one per target and case.
   The threshold is a measured choice, not a standard (below).
 - *Output and exit code.* `run(frozen, others, targets, embeddings, out)` stamps the canaries, scans, prints a table
   with a sanitised, capped target name, the case id, the set of the case and the evidence size, and returns 0 (clean),
-  1 (a frozen case leaked) or 2 (nothing to check, duplicate ids across sets, an id with odd characters, over a cap).
+  1 (a frozen case leaked) or 2 (nothing to check, duplicate ids across sets, an id with odd characters, over a cap,
+  or an embedding model that failed: a failed scan is never read as clean or as a leak).
   `main` calls `System.exit` only for a non-zero code, so the CI gate of example 96 can call `run` directly and read
   the code. A hit never prints the leaked text.
 

@@ -311,11 +311,26 @@ public final class ContaminationCheck {
    */
   public static Report scan(
       List<TestCase> cases, List<ScanTarget> targets, EmbeddingModel embeddings, double threshold) {
+    return scan(cases, targets, embeddings, threshold, Map.of());
+  }
+
+  /**
+   * Scans like {@link #scan(List, List, EmbeddingModel, double)}, with the cases in named groups (a
+   * case id missing from {@code groups} is in the group {@code ""}). The word-overlap detector
+   * hides a case only behind a better match of its own group, so a frozen question that sits inside
+   * a longer case of another set is still listed.
+   */
+  public static Report scan(
+      List<TestCase> cases,
+      List<ScanTarget> targets,
+      EmbeddingModel embeddings,
+      double threshold,
+      Map<String, String> groups) {
     validate(cases, targets, threshold);
     var hits = new ArrayList<Hit>();
     hits.addAll(exactHits(cases, targets));
     var index = new GramIndex(cases);
-    hits.addAll(overlapHits(index, targets));
+    hits.addAll(overlapHits(index, targets, groups));
     var embedded = embeddingHits(cases, targets, embeddings, threshold);
     hits.addAll(embedded.hits());
     hits.sort(
@@ -464,7 +479,8 @@ public final class ContaminationCheck {
     }
   }
 
-  private static List<Hit> overlapHits(GramIndex index, List<ScanTarget> targets) {
+  private static List<Hit> overlapHits(
+      GramIndex index, List<ScanTarget> targets, Map<String, String> groups) {
     var hits = new ArrayList<Hit>();
     for (var target : targets) {
       var words = words(target.text());
@@ -479,7 +495,7 @@ public final class ContaminationCheck {
           }
         }
       }
-      hits.addAll(explained(target, matched));
+      hits.addAll(explained(target, matched, groups));
     }
     return hits;
   }
@@ -487,27 +503,29 @@ public final class ContaminationCheck {
   /**
    * Turns matched runs into hits. A case that only shares runs with a template (the same runs sit
    * in a better-matching case) is not listed: cases are taken from most to fewest matching runs,
-   * and a case is dropped when a case with strictly more matching runs already accounts for every
-   * run it matched. Cases with equal counts never hide each other.
+   * and a case is dropped when a case of its own group with strictly more matching runs already
+   * accounts for every run it matched. Cases with equal counts never hide each other.
    */
-  private static List<Hit> explained(ScanTarget target, Map<String, Set<String>> matched) {
+  private static List<Hit> explained(
+      ScanTarget target, Map<String, Set<String>> matched, Map<String, String> groups) {
     var order = new ArrayList<>(matched.entrySet());
     order.sort(
         Comparator.<Map.Entry<String, Set<String>>>comparingInt(e -> -e.getValue().size())
             .thenComparing(Map.Entry::getKey));
     var hits = new ArrayList<Hit>();
-    var covered = new HashSet<String>();
-    var tier = new HashSet<String>();
+    var covered = new HashMap<String, Set<String>>();
+    var tier = new HashMap<String, Set<String>>();
     int tierSize = -1;
     for (var entry : order) {
       int size = entry.getValue().size();
       if (size != tierSize) {
-        covered.addAll(tier);
+        tier.forEach((g, runs) -> covered.computeIfAbsent(g, k -> new HashSet<>()).addAll(runs));
         tier.clear();
         tierSize = size;
       }
-      tier.addAll(entry.getValue());
-      if (!covered.containsAll(entry.getValue())) {
+      var group = groups.getOrDefault(entry.getKey(), "");
+      tier.computeIfAbsent(group, k -> new HashSet<>()).addAll(entry.getValue());
+      if (!covered.getOrDefault(group, Set.of()).containsAll(entry.getValue())) {
         hits.add(
             new Hit(
                 Detector.WORD_OVERLAP, target.kind(), target.name(), entry.getKey(), size, 0, ""));
@@ -625,8 +643,8 @@ public final class ContaminationCheck {
    * @param others cases of other sets (regression, challenge) by set name; their leaks are reported
    *     and do not fail the run
    * @return {@value #EXIT_CLEAN}, {@value #EXIT_LEAK}, or {@value #EXIT_BAD_INPUT} when there are
-   *     no frozen cases, no targets, duplicate ids across sets, a case id of the wrong shape, or
-   *     more than the caps allow
+   *     no frozen cases, no targets, duplicate ids across sets, a case id of the wrong shape, more
+   *     than the caps allow, or a scan that failed (the embedding model threw)
    */
   public static int run(
       List<TestCase> frozen,
@@ -661,9 +679,16 @@ public final class ContaminationCheck {
       if (setOf.size() != all.size()) {
         throw new IllegalArgumentException("a case id appears in two sets");
       }
-      report = scan(all, targets, embeddings, SIMILARITY_THRESHOLD);
+      report = scan(all, targets, embeddings, SIMILARITY_THRESHOLD, setOf);
     } catch (IllegalArgumentException e) {
       out.println("Contamination check: bad input: " + safe(e.getMessage()) + ": exit 2");
+      return EXIT_BAD_INPUT;
+    } catch (RuntimeException e) {
+      // An embedding model that fails or times out must not look like a leak (exit 1) or a pass.
+      out.println(
+          "Contamination check: could not scan ("
+              + e.getClass().getSimpleName()
+              + "), nothing was checked: exit 2");
       return EXIT_BAD_INPUT;
     }
     print(out, report, setOf, stamped.size(), all.size() - stamped.size());
