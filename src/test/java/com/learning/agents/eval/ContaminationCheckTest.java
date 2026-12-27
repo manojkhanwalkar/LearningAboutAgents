@@ -152,6 +152,19 @@ class ContaminationCheckTest {
   }
 
   @Test
+  void threeWordCaseTextIsCountedAndNotMatched() {
+    var three = caseWith("t-5", "Where is parcel", "ok fine");
+    var report =
+        ContaminationCheck.scan(
+            List.of(three),
+            List.of(target(Kind.PROMPT, "p", "she asked where is parcel today")),
+            MODEL,
+            THRESHOLD);
+    assertTrue(report.hitsOn(Detector.WORD_OVERLAP, "p").isEmpty());
+    assertEquals(2, report.unmatchable());
+  }
+
+  @Test
   void shortCaseTextsAreMatchedWholeAndTinyOnesAreCounted() {
     var shortCase = caseWith("t-3", "Where is parcel 77", "ok");
     var mid = caseWith("t-4", "Where is my parcel 88", "fine");
