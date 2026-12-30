@@ -631,8 +631,7 @@ public final class HybridWorkflow {
   }
 
   private static String oneParagraph(String text, int max) {
-    return PromptText.truncate(
-        text == null ? "" : text.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]+", " ").strip(), max);
+    return PromptText.truncate(text == null ? "" : PromptText.flatten(text).strip(), max);
   }
 
   /** Scripted replies for the plan, the escalation message and the three questions. */

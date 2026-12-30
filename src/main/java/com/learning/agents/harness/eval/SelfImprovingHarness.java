@@ -388,7 +388,7 @@ public final class SelfImprovingHarness {
   }
 
   private static String flat(String text, int max) {
-    return PromptText.truncate(text, max).replaceAll("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]", "?");
+    return PromptText.printable(text, max);
   }
 
   private static void deleteTree(Path dir) throws IOException {

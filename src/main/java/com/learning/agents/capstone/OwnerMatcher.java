@@ -40,7 +40,7 @@ public final class OwnerMatcher {
   /** Lower-cases, flattens control characters and collapses whitespace. */
   public static String normalise(String name) {
     return Normalizer.normalize(name == null ? "" : name, Normalizer.Form.NFKC)
-        .replaceAll("[\\p{Cc}\\s]+", " ")
+        .replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}\\s]+", " ")
         .strip()
         .toLowerCase(Locale.ROOT);
   }

@@ -2,6 +2,7 @@ package com.learning.agents.human;
 
 import com.learning.agents.fakes.Json;
 import com.learning.agents.human.EscalationAgent.Trigger;
+import com.learning.agents.llm.PromptText;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -94,7 +95,7 @@ public final class EscalationLog {
     if (all.size() >= MAX_OUTCOMES) {
       throw new IllegalStateException("escalation log is full: " + MAX_OUTCOMES);
     }
-    String text = resolution == null ? "" : resolution.replaceAll("\\p{Cc}+", " ").strip();
+    String text = resolution == null ? "" : PromptText.flatten(resolution).strip();
     if (text.length() > MAX_RESOLUTION) {
       text = text.substring(0, MAX_RESOLUTION);
     }

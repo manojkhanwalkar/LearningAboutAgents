@@ -147,7 +147,7 @@ public final class CiEvalGate {
       List.of("prompts", "tools", "skills", "corpus");
   private static final String SYSTEM_PROMPT =
       "You are a support agent for Fernhill Software. Answer the customer's question.";
-  private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
+  private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]");
 
   private CiEvalGate() {}
 
@@ -556,8 +556,7 @@ public final class CiEvalGate {
 
   /** The prompt a case is asked with: the question is escaped, flattened and capped. */
   public static String prompt(TestCase c) {
-    String question =
-        CONTROL.matcher(PromptText.truncate(c.question(), TestCase.MAX_TEXT)).replaceAll(" ");
+    String question = PromptText.flatten(PromptText.truncate(c.question(), TestCase.MAX_TEXT));
     return SYSTEM_PROMPT + "\n<customer>" + PromptText.escape(question) + "</customer>";
   }
 
@@ -1187,7 +1186,7 @@ public final class CiEvalGate {
 
   /** Escapes a Markdown table cell: pipes, backticks, angle brackets, newlines; capped. */
   static String cell(String text) {
-    String flat = CONTROL.matcher(text).replaceAll(" ");
+    String flat = PromptText.flatten(text);
     String capped = flat.length() > MAX_CELL ? flat.substring(0, MAX_CELL) + "..." : flat;
     return capped
         .replace("\\", "\\\\")

@@ -6,7 +6,7 @@ import java.util.regex.Pattern;
 /** Small text helpers shared by the extractors. */
 final class Text {
 
-  private static final Pattern CONTROL_OR_SPACE = Pattern.compile("[\\p{Cc}\\s]+");
+  private static final Pattern CONTROL_OR_SPACE = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}\\s]+");
   private static final Pattern DIGITS = Pattern.compile("\\d+");
   private static final Pattern SPACES = Pattern.compile("\\s+");
 

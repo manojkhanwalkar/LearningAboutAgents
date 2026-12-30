@@ -744,6 +744,6 @@ public final class TriggeredAgent {
   }
 
   private static String printable(String text) {
-    return PromptText.truncate(text, 200).replaceAll("\\p{Cntrl}", "?");
+    return PromptText.printable(text, 200);
   }
 }

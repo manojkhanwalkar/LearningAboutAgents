@@ -230,7 +230,7 @@ public final class ErrorRecoveryHarness {
   }
 
   private static String printable(String text, int max) {
-    return PromptText.truncate(text, max).replaceAll("\\p{Cntrl}", "?");
+    return PromptText.printable(text, max);
   }
 
   private static void print(String title, RecoveringLoop.Result r, Map<Failure, int[]> totals) {

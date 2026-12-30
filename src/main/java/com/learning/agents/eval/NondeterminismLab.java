@@ -566,7 +566,7 @@ public final class NondeterminismLab {
   }
 
   private static String clean(String text) {
-    return text.replaceAll("\\p{Cc}+", " ");
+    return PromptText.flatten(text);
   }
 
   /**

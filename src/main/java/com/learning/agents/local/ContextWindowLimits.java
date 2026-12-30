@@ -346,7 +346,7 @@ public final class ContextWindowLimits {
   }
 
   private static String flatten(String text) {
-    return text.replaceAll("\\p{Cc}+", " ");
+    return PromptText.flatten(text);
   }
 
   /** Returns {@code index}th filler document: a short numbered paragraph, about 330 characters. */

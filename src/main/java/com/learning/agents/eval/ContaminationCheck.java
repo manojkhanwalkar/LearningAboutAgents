@@ -160,7 +160,7 @@ public final class ContaminationCheck {
   private static final Pattern ID_SHAPE = Pattern.compile("[\\p{L}\\p{N}_-]+");
   private static final Pattern WHITESPACE = Pattern.compile("\\s+");
   private static final Pattern PUNCTUATION = Pattern.compile("[\\p{P}\\p{S}]");
-  private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}]");
+  private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
 
   private ContaminationCheck() {}
 

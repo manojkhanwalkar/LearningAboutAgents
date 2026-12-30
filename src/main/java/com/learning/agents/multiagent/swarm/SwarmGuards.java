@@ -119,7 +119,6 @@ public final class SwarmGuards {
    */
   private static final Pattern TARGET = Pattern.compile("^(\\w[\\w-]*)[.,;:!?*_]*(?:\\s+(.*))?$");
 
-  private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}+");
   private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
   private SwarmGuards() {}
@@ -320,8 +319,7 @@ public final class SwarmGuards {
     String rest = found.get();
     String note =
         Replies.lineAfter(reply, "NOTE:")
-            .map(n ->
-                PromptText.truncate(CONTROL.matcher(n).replaceAll(" ").strip(), MAX_NOTE_CHARS))
+            .map(n -> PromptText.truncate(PromptText.flatten(n).strip(), MAX_NOTE_CHARS))
             .orElse("");
     return switch (label) {
       case "ANSWER:" -> new Decision.Answer(rest);

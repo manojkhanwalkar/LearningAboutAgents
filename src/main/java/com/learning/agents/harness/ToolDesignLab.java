@@ -346,7 +346,7 @@ public final class ToolDesignLab {
   }
 
   private static String printable(String text, int max) {
-    return PromptText.truncate(text, max).replaceAll("\\p{Cntrl}", "?");
+    return PromptText.printable(text, max);
   }
 
   static void print(Report r) {

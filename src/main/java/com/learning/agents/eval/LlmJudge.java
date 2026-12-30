@@ -59,7 +59,6 @@ public final class LlmJudge implements Judge {
   /** The marker line that ends the instructions and starts the untrusted data. */
   static final String DATA_START = "\n<case>\n";
 
-  private static final Pattern FLATTEN = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]+");
   private static final Pattern SCORE = Pattern.compile("[012]");
 
   private static final String INTRO =
@@ -171,7 +170,7 @@ public final class LlmJudge implements Judge {
    * {@code & < >} escaped. The cap is applied before escaping so an entity is never cut in half.
    */
   static String untrusted(String text, int cap) {
-    String flat = FLATTEN.matcher(text).replaceAll(" ").strip();
+    String flat = PromptText.flatten(text).strip();
     return PromptText.escape(PromptText.truncate(flat, cap));
   }
 
@@ -198,7 +197,7 @@ public final class LlmJudge implements Judge {
       }
       var why = Replies.lineAfter(line, "REASON:");
       if (why.isPresent() && reason == null) {
-        reason = PromptText.truncate(FLATTEN.matcher(why.get()).replaceAll(" "), REASON_CAP);
+        reason = PromptText.truncate(PromptText.flatten(why.get()), REASON_CAP);
         continue;
       }
       var sure = Replies.lineAfter(line, "CONFIDENCE:");

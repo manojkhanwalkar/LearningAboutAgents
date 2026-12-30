@@ -92,7 +92,7 @@ public final class IncidentDrill {
   public static final long MIN_TICKETS = 20;
 
   private static final Pattern ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,39}");
-  private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}&&[^\\n]]+");
+  private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}&&[^\\n]]+");
   private static final Pattern EVENT_REF = Pattern.compile("\\[E(\\d{1,3})\\]");
   private static final String BAD_LAYER = "When a customer says thanks, confirm the refund again.";
 

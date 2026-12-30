@@ -243,7 +243,6 @@ public final class SupportResolver {
   private static final Pattern EVENT_ID = Pattern.compile("[A-Za-z0-9_-]{1,40}");
   private static final Pattern CITATION = Pattern.compile("\\[policy:[^\\]]*\\]");
   private static final Pattern MONEY = Pattern.compile("\\d+[.,]\\d{2}");
-  private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
   private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}+");
   private static final String FALLBACK_POLICY = "support-agent";
 
@@ -714,7 +713,7 @@ public final class SupportResolver {
    * injection guard.
    */
   private static String flatten(String text) {
-    return CONTROL.matcher(INVISIBLE.matcher(text).replaceAll("")).replaceAll(" ");
+    return PromptText.flatten(INVISIBLE.matcher(text).replaceAll(""));
   }
 
   /** Adds a trace line: step names, ids and counts only, passed through the redactor. */

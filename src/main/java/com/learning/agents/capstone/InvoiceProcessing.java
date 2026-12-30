@@ -250,7 +250,7 @@ public final class InvoiceProcessing {
         dropped++;
         return;
       }
-      String flat = detail.replaceAll("[\\p{Cc}\\s]+", " ").strip();
+      String flat = detail.replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}\\s]+", " ").strip();
       entries.add(new AuditEntry(seq, file, step, result, PromptText.truncate(flat, 160)));
     }
 
@@ -407,7 +407,7 @@ public final class InvoiceProcessing {
 
   /** The extraction prompt: fixed instructions, then the escaped, flattened, capped text. */
   static String extractionPrompt(String text) {
-    String clean = text.replaceAll("[\\p{Cc}&&[^\n]]", " ");
+    String clean = text.replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}&&[^\n]]", " ");
     String capped = PromptText.truncate(clean, MAX_PROMPT_CHARS);
     String note = capped.length() < clean.length() ? "\n[text cut at the size cap]" : "";
     return String.join(

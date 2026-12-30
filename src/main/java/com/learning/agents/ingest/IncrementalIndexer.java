@@ -667,7 +667,7 @@ public final class IncrementalIndexer {
   }
 
   private static String flatten(String text, int max) {
-    return PromptText.truncate(text.replaceAll("\\p{Cc}+", " ").strip(), max);
+    return PromptText.truncate(PromptText.flatten(text).strip(), max);
   }
 
   // ---------------------------------------------------------------- source scan

@@ -555,11 +555,11 @@ public final class SagaWorkflow {
 
   /** {@code text} on one line: every run of whitespace or control characters becomes a space. */
   private static String flat(String text) {
-    return text.replaceAll("[\\s\\p{Cntrl}]+", " ").strip();
+    return text.replaceAll("[\\s\\p{Cc}\\p{Zl}\\p{Zp}]+", " ").strip();
   }
 
   private static String printable(String text) {
-    return PromptText.truncate(text, 60).replaceAll("\\p{Cntrl}", "?");
+    return PromptText.printable(text, 60);
   }
 
   /**

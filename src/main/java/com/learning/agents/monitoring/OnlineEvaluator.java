@@ -100,7 +100,6 @@ public final class OnlineEvaluator implements AutoCloseable {
 
   private static final Pattern ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,63}");
   private static final Pattern FILE_NAME = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._-]{0,63}");
-  private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
   private static final Duration FUTURE_SLACK = Duration.ofDays(1);
 
   /**
@@ -620,8 +619,8 @@ public final class OnlineEvaluator implements AutoCloseable {
    * into a clean one afterwards; the second pass covers a redactor that emits them.
    */
   private String prepare(String text) {
-    String redacted = redactor.apply(CONTROL.matcher(text).replaceAll(" "));
-    String flat = CONTROL.matcher(redacted).replaceAll(" ");
+    String redacted = redactor.apply(PromptText.flatten(text));
+    String flat = PromptText.flatten(redacted);
     return PromptText.escape(PromptText.truncate(flat, MAX_PROMPT_CHARS));
   }
 

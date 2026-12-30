@@ -51,7 +51,6 @@ public final class ConversationEval {
 
   private static final Pattern CONTRADICTION =
       Pattern.compile("CONTRADICTION: turn (\\d{1,3}) \\| turn (\\d{1,3}) \\| (.{1,500})");
-  private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
   private static final Pattern EMAIL = Pattern.compile("[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+");
   private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N} ]");
   private static final Pattern SPACES = Pattern.compile(" {2,}");
@@ -513,7 +512,7 @@ public final class ConversationEval {
       } else if (found.size() >= MAX_CONTRADICTIONS) {
         dropped++;
       } else {
-        String detail = CONTROL.matcher(m.group(3)).replaceAll(" ").strip();
+        String detail = PromptText.flatten(m.group(3)).strip();
         found.add(new Contradiction(a, b, PromptText.truncate(detail, MAX_DETAIL_CHARS)));
       }
     }
@@ -530,7 +529,7 @@ public final class ConversationEval {
     lines.add("TRANSCRIPT:");
     int agentTurn = 0;
     for (var t : run.transcript()) {
-      String text = CONTROL.matcher(t.text()).replaceAll(" ");
+      String text = PromptText.flatten(t.text());
       text = PromptText.escape(PromptText.truncate(text, MAX_ANALYSED_CHARS));
       if (t.role() == Role.AGENT) {
         lines.add("<turn n=\"" + ++agentTurn + "\" role=\"agent\">" + text + "</turn>");

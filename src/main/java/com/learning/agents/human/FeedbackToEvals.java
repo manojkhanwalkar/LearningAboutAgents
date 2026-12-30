@@ -93,7 +93,6 @@ public final class FeedbackToEvals {
   /** The suite file's name under the root. */
   public static final String FILE_NAME = "cases.json";
 
-  private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
   private static final Pattern NEWLINE = Pattern.compile("\n");
   private static final Pattern SEMICOLON = Pattern.compile(";");
   private static final Pattern NON_ALNUM = Pattern.compile("[^\\p{L}\\p{N}]+");
@@ -446,7 +445,7 @@ public final class FeedbackToEvals {
       return out;
     }
     for (String raw : (Iterable<String>) SEMICOLON.splitAsStream(line.get())::iterator) {
-      String flat = CONTROL.matcher(raw).replaceAll(" ").strip();
+      String flat = PromptText.flatten(raw).strip();
       boolean personal = !flat.isEmpty() && redactor.containsPersonalData(flat);
       if (!flat.isEmpty()
           && flat.length() <= MAX_PHRASE
@@ -464,7 +463,7 @@ public final class FeedbackToEvals {
         redactor.redact(
             // cut first, with room to spare, so redaction never scans a huge input
             PromptText.truncate(text == null ? "" : text, 4 * max));
-    return PromptText.truncate(CONTROL.matcher(redacted).replaceAll(" ").strip(), max);
+    return PromptText.truncate(PromptText.flatten(redacted).strip(), max);
   }
 
   private static String kindList() {

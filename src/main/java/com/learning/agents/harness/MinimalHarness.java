@@ -169,16 +169,14 @@ public final class MinimalHarness {
   /** Runs the calculator task and the no-progress script and prints both. */
   public static void main(String[] args) {
     String task = args.length > 0 ? String.join(" ", args) : TASK;
-    System.out.println("Task: " + PromptText.truncate(task, 200).replaceAll("\\p{Cntrl}", "?"));
+    System.out.println("Task: " + PromptText.printable(task, 200));
     System.out.println();
     var run =
         runAndPrint(
             "Run 1: the calculator task through the loop",
             LlmProvider.resolve(placeholder()),
             task);
-    System.out.println(
-        "  answer: "
-            + PromptText.truncate(run.answer(), MAX_PRINTED_ANSWER).replaceAll("\\p{Cntrl}", "?"));
+    System.out.println("  answer: " + PromptText.printable(run.answer(), MAX_PRINTED_ANSWER));
     System.out.println();
     System.out.println(
         "Step counts, side by side (chapter 2's counts are from its flow, not run here):");

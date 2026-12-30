@@ -266,6 +266,6 @@ public interface AgentEnvironment extends AutoCloseable {
   }
 
   private static String flat(String text, int max) {
-    return PromptText.truncate(text, max).replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]", "?");
+    return PromptText.printable(text, max);
   }
 }

@@ -96,8 +96,6 @@ public final class SyntheticCases {
   /** A point or comma that is not between two digits, so not part of a number. */
   private static final Pattern PLAIN_POINT = Pattern.compile("(?<!\\p{N})[.,]|[.,](?!\\p{N})");
 
-  private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
-
   private SyntheticCases() {}
 
   /** Why a candidate was rejected. */
@@ -569,7 +567,7 @@ public final class SyntheticCases {
   }
 
   private static String flatten(String text) {
-    return CONTROL.matcher(text).replaceAll(" ").replaceAll("\\s+", " ").strip();
+    return PromptText.flatten(text).replaceAll("\\s+", " ").strip();
   }
 
   private static List<String> spotCheck(List<Accepted> accepted, long seed) {

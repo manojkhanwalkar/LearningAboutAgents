@@ -480,7 +480,7 @@ public final class EscalationAgent {
 
   /** Control characters become spaces, then the text is stripped and cut to {@code max} chars. */
   private static String flatten(String text, int max) {
-    return PromptText.truncate((text == null ? "" : text).replaceAll("\\p{Cc}+", " ").strip(), max);
+    return PromptText.truncate(PromptText.flatten(text == null ? "" : text).strip(), max);
   }
 
   // ---------------------------------------------------------------- placeholder and main

@@ -442,7 +442,7 @@ public final class MeetingToTasks {
 
   /** Replaces control characters (newlines included) with spaces and strips the ends. */
   static String flatten(String text) {
-    return text.replaceAll("\\p{Cc}+", " ").strip();
+    return PromptText.flatten(text).strip();
   }
 
   /**
