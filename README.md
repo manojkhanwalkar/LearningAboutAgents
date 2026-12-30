@@ -351,6 +351,7 @@ need no model. Follow them in order on the evaluation path in
 | `eval.EvalStatistics` | **Statistics for evals**: paired tests, intervals on differences, sample-size planning, multiple-comparison correction, case-level bootstrap and a cost planner, each shown on simulations with known answers. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.EvalStatistics` |
 | `eval.NondeterminismLab` | **Nondeterminism**: per-case pass rates over repeated runs, variation by temperature, seed, order, parallelism and harness randomness, unstable cases and the runs per case decisions need. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.NondeterminismLab` |
 | `eval.CiEvalGate` | **A CI eval gate**: smoke, regression and full tiers chosen by changed files, hard rules, noise-aware regression and slice checks, a committed baseline, JUnit XML and a pull-request summary. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.CiEvalGate` |
+| `eval.PairwiseArena` | **Pairwise arena**: both-orders pairwise judging, Bradley-Terry strengths with intervals, Elo order dependence, adaptive pairing and agreement with human preferences. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.PairwiseArena` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
