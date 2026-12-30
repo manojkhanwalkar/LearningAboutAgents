@@ -13,7 +13,7 @@ people before anyone relies on it. Everything runs with scripted replies, and th
 
 ```mermaid
 flowchart LR
-    H["human labels<br/>two annotators + adjudication"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
+    H["human labels<br/>119 lab dataset, 129 annotation workflow"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
     J --> T["test sets<br/>123 coverage and slices, 124 synthetic cases,<br/>125 contamination checks"]
     T --> R["run evals<br/>121 simulated users"]
     R --> A["analyze<br/>126 statistics, 127 nondeterminism,<br/>130 pairwise ranking"]
@@ -23,7 +23,7 @@ flowchart LR
     M --> F["feedback<br/>109 feedback into evals"]
     F -->|"new cases"| T
     classDef built fill:#d9f2d9,stroke:#2d7a2d
-    class J,T,R,A,G,M,F built
+    class H,J,T,R,A,G,M,F built
 ```
 
 The green boxes exist; the ship or hold decision follows from the gate's result.
@@ -1416,6 +1416,109 @@ measure the noise again when the model or the sampling options change, and treat
 
 ---
 
+## 129. Annotation workflow — `eval.AnnotationWorkflow`
+
+Every judge in this part is checked against human labels, so the labels need the care of any measurement. A label is a
+good label when a second person, reading the same written rules, would give the same one. This sample builds the process
+around that: guidelines, a labelling tool, overlap, attention checks, a third person for disagreements, and a measured
+change of the guidelines when agreement is too low.
+
+```mermaid
+flowchart LR
+    G["guidelines v1<br/>rubric, examples, tricky cases"] --> P["assign<br/>equal shares, 20% twice, 5 checks"]
+    P --> L["label<br/>console tool, saved after each answer"]
+    L --> A{"alpha at least 0.67?"}
+    L --> J["adjudicate<br/>third person, reason"]
+    J --> E["export<br/>lab dataset format"]
+    A -->|"no"| R["most disputed cases,<br/>guidelines v2, fresh sample"]
+    R --> L
+```
+
+**The guidelines** are files in `src/main/resources/eval/` (`annotation-guidelines-v1.md` and `-v2.md`): the 0 to 2
+rubric, two examples per score and tricky cases with decisions. The tool shows them at the start of a session.
+
+**Assignment.** A case is assigned with its three answers. Cases are shuffled by a seed and dealt in turn, so shares are
+equal and, when the count does not divide, the first labellers get one more. `round(20% of the cases)` also go to the next
+labeller. Five known-answer checks (answers on which both annotators and the adjudicator of the lab dataset agree, from
+five cases kept out of the pool) are shuffled into every queue and look like any other answer.
+
+**The console tool** (`AnnotationConsole`) takes a `Reader`, a `Writer` and a `Clock`, so tests need no terminal. It
+prints question, context and answer with escape sequences and control characters removed and the length capped, takes a
+score or a skip with a reason, an optional note, and the time taken, and saves after each answer. The file
+(`target/annotation/labels.json`) is written through a temporary file and an atomic move. A corrupted, oversized or
+foreign file (other texts, guidelines version or seed) is refused and left as it is, and one writer at a time is assumed.
+
+**Agreement** is Cohen's kappa for each pair and Krippendorff's alpha over all labellers, which allows missing scores,
+both with a bootstrap interval over the answers. The verdict is `MET`, `BELOW` or `NOT_ESTABLISHED`: an undefined alpha,
+fewer than 10 answers with two scores, or a missing or skipped score on an answer two people should score, is never
+`MET`. A labeller below 4 of 5 on the checks is flagged; their labels are still counted, and you decide what to do.
+
+**Adjudication** records a third person's score and reason; it must be someone who did not score the answer, and an
+answer is ruled once. **Export** writes the cases whose three answers all have two scores, in the format `LabDataset`
+reads. That format requires the adjudicated score to equal one of the two annotators, so a ruling that gives a third
+score leaves its case out, with the reason reported.
+
+### The run
+
+This is a scripted run with three scripted labellers, not a measurement of people. Ana follows the adjudicated label, Ben
+is lenient, Cleo is inattentive (and answers 2 to every check). Under version 2 the script makes Ben and Cleo err less,
+so the rise in alpha is designed in: it shows how the comparison is made, not that a revision works.
+
+```text
+Scripted labellers (ana careful, ben lenient, cleo inattentive): not a measurement.
+  ana: 16 cases, 53 answers including 5 known-answer checks
+  ben: 16 cases, 53 answers including 5 known-answer checks
+  cleo: 16 cases, 53 answers including 5 known-answer checks
+Round 1, guidelines version 1, 40 cases
+  answers with two or more scores: 24 (assigned to two or more: 24); missing or skipped assigned scores: 0
+  Krippendorff's alpha 0.12 [-0.207, 0.397] over 24 answers; target 0.67: BELOW
+  kappa ana-ben 0.12 [-0.200, 0.571] (n=9)
+  kappa ana-cleo 0.75 [0.182, 1.000] (n=6)
+  kappa ben-cleo -0.13 [-0.328, 0.100] (n=9)
+  known answers ana 1.00 (5/5)
+  known answers ben 1.00 (5/5)
+  known answers cleo 0.20 (1/5) FLAGGED
+Adjudicated by dana: 14 disputes
+Export (two scores needed): 8 cases, 32 left out
+Most disputed (up to 5):
+  lab-57/v3 {ben=2, cleo=0}
+  lab-02/v1 {ana=0, ben=1}
+  lab-02/v2 {ana=1, ben=2}
+  lab-10/v1 {ben=1, cleo=0}
+  lab-10/v2 {ben=2, cleo=1}
+Fresh sample, guidelines version 2, 15 cases
+  answers with two or more scores: 45 (assigned to two or more: 45); missing or skipped assigned scores: 0
+  Krippendorff's alpha 0.87 [0.755, 0.956] over 45 answers; target 0.67: MET
+  kappa ana-ben 0.87 [0.727, 0.967] (n=45)
+  kappa ana-cleo 0.90 [0.767, 1.000] (n=45)
+  kappa ben-cleo 0.83 [0.685, 0.966] (n=45)
+  known answers ana 1.00 (5/5)
+  known answers ben 1.00 (5/5)
+  known answers cleo 0.20 (1/5) FLAGGED
+```
+
+Read the first round: alpha is 0.12, and one pair (ana and cleo) has a kappa of 0.75 on 6 answers, with an interval from
+0.18 to 1.00. Six answers cannot tell you much, which is why the count is printed. The disagreements go to Dana, and only
+8 of the 40 cases had a second labeller, so only those 8 can be exported.
+
+**What to look for.** The "before" figure comes from 24 answers with two scores and the "after" figure from 45 answers
+scored by all three, on different cases. That is a comparison of two samples, not a paired one: read the intervals.
+
+**Try this.**
+- `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.AnnotationWorkflow -Dexec.args="--label ana"` to label
+  yourself; stop with `q` and run it again to resume. `--report` shows agreement, `--export` writes `lab-export.json`
+  next to the labels.
+- Change `OVERLAP` to 0.5 and see the intervals narrow.
+- Skip one answer that two people should score and read the status.
+
+**In production.** Keep guidelines under version control, train labellers on the examples first, give them checks without
+saying which, look at the disputes and not only at alpha, and never compare labels made under different versions as if
+they were one set.
+
+- *Limits.* The labellers are scripts. The console records no rulings, so its export leaves out every disputed case. The
+  adjudicator in the scripted run copies the dataset's label. In code, `repeatSingle` writes a lone label as both
+  annotators; agreement computed from such a file means nothing. Alpha treats the
+  three scores as unordered names, so a 0 against a 2 counts like a 1 against a 2.
 ## 130. Pairwise arena — `eval.PairwiseArena`
 
 ```mermaid
@@ -1612,6 +1715,11 @@ Chapter 128:
 - Why does a contamination check that could not run block the gate?
 - Why is the baseline never written by a run?
 
+Chapter 129:
+- Why is a labeller's kappa with another labeller on 6 answers not enough to trust them?
+- What makes the status `NOT_ESTABLISHED`, and why is it not `BELOW`?
+- Why is an answer with a ruling that matches neither annotator left out of the export?
+- Why does the fresh sample matter when you compare agreement before and after a guideline change?
 Chapter 130:
 - Why is a result counted as a win only when both orders name the same answer, and what happens to a malformed reply?
 - What would the Bradley-Terry fit do with a version that won every game without the anchor prior?
