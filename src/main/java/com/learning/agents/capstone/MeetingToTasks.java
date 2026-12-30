@@ -17,18 +17,15 @@ import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.ScriptedLlm;
-import java.nio.charset.StandardCharsets;
+import com.learning.agents.llm.Sha256;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -687,13 +684,7 @@ public final class MeetingToTasks {
   }
 
   private static String hash(String text) {
-    try {
-      byte[] digest =
-          MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
-      return "mtg-" + HexFormat.of().formatHex(digest, 0, 16);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
+    return "mtg-" + Sha256.hex(text).substring(0, 32);
   }
 
   /** Reads the directory's users over HTTP, at most {@link #MAX_USERS}; bad rows are skipped. */

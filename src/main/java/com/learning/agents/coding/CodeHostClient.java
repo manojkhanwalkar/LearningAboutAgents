@@ -2,15 +2,12 @@ package com.learning.agents.coding;
 
 import com.learning.agents.fakes.Json;
 import com.learning.agents.integrations.HttpJson;
+import com.learning.agents.llm.Sha256;
 import java.io.IOException;
 import java.net.InetAddress;
 import java.net.URI;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Duration;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Supplier;
@@ -176,12 +173,6 @@ public final class CodeHostClient {
   }
 
   private static String key(String text) {
-    try {
-      byte[] hash =
-          MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
-      return "pr-" + HexFormat.of().formatHex(hash, 0, 16);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
+    return "pr-" + Sha256.hex(text).substring(0, 32);
   }
 }

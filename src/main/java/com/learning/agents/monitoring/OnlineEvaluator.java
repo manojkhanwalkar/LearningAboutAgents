@@ -6,6 +6,7 @@ import com.learning.agents.llm.HashingEmbeddingModel;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
+import com.learning.agents.llm.Sha256;
 import com.learning.agents.privacy.PiiRedaction;
 import com.learning.agents.privacy.PiiVault;
 import com.learning.agents.service.RolloutMetrics;
@@ -18,8 +19,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -519,17 +518,7 @@ public final class OnlineEvaluator implements AutoCloseable {
 
   /** The first eight bytes of the SHA-256 hash of the text (UTF-8), as a long. */
   static long stableHash(String text) {
-    try {
-      byte[] digest =
-          MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
-      long value = 0;
-      for (int i = 0; i < Long.BYTES; i++) {
-        value = (value << 8) | (digest[i] & 0xFF);
-      }
-      return value;
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is required on every Java platform", e);
-    }
+    return Sha256.firstLong(text);
   }
 
   private void count(Runnable change) {

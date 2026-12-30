@@ -7,18 +7,15 @@ import com.learning.agents.graph.RouterGraph;
 import com.learning.agents.graph.RouterState;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
+import com.learning.agents.llm.Sha256;
 import java.io.IOException;
 import java.io.UncheckedIOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.AtomicMoveNotSupportedException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -115,14 +112,7 @@ public final class RecordReplayLlm implements Function<String, String> {
 
   /** The SHA-256 of the prompt with line endings normalized, as lower-case hex. */
   static String key(String prompt) {
-    try {
-      byte[] hash =
-          MessageDigest.getInstance("SHA-256")
-              .digest(normalize(prompt).getBytes(StandardCharsets.UTF_8));
-      return HexFormat.of().formatHex(hash);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("every JDK has SHA-256", e);
-    }
+    return Sha256.hex(normalize(prompt));
   }
 
   /**

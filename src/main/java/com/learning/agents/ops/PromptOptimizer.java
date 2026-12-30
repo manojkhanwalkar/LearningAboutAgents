@@ -4,9 +4,7 @@ import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.ScriptedLlm;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import com.learning.agents.llm.Sha256;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -200,18 +198,8 @@ public class PromptOptimizer {
   }
 
   private static long hash(String id) {
-    try {
-      byte[] digest =
-          MessageDigest.getInstance("SHA-256").digest(id.getBytes(StandardCharsets.UTF_8));
-      long h = 0;
-      for (int i = 0; i < 8; i++) {
-        h = (h << 8) | (digest[i] & 0xFF);
-      }
-      // Unsigned order: flip the sign bit so the signed comparison matches it.
-      return h ^ Long.MIN_VALUE;
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is always available", e);
-    }
+    // Unsigned order: flip the sign bit so the signed comparison matches it.
+    return Sha256.firstLong(id) ^ Long.MIN_VALUE;
   }
 
   // ------------------------------------------------------------------ scoring

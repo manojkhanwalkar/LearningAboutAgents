@@ -3,6 +3,7 @@ package com.learning.agents.eval;
 import com.learning.agents.llm.HashingEmbeddingModel;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
+import com.learning.agents.llm.Sha256;
 import com.learning.agents.ops.RecordReplayLlm;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
@@ -16,14 +17,11 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -290,14 +288,7 @@ public final class ContaminationCheck {
 
   /** The canary string for a case id under a seed. */
   public static String canary(long seed, String caseId) {
-    try {
-      var digest =
-          MessageDigest.getInstance("SHA-256")
-              .digest((seed + ":" + caseId).getBytes(StandardCharsets.UTF_8));
-      return CANARY_PREFIX + HexFormat.of().formatHex(digest).substring(0, CANARY_HEX);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("every JDK has SHA-256", e);
-    }
+    return CANARY_PREFIX + Sha256.hex(seed + ":" + caseId).substring(0, CANARY_HEX);
   }
 
   // ---------------------------------------------------------------- scanning

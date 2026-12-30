@@ -11,16 +11,14 @@ import com.learning.agents.ingest.ParsedDocument;
 import com.learning.agents.llm.JsonSpec;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
+import com.learning.agents.llm.Sha256;
 import com.learning.agents.workflow.SagaWorkflow;
 import com.learning.agents.workflow.SagaWorkflow.SagaLog;
 import com.learning.agents.workflow.SagaWorkflow.Status;
 import com.learning.agents.workflow.SagaWorkflow.Step;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
 import java.time.Clock;
 import java.time.DateTimeException;
@@ -29,7 +27,6 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -726,13 +723,7 @@ public final class InvoiceProcessing {
   }
 
   private static String sha256(String text) {
-    try {
-      return HexFormat.of()
-          .formatHex(
-              MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
+    return Sha256.hex(text);
   }
 
   /** Cents as {@code 123.45}. */

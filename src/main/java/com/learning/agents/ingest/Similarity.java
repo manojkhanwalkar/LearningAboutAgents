@@ -1,11 +1,8 @@
 package com.learning.agents.ingest;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import com.learning.agents.llm.Sha256;
 import java.util.Arrays;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Pattern;
@@ -32,13 +29,7 @@ final class Similarity {
 
   /** SHA-256 of the normalized text, in hex. */
   static String hash(String normalized) {
-    try {
-      byte[] digest =
-          MessageDigest.getInstance("SHA-256").digest(normalized.getBytes(StandardCharsets.UTF_8));
-      return HexFormat.of().formatHex(digest);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is always available", e);
-    }
+    return Sha256.hex(normalized);
   }
 
   /** The set of {@link #SHINGLE_WORDS}-word windows of the normalized text. */

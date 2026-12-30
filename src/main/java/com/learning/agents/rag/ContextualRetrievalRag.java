@@ -4,6 +4,7 @@ import com.learning.agents.OllamaConfig;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
+import com.learning.agents.llm.Sha256;
 import com.learning.agents.rag.ChunkingLab.Chunk;
 import com.learning.agents.rag.ChunkingLab.Chunker;
 import com.learning.agents.rag.Corpus.Doc;
@@ -15,11 +16,8 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -154,13 +152,7 @@ public class ContextualRetrievalRag {
      * so editing the document, the chunk or the prompt's wording asks the model again.
      */
     static String key(Doc doc, String chunk) {
-      try {
-        var digest = MessageDigest.getInstance("SHA-256");
-        return HexFormat.of()
-            .formatHex(digest.digest(contextPrompt(doc, chunk).getBytes(StandardCharsets.UTF_8)));
-      } catch (NoSuchAlgorithmException e) {
-        throw new IllegalStateException("SHA-256 is required on every JDK", e);
-      }
+      return Sha256.hex(contextPrompt(doc, chunk));
     }
 
     String get(String key) {
