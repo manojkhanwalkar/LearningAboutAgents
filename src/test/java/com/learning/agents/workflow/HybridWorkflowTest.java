@@ -224,10 +224,9 @@ class HybridWorkflowTest {
     var graph = graph(HybridWorkflow.placeholder());
     var state = begin(graph);
     fakes.warehouse().ship(state.equipmentId());
-    state = HybridWorkflow.resume(graph);
+    HybridWorkflow.resume(graph);
     var next =
-        graph.updateState(
-            HybridWorkflow.config(), Map.of(OnboardingState.REVIEW, "no, not yet"));
+        graph.updateState(HybridWorkflow.config(), Map.of(OnboardingState.REVIEW, "no, not yet"));
     state = graph.invoke(GraphInput.resume(), next).orElseThrow();
     assertEquals(OnboardingState.WAITING_REVIEW, state.status(), state.status());
   }

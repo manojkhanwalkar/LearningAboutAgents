@@ -200,8 +200,8 @@ public final class PdfExtractor implements Extractor {
   }
 
   /**
-   * Why the file's non-image streams cannot be read within {@code cap} decoded bytes in all, if they
-   * cannot. Each stream is read once, however many pages use it. A {@code FlateDecode} stream,
+   * Why the file's non-image streams cannot be read within {@code cap} decoded bytes in all, if
+   * they cannot. Each stream is read once, however many pages use it. A {@code FlateDecode} stream,
    * alone or behind an ASCII layer, is inflated here in chunks (PDFBox's own decoder buffers the
    * whole result in memory, so it cannot be used to measure a bomb); a stream with no filter counts
    * its length; any other chain is refused. A page's content is measured even if it claims to be an
@@ -323,8 +323,7 @@ public final class PdfExtractor implements Extractor {
       if (body >= bytes.length || (bytes[body] & 0x0f) != 8 || isImage(text, at)) {
         continue;
       }
-      total = inflatedTotal(
-          new ByteArrayInputStream(bytes, body, bytes.length - body), total, cap);
+      total = inflatedTotal(new ByteArrayInputStream(bytes, body, bytes.length - body), total, cap);
       if (total > cap) {
         return true;
       }

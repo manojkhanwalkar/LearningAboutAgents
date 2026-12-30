@@ -623,7 +623,9 @@ public final class TriggeredAgent {
     }
 
     private static String rowId(Object row) {
-      return row instanceof Map<?, ?> m && m.get("id") instanceof String id && ID.matcher(id).matches()
+      return row instanceof Map<?, ?> m
+              && m.get("id") instanceof String id
+              && ID.matcher(id).matches()
           ? id
           : "?";
     }

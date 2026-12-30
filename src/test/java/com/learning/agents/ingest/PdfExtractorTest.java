@@ -8,10 +8,6 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.ingest.ParsedDocument.Section;
 import java.awt.image.BufferedImage;
-import org.apache.pdfbox.filter.FilterFactory;
-import org.apache.pdfbox.cos.COSDictionary;
-import org.apache.pdfbox.cos.COSArray;
-import java.util.zip.DeflaterOutputStream;
 import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
@@ -20,7 +16,11 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
 import java.util.Optional;
+import java.util.zip.DeflaterOutputStream;
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.filter.FilterFactory;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -369,7 +369,7 @@ class PdfExtractorTest {
     write(file, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
     int pages = file.size();
     write(file, "2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n");
-    int xref = file.size();
+    final int xref = file.size();
     var zipped = new ByteArrayOutputStream();
     try (var out = new DeflaterOutputStream(zipped)) {
       // The stream leaves itself out of the table, so only the parser ever sees it.

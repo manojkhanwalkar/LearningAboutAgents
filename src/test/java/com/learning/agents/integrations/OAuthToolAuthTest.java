@@ -367,7 +367,7 @@ class OAuthToolAuthTest {
   void revocationThatFailsOnceIsTriedAgain() {
     var layer = layer();
     layer.consent(OAuthToolAuth.START_SCOPES);
-    String old = tokens.current().orElseThrow().refreshToken();
+    final String old = tokens.current().orElseThrow().refreshToken();
     fakes.oauth().faults().unavailable("/oauth/revoke", 1);
     layer.consent(Set.of("orders:read", "refunds:write"));
     tokens.accessToken();

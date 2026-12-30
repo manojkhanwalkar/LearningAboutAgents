@@ -569,8 +569,7 @@ public final class SagaWorkflow {
       String state = entry.getValue().get("state");
       if (status == Status.COMPENSATED) {
         boolean noUndo =
-            steps.stream()
-                .anyMatch(s -> s.name().equals(entry.getKey()) && s.compensate() == null);
+            steps.stream().anyMatch(s -> s.name().equals(entry.getKey()) && s.compensate() == null);
         if (state.equals("UNKNOWN") && noUndo) {
           open.add(entry.getKey() + " may have happened and has no undo: check it by hand");
         }
@@ -724,7 +723,8 @@ public final class SagaWorkflow {
       try {
         json = Json.readObject(reply.body());
       } catch (IllegalArgumentException e) {
-        String why = uri.getPath() + " answered " + reply.status() + " with a body that is not JSON";
+        String why =
+            uri.getPath() + " answered " + reply.status() + " with a body that is not JSON";
         if (refusedBeforeLookup(reply.status(), "")) {
           throw StepException.refused(why);
         }
@@ -750,9 +750,9 @@ public final class SagaWorkflow {
   }
 
   /**
-   * Whether this answer is a gate in front of the handler rather than the handler's own.
-   * {@code carrier_unavailable} is the shipping service's own 503, so it does prove that the
-   * booking did not happen.
+   * Whether this answer is a gate in front of the handler rather than the handler's own. {@code
+   * carrier_unavailable} is the shipping service's own 503, so it does prove that the booking did
+   * not happen.
    */
   private static boolean refusedBeforeLookup(int status, String error) {
     return switch (status) {

@@ -708,9 +708,7 @@ class IncrementalIndexerTest {
     indexer.run();
     var id = indexer.chunkIdsOf("a.md").get(0);
     var real = indexer.store().get(id);
-    indexer
-        .store()
-        .put(id, new StoredChunk("a.md", "PLANTED", "0".repeat(64), real.embedding()));
+    indexer.store().put(id, new StoredChunk("a.md", "PLANTED", "0".repeat(64), real.embedding()));
     assertEquals(List.of(id), indexer.check().missingChunks());
     var prompts = new java.util.ArrayList<String>();
     indexer.answer(

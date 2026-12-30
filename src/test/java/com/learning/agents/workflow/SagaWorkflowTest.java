@@ -398,15 +398,14 @@ class SagaWorkflowTest {
   private List<Step> chargeThenUnavailable(int refusals) {
     var s = steps();
     var calls = new AtomicInteger();
-    return withCharge(
-        (option, key) -> {
-          String id = s.get(1).run().apply(option, key);
-          if (calls.getAndIncrement() == 0) {
-            fakes.billing().faults().unavailable("/charges", refusals);
-            throw new SagaWorkflow.StepException("no reply", true);
-          }
-          return id;
-        });
+    return withCharge((option, key) -> {
+      String id = s.get(1).run().apply(option, key);
+      if (calls.getAndIncrement() == 0) {
+        fakes.billing().faults().unavailable("/charges", refusals);
+        throw new SagaWorkflow.StepException("no reply", true);
+      }
+      return id;
+    });
   }
 
   @Test
@@ -440,8 +439,7 @@ class SagaWorkflowTest {
   void rateLimitedRerunAfterCrashStillRefundsTheCharge() {
     var run = crashAfter(steps().get(1).run(), new AtomicInteger());
     assertThrows(
-        IllegalStateException.class,
-        saga(withCharge(run), SagaWorkflow.placeholder(), -1)::run);
+        IllegalStateException.class, saga(withCharge(run), SagaWorkflow.placeholder(), -1)::run);
     fakes.billing().faults().rateLimit("/charges", 1, 2);
     var result = saga(withCharge(run), SagaWorkflow.placeholder(), -1).run();
     assertEquals(Status.COMPENSATED, result.status());
@@ -452,8 +450,7 @@ class SagaWorkflowTest {
   void rateLimitedRerunNeverBooksWithAnotherCarrier() {
     var run = crashAfter(steps().get(2).run(), new AtomicInteger());
     assertThrows(
-        IllegalStateException.class,
-        saga(withShipping(run), p -> "TRY: carrier-b", -1)::run);
+        IllegalStateException.class, saga(withShipping(run), p -> "TRY: carrier-b", -1)::run);
     fakes.warehouse().faults().rateLimit("/shipments", 1, 2);
     var result = saga(withShipping(run), p -> "TRY: carrier-b", -1).run();
     assertEquals(Status.COMPENSATED, result.status());
@@ -463,7 +460,8 @@ class SagaWorkflowTest {
 
   private List<Step> withConfirmation(SagaWorkflow.Action run) {
     var s = steps();
-    return List.of(s.get(0), s.get(1), s.get(2), new Step("send_confirmation", List.of(), run, null));
+    return List.of(
+        s.get(0), s.get(1), s.get(2), new Step("send_confirmation", List.of(), run, null));
   }
 
   @Test
@@ -472,14 +470,13 @@ class SagaWorkflowTest {
     var calls = new AtomicInteger();
     var result =
         saga(
-                withConfirmation(
-                    (option, key) -> {
-                      String id = send.apply(option, key);
-                      if (calls.getAndIncrement() == 0) {
-                        throw new SagaWorkflow.StepException("no reply", true);
-                      }
-                      return id;
-                    }),
+                withConfirmation((option, key) -> {
+                  String id = send.apply(option, key);
+                  if (calls.getAndIncrement() == 0) {
+                    throw new SagaWorkflow.StepException("no reply", true);
+                  }
+                  return id;
+                }),
                 SagaWorkflow.placeholder(),
                 -1)
             .run();
@@ -490,10 +487,9 @@ class SagaWorkflowTest {
   @Test
   void confirmationThatStaysUnknownIsListedAfterCompensation() {
     var steps =
-        withConfirmation(
-            (option, key) -> {
-              throw new SagaWorkflow.StepException("no reply", true);
-            });
+        withConfirmation((option, key) -> {
+          throw new SagaWorkflow.StepException("no reply", true);
+        });
     var result = saga(steps, SagaWorkflow.placeholder(), -1).run();
     assertEquals(Status.COMPENSATED, result.status());
     assertEquals(

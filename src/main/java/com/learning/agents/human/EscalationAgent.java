@@ -41,10 +41,10 @@ import java.util.regex.Pattern;
  * escalates (the conservative side); for frustration and the person label it counts as not
  * triggered. The customer's text is untrusted: flattened, capped, escaped and fenced in the
  * labelling prompt, and the model can only choose a label, never act. A message over {@link
- * #MAX_TEXT} chars is shown as its head and tail; the keyword rule reads up to {@link
- * #MAX_SCANNED} chars, and a message the model could not see whole is handed over as {@link
- * Trigger#LOW_CONFIDENCE} unless another trigger fired first. When a trigger fires the case
- * is locked: further turns are refused and counted, the person gets a {@link Handoff}, and the
+ * #MAX_TEXT} chars is shown as its head and tail; the keyword rule reads up to {@link #MAX_SCANNED}
+ * chars, and a message the model could not see whole is handed over as {@link
+ * Trigger#LOW_CONFIDENCE} unless another trigger fired first. When a trigger fires the case is
+ * locked: further turns are refused and counted, the person gets a {@link Handoff}, and the
  * customer gets a fixed message that says a person will take over and by when, with no promise
  * about the outcome. The person's resolution goes to an {@link EscalationLog} for example 77.
  *
@@ -294,7 +294,7 @@ public final class EscalationAgent {
     }
     String raw = turn.text() == null ? "" : turn.text();
     String full = flatten(PromptText.truncate(raw, MAX_SCANNED), MAX_SCANNED);
-    boolean partlyUnread = raw.length() > MAX_SCANNED || full.length() > 2 * MAX_TEXT;
+    final boolean partlyUnread = raw.length() > MAX_SCANNED || full.length() > 2 * MAX_TEXT;
     String text = excerpt(full);
     String step = flatten(turn.step(), 40);
     Labels labels = label(text);

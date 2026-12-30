@@ -217,8 +217,7 @@ class TriggeredAgentTest {
         processor.log().stream()
             .anyMatch(h -> h.eventId().equals("e2") && h.outcome().contains("malformed")),
         processor.log().toString());
-    assertThrows(
-        IOException.class, () -> poll("{\"next_cursor\":\"Mw\"}", cursor, processor));
+    assertThrows(IOException.class, () -> poll("{\"next_cursor\":\"Mw\"}", cursor, processor));
   }
 
   private int poll(String page, Path cursor, EventProcessor processor) throws Exception {
