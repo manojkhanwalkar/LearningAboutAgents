@@ -159,8 +159,12 @@ recovery (another carrier), chosen from a list the code allows.
 - **A step that may have happened.** A timeout, a dropped connection, a 5xx other than 503 or a reply that cannot be
   read does not prove the step failed: the charge may have gone through. The step is logged `UNKNOWN`, the saga tries
   no other option (that could book twice) and compensates; compensation first replays the step with the same key, so
-  the service returns the first outcome (or does it now), and then undoes it. If the outcome stays unknown after three
-  attempts, the saga stops in `NEEDS_ATTENTION` with the step as an open item.
+  the service returns the first outcome (or does it now), and then undoes it. A replay that is turned away before the
+  service looks at its key (401, 403, 408, 425, 429, 503, or a key reused with another body) proves nothing about the
+  first run, so it is retried too; only the service's own answer (404, 409, 400 ...) says the step did not happen.
+  The same holds for a step rerun after a crash. If the outcome stays unknown after three attempts, the saga stops in
+  `NEEDS_ATTENTION` with the step as an open item. The request bodies keep their field order, so a rerun by a new
+  process sends the same body under the same key.
 - **Bounded recovery by the agent.** When a step with options fails, the model sees the step, the allowed options, what
   was tried and the failure message (flattened to one line, escaped, cut to 200 characters, fenced) and replies `TRY: <option>` or `GIVE UP`. Code
   accepts only an untried option from the list; anything else is **refused** and logged. Each proposal, refused or not,

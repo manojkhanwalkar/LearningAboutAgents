@@ -248,11 +248,16 @@ public final class HybridWorkflow {
    * key with a different body, which a service refuses.
    */
   private static String json(String... namesAndValues) {
+    return Json.write(fields((Object[]) namesAndValues));
+  }
+
+  /** Request fields in the order given, for {@link #json} and {@link SagaWorkflow}. */
+  static Map<String, Object> fields(Object... namesAndValues) {
     var fields = new LinkedHashMap<String, Object>();
     for (int i = 0; i < namesAndValues.length; i += 2) {
-      fields.put(namesAndValues[i], namesAndValues[i + 1]);
+      fields.put((String) namesAndValues[i], namesAndValues[i + 1]);
     }
-    return Json.write(fields);
+    return fields;
   }
 
   // ---- code steps ----

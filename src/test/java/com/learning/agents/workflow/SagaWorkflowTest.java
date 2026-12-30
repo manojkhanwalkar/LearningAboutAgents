@@ -111,6 +111,46 @@ class SagaWorkflowTest {
   }
 
   @Test
+  void requestBodiesKeepFieldOrderSoRestartedSagaReplays() throws Exception {
+    // An earlier program run (another JVM) sent these bodies under the same keys.
+    sent(
+        fakes.warehouse().baseUri().resolve("/reservations"),
+        "{\"sku\":\"FS-LEDGER\",\"qty\":1}",
+        "k-r");
+    sent(
+        fakes.billing().baseUri().resolve("/charges"),
+        "{\"customer_id\":7,\"amount_cents\":4900}",
+        "k-c");
+    sent(
+        fakes.warehouse().baseUri().resolve("/shipments"),
+        "{\"order_id\":1001,\"carrier\":\"carrier-a\"}",
+        "k-s");
+    sent(
+        fakes.crm().baseUri().resolve("/customers/7/messages"),
+        "{\"subject\":\"Order 1001 confirmed\",\"text\":\"Your order is on its way.\"}",
+        "k-m");
+    var s = steps();
+    s.get(0).run().apply("", "k-r");
+    s.get(1).run().apply("", "k-c");
+    s.get(2).run().apply("carrier-a", "k-s");
+    s.get(3).run().apply("", "k-m");
+    assertEquals(1, fakes.billing().charges().size());
+    assertEquals(1, fakes.crm().messages().size());
+  }
+
+  private void sent(URI uri, String body, String key) throws Exception {
+    var reply =
+        new HttpJson(java.time.Duration.ofSeconds(5))
+            .send(
+                "POST",
+                uri,
+                Map.of("Authorization", "Bearer " + token, "Idempotency-Key", key),
+                body,
+                "application/json");
+    assertEquals(201, reply.status(), reply.body());
+  }
+
+  @Test
   void everyStepAndCompensationIsIdempotent() throws Exception {
     List<Step> s = steps();
     String rsv = s.get(0).run().apply("", "k-r");
@@ -352,6 +392,73 @@ class SagaWorkflowTest {
     assertEquals("refunded", fakes.billing().charges().get("ch_1").get("status"));
     assertEquals(100, fakes.warehouse().stock("FS-LEDGER"));
     assertEquals(0, fakes.warehouse().shipmentStatus().size(), "no step after an unknown one");
+  }
+
+  /** A charge that goes through and loses its reply; the next {@code refusals} calls get 503. */
+  private List<Step> chargeThenUnavailable(int refusals) {
+    var s = steps();
+    var calls = new AtomicInteger();
+    return withCharge(
+        (option, key) -> {
+          String id = s.get(1).run().apply(option, key);
+          if (calls.getAndIncrement() == 0) {
+            fakes.billing().faults().unavailable("/charges", refusals);
+            throw new SagaWorkflow.StepException("no reply", true);
+          }
+          return id;
+        });
+  }
+
+  @Test
+  void refusedReplayIsRetriedAndTheChargeRefunded() {
+    var result = saga(chargeThenUnavailable(1), SagaWorkflow.placeholder(), -1).run();
+    assertEquals(Status.COMPENSATED, result.status());
+    assertEquals("refunded", fakes.billing().charges().get("ch_1").get("status"));
+  }
+
+  @Test
+  void replayThatIsAlwaysRefusedNeedsAttention() {
+    var steps = chargeThenUnavailable(SagaWorkflow.COMPENSATION_ATTEMPTS);
+    var result = saga(steps, SagaWorkflow.placeholder(), -1).run();
+    assertEquals(Status.NEEDS_ATTENTION, result.status());
+    assertTrue(
+        result.openItems().contains("charge_card () is unknown: undo it by hand"),
+        result.openItems().toString());
+  }
+
+  private SagaWorkflow.Action crashAfter(SagaWorkflow.Action real, AtomicInteger crashes) {
+    return (option, key) -> {
+      String id = real.apply(option, key);
+      if (crashes.getAndIncrement() == 0) {
+        throw new IllegalStateException("process died");
+      }
+      return id;
+    };
+  }
+
+  @Test
+  void rateLimitedRerunAfterCrashStillRefundsTheCharge() {
+    var run = crashAfter(steps().get(1).run(), new AtomicInteger());
+    assertThrows(
+        IllegalStateException.class,
+        saga(withCharge(run), SagaWorkflow.placeholder(), -1)::run);
+    fakes.billing().faults().rateLimit("/charges", 1, 2);
+    var result = saga(withCharge(run), SagaWorkflow.placeholder(), -1).run();
+    assertEquals(Status.COMPENSATED, result.status());
+    assertEquals("refunded", fakes.billing().charges().get("ch_1").get("status"));
+  }
+
+  @Test
+  void rateLimitedRerunNeverBooksWithAnotherCarrier() {
+    var run = crashAfter(steps().get(2).run(), new AtomicInteger());
+    assertThrows(
+        IllegalStateException.class,
+        saga(withShipping(run), p -> "TRY: carrier-b", -1)::run);
+    fakes.warehouse().faults().rateLimit("/shipments", 1, 2);
+    var result = saga(withShipping(run), p -> "TRY: carrier-b", -1).run();
+    assertEquals(Status.COMPENSATED, result.status());
+    assertEquals(Map.of("shp_1", "cancelled"), fakes.warehouse().shipmentStatus());
+    assertEquals(0, proposals.get());
   }
 
   @Test
