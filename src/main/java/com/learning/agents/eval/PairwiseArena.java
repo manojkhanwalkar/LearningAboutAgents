@@ -9,12 +9,14 @@ import com.learning.agents.eval.Stats.Interval;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.ScriptedLlm;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.List;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Optional;
 import java.util.Random;
 import java.util.SplittableRandom;
@@ -42,6 +44,19 @@ public final class PairwiseArena {
 
   /** The share of invalid games above which the result is not usable. */
   public static final double MAX_INVALID_SHARE = 0.05;
+
+  /** The share of invalid games of any one pair above which the result is not usable. */
+  public static final double MAX_PAIR_INVALID_SHARE = 0.10;
+
+  /**
+   * The share of valid games in which both orders must give the same verdict. A judge that follows
+   * the position turns every game into a tie, which would read as "the versions are equal"; a judge
+   * that guesses A or B agrees with itself half of the time.
+   */
+  public static final double MIN_SAME_ANSWER = 0.70;
+
+  /** Below this many resamples the ends of a 95% interval are not measured. */
+  public static final int MIN_RESAMPLES = 100;
 
   /** The share of bootstrap resamples that must be fit for the intervals to be used. */
   public static final double MIN_VALID_RESAMPLES = 0.90;
@@ -167,11 +182,18 @@ public final class PairwiseArena {
    * @param decided games both orders gave the same winner
    * @param tied valid games without an agreed winner
    * @param invalid games with a malformed reply or a failed call, dropped
+   * @param mostInvalidInPair the invalid games of the pair of versions that has the most of them
    * @param sameAnswer valid games in which both orders gave the same verdict about the answers
    * @param calls judge calls made
    */
   public record Counts(
-      int planned, int decided, int tied, int invalid, int sameAnswer, int calls) {}
+      int planned,
+      int decided,
+      int tied,
+      int invalid,
+      int mostInvalidInPair,
+      int sameAnswer,
+      int calls) {}
 
   /**
    * Agreement with the preference implied by the adjudicated labels.
@@ -200,6 +222,22 @@ public final class PairwiseArena {
       }
       if (counts.invalid() > MAX_INVALID_SHARE * counts.planned()) {
         out.add("too many invalid games " + Stats.rate(counts.invalid(), counts.planned()));
+      }
+      if (counts.mostInvalidInPair() > MAX_PAIR_INVALID_SHARE * cases) {
+        out.add(
+            "too many invalid games in one pair " + Stats.rate(counts.mostInvalidInPair(), cases));
+      }
+      if (counts.decided() == 0) {
+        out.add("no game was decided");
+      }
+      int valid = counts.planned() - counts.invalid();
+      if (counts.sameAnswer() < MIN_SAME_ANSWER * valid) {
+        out.add(
+            "the judge follows the order of the answers, same verdict in both orders only "
+                + Stats.rate(counts.sameAnswer(), valid));
+      }
+      if (fit.resamples() < MIN_RESAMPLES) {
+        out.add("too few resamples (" + fit.resamples() + ")");
       }
       if (fit.validResamples() < MIN_VALID_RESAMPLES * fit.resamples()) {
         out.add(
@@ -333,7 +371,11 @@ public final class PairwiseArena {
       }
       int before = adaptive.spent();
       adaptive.spread(open, Math.min(left, ADAPTIVE_STEP * open.size()));
-      left -= adaptive.spent() - before;
+      int dealt = adaptive.spent() - before;
+      if (dealt == 0) {
+        throw new IllegalStateException("no pair has a game left for the rest of the budget");
+      }
+      left -= dealt;
     }
     return new Budgets(
         uniform.spend(versions, settings),
@@ -400,6 +442,7 @@ public final class PairwiseArena {
     private int planned;
     private int decided;
     private int invalid;
+    private final int[][] invalidByPair;
     private int sameAnswer;
     private int calls;
 
@@ -407,6 +450,7 @@ public final class PairwiseArena {
       this.cases = cases;
       this.versions = versions;
       this.judge = judge;
+      this.invalidByPair = new int[versions.size()][versions.size()];
     }
 
     void play(int c, int i, int j) {
@@ -420,6 +464,7 @@ public final class PairwiseArena {
       Optional<Winner> backward = judge.judge(labCase, y, x);
       if (forward.isEmpty() || backward.isEmpty()) {
         invalid++;
+        invalidByPair[i][j]++;
         return;
       }
       double first = score(forward.get());
@@ -442,7 +487,8 @@ public final class PairwiseArena {
     }
 
     Counts counts() {
-      return new Counts(planned, decided, games.size() - decided, invalid, sameAnswer, calls);
+      int most = Arrays.stream(invalidByPair).flatMapToInt(IntStream::of).max().orElse(0);
+      return new Counts(planned, decided, games.size() - decided, invalid, most, sameAnswer, calls);
     }
 
     /** Human labels apply only when the reply judged is the very reply people labelled. */
@@ -606,10 +652,29 @@ public final class PairwiseArena {
     return HIDDEN.get(version) * Math.pow(PER_POINT, label(c, version));
   }
 
+  /**
+   * Asks each prompt once and remembers the reply, a failed call as an empty (invalid) one. So the
+   * ranking, the Elo runs and the budgets see the very same verdicts, also with a model that
+   * answers differently when asked again, and the later parts cost no calls.
+   */
+  private static Function<String, String> remembering(Function<String, String> llm) {
+    var replies = new HashMap<String, String>();
+    return prompt ->
+        replies.computeIfAbsent(
+            prompt,
+            p -> {
+              try {
+                return Objects.requireNonNullElse(llm.apply(p), "");
+              } catch (RuntimeException e) {
+                return "";
+              }
+            });
+  }
+
   /** Runs the sample and returns what it prints. */
   static String run(Function<String, String> llm, List<LabCase> cases, Settings settings) {
     List<Version> versions = versions(cases);
-    var judge = new PairJudge(llm);
+    var judge = new PairJudge(remembering(llm));
     Report report = evaluate(cases, versions, judge, settings);
     var out = new StringBuilder();
     out.append("Ranking (Bradley-Terry, 95% intervals over ")

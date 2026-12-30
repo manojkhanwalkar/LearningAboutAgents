@@ -1445,12 +1445,18 @@ were played, which a fit over the whole set does not.
 case in both orders, 720 calls for four versions, and a win counts only when both orders name the same answer. A
 malformed reply or failed call makes the game invalid: it is counted and dropped, never a win or a tie. The fit uses the
 standard minorisation-maximisation iteration with ties as half a win each way. A version that won every game would have
-an infinite strength, so each version also plays one virtual game, half won and half lost, against an anchor of strength
-1. That is a mild prior which pulls strengths towards each other. A comparison graph in which some versions never met,
-directly or through others, is refused. The iteration is bounded and reports whether it converged. The intervals come
-from resampling **cases** (all games of a case go together), 1,000 times with a fixed seed. `Report.problems()` lists
-why a result should not be used (fewer than 10 cases, no convergence, over 5% invalid games, under 90% of resamples
-fit); a release decision must read any of them as "no evidence".
+an infinite strength, so each version also plays one virtual game, half won and half lost, against an anchor whose
+strength is 1. That is a mild prior which pulls strengths towards each other. A comparison graph in which some versions
+never met, directly or through others, is refused. The iteration is bounded and reports whether it converged. The
+intervals come from resampling **cases** (all games of a case go together), 1,000 times with a fixed seed. The ranking,
+the Elo runs and the budgets below all use the same remembered verdicts, so the whole sample asks the judge 720 times.
+
+**When not to believe it.** `Report.problems()` lists why a result should not be used: fewer than 10 cases, no
+convergence, over 5% invalid games (or over 10% of the cases for any one pair), fewer than 100 resamples or under 90% of
+them fit, no decided game at all, or the same verdict in both orders in under 70% of the games. The last two matter
+most. A judge that always picks the first answer, or always says `TIE`, produces only ties, and the fit then reports
+exactly 0.5 with a zero-width interval: it looks like proof that two versions are equal, and it is only a judge that
+cannot tell. A release decision must read any problem as "no evidence".
 
 **Adaptive pairing.** With a fixed budget of judge calls, half is spent evenly, then the rest goes to pairs whose
 strength intervals overlap, re-checked every round. If no close pair has unjudged cases left, the rest goes to the other
@@ -1502,7 +1508,8 @@ still bad.
 
 **Honest limits.** A judge's preference is not the customer's. Every pair costs two calls and the number of pairs grows
 with the square of the number of versions. Bradley-Terry assumes one strength per version; if `a` beats `b` beats `c`
-beats `a`, the fit hides the cycle. The prior matters when there are few games. The bootstrap treats the 60 cases as a
+beats `a`, the fit hides the cycle. The prior matters when there are few games. When one version wins every game, every
+resample is the same and its interval has no width, which understates the doubt. The bootstrap treats the 60 cases as a
 sample of real traffic, which only holds if they are.
 
 ---
@@ -1609,6 +1616,7 @@ Chapter 130:
 - Why is a result counted as a win only when both orders name the same answer, and what happens to a malformed reply?
 - What would the Bradley-Terry fit do with a version that won every game without the anchor prior?
 - Why does the bootstrap resample cases and not games?
+- A judge always picks the first answer. What interval does the fit report, and what stops you from shipping on it?
 - The same 359 games give a different Elo order when played backwards. What does that say about Elo and about v3 and v4?
 - Where does adaptive pairing send the extra calls, and why is that not guaranteed to narrow an interval?
 - The judge agrees with people on 0.71 of the games but kappa is 0.37. Why are both printed?

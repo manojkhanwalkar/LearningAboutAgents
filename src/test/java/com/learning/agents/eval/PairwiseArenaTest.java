@@ -25,11 +25,13 @@ class PairwiseArenaTest {
 
   /** A judge that prefers the answer with the higher number, "answer N". */
   private static PairJudge numeric() {
-    return new PairJudge(prompt -> {
-      int a = number(prompt, "<answer_a>");
-      int b = number(prompt, "<answer_b>");
-      return "WINNER: " + (a > b ? "A" : a < b ? "B" : "TIE");
-    });
+    return new PairJudge(PairwiseArenaTest::higherNumber);
+  }
+
+  private static String higherNumber(String prompt) {
+    int a = number(prompt, "<answer_a>");
+    int b = number(prompt, "<answer_b>");
+    return "WINNER: " + (a > b ? "A" : a < b ? "B" : "TIE");
   }
 
   private static int number(String prompt, String tag) {
@@ -167,11 +169,13 @@ class PairwiseArenaTest {
   void malformedRepliesAreCountedAndNeverWinsOrTies() {
     var calls = new int[1];
     Function<String, String> llm =
-        p -> ++calls[0] % 2 == 0 && calls[0] <= 4 ? "both fine" : "WINNER: TIE";
+        p -> ++calls[0] % 2 == 0 && calls[0] <= 4 ? "both fine" : higherNumber(p);
     var versions = List.of(version("a", 2, 20), version("b", 1, 20));
     var report = PairwiseArena.evaluate(first(20), versions, new PairJudge(llm), QUICK);
     assertEquals(2, report.counts().invalid());
-    assertEquals(18, report.counts().tied());
+    assertEquals(2, report.counts().mostInvalidInPair());
+    assertEquals(18, report.counts().decided());
+    assertEquals(0, report.counts().tied());
     assertEquals(20, report.counts().planned());
     assertEquals(List.of("too many invalid games 0.10 (2/20)"), report.problems());
     assertThrows(
@@ -182,13 +186,98 @@ class PairwiseArenaTest {
   @Test
   void invalidShareAtTheLimitIsStillUsableAndFewCasesAreNot() {
     var calls = new int[1];
-    Function<String, String> llm = p -> ++calls[0] == 1 ? "?" : "WINNER: TIE";
+    Function<String, String> llm = p -> ++calls[0] == 1 ? "?" : higherNumber(p);
     var versions = List.of(version("a", 2, 20), version("b", 1, 20));
     assertTrue(PairwiseArena.evaluate(first(20), versions, new PairJudge(llm), QUICK).usable());
     var small =
         PairwiseArena.evaluate(
             first(9), List.of(version("a", 2, 9), version("b", 1, 9)), numeric(), QUICK);
     assertEquals(List.of("too few cases (9)"), small.problems());
+  }
+
+  @Test
+  void judgeThatCannotTellTheVersionsApartIsNoEvidenceThatTheyAreEqual() {
+    var versions = List.of(version("a", 2, 20), version("b", 1, 20));
+    var alwaysFirst =
+        PairwiseArena.evaluate(first(20), versions, new PairJudge(p -> "WINNER: A"), QUICK);
+    assertEquals(0.5, alwaysFirst.fit().winProbabilityInterval("a", "b").low(), 1e-9);
+    assertEquals(
+        List.of(
+            "no game was decided",
+            "the judge follows the order of the answers, same verdict in both orders only"
+                + " 0.00 (0/20)"),
+        alwaysFirst.problems());
+    var alwaysTie =
+        PairwiseArena.evaluate(first(20), versions, new PairJudge(p -> "WINNER: TIE"), QUICK);
+    assertEquals(List.of("no game was decided"), alwaysTie.problems());
+  }
+
+  @Test
+  void orderAgreementAtTheLimitIsUsableAndBelowItIsNot() {
+    assertEquals(List.of(), positionBiased(6).problems());
+    assertEquals(
+        List.of(
+            "the judge follows the order of the answers, same verdict in both orders only"
+                + " 0.65 (13/20)"),
+        positionBiased(7).problems());
+  }
+
+  /** Twenty games of which the first {@code biased} go to whichever answer is shown first. */
+  private static PairwiseArena.Report positionBiased(int biased) {
+    var calls = new int[1];
+    var judge = new PairJudge(p -> calls[0]++ < 2 * biased ? "WINNER: A" : higherNumber(p));
+    return PairwiseArena.evaluate(
+        first(20), List.of(version("a", 2, 20), version("b", 1, 20)), judge, QUICK);
+  }
+
+  @Test
+  void pairThatWasHardlyJudgedIsReportedAlthoughTheTotalIsFine() {
+    var versions = new ArrayList<Version>();
+    for (int i = 1; i <= 8; i++) {
+      versions.add(version("v" + i, i, 20));
+    }
+    // Every game of v1 against v2 fails: 20 of 560 games, under the 5% limit for all games.
+    var judge =
+        new PairJudge(
+            p -> number(p, "<answer_a>") + number(p, "<answer_b>") == 3 ? "?" : higherNumber(p));
+    var report = PairwiseArena.evaluate(first(20), versions, judge, QUICK);
+    assertEquals(20, report.counts().invalid());
+    assertTrue(
+        report.problems().contains("too many invalid games in one pair 1.00 (20/20)"),
+        report.problems().toString());
+    assertFalse(report.problems().stream().anyMatch(p -> p.startsWith("too many invalid games 0")));
+  }
+
+  @Test
+  void intervalFromTooFewResamplesIsNotEvidence() {
+    var versions = List.of(version("a", 2, 20), version("b", 1, 20));
+    var one = PairwiseArena.evaluate(first(20), versions, numeric(), new Settings(99, 1, 10_000));
+    assertEquals(List.of("too few resamples (99)"), one.problems());
+    var enough =
+        PairwiseArena.evaluate(first(20), versions, numeric(), new Settings(100, 1, 10_000));
+    assertTrue(enough.usable());
+  }
+
+  @Test
+  void sampleReusesTheSameVerdictsForEveryPart() {
+    var asked = new ArrayList<String>();
+    var scripted = PairwiseArena.placeholder();
+    String out =
+        PairwiseArena.run(
+            p -> {
+              // A model that answers differently, or fails, when it is asked again.
+              boolean again = asked.contains(p);
+              asked.add(p);
+              if (asked.size() == 5) {
+                throw new IllegalStateException("timeout");
+              }
+              return again ? "WINNER: A" : scripted.apply(p);
+            },
+            CASES,
+            QUICK);
+    assertEquals(720, asked.size());
+    assertTrue(out.contains("invalid 0.01 (2/360), judge calls 720"), out);
+    assertTrue(out.contains("Elo from the same 358 games"), out);
   }
 
   @Test
