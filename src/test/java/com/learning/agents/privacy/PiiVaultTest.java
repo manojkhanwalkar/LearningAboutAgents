@@ -142,4 +142,23 @@ class PiiVaultTest {
     assertEquals("restore-denied", last.action());
     assertEquals("(invalid-id)", last.requester());
   }
+
+  private static String arabic(String ascii) {
+    var out = new StringBuilder();
+    ascii
+        .chars()
+        .forEach(c -> out.appendCodePoint(Character.isDigit(c) ? 0x0660 + c - '0' : c));
+    return out.toString();
+  }
+
+  @Test
+  void numbersInOtherDigitsGetTheirOwnPlaceholders() {
+    vault.open("c1", "alice");
+    var redaction = PiiRedaction.rulesOnly(vault);
+    String text = "call " + arabic("020 7946 0321") + ", or " + arabic("020 7946 0999");
+    String safe = redaction.redact("c1", text);
+    assertEquals("call <PHONE_1>, or <PHONE_2>", safe);
+    assertEquals(text, vault.restore("c1", "alice", safe).text());
+    assertEquals("<PHONE_1>", redaction.redact("c1", "020 7946 0321"));
+  }
 }

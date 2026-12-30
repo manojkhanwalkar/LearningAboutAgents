@@ -65,7 +65,8 @@ index leaks nothing, and deleting a person later (chapter 116) has less to find.
   is ignored and counted (`ignoredModelLines`). If the model fails, the rules still run. Every occurrence of a value is
   redacted, and where it overlaps something a rule already found, the parts of it outside that find are redacted too.
 - **`PiiVault`** keeps the mapping per conversation. The same value gets the same placeholder inside a conversation and a
-  different one in another. Restoring runs an **access check** first (by default only the conversation's owner); a denied
+  different one in another (numbers are compared after the same folding detection uses, without separators, so a number
+  typed in Arabic-Indic digits matches its ASCII form). Restoring runs an **access check** first (by default only the conversation's owner); a denied
   request gets the text back unchanged, and the audit holds the conversation id, the requester id and a count, never a
   value. Only placeholders the vault issued for that conversation are restored. A user who types `<EMAIL_1>` gets
   nothing, because typed look-alikes are rewritten to `&lt;EMAIL_1&gt;` on the way in, and a token from another

@@ -240,6 +240,11 @@ public final class PiiRedaction {
     return new Folded(out.toString(), starts, ends);
   }
 
+  /** The normalised copy of {@code s} that the rules run on; {@link PiiVault} keys numbers by it. */
+  static String foldText(String s) {
+    return fold(s).text();
+  }
+
   // ---- rule detectors ---------------------------------------------------------------------
 
   /** True when {@code number} (digits only) passes the Luhn check. */
