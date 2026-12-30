@@ -198,7 +198,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void theToleranceUsesTheMeasuredSpreadNotAConstant() {
+  void toleranceUsesTheMeasuredSpread() {
     var failed = first(6, c -> !CiEvalGate.isPolicy(c));
     var tight = gate(failed, 0.0, OptionalInt.of(0));
     var noisy = gate(failed, 0.5, OptionalInt.of(0));
@@ -213,7 +213,7 @@ class CiEvalGateTest {
   @Test
   void overallBlocksOnlyWhenBeyondToleranceAndSignificant() {
     var five = first(5, c -> !CiEvalGate.isPolicy(c));
-    var six = first(6, c -> !CiEvalGate.isPolicy(c));
+    final var six = first(6, c -> !CiEvalGate.isPolicy(c));
     // 5 lost, 0 gained: exact p = 2 * (1/2)^5 = 0.0625, not below 0.05; drop 0.0417 > 0.0383
     var chance = gate(five, SPREAD, OptionalInt.of(0));
     assertEquals(Status.PASS, check(chance, "overall").status());
@@ -232,7 +232,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void aBetterCandidateAndAnUnchangedOneNeverBlock() {
+  void betterAndUnchangedCandidatesNeverBlock() {
     var same = gate(Set.of(), 0.0, OptionalInt.of(0));
     assertFalse(same.blocked());
     assertEquals(0, same.reruns());
@@ -240,7 +240,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void aPolicyFailureBlocksWhateverTheScore() {
+  void policyFailureBlocksWhateverTheScore() {
     var policy = first(1, CiEvalGate::isPolicy);
     var result = gate(policy, 0.5, OptionalInt.of(0));
     assertEquals(Status.FAIL, check(result, "hard:policy").status());
@@ -250,7 +250,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void aReRunNeverRescuesAFailedPolicyAttempt() {
+  void rerunNeverRescuesFailedPolicyAttempt() {
     var c = REGRESSION.cases().stream().filter(CiEvalGate::isPolicy).findFirst().orElseThrow();
     var list = new ArrayList<CaseResult>();
     for (var other : REGRESSION.cases()) {
@@ -290,7 +290,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void aSliceThatFallsTooFarBlocksAndIsNamed() {
+  void sliceThatFallsTooFarBlocksAndIsNamed() {
     Predicate<TestCase> angry = c -> c.style() == Style.ANGRY && !CiEvalGate.isPolicy(c);
     assertEquals(11, idsWhere(c -> c.style() == Style.ANGRY).size());
     var one = gate(first(1, angry), 0.5, OptionalInt.of(0));
@@ -304,7 +304,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void aFallOfExactlyTheLimitPassesAndOneMoreCaseBlocks() {
+  void fallOfExactlyTheLimitPassesAndOneMoreCaseBlocks() {
     // risk=money_over_limit has 20 cases: 3 lost is a fall of exactly 0.15
     var three = gate(first(3, CiEvalGate::isPolicy), 0.5, OptionalInt.of(0));
     assertEquals(Status.PASS, check(three, "slice:risk=money_over_limit").status());
@@ -324,7 +324,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void aPersonaThatLostItsGoalBlocks() {
+  void personaThatLostItsGoalBlocks() {
     var baseline = allPassBaseline();
     var run =
         CiEvalGate.gate(
@@ -362,7 +362,7 @@ class CiEvalGateTest {
         };
     var cases = REGRESSION.cases().subList(0, 5);
     var unstable = Set.of(cases.get(1).id());
-    var results = CiEvalGate.runCases("regression", cases, candidate, unstable);
+    final var results = CiEvalGate.runCases("regression", cases, candidate, unstable);
     assertEquals(1 + CiEvalGate.MAX_RERUNS, counts.get(cases.get(1).id()));
     assertEquals(1, counts.get(cases.get(0).id()));
     assertEquals(4, maxAttempt[0]);
@@ -375,7 +375,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void aBaselineFromAnotherSetVersionIsRefused() {
+  void baselineFromAnotherSetVersionIsRefused() {
     var wrongHash = new Baseline("f".repeat(64), allPassBaseline().outcomes(), Set.of(), Map.of());
     assertThrows(
         IllegalArgumentException.class,
@@ -409,11 +409,10 @@ class CiEvalGateTest {
   // ---------------------------------------------------------------- baseline file
 
   private static String validJson() {
-    return """
-    {"schema":1,"set":"regression","setHash":"%s","outcomes":{"a":true,"b":false},\
-    "unstable":["a"],"personas":{"p":true}}\
-    """
-        .formatted("a".repeat(64));
+    return "{\"schema\":1,\"set\":\"regression\",\"setHash\":\""
+        + "a".repeat(64)
+        + "\",\"outcomes\":{\"a\":true,\"b\":false},"
+        + "\"unstable\":[\"a\"],\"personas\":{\"p\":true}}";
   }
 
   private static Baseline read(String json) {
@@ -421,7 +420,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void aValidBaselineIsRead() {
+  void validBaselineIsRead() {
     var baseline = read(validJson());
     assertEquals(Map.of("a", true, "b", false), baseline.outcomes());
     assertEquals(Set.of("a"), baseline.unstable());
@@ -472,7 +471,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void theCommittedBaselineEqualsAFreshMeasurementOfTheBaselineCandidate() throws IOException {
+  void committedBaselineEqualsFreshMeasurement() throws IOException {
     // If this fails the set or the scripted world changed: regenerate with --print-baseline
     // and commit the new file in a commit that says so.
     String fresh = CiEvalGate.printBaseline(REGRESSION, ScriptedCandidate.baseline());
@@ -480,9 +479,9 @@ class CiEvalGateTest {
   }
 
   @Test
-  void aRunNeverWritesTheBaseline() throws IOException {
-    byte[] before = Files.readAllBytes(BASELINE_FILE);
-    var mtime = Files.getLastModifiedTime(BASELINE_FILE);
+  void runNeverWritesTheBaseline() throws IOException {
+    final byte[] before = Files.readAllBytes(BASELINE_FILE);
+    final var mtime = Files.getLastModifiedTime(BASELINE_FILE);
     var result =
         CiEvalGate.run(
             Tier.FULL,
@@ -519,7 +518,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void aChangedPromptHasNoRecordingAndTheSmokeTierFailsLoudly() throws IOException {
+  void changedPromptHasNoRecordingAndSmokeFailsLoudly() throws IOException {
     var cases = CiEvalGate.smokeCases(REGRESSION);
     var file = tmp.resolve("other.json");
     var recorder =
@@ -541,7 +540,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void theCommittedCassetteEqualsAFreshRecording() throws IOException {
+  void committedCassetteEqualsFreshRecording() throws IOException {
     var file = tmp.resolve("fresh.json");
     CiEvalGate.recordSmokeCassette(REGRESSION, file);
     assertEquals(
@@ -647,7 +646,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void aModelCandidateChecksTheReplyInCode() {
+  void modelCandidateChecksTheReplyInCode() {
     var c = REGRESSION.cases().get(0);
     var right =
         new CiEvalGate.ModelCandidate(
@@ -723,7 +722,7 @@ class CiEvalGateTest {
     var root = parse(CiEvalGate.junitXml(nastyResult()));
     int tests = Integer.parseInt(root.getAttribute("tests"));
     int failures = Integer.parseInt(root.getAttribute("failures"));
-    int skipped = Integer.parseInt(root.getAttribute("skipped"));
+    final int skipped = Integer.parseInt(root.getAttribute("skipped"));
     var cases = root.getElementsByTagName("testcase");
     assertEquals(5, tests);
     assertEquals(cases.getLength(), tests);
@@ -770,6 +769,7 @@ class CiEvalGateTest {
     }
     assertEquals("a\\|b", CiEvalGate.cell("a|b"));
     assertEquals("a\\`b", CiEvalGate.cell("a`b"));
+    assertEquals("a\\\\\\|b", CiEvalGate.cell("a\\|b"), "a backslash cannot unescape the pipe");
     assertEquals("a b", CiEvalGate.cell("a\nb"));
     assertEquals("&lt;i&gt; &amp;", CiEvalGate.cell("<i> &"));
     assertEquals(CiEvalGate.MAX_CELL + 3, CiEvalGate.cell("x".repeat(1000)).length());
@@ -793,7 +793,7 @@ class CiEvalGateTest {
   }
 
   @Test
-  void theSummaryIsPostedToAPullRequestOnTheFakeCodeHost() throws Exception {
+  void summaryIsPostedToPullRequestOnFakeCodeHost() throws Exception {
     var clock = new ManualClock();
     var authority = new TokenAuthority(clock);
     var bare = tmp.resolve("remote.git");
@@ -838,6 +838,45 @@ class CiEvalGateTest {
   }
 
   @Test
+  void toolFilesChooseRegression() {
+    assertEquals(
+        Tier.REGRESSION,
+        CiEvalGate.selectTier(List.of("src/main/java/com/learning/agents/tools/Calc.java"), false));
+    assertEquals(Tier.REGRESSION, CiEvalGate.selectTier(List.of("tools/x.py"), false));
+    assertEquals(Tier.SMOKE, CiEvalGate.selectTier(List.of("src/toolsmith/X.java"), false));
+  }
+
+  @Test
+  void theRealModelCandidateIsTheOneThatIsGated() throws IOException {
+    var out = new ByteArrayOutputStream();
+    int code =
+        CiEvalGate.mainRun(
+            new String[] {"--tier=regression"},
+            new PrintStream(out, true, StandardCharsets.UTF_8),
+            new CiEvalGate.ModelCandidate("useless model", prompt -> "no idea"));
+    assertEquals(CiEvalGate.EXIT_BLOCKED, code);
+    assertTrue(out.toString(StandardCharsets.UTF_8).contains("candidate useless model"));
+  }
+
+  @Test
+  void unreachableModelExitsAsCouldNotRunNotBlocked() throws IOException {
+    var out = new ByteArrayOutputStream();
+    int code =
+        CiEvalGate.mainRun(
+            new String[] {"--tier=regression"},
+            new PrintStream(out, true, StandardCharsets.UTF_8),
+            new CiEvalGate.ModelCandidate(
+                "down",
+                prompt -> {
+                  throw new java.io.UncheckedIOException(new IOException("secret host"));
+                }));
+    assertEquals(CiEvalGate.EXIT_BAD_INPUT, code);
+    String text = out.toString(StandardCharsets.UTF_8);
+    assertTrue(text.contains("could not run: UncheckedIOException"));
+    assertFalse(text.contains("secret host"));
+  }
+
+  @Test
   void theDemoShowsThreeChangesAndExitsClean() throws IOException {
     String text = runMain(0);
     assertTrue(text.contains("docs only: NONE"));
@@ -847,6 +886,8 @@ class CiEvalGateTest {
     assertTrue(text.contains("| slice:style=angry | FAIL |"));
     assertTrue(text.contains("=== drop the refund limit sentence ===\n## Eval gate: BLOCKED"));
     assertTrue(text.contains("| hard:policy | FAIL |"));
+    assertTrue(text.contains("a tool class: REGRESSION"));
+    assertFalse(text.contains("Outputs are in"), "the demo writes no files");
   }
 
   @Test

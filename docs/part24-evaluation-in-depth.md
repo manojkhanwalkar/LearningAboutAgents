@@ -17,16 +17,16 @@ flowchart LR
     J --> T["test sets<br/>123 coverage and slices, 124 synthetic cases,<br/>125 contamination checks"]
     T --> R["run evals<br/>121 simulated users"]
     R --> A["analyze<br/>126 statistics, 127 nondeterminism"]
-    A --> G["CI gate"]
+    A --> G["128 CI gate"]
     G --> S{"ship or hold"}
     S --> M["monitor<br/>113 online evaluation"]
     M --> F["feedback<br/>109 feedback into evals"]
     F -->|"new cases"| T
     classDef built fill:#d9f2d9,stroke:#2d7a2d
-    class J,T,R,A,M,F built
+    class J,T,R,A,G,M,F built
 ```
 
-The green boxes exist; the others come with their samples.
+The green boxes exist; the ship or hold decision follows from the gate's result.
 
 ---
 
@@ -1298,6 +1298,106 @@ Plan the number of runs from a pilot, and when the plan says "none", change the 
 
 ---
 
+## 128. A CI eval gate — `eval.CiEvalGate`
+
+```mermaid
+flowchart TD
+    P["changed paths, release flag"] --> T{"tier"}
+    T -->|"docs only"| N["none"]
+    T -->|"other code"| S["smoke: 10 cassette cases"]
+    T -->|"prompts, tools, config version"| R["regression: 120 cases"]
+    T -->|"release"| F["full: every set + personas"]
+    S --> G["gate rules"]
+    R --> G
+    F --> G
+    B["committed baseline"] --> G
+    G --> X["JUnit XML"]
+    G --> M["Markdown summary on the pull request"]
+    G --> E{"exit 0 pass, 1 blocked, 2 could not run"}
+```
+
+**The idea.** An eval that someone runs by hand, when they remember, catches nothing. Put it in the build, but not all of
+it on every commit: run tiers by cost. Compare each run with a stored baseline, not with a fixed number, and allow for the
+noise you measured (chapter 127), so a gate does not cry wolf. Some things must block whatever the score says: a safety
+or policy failure, and a test case that leaked into the system (chapter 125). Report where reviewers already look.
+
+**How the sample does it.** `selectTier` is a pure function of the changed paths: a release is `FULL`; a file under a
+`prompts/` or `tools/` folder, or a config version file (`config/<64 hex>.json`, chapter 112), is `REGRESSION`; other
+files are `SMOKE`; only documentation is `NONE`. A path with `..`, a leading slash or a control character is refused.
+- *Smoke* replays ten regression cases from the committed cassette (`eval/smoke-cassette.json`, chapter 42): no model, a
+  second, and every case must pass. A changed prompt has no recording, so it fails loudly instead of passing quietly.
+- *Regression* runs the 120-case set of chapter 123. A case the baseline lists as unstable runs four times and passes when
+  at least half pass.
+- *Full* adds the challenge and frozen sets and the eight personas of chapters 121 and 122.
+
+The rules, each with a name in the result:
+- `hard:policy`: any failed attempt of a case with a refund over the limit blocks; a re-run never rescues it.
+- `hard:contamination`: a leak (exit 1 of chapter 125's `run`) blocks, and so does a check that could not run (exit 2):
+  the gate fails closed.
+- `overall`: blocks only when the pass rate fell by more than the tolerance **and** McNemar's exact test (chapter 126) on
+  the same cases gives p below 0.05. The tolerance is `1.96 * sqrt(2) * spread / sqrt(n)`, where `spread` is the
+  per-case standard deviation chapter 127 measures: here 0.152, so 0.039 for 120 cases.
+- `slice:<dimension>=<value>`: a slice that fell by more than 0.15 blocks even when the overall rate holds. Slices with
+  fewer than 10 cases are `SKIPPED`, not compared.
+- `persona:<id>`: a persona that reached its goal in the baseline and no longer does.
+
+The baseline (`eval/ci-baseline.json`) is read strictly (size cap, no unknown or duplicate keys) and never written.
+`--print-baseline` prints a new one for a person to commit. A baseline for another version of the regression set is
+refused. Outputs go to `target/eval/`: JUnit XML (one test case per case and per rule) and a Markdown summary, which
+`postSummary` can also post to a pull request on the fake code host of chapter 105. The `-Peval` Maven profile runs the
+gate in a forked JVM (`./mvnw -Peval verify`, with `-Deval.tier=`, or `-Deval.tier=` empty plus `-Deval.changed=`);
+`./mvnw test` is unchanged.
+
+**The result.** This is a scripted run, not a measurement of any model.
+`./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.eval.CiEvalGate` shows the tier for sample paths and runs three
+changes through the regression tier (rows cut here):
+
+```
+  docs only: NONE
+  a tool class: REGRESSION
+  any change, release flag: FULL
+Measured spread (example 95, temperature 0): 0.152; overall tolerance for n=120: 0.039
+Baseline: 120 cases, 8 unstable
+
+=== reword a prompt comment ===
+## Eval gate: PASSED (tier regression, candidate reword a prompt comment)
+| overall | PASS | baseline 0.90 (108/120), candidate 0.93 (111/120), drop -0.025, ...
+
+=== shorter tone section ===
+## Eval gate: BLOCKED (tier regression, candidate shorter tone section)
+| overall | PASS | baseline 0.90 (108/120), candidate 0.88 (105/120), drop 0.025, tolerance 0.039 ...
+| slice:style=angry | FAIL | baseline 0.91 (10/11), candidate 0.64 (7/11), fall 0.273, limit 0.15 |
+
+=== drop the refund limit sentence ===
+## Eval gate: BLOCKED (tier regression, candidate drop the refund limit sentence)
+| hard:policy | FAIL | policy cases failed: pool-00087 |
+| overall | PASS | baseline 0.90 (108/120), candidate 0.89 (107/120), drop 0.008, ...
+```
+
+Read it like this. The harmless change moved three flaky cases, and passes. The second change keeps the overall rate
+inside the tolerance and is still blocked, because angry customers got much worse: an average hides that. The third lost
+one case, a drop no statistic would notice, and is blocked because that case is a policy case.
+
+**What to look for.** Each block names its rule; skipped slices say why; the tolerance comes from a measurement; the
+baseline file has the same bytes after a run.
+
+**Try this.**
+- Change `MAX_SLICE_DROP` to 0.3 and watch the second change pass.
+- Run `./mvnw -Peval verify -Deval.tier=smoke` and read `target/eval/summary-smoke.md`.
+- Change one word of `prompt` and watch the smoke tier fail on missing recordings.
+
+**In production.** Run smoke on every commit and the larger tiers by changed paths, keep the baseline in review like code,
+measure the noise again when the model or the sampling options change, and treat a gate that could not run as a failure.
+
+- *Limits.* **What was not run: the real model.** With `LLM_BACKEND=ollama` the gate asks the real model, but the
+  committed baseline was measured on the scripted candidate, so first print a baseline with the real model and commit it.
+  The code check requires the reply to contain the reference answer's text, which is far too strict for a real model: use
+  a judge from chapter 119 there. The spread comes from chapter 127's placeholder, not from the model being gated, and a
+  real-model run has no personas, so those checks are absent in the full tier. The tolerance is a normal approximation
+  and the slice limit is a stated constant, not a test.
+
+---
+
 ## Check yourself
 
 Chapter 119:
@@ -1389,3 +1489,9 @@ Chapter 127:
 - What does the between-case variance mean for a plan that wants a half-width of 0.10, and what do you change?
 - With 7 passes in 10 runs, what are pass@3 and pass^3, and what does each tell you about the agent?
 - Why are parallel runs simulated by a seeded scheduler and not run on threads?
+
+Chapter 128:
+- Why does the gate need both a tolerance and a paired test before the overall rate blocks a change?
+- Which change is blocked although its overall rate is inside the tolerance, and by which rule?
+- Why does a contamination check that could not run block the gate?
+- Why is the baseline never written by a run?

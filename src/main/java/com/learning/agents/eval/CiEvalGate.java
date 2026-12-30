@@ -5,6 +5,7 @@ import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.MapperFeature;
 import com.fasterxml.jackson.databind.SerializationFeature;
 import com.fasterxml.jackson.databind.json.JsonMapper;
+import com.learning.agents.OllamaConfig;
 import com.learning.agents.eval.LabDataset.Risk;
 import com.learning.agents.fakes.CodeHostService;
 import com.learning.agents.llm.HashingEmbeddingModel;
@@ -153,14 +154,14 @@ public final class CiEvalGate {
    *
    * <ol>
    *   <li>{@code release}: FULL.
-   *   <li>a path under a {@code prompts/} folder, or a config version file (a {@code <64 hex>.json}
-   *       file in a {@code config/} or {@code configs/} folder, the layout of {@code
-   *       service.ConfigRegistry}): REGRESSION.
+   *   <li>a path under a {@code prompts/} or {@code tools/} folder, or a config version file (a
+   *       {@code <64 hex>.json} file in a {@code config/} or {@code configs/} folder, the layout of
+   *       {@code service.ConfigRegistry}): REGRESSION.
    *   <li>a path under {@code docs/} or a top-level {@code .md} file: documentation only.
    *   <li>any other path: SMOKE.
    * </ol>
    *
-   * No paths, or documentation only and no release: NONE.
+   * <p>No paths, or documentation only and no release: NONE.
    *
    * @throws IllegalArgumentException for a bad path or more than {@value #MAX_PATHS} paths
    */
@@ -203,13 +204,17 @@ public final class CiEvalGate {
   }
 
   private static Tier classify(String p) {
-    if (p.startsWith("prompts/") || p.contains("/prompts/") || isConfigVersion(p)) {
+    if (inFolder(p, "prompts") || inFolder(p, "tools") || isConfigVersion(p)) {
       return Tier.REGRESSION;
     }
     if (p.startsWith("docs/") || (p.endsWith(".md") && !p.contains("/"))) {
       return Tier.NONE;
     }
     return Tier.SMOKE;
+  }
+
+  private static boolean inFolder(String p, String folder) {
+    return p.startsWith(folder + "/") || p.contains("/" + folder + "/");
   }
 
   private static boolean isConfigVersion(String p) {
@@ -904,7 +909,6 @@ public final class CiEvalGate {
     var results = new ArrayList<CaseResult>();
     var personas = Map.<String, Boolean>of();
     switch (tier) {
-      case NONE -> {}
       case SMOKE -> {
         var cases = smokeCases(regression);
         results.addAll(smokeCassette == null ? runSmoke(cases) : runSmoke(smokeCassette, cases));
@@ -918,6 +922,9 @@ public final class CiEvalGate {
             runCases("challenge", TestSetDesign.challengeSet().cases(), candidate, Set.of()));
         results.addAll(runCases("frozen", TestSetDesign.frozenSet().cases(), candidate, Set.of()));
         personas = candidate.personaOutcomes();
+      }
+      default -> {
+        // NONE runs nothing.
       }
     }
     return gate(
@@ -1002,7 +1009,7 @@ public final class CiEvalGate {
               .append(xml(c.detail()))
               .append("</failure>\n  </testcase>\n");
         }
-        case SKIPPED -> {
+        default -> { // SKIPPED
           skipped++;
           body.append(">\n    <skipped message=\"").append(xml(c.detail())).append("\"/>\n");
           body.append("  </testcase>\n");
@@ -1098,6 +1105,7 @@ public final class CiEvalGate {
     String flat = CONTROL.matcher(text).replaceAll(" ");
     String capped = flat.length() > MAX_CELL ? flat.substring(0, MAX_CELL) + "..." : flat;
     return capped
+        .replace("\\", "\\\\")
         .replace("&", "&amp;")
         .replace("<", "&lt;")
         .replace(">", "&gt;")
@@ -1199,6 +1207,17 @@ public final class CiEvalGate {
   }
 
   /**
+   * The candidate under test: the scripted stand-in, or with {@code LLM_BACKEND=ollama} the real
+   * model. The committed baseline was measured on the scripted one, so print and commit a baseline
+   * from the real model before trusting a real comparison.
+   */
+  private static Candidate currentCandidate() {
+    return LlmProvider.resolveBackend(
+        ScriptedCandidate.baseline().withNoise("current tree", 2L),
+        () -> new ModelCandidate("current tree", OllamaConfig.chatModel()::chat));
+  }
+
+  /**
    * With no arguments, prints the tier for sample changed paths and runs three changes through the
    * gate. Arguments: {@code --changed=a,b}, {@code --release=true}, {@code --tier=regression}
    * (forces a tier), {@code --print-baseline}, {@code --print-cassette}. Exits only with a non-zero
@@ -1212,6 +1231,10 @@ public final class CiEvalGate {
   }
 
   static int mainRun(String[] args, PrintStream out) throws IOException {
+    return mainRun(args, out, currentCandidate());
+  }
+
+  static int mainRun(String[] args, PrintStream out, Candidate current) throws IOException {
     String changed = null;
     String tierName = null;
     boolean release = false;
@@ -1236,7 +1259,8 @@ public final class CiEvalGate {
       }
     }
     if (printBaseline) {
-      out.print(printBaseline(TestSetDesign.regressionSet(), ScriptedCandidate.baseline()));
+      var measured = current instanceof ModelCandidate ? current : ScriptedCandidate.baseline();
+      out.print(printBaseline(TestSetDesign.regressionSet(), measured));
       return EXIT_PASS;
     }
     if (printCassette) {
@@ -1262,12 +1286,16 @@ public final class CiEvalGate {
             changed == null || changed.isBlank() ? List.<String>of() : List.of(changed.split(","));
         tier = selectTier(paths, release);
       }
-      var result = runOne(tier, ScriptedCandidate.baseline().withNoise("current tree", 2L));
+      var result = runOne(tier, current);
       out.println(markdown(result));
       writeOutputs(result);
       return exitCode(result);
     } catch (IllegalArgumentException | IllegalStateException e) {
       out.println("Bad input: " + e.getClass().getSimpleName());
+      return EXIT_BAD_INPUT;
+    } catch (RuntimeException e) {
+      // A model that cannot be reached must not look like a blocked change (exit 1).
+      out.println("The gate could not run: " + e.getClass().getSimpleName());
       return EXIT_BAD_INPUT;
     }
   }
@@ -1319,7 +1347,7 @@ public final class CiEvalGate {
       out.println("\n=== " + change.name() + " ===");
       out.println(markdown(result));
     }
-    out.println("\nThe baseline file was only read. Outputs are in " + OUTPUT_DIR + "/.");
+    out.println("\nThe baseline file was only read.");
     return EXIT_PASS;
   }
 }

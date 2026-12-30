@@ -633,7 +633,7 @@ class SyntheticCasesTest {
   }
 
   @Test
-  void similarityExactlyAtTheThresholdIsADuplicate() {
+  void similarityExactlyAtThresholdCountsAsDuplicate() {
     // cosine 0.9 between (1,0,0,0) and (9,3,3,1)/10 maps to 0.95, the threshold.
     var vectors = new HashMap<String, float[]>();
     vectors.put("How much does Ledger Team cost? first", new float[] {1, 0, 0, 0});
@@ -668,7 +668,7 @@ class SyntheticCasesTest {
   }
 
   @Test
-  void aRejectionOnTheLastAllowedAttemptEndsTheCellWithoutTheStoppedFlag() {
+  void rejectionOnLastAllowedAttemptEndsCellNotStopped() {
     var replies = new ArrayList<String>();
     for (int i = 1; i <= 4; i++) {
       replies.add(good("n" + i));
