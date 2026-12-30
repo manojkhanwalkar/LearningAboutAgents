@@ -40,8 +40,9 @@ visible: every step is typed as code, LLM, human or wait, in its Javadoc and in 
   carries an idempotency key built from the hire's email, so a retry or a rerun after a crash creates nothing twice.
   Bodies are written with their fields in a fixed order: `Map.of` iterates differently in each JVM, and a service
   refuses a known key sent with a different body.
-  A `5xx` or network error is retried with full-jitter backoff, at most `CODE_ATTEMPTS = 3`; a `4xx` stops at once. A
-  step that runs out of attempts **stops the process** with its reason (`stopped: create_accounts failed: ...`).
+  A `5xx` or network error is retried with full-jitter backoff, at most `CODE_ATTEMPTS = 3`; a `429` is retried after
+  its `Retry-After` (up to 60 s); any other `4xx` stops at once. A step that runs out of attempts, or a service that
+  answers without an id, **stops the process** with its reason (`stopped: create_accounts failed: ...`).
 - **The wait and its deadline.** Each tick resumes `await_laptop`, which asks the warehouse whether the laptop shipped.
   At `LAPTOP_DEADLINE = 3 days` after the order, and not a minute before, it escalates to IT, once: the LLM drafts the
   message (a template if the draft is empty or the call fails), cut to the task tracker's 200-character title limit,

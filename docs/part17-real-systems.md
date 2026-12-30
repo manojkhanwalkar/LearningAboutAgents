@@ -181,8 +181,9 @@ format. A tool layer that handles these keeps the model from seeing the mess, an
 retries a refund after a timeout may refund twice.
 
 **How the sample does it.**
-- **One retry layer, with rules** (`send`). `429` waits exactly the `Retry-After` seconds it was given (one second if
-  the header is missing or not a number) and fails if it asks for more than `MAX_RETRY_AFTER = 60 s`. `5xx`, connection
+- **One retry layer, with rules** (`send`). `429` waits exactly the `Retry-After` it was given, in seconds or as an HTTP
+  date measured from the reply's `date` header (one second if the header is missing) and fails if it asks for more than
+  `MAX_RETRY_AFTER = 60 s` or cannot be read. `5xx`, connection
   errors and timeouts back off with **full jitter**: a random wait between zero and a ceiling of 200 ms that doubles per
   retry up to 5 s, the rule of chapter 30. Other `4xx` answers are never retried. `MAX_ATTEMPTS = 4` per call, the first
   included.
@@ -237,7 +238,7 @@ the format changed, with the details in the warning, not in the prompt.
 - *Why a warning and an error.* The error tells the model to stop using this tool now; the warning tells the operator
   the contract changed. Silently mapping `total_due` to `amount_due` would hide the change until it mattered.
 - *Limits.* The jitter source is seeded, so runs repeat. There is one retry layer: the HTTP client below does not
-  retry. A `Retry-After` given as a date is read as one second. `HttpJson` streams each body and stops reading one
+  retry. `HttpJson` streams each body and stops reading one
   char past `MAX_RESPONSE_CHARS = 100000`; such an answer is a tool error and is not retried.
 
 **What to look for.** `rate-limit waits 1` and `retries 2` in run 1; one tool call in run 2; the warning naming

@@ -22,6 +22,7 @@ import java.util.Map;
 import java.util.Set;
 import java.util.function.Function;
 import org.bsc.langgraph4j.CompiledGraph;
+import org.bsc.langgraph4j.GraphInput;
 import org.bsc.langgraph4j.StateGraph;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
@@ -185,6 +186,50 @@ class HybridWorkflowTest {
     var state = begin(graph(HybridWorkflow.placeholder()));
     assertEquals(OnboardingState.WAITING_LAPTOP, state.status());
     assertEquals(2, state.steps().get(0).retries());
+  }
+
+  @Test
+  void rateLimitedOrderIsRetriedAfterTheWaitItWasGiven() throws Exception {
+    fakes.warehouse().faults().rateLimit("/equipment-orders", 1, 1);
+    var before = clock.instant();
+    var state = begin(graph(HybridWorkflow.placeholder()));
+    assertEquals(OnboardingState.WAITING_LAPTOP, state.status(), state.status());
+    assertEquals(1, state.steps().getLast().retries());
+    assertEquals(before.plusSeconds(1), clock.instant());
+  }
+
+  @Test
+  void fullDirectoryStopsTheProcess() throws Exception {
+    var http = new HttpJson(Duration.ofSeconds(5));
+    String token = fakes.tokenFor("filler", Set.of("calendar:write")).accessToken();
+    fakes.calendar().rateLimit(100_000, 100_000);
+    int status = 201;
+    for (int i = 0; i < 2_000 && status == 201; i++) {
+      status =
+          http.send(
+                  "POST",
+                  fakes.calendar().baseUri().resolve("/users"),
+                  Map.of("Authorization", "Bearer " + token),
+                  "{\"name\":\"n\",\"email\":\"n" + i + "@example.com\"}",
+                  "application/json")
+              .status();
+    }
+    assertEquals(409, status);
+    var state = begin(graph(HybridWorkflow.placeholder()));
+    assertTrue(state.status().startsWith("stopped: create_accounts failed"), state.status());
+  }
+
+  @Test
+  void unreadDecisionKeepsThePlanWaitingForTheManager() throws Exception {
+    var graph = graph(HybridWorkflow.placeholder());
+    var state = begin(graph);
+    fakes.warehouse().ship(state.equipmentId());
+    state = HybridWorkflow.resume(graph);
+    var next =
+        graph.updateState(
+            HybridWorkflow.config(), Map.of(OnboardingState.REVIEW, "no, not yet"));
+    state = graph.invoke(GraphInput.resume(), next).orElseThrow();
+    assertEquals(OnboardingState.WAITING_REVIEW, state.status(), state.status());
   }
 
   @Test

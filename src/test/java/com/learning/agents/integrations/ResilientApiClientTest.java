@@ -87,12 +87,27 @@ class ResilientApiClientTest {
   }
 
   @Test
-  void unreadableRetryAfterMeansOneSecond() {
+  void unreadableRetryAfterIsOverTheCapAndMissingOneMeansOneSecond() {
     var reply = new HttpJson.Reply(429, Map.of("retry-after", "Wed, 21 Oct 2026"), "");
-    assertEquals(Duration.ofSeconds(1), ResilientApiClient.retryAfter(reply));
+    assertTrue(
+        ResilientApiClient.retryAfter(reply).compareTo(ResilientApiClient.MAX_RETRY_AFTER) > 0);
     assertEquals(
         Duration.ofSeconds(1),
         ResilientApiClient.retryAfter(new HttpJson.Reply(429, Map.of(), "")));
+  }
+
+  @Test
+  void retryAfterDateIsMeasuredFromTheReplyDate() {
+    var reply =
+        new HttpJson.Reply(
+            429,
+            Map.of(
+                "date",
+                "Wed, 21 Oct 2026 07:28:00 GMT",
+                "retry-after",
+                "Wed, 21 Oct 2026 07:28:30 GMT"),
+            "");
+    assertEquals(Duration.ofSeconds(30), ResilientApiClient.retryAfter(reply));
   }
 
   @Test
