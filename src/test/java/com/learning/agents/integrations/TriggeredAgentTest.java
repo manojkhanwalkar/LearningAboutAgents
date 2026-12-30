@@ -198,6 +198,52 @@ class TriggeredAgentTest {
   }
 
   @Test
+  void badRowIsSkippedAndLaterEventsAreStillHandled(@TempDir Path dir) throws Exception {
+    String row =
+        "{\"id\":\"%s\",\"ticket_id\":\"%s\",\"version\":1,\"type\":\"%s\",\"subject\":\"s\"}";
+    String page =
+        "{\"data\":["
+            + String.format(row, "e1", "t1", "ticket.updated")
+            + ","
+            + String.format(row, "e2", "t2", "customer.updated")
+            + ","
+            + String.format(row, "e3", "t3", "ticket.updated")
+            + "],\"next_cursor\":\"Mw\",\"has_more\":false}";
+    Path cursor = dir.resolve("cursor");
+    var processor = processor(p -> "");
+    assertEquals(2, poll(page, cursor, processor));
+    assertEquals("Mw", Files.readString(cursor));
+    assertTrue(
+        processor.log().stream()
+            .anyMatch(h -> h.eventId().equals("e2") && h.outcome().contains("malformed")),
+        processor.log().toString());
+    assertThrows(
+        IOException.class, () -> poll("{\"next_cursor\":\"Mw\"}", cursor, processor));
+  }
+
+  private int poll(String page, Path cursor, EventProcessor processor) throws Exception {
+    var server =
+        com.sun.net.httpserver.HttpServer.create(
+            new java.net.InetSocketAddress(java.net.InetAddress.getLoopbackAddress(), 0), 0);
+    byte[] bytes = page.getBytes(StandardCharsets.UTF_8);
+    server.createContext(
+        "/events",
+        ex -> {
+          try (ex) {
+            ex.sendResponseHeaders(200, bytes.length);
+            ex.getResponseBody().write(bytes);
+          }
+        });
+    server.start();
+    try {
+      var uri = java.net.URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/");
+      return new EventPoller(http, uri, token, cursor, processor).poll();
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  @Test
   void pollerKeepsItsCursorWhenNextCursorIsBad(@TempDir Path dir) throws Exception {
     var server =
         com.sun.net.httpserver.HttpServer.create(

@@ -292,7 +292,8 @@ wait), handling **each event once**, and coping with events that arrive **out of
   skips a version is **held** until the missing one arrives, then released in order. At most `MAX_HELD = 10` are held per
   ticket; past that the oldest is handled out of turn (the log says so) and the versions right after it follow in
   order. A model failure is logged and the worker goes on to the next event, and the log keeps only the last
-  `MAX_LOG = 1000` outcomes, so a flood of refused deliveries cannot grow memory.
+  `MAX_LOG = 1000` outcomes, so a flood of refused deliveries cannot grow memory. The poller skips and logs a row that is not a
+  ticket event (a new event type, say), so one row cannot hold back the events after it.
 - **The agent.** For each event the model picks tags and writes one note. The subject is cut to 300 characters, its
   line breaks flattened, and escaped inside `<subject>` tags. Tags must come from an allowlist (at most 3), the note is
   cut to 200 characters, and code makes both calls; the note carries `Idempotency-Key: note-<event id>`.
