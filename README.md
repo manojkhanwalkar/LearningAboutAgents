@@ -336,8 +336,9 @@ Read both in [Part 23](docs/part23-privacy-and-local-models.md). Unlike most sam
 The earlier evaluation samples score answers, tool-call paths, retrieval and live traffic. These samples ask whether
 those scores can be trusted. They run on one shared lab dataset (60 cases of the Fernhill support agent, with the outputs
 of three agent versions and labels from two annotators) and on scripted replies, so their numbers can be compared and
-need no model. Follow them in order on the evaluation path in
-[Reading paths](docs/README.md#reading-paths) and read the chapters in [Part 24](docs/part24-evaluation-in-depth.md).
+need no model. Start from the evaluation path in
+[Reading paths](docs/README.md#reading-paths), which gives the order to follow them in, and read the chapters in
+[Part 24](docs/part24-evaluation-in-depth.md).
 
 | Example | Concept | Run |
 |---|---|---|
@@ -351,6 +352,9 @@ need no model. Follow them in order on the evaluation path in
 | `eval.EvalStatistics` | **Statistics for evals**: paired tests, intervals on differences, sample-size planning, multiple-comparison correction, case-level bootstrap and a cost planner, each shown on simulations with known answers. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.EvalStatistics` |
 | `eval.NondeterminismLab` | **Nondeterminism**: per-case pass rates over repeated runs, variation by temperature, seed, order, parallelism and harness randomness, unstable cases and the runs per case decisions need. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.NondeterminismLab` |
 | `eval.CiEvalGate` | **A CI eval gate**: smoke, regression and full tiers chosen by changed files, hard rules, noise-aware regression and slice checks, a committed baseline, JUnit XML and a pull-request summary. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.CiEvalGate` |
+| `eval.AnnotationWorkflow` | **Annotation workflow**: rubric guidelines, a console labelling tool, overlap and known-answer checks, kappa and Krippendorff’s alpha, adjudication and measured guideline revisions. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.AnnotationWorkflow` |
+| `eval.PairwiseArena` | **Pairwise arena**: both-orders pairwise judging, Bradley-Terry strengths with intervals, Elo order dependence, adaptive pairing and agreement with human preferences. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.PairwiseArena` |
+| `eval.EvalProgram` | **A complete eval program**: a metrics tree, validated judges, single-turn, multi-turn and pairwise runs, paired statistics and slice checks, ending in a release report with a ship or hold decision. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.EvalProgram` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
