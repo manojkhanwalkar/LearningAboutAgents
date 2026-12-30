@@ -196,11 +196,14 @@ and when, with no word about the outcome. After the handoff the agent does nothi
   person label, unsure counts as not triggered: the keyword rule and the other triggers still cover them. A model
   that throws is treated as all labels unsure. The model never acts: it can only choose a label.
 - **Frustration needs two turns.** Two consecutive `high` labels fire it; one `high` followed by a calm turn does not.
-- **Customer text is untrusted.** Each turn is flattened (control characters become spaces), cut to 500 characters,
-  escaped with `PromptText.escape` and placed inside `<customer>` tags that the prompt calls data. A case holds at most
+- **Customer text is untrusted.** Each turn is flattened (control characters become spaces), a long one is shown to the
+  model as its first and last 500 characters, escaped with `PromptText.escape` and placed inside `<customer>` tags that
+  the prompt calls data. The keyword rule reads up to 20,000 characters; a message the model could not see whole is
+  handed over (`LOW_CONFIDENCE`) rather than answered. A case holds at most
   20 turns (the next one escalates as `TURN_LIMIT`) and the agent at most 1,000 cases.
 - **The handoff package** (`Handoff`): a one-paragraph summary, the customer's and the order's facts from the company
-  records, what the agent tried, why it stopped, a suggested next step per trigger, and the time from the injected clock.
+  records, what the agent tried, why it stopped, a suggested next step per trigger, the time from the injected clock and
+  what the customer wrote in each turn.
   The summary quotes only the first 120 characters of the last message.
 - **The customer's message is a fixed template**, not model text: "A member of our team will take over your case and
   get in touch by 2026-03-02 11:00 UTC (within 2 hours)...", with the time from the clock plus the SLA. A test checks
@@ -214,7 +217,7 @@ and when, with no word about the outcome. After the handoff the agent does nothi
   outcome.
 
 **Run it** (scripted labels and conversations, not a measurement; no Ollama is needed; the output below leaves out the
-customer, order and next-step lines of each package):
+messages, customer, order and next-step lines of each package):
 
 ```bash
 ./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.human.EscalationAgent

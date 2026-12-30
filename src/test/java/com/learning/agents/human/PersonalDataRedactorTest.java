@@ -56,4 +56,20 @@ class PersonalDataRedactorTest {
     assertTrue(redactor.containsPersonalData("mail a@b.co"));
     assertFalse(redactor.containsPersonalData(once));
   }
+
+  @Test
+  void numbersWithUnusualSeparatorsAreReplaced() {
+    String nbsp = Character.toString(0xA0);
+    for (String sep : new String[] {nbsp, Character.toString(0x202F), Character.toString(0x2011),
+        "\t", "\n"}) {
+      String card = String.join(sep, "4111", "1111", "1111", "1111");
+      assertEquals("card [CARD].", redactor.redact("card " + card + "."), sep);
+    }
+    assertEquals(
+        "call [PHONE] now",
+        redactor.redact("call " + String.join(nbsp, "+1", "415", "555", "0132") + " now"));
+    assertEquals(
+        "card [CARD]", redactor.redact("card 4111 11" + Character.toString(0x200B) + "11 1111 1111"));
+    assertEquals("on 2026-03-02\n2026-03-03", redactor.redact("on 2026-03-02\n2026-03-03"));
+  }
 }

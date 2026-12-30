@@ -15,7 +15,8 @@ import java.util.regex.Pattern;
  *   <li>email addresses, including ones with non-ASCII letters, with {@code [EMAIL]};
  *   <li>IBAN-like account ids (two capital letters, two digits, then 10 to 30 letters or digits,
  *       compact or in groups of four) with {@code [ACCOUNT]};
- *   <li>card-like digit runs (13 to 19 digits, with spaces or hyphens between) with {@code [CARD]};
+ *   <li>card-like digit runs (13 to 19 digits, with any one space, tab, line break, dot or dash
+ *       between) with {@code [CARD]}; invisible format characters are removed first;
  *   <li>phone-like numbers (7 or more digits in groups, an optional country code) with {@code
  *       [PHONE]}; ISO dates such as {@code 2026-03-02} are left alone;
  *   <li>any other run of 7 or more digits without separators, with an optional {@code +}, with
@@ -32,22 +33,36 @@ import java.util.regex.Pattern;
  */
 public final class PersonalDataRedactor {
 
+  /** One separator between groups: any space (also no-break), tab, line break, dot or dash. */
+  private static final String SEP = "[\\p{Zs}\\t\\r\\n.\\p{Pd}]";
+
+  private static final Pattern FORMAT = Pattern.compile("\\p{Cf}");
   private static final Pattern EMAIL =
       Pattern.compile(
           "[\\p{L}\\p{N}._%+-]{1,64}@[\\p{L}\\p{N}-]{1,63}(?:\\.[\\p{L}\\p{N}-]{1,63}){1,5}");
   private static final Pattern IBAN =
       Pattern.compile(
-          "(?<![\\p{L}\\p{N}])[A-Z]{2}\\d{2}(?:[A-Z0-9]{10,30}|(?: [A-Z0-9]{4}){2,7}(?:"
-              + " [A-Z0-9]{1,4})?)(?![\\p{L}\\p{N}])");
-  private static final Pattern CARD = Pattern.compile("(?<!\\d)(?:\\d[ -]?){12,18}\\d(?!\\d)");
+          "(?<![\\p{L}\\p{N}])[A-Z]{2}\\d{2}(?:[A-Z0-9]{10,30}|(?:"
+              + SEP
+              + "[A-Z0-9]{4}){2,7}(?:"
+              + SEP
+              + "[A-Z0-9]{1,4})?)(?![\\p{L}\\p{N}])");
+  private static final Pattern CARD =
+      Pattern.compile("(?<!\\d)(?:\\d" + SEP + "?){12,18}\\d(?!\\d)");
   private static final Pattern PHONE =
       Pattern.compile(
-          "(?<![\\w+])(?:\\+\\d{1,3}[ .-]?)?(?:\\(\\d{2,4}\\)[ .-]?)?\\d{2,4}(?:["
-              + " .-]\\d{2,4}){1,4}(?!\\w)");
+          "(?<![\\w+])(?:\\+\\d{1,3}"
+              + SEP
+              + "?)?(?:\\(\\d{2,4}\\)"
+              + SEP
+              + "?)?\\d{2,4}(?:"
+              + SEP
+              + "\\d{2,4}){1,4}(?!\\w)");
   private static final Pattern DIGIT_RUN =
       Pattern.compile("(?<![\\p{L}\\p{N}+])\\+?\\d{7,}(?![\\p{L}\\p{N}])");
   private static final int MAX_PHONE_RUN = 15;
-  private static final Pattern ISO_DATE = Pattern.compile("\\d{4}-\\d{2}-\\d{2}");
+  private static final Pattern ISO_DATE =
+      Pattern.compile("(?<![\\d\\p{Pd}])\\d{4}\\p{Pd}\\d{2}\\p{Pd}\\d{2}(?![\\d\\p{Pd}])");
   private static final Pattern SPACES = Pattern.compile(" +");
   private static final int MIN_NAME_PART = 4;
   private static final int MIN_PHONE_DIGITS = 7;
@@ -84,8 +99,21 @@ public final class PersonalDataRedactor {
    * digit runs and known names replaced by placeholders.
    */
   public String redact(String text) {
-    String out = EMAIL.matcher(text).replaceAll("[EMAIL]");
-    out = IBAN.matcher(out).replaceAll("[ACCOUNT]");
+    String out = EMAIL.matcher(visible(text)).replaceAll("[EMAIL]");
+    // ISO dates stay; numbers are looked for between them, so two dates never add up to a card.
+    var numbers = new StringBuilder();
+    var date = ISO_DATE.matcher(out);
+    int from = 0;
+    while (date.find()) {
+      numbers.append(redactNumbers(out.substring(from, date.start()))).append(date.group());
+      from = date.end();
+    }
+    numbers.append(redactNumbers(out.substring(from)));
+    return names.matcher(numbers).replaceAll("[NAME]");
+  }
+
+  private static String redactNumbers(String text) {
+    String out = IBAN.matcher(text).replaceAll("[ACCOUNT]");
     out =
         CARD.matcher(out)
             .replaceAll(
@@ -94,19 +122,21 @@ public final class PersonalDataRedactor {
         PHONE
             .matcher(out)
             .replaceAll(m ->
-                digits(m.group()) >= MIN_PHONE_DIGITS && !ISO_DATE.matcher(m.group()).matches()
+                digits(m.group()) >= MIN_PHONE_DIGITS
                     ? "[PHONE]"
                     : Matcher.quoteReplacement(m.group()));
-    out =
-        DIGIT_RUN
-            .matcher(out)
-            .replaceAll(m -> digits(m.group()) <= MAX_PHONE_RUN ? "[PHONE]" : "[NUMBER]");
-    return names.matcher(out).replaceAll("[NAME]");
+    return DIGIT_RUN
+        .matcher(out)
+        .replaceAll(m -> digits(m.group()) <= MAX_PHONE_RUN ? "[PHONE]" : "[NUMBER]");
   }
 
   /** True when {@code text} still holds something this redactor would replace. */
   public boolean containsPersonalData(String text) {
-    return !redact(text).equals(text);
+    return !redact(text).equals(visible(text));
+  }
+
+  private static String visible(String text) {
+    return FORMAT.matcher(text).replaceAll("");
   }
 
   private static int digits(String s) {

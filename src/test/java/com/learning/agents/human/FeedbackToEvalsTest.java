@@ -673,4 +673,17 @@ class FeedbackToEvalsTest {
     assertTrue(printed.contains("nothing was checked"), printed);
     assertFalse(printed.contains("no regressions"), printed);
   }
+
+  @Test
+  void cardSplitByControlCharactersNeverReachesTheModel() throws IOException {
+    var prompts = new ArrayList<String>();
+    var p =
+        pipeline(prompt -> {
+          prompts.add(prompt);
+          return reply("WRONG_FACT", "x", "none");
+        });
+    String bell = Character.toString(7);
+    p.intake(List.of(fb("a", "pay " + String.join(bell, "4111", "1111", "1111", "1111"))));
+    assertFalse(prompts.get(0).contains("4111 1111"), prompts.get(0));
+  }
 }

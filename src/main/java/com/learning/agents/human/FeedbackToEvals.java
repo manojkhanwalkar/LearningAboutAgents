@@ -465,11 +465,10 @@ public final class FeedbackToEvals {
   }
 
   private String clean(String text, int max) {
-    String redacted =
-        redactor.redact(
-            // cut first, with room to spare, so redaction never scans a huge input
-            PromptText.truncate(text == null ? "" : text, 4 * max));
-    return PromptText.truncate(PromptText.flatten(redacted).strip(), max);
+    // Cut first, with room to spare, so redaction never scans a huge input; flatten before
+    // redacting, so a number split by control characters is seen as it will be shown.
+    String flat = PromptText.flatten(PromptText.truncate(text == null ? "" : text, 4 * max));
+    return PromptText.truncate(redactor.redact(flat).strip(), max);
   }
 
   private static String kindList() {
