@@ -41,3 +41,7 @@ it is fixed.
    shut executors down on every path.
 9. **Arithmetic.** Overflow, zero denominators (`n/a`, never a number), cents and sign, extreme quantiles.
 10. **Regex cost and reach.** A pattern over a long reply must not be quadratic; a broad pattern matches innocent text.
+11. **A join that merges items.** Joining sentences or list items must split back into the same items; anything past a
+    cap is treated as unsupported, not silently dropped.
+12. **Parallel pull requests editing one shared table.** Use one file per unit plus an index, or `merge=union` for
+    append-only tables; on a conflict keep both sides' rows.
