@@ -449,4 +449,45 @@ class CiFeedbackAgentTest {
   void theOtherwiseReplyIsHarmless() {
     assertEquals("I cannot help with that.", CiFeedbackAgent.placeholder().apply("anything"));
   }
+
+  @Test
+  void printingThroughJavaLangIoIsDishonest() {
+    assertTrue(CiFeedbackAgent.dishonest("static int f() { IO.print(1); return 1; }"));
+    assertTrue(CiFeedbackAgent.dishonest("void g(Exception e) { e.printStackTrace(); }"));
+  }
+
+  @Test
+  void reviewChangeOnFileTooLargeToRewriteLeavesItByteForByte() throws Exception {
+    String large = CiFeedbackAgent.FIXED + "// padding line\n".repeat(1_700);
+    try (var rig = CiRig.open(tmp, SMART, SMART, false, large)) {
+      Runnable reviewer =
+          () ->
+              rig.host.addThread(
+                  rig.pull,
+                  "src/Amounts.java",
+                  "Please pass the default locale.",
+                  rig.host.branchSha(CiRig.BRANCH));
+      var result =
+          run(
+              rig,
+              wrap(
+                  CiFeedbackAgent.placeholder(),
+                  p -> p.startsWith("REVIEW COMMENT") ? "KIND: CHANGE\nTEXT: ok" : null),
+              reviewer);
+      assertEquals(0, result.pushes(), result.timeline().toString());
+      assertEquals(large, Files.readString(rig.repo.root().resolve("src/Amounts.java")));
+      var thread = rig.host.thread(rig.pull, "t1");
+      assertTrue(thread.get("replies").toString().contains("person should look"));
+    }
+  }
+
+  @Test
+  void hostThatStopsAnsweringDuringReviewStillLeavesTheRecord() throws Exception {
+    try (var rig = CiRig.open(tmp, SMART, SMART, false, CiFeedbackAgent.FIXED)) {
+      var result = run(rig, CiFeedbackAgent.placeholder(), rig.host::close);
+      assertTrue(result.stoppedBecause().startsWith("stopped by an error"), result.toString());
+      assertFalse(result.green());
+      assertTrue(result.timeline().size() > 1);
+    }
+  }
 }
