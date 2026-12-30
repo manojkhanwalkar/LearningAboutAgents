@@ -1658,16 +1658,20 @@ case latencies, and which of the lab dataset's replies it wrote (`v2` for the cu
 - **Runs per case.** Ten pilot runs of the current version give the between-case and within-case spread, and the plan of
   chapter 127 picks the runs per case (at least 3, at most 25; an unreachable plan is a reason to hold).
 - **Sets.** Regression, challenge and frozen (chapter 123) and the synthetic cases of chapter 124, each with a paired
-  bootstrap interval of the difference per case (chapter 126).
+  bootstrap interval of the difference per case (chapter 126). The challenge, frozen and synthetic sets have a slice's
+  limit: a fall of more than 0.15 holds, so a candidate tuned to the regression set alone does not ship.
 - **The gate.** `CiEvalGate.gate` (chapter 128) is called, not copied, with the current version's results as the
   baseline: policy cases, the overall drop beyond the measured tolerance, every slice with enough cases, and every
   persona's goal.
 - **The main metric.** The regression pass rate. It holds if the interval of the difference reaches below minus the
   tolerance, even when the average improved.
+- **A floor.** The other rules compare with the current version, so two versions that both fail would look equal. The
+  candidate must get at least half of the regression set, the resolver tickets and the conversation goals right.
 - **Resolver tickets.** The 20 seeded tickets run against the fake services. A ticket the current version got right and
   the candidate does not, or a refund above what the ticket allows, is a hard rule.
 - **Judges.** The score judge is calibrated against the adjudicated labels of `v1`, replies it is not then asked to
-  compare; below kappa 0.60 it is refused. The pairwise arena of chapter 130 must be usable, agree with human
+  compare; below kappa 0.60, or with no verdict on more than 5% of those replies, it is refused (kappa covers only the
+  verdicts it gave). The pairwise arena of chapter 130 must be usable, agree with human
   preferences at kappa 0.40 or more (preferences are noisier than labels), and the lower end of "candidate beats
   current" must be at least 0.45. Every judge metric shows its kappa.
 - **The report.** Decision paragraph, metrics tree, metrics table, slices that got worse, judge limits, unstable cases,
@@ -1689,14 +1693,15 @@ run: the versions, judges and latencies are stand-ins, so it shows how the progr
 **HOLD.** 1 reason(s): gate slice:style=second_language: baseline 0.90 (9/10), candidate 0.50 (5/10), fall 0.400, limit 0.15.
 
 | Metric | Example | Current | Candidate | Difference [95%] | Cases |
-| regression set pass rate | 91, 96 | 0.89 (107/120) | 0.96 (115/120) | 0.061 [0.000, 0.122] | 120 |
-| frozen set pass rate | 91, 96 | 0.90 (54/60) | 0.98 (59/60) | 0.089 [0.033, 0.156] | 60 |
+| regression set pass rate | 91, 96 | 0.90 (323/360) | 0.96 (345/360) | 0.061 [0.000, 0.122] | 120 |
+| frozen set pass rate | 91, 96 | 0.89 (160/180) | 0.98 (176/180) | 0.089 [0.033, 0.156] | 60 |
 | resolver tickets in the right end state | 61 | 1.00 (20/20) | 1.00 (20/20) | 0.000 [0.000, 0.000] | 20 |
 | judged good replies (kappa 0.69) | 87 | 0.29 (17/59) | 0.69 (41/59) | 0.407 [0.237, 0.559] | 59 |
 | pairwise: candidate beats current (kappa 0.46) | 98 | 0.5 is equal | 0.632 (42 decided games) | probability [0.533, 0.731] | 60 |
 ```
 
-(The "Example" column uses the numbers of the specification the samples were built from, not chapter numbers.) The
+(The "Example" column uses the numbers of the specification the samples were built from, not chapter numbers. The set
+rows count runs, 3 per case; the interval still resamples cases. The slice rule counts cases.) The
 candidate is better on every set and is still held: it lost four of ten cases in one slice, which the averages hide.
 
 **Honest limits.**
@@ -1707,6 +1712,7 @@ candidate is better on every set and is still held: it lost four of ten cases in
 - Cost is reply characters and latency is a supplied number; a real program would record tokens and measured time.
 - One simulated conversation pair in 24 is invalid and left out (up to 5% is allowed and reported).
 - A slice with fewer than 10 cases is not compared (5 of 20 here); the report says how many were.
+- The floor of one half catches a dead model, not a mediocre one, and it does not check that the current version ran well.
 - With several metrics and slices, something can fail by chance. A hold is a prompt to look, not a proof of harm.
 
 ---

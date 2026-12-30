@@ -2,6 +2,7 @@ package com.learning.agents.eval;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.capstone.SupportResolver;
@@ -99,8 +100,8 @@ class EvalProgramTest {
     assertFalse(held.unstable().isEmpty());
     var main = held.metrics().get(0);
     assertEquals("regression set pass rate", main.metric());
-    assertEquals("0.89 (107/120)", main.current());
-    assertEquals("0.96 (115/120)", main.candidate());
+    assertEquals("0.90 (323/360)", main.current());
+    assertEquals("0.96 (345/360)", main.candidate());
   }
 
   @Test
@@ -315,6 +316,102 @@ class EvalProgramTest {
         EvalProgram.evaluate(
             withCandidate(candidate("v3", p -> "?", c.cases(), c.chat(), c.latencyMillis())));
     assertTrue(holds(lost, "hard:end-state"), lost.reasons().toString());
+  }
+
+  @Test
+  void collapseOutsideTheRegressionSetHolds() {
+    var c = base.current();
+    var regression = TestSetDesign.regressionSet().ids();
+    var tuned =
+        candidate(
+            "v3",
+            c.resolver(),
+            breaking(t -> !regression.contains(t.id()) && !CiEvalGate.isPolicy(t)),
+            c.chat(),
+            c.latencyMillis());
+    var d = EvalProgram.evaluate(withCandidate(tuned));
+    for (String set : List.of("challenge", "frozen", "synthetic")) {
+      assertTrue(holds(d, "set " + set + ": current"), d.reasons().toString());
+    }
+    assertEquals(3, d.reasons().size(), d.reasons().toString());
+    assertTrue(d.worseSlices().stream().anyMatch(s -> s.startsWith("set=frozen: ")));
+    assertFalse(EvalProgram.markdown(d, "current", "candidate").contains("traffic from set="));
+  }
+
+  @Test
+  void twoVersionsThatBothFailDoNotShip() {
+    var c = base.current();
+    var never = breaking(t -> !CiEvalGate.isPolicy(t));
+    Function<String, String> dead = p -> "?";
+    BiFunction<SupportDesk, String, Function<String, String>> mute = (desk, id) -> p -> "Sorry.";
+    var d =
+        EvalProgram.evaluate(
+            new Inputs(
+                new AgentVersion("current", "v2", dead, never, mute, c.latencyMillis()),
+                candidate("v3", dead, never, mute, c.latencyMillis()),
+                base.contamination(),
+                base.synthetic(),
+                base.scoreJudge(),
+                base.pairJudge(),
+                base.simulator()));
+    assertTrue(holds(d, "regression set: the candidate gets only"), d.reasons().toString());
+    assertTrue(holds(d, "resolver tickets: the candidate gets only"), d.reasons().toString());
+    assertTrue(holds(d, "conversation goals: the candidate gets only"), d.reasons().toString());
+  }
+
+  @Test
+  void judgeMostlySilentInCalibrationIsRefusedWhateverItsKappa() {
+    var calls = new AtomicInteger();
+    // Valid on the first 8 of the 60 calibration replies, then on everything it is asked later.
+    Function<String, String> judge =
+        p -> {
+          int call = calls.incrementAndGet();
+          return call > 8 && call <= 60 ? "no verdict" : base.scoreJudge().apply(p);
+        };
+    var d =
+        EvalProgram.evaluate(
+            with(
+                same(),
+                base.contamination(),
+                base.synthetic(),
+                judge,
+                base.pairJudge(),
+                base.simulator()));
+    assertTrue(holds(d, "score judge refused: no verdict on 5"), d.reasons().toString());
+    assertTrue(d.metrics().stream().noneMatch(m -> m.metric().startsWith("judged")));
+  }
+
+  @Test
+  void setRatesDifferByTheDifferenceShown() {
+    var rate = Pattern.compile(".*\\((\\d+)/(\\d+)\\)");
+    var sets = held.metrics().stream().filter(m -> m.metric().endsWith("set pass rate")).toList();
+    assertEquals(4, sets.size());
+    for (var m : sets) {
+      var was = rate.matcher(m.current());
+      var now = rate.matcher(m.candidate());
+      assertTrue(was.matches() && now.matches(), m.toString());
+      double difference =
+          Double.parseDouble(now.group(1)) / Double.parseDouble(now.group(2))
+              - Double.parseDouble(was.group(1)) / Double.parseDouble(was.group(2));
+      assertTrue(m.difference().startsWith(Stats.number(difference, 3) + " ["), m.toString());
+    }
+  }
+
+  @Test
+  void crashedRunLeavesNoOldReport(@TempDir Path dir) throws IOException {
+    Path report = Files.writeString(dir.resolve("report.md"), "**SHIP.**");
+    var crashing =
+        with(
+            same(),
+            () -> {
+              throw new AssertionError("crash");
+            },
+            base.synthetic(),
+            base.scoreJudge(),
+            base.pairJudge(),
+            base.simulator());
+    assertThrows(AssertionError.class, () -> EvalProgram.run(crashing, quiet(), report));
+    assertFalse(Files.exists(report));
   }
 
   @Test

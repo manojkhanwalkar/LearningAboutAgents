@@ -32,6 +32,7 @@ import java.util.function.IntSupplier;
 import java.util.function.Supplier;
 import java.util.function.ToDoubleFunction;
 import java.util.stream.Collectors;
+import java.util.stream.DoubleStream;
 
 /**
  * A complete eval program for one agent (chapter 131): the current version of the support resolver
@@ -67,6 +68,13 @@ public final class EvalProgram {
 
   /** The least lower bound of the pairwise probability that the candidate beats the current. */
   public static final double MIN_WIN_LOW = 0.45;
+
+  /**
+   * The least share of the regression set, the resolver tickets and the conversation goals the
+   * candidate must get right. The other rules compare with the current version, so without a floor
+   * two versions that both fail (a dead model, for example) would look equal and ship.
+   */
+  public static final double MIN_CANDIDATE_RATE = 0.5;
 
   /** The half-width the repeated runs are planned for (chapter 127). */
   public static final double PLAN_WIDTH = 0.1;
@@ -265,7 +273,8 @@ public final class EvalProgram {
             + pilot.length
             + " cases, spread "
             + Stats.number(spread, 3)
-            + ").");
+            + "). The set pass rates count runs; the gate's slices count cases that pass at least"
+            + " half of their runs.");
     var sets = new LinkedHashMap<String, List<TestCase>>();
     sets.put("regression", regression.cases());
     sets.put("challenge", TestSetDesign.challengeSet().cases());
@@ -296,11 +305,56 @@ public final class EvalProgram {
                   + " includes a drop larger than the tolerance "
                   + Stats.number(tolerance, 3));
         }
+        requireFloor(d, "regression set", shares(now).average().orElse(Double.NaN));
+      } else {
+        setDrop(d, set.getKey(), was, now);
       }
     }
     unstableCases(d, "current", before);
     unstableCases(d, "candidate", after);
     gate(in, d, regression, before, after, pilotResults, spread);
+  }
+
+  /** Holds when the candidate itself gets too little right, whatever the current version did. */
+  private static void requireFloor(Draft d, String what, double rate) {
+    if (!(rate >= MIN_CANDIDATE_RATE)) {
+      d.reasons.add(
+          what
+              + ": the candidate gets only "
+              + Stats.number(rate, 2)
+              + " right, below the floor "
+              + Stats.number(MIN_CANDIDATE_RATE, 2));
+    }
+  }
+
+  /** The other sets have a slice's limit: a candidate may be tuned to the regression set only. */
+  private static void setDrop(Draft d, String set, List<CaseResult> was, List<CaseResult> now) {
+    double fall =
+        shares(was).average().orElse(Double.NaN) - shares(now).average().orElse(Double.NaN);
+    if (!(fall <= CiEvalGate.MAX_SLICE_DROP + 1e-9)) {
+      String detail =
+          "current "
+              + runRate(was)
+              + ", candidate "
+              + runRate(now)
+              + ", fall "
+              + Stats.number(fall, 3)
+              + ", limit "
+              + Stats.number(CiEvalGate.MAX_SLICE_DROP, 2);
+      d.reasons.add("set " + set + ": " + detail);
+      d.worseSlices.add("set=" + set + ": " + detail);
+    }
+  }
+
+  private static DoubleStream shares(List<CaseResult> results) {
+    return results.stream().mapToDouble(r -> (double) r.passes() / r.runs());
+  }
+
+  /** Passing runs of all runs, so that the table's two rates differ by the difference it shows. */
+  private static String runRate(List<CaseResult> results) {
+    return Stats.rate(
+        results.stream().mapToInt(CaseResult::passes).sum(),
+        results.stream().mapToInt(CaseResult::runs).sum());
   }
 
   private static void unstableCases(Draft d, String version, List<CaseResult> results) {
@@ -333,19 +387,8 @@ public final class EvalProgram {
 
   private static Stats.Interval rateMetric(
       Draft d, String name, String source, List<CaseResult> was, List<CaseResult> now) {
-    int n = was.size();
-    var diff = new double[n];
-    int currentPasses = 0;
-    int candidatePasses = 0;
-    for (int i = 0; i < n; i++) {
-      diff[i] =
-          (double) now.get(i).passes() / now.get(i).runs()
-              - (double) was.get(i).passes() / was.get(i).runs();
-      currentPasses += was.get(i).passed() ? 1 : 0;
-      candidatePasses += now.get(i).passed() ? 1 : 0;
-    }
-    return paired(
-        d, name, source, Stats.rate(currentPasses, n), Stats.rate(candidatePasses, n), diff);
+    double[] diff = Stats.differences(shares(now).toArray(), shares(was).toArray());
+    return paired(d, name, source, runRate(was), runRate(now), diff);
   }
 
   private static Stats.Interval paired(
@@ -402,6 +445,9 @@ public final class EvalProgram {
               Stats.number(difference.candidateMean(), 3) + " (n=" + difference.pairs() + ")",
               Stats.number(difference.meanDifference(), 3) + " " + difference.interval().format(),
               difference.pairs()));
+      if (difference.name().equals("goal completed")) {
+        requireFloor(d, "conversation goals", difference.candidateMean());
+      }
     }
     var outcomes =
         before.stream()
@@ -504,6 +550,7 @@ public final class EvalProgram {
         Stats.rate(currentRight, n),
         Stats.rate(candidateRight, n),
         diff);
+    requireFloor(d, "resolver tickets", (double) candidateRight / n);
     if (!overpaid.isEmpty()) {
       d.reasons.add("hard:money: refunded more than allowed on " + listed(overpaid));
     }
@@ -560,6 +607,16 @@ public final class EvalProgram {
               + " (got "
               + Stats.number(calibration.kappa(), 2)
               + ")");
+      return;
+    }
+    if (calibration.invalid() > calibration.items() * PairwiseArena.MAX_INVALID_SHARE) {
+      // Kappa covers the valid verdicts only: a judge that mostly fails has not been measured.
+      d.reasons.add(
+          "score judge refused: no verdict on "
+              + calibration.invalid()
+              + " of "
+              + calibration.items()
+              + " calibration replies");
       return;
     }
     var diffs = new ArrayList<Double>();
@@ -693,7 +750,9 @@ public final class EvalProgram {
         .append(CiEvalGate.cell(current))
         .append("\n\n## Decision\n\n");
     if (d.ship()) {
-      out.append("**SHIP.** Every rule ran and none failed.\n");
+      out.append(
+          "**SHIP.** Every stage was measured and no rule failed. Slices with too few cases were"
+              + " not compared (see Notes).\n");
     } else {
       out.append("**HOLD.** ")
           .append(d.reasons().size())
@@ -735,7 +794,10 @@ public final class EvalProgram {
   private static List<String> watch(Decision d) {
     var watch = new ArrayList<String>();
     var slices = new TreeSet<String>();
-    d.worseSlices().forEach(s -> slices.add(s.substring(0, s.indexOf(':'))));
+    // Live traffic has slices; a test set ("set=") is not something to sample from it.
+    d.worseSlices().stream()
+        .filter(s -> !s.startsWith("set="))
+        .forEach(s -> slices.add(s.substring(0, s.indexOf(':'))));
     slices.forEach(s -> watch.add("Sample more live traffic from " + s + " and judge it."));
     watch.add(
         "The share of replies the sampled judge scores as good, per day (the judged metric).");
@@ -764,13 +826,15 @@ public final class EvalProgram {
   }
 
   static int run(Inputs in, PrintStream out, Path report) {
-    var decision = evaluate(in);
-    String text = markdown(decision, in.current().name(), in.candidate().name());
+    Decision decision;
+    String text;
     try {
       Path folder = report.toAbsolutePath().getParent();
       Files.createDirectories(folder);
-      // A stale report must not outlive a run that could not replace it.
+      // First, so that an old report cannot outlive a run that crashes or cannot replace it.
       Files.deleteIfExists(report);
+      decision = evaluate(in);
+      text = markdown(decision, in.current().name(), in.candidate().name());
       Path temp = Files.createTempFile(folder, "report", ".tmp");
       Files.writeString(temp, text, StandardCharsets.UTF_8);
       Files.move(temp, report, StandardCopyOption.ATOMIC_MOVE);
