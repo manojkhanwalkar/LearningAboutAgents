@@ -166,6 +166,21 @@ class FakeServicesTest {
   }
 
   @Test
+  void hugeAmountAndBadPercentEncodingAreBadRequests() throws Exception {
+    String huge = "{\"customer_id\":7,\"amount_cents\":18446744073709551621}";
+    assertEquals(400, call(fakes.billing(), "POST", "/charges", huge).status());
+    assertTrue(fakes.billing().charges().isEmpty());
+    var reply =
+        http.send(
+            "POST",
+            fakes.oauth().baseUri().resolve("/oauth/token"),
+            Map.of(),
+            "client_id=%zz",
+            "application/x-www-form-urlencoded");
+    assertEquals(400, reply.status(), reply.body());
+  }
+
+  @Test
   void rateLimitAnswers429WithRetryAfter() throws Exception {
     fakes.billing().rateLimit(2, 0.5);
     assertEquals(200, call(fakes.billing(), "GET", "/orders/1042", null).status());

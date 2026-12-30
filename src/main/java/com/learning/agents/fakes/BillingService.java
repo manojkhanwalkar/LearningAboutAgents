@@ -1,5 +1,6 @@
 package com.learning.agents.fakes;
 
+import java.math.BigDecimal;
 import java.time.Clock;
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -181,8 +182,13 @@ public final class BillingService extends FakeService {
 
   /** A whole-number field of a JSON body. */
   static long whole(Map<String, Object> json, String field) {
-    if (json.get(field) instanceof Number n && n.doubleValue() == Math.rint(n.doubleValue())) {
-      return n.longValue();
+    if (json.get(field) instanceof Number n) {
+      try {
+        // Exact: longValue would wrap a huge number into a small, valid one.
+        return new BigDecimal(n.toString()).longValueExact();
+      } catch (ArithmeticException | NumberFormatException e) {
+        // Fractional, out of range or not finite: refused below.
+      }
     }
     throw new ApiError(400, "invalid_request", field + " must be a whole number");
   }
