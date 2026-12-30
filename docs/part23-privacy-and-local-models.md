@@ -134,11 +134,14 @@ miss and a false alarm, which is why it is a second layer and not a replacement.
 - *Limits.* Values in words ("four one one one"), spelled out ("alice at example dot com"), URL-encoded (`%40`) or in
   base64 are not detected; decode before redacting if your inputs can contain them. The look-alike table is short. A
   Luhn-valid 13 to 19 digit number is treated as a card even when it is an order number. An 8 or 9 digit run with no
-  separator is not a phone. Only one national ID format is covered. Two numbers separated by a space can merge into one
-  long run (`1. 4111 1111 1111 1111`, or two phone numbers in a row). The scanner tries a card at every group start, a card
-  that ends inside a digit group takes the rest of the group, and a run of more than 15 digits with separators that holds
-  no card is redacted whole as a phone: it over-redacts rather than leave part of a number in clear text. Separators other
-  than spaces, dots, dashes, brackets and line breaks (`/`, `_`, a Hangul filler) split a value and are not caught.
+  separator is not a phone. Only one national ID format is covered. Numbers separated by a space or a line break can merge into one
+  long run (`1. 4111 1111 1111 1111`, or a list of phone numbers). The scanner tries a card at every group start, and a
+  card that ends inside a digit group takes the rest of the group. A run with separators that holds more than 19 digits
+  is several numbers: every digit outside its cards is redacted as a phone, and a run of 16 to 19 digits with no card
+  and not grouped like one is redacted whole. It over-redacts rather than leave part of a number in clear text. An ISO
+  date at the start of a run is left out of it. A card-shaped run on one line that fails Luhn is taken as a mistyped
+  card and left alone. Separators other than spaces, dots, dashes, brackets and line breaks (`/`, `_`, a Hangul filler)
+  split a value and are not caught.
   The vault is in memory; a real one is an encrypted store with its own retention.
 
 **What to look for.** The same text three ways: the model and the trace see only tokens, the owner sees real values, and

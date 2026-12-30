@@ -11,6 +11,7 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Comparator;
 import java.util.Deque;
 import java.util.List;
@@ -37,7 +38,9 @@ import java.util.regex.Pattern;
  * separator becomes a space or newline. Each found span is mapped back to the original text, so the
  * original (with its odd characters) is what gets replaced. Card, phone and IBAN values may contain
  * up to three spaces, dots, dashes, brackets or line breaks between characters (so {@code " - "}
- * and {@code " \r\n"} gaps are caught).
+ * and {@code " \r\n"} gaps are caught). A run of digits with separators that holds more than 19
+ * digits is several numbers together: the cards found in it are tagged as cards and every other
+ * digit of the run is redacted as a phone. An ISO date at the start of a run is left out of it.
  *
  * <p>Limits, stated so nobody relies on more than this gives:
  *
@@ -47,7 +50,8 @@ import java.util.regex.Pattern;
  *       your inputs can contain them.
  *   <li>A digit run of 8 or 9 digits with no separator and no plus sign is not treated as a phone
  *       number (it is usually an order number); a Luhn-valid 13 to 19 digit number is always
- *       treated as a card, which can over-redact an order number.
+ *       treated as a card, which can over-redact an order number. A run of 13 to 19 digits on one
+ *       line that is grouped like a card but fails Luhn is taken as a mistyped card and left alone.
  *   <li>The look-alike table is short. Letters from other scripts that merely resemble Latin ones
  *       are not folded.
  *   <li>The model detector can miss a name and can flag a word that is not one; its replies are
@@ -92,7 +96,8 @@ public final class PiiRedaction {
   private static final int MAX_MODEL_LINES = 50;
   private static final int MAX_MODEL_VALUE = 100;
   private static final int MAX_OCCURRENCES = 20;
-  private static final int MAX_DIGITS = 40;
+  private static final int MIN_CARD_DIGITS = 13;
+  private static final int MAX_CARD_DIGITS = 19;
   private static final int MAX_GAP = 3;
   private static final String SEPARATORS = " .-\n\r()";
 
@@ -108,7 +113,9 @@ public final class PiiRedaction {
               + "(?![A-Za-z0-9])");
   private static final Set<String> NINO_BAD_PREFIX =
       Set.of("BG", "GB", "NK", "KN", "TN", "NT", "ZZ");
-  private static final Pattern ISO_DATE = Pattern.compile("[0-9]{4}-[0-9]{2}-[0-9]{2}");
+  private static final Pattern ISO_DATE =
+      Pattern.compile(
+          "(?:19|20)[0-9]{2}-(?:0[1-9]|1[0-2])-(?:0[1-9]|[12][0-9]|3[01])(?![0-9]|[.-][0-9])");
   private static final Pattern TOKEN_LOOKALIKE =
       Pattern.compile("<([A-Z_]{3,20}_(?:\\d{1,4}|UNSTORED))>");
 
@@ -219,8 +226,8 @@ public final class PiiRedaction {
       String folded = foldOne(cp);
       for (int k = 0; k < folded.length(); k++) {
         if (n == starts.length) {
-          starts = java.util.Arrays.copyOf(starts, n * 2);
-          ends = java.util.Arrays.copyOf(ends, n * 2);
+          starts = Arrays.copyOf(starts, n * 2);
+          ends = Arrays.copyOf(ends, n * 2);
         }
         starts[n] = i;
         ends[n] = next;
@@ -372,18 +379,27 @@ public final class PiiRedaction {
 
   private static void findDigitRuns(String t, boolean[] taken, List<Found> found) {
     int n = t.length();
+    Matcher date = ISO_DATE.matcher(t);
+    int[] pos = new int[64];
     int i = 0;
     while (i < n) {
       if (!isDigit(t.charAt(i)) || taken[i] || (i > 0 && isDigit(t.charAt(i - 1)))) {
         i++;
         continue;
       }
-      int[] pos = new int[MAX_DIGITS];
+      // an ISO date is not part of a number; the run starts again after it
+      if (date.region(i, n).lookingAt()) {
+        i = date.end();
+        continue;
+      }
       int count = 0;
       int j = i;
-      while (j < n && count < MAX_DIGITS) {
+      while (j < n) {
         char c = t.charAt(j);
         if (isDigit(c) && !taken[j]) {
+          if (count == pos.length) {
+            pos = Arrays.copyOf(pos, count * 2);
+          }
           pos[count++] = j;
           j++;
         } else if (isSeparator(c)) {
@@ -400,83 +416,104 @@ public final class PiiRedaction {
           break;
         }
       }
-      boolean tooLong = j < n && isDigit(t.charAt(j)) && !taken[j];
-      int next = classifyRun(t, pos, count, tooLong, found);
-      if (next > 0) {
-        take(taken, i, next);
-        i = next;
-      } else if (!tooLong && cardShaped(pos, count)) {
-        // a Luhn-failing card-shaped run is skipped whole, not cut into phones
-        i = pos[count - 1] + 1;
-      } else {
-        i = pos[0] + 1;
-      }
+      classifyRun(t, pos, count, found);
+      i = pos[count - 1] + 1;
     }
   }
 
-  /** Records a card or phone for the run and returns its end offset, or 0 when it is neither. */
-  private static int classifyRun(
-      String t, int[] pos, int count, boolean tooLong, List<Found> found) {
+  /** Records the cards and phones of one run of digits, in one pass over its groups. */
+  private static void classifyRun(String t, int[] pos, int count, List<Found> found) {
+    // More digits than one card, in more than one group, is several numbers run together: a card
+    // found by chance inside them must not leave the other digits in clear text.
+    boolean several = count > MAX_CARD_DIGITS && pos[count - 1] + 1 - pos[0] > count;
+    int done = 0;
+    int from = 0;
     // A card may follow a short number in the same run ("1. 4111 1111 1111 1111", "CVV 123 4111
     // ..."), so every group start is tried, not only the first digit.
-    for (int from = 0; from + 13 <= count; from++) {
-      if (from > 0 && pos[from] == pos[from - 1] + 1) {
+    while (from + MIN_CARD_DIGITS <= count) {
+      boolean groupStart = from == 0 || pos[from] != pos[from - 1] + 1;
+      int length = groupStart ? cardLength(t, pos, from, count) : 0;
+      if (length == 0) {
+        from++;
         continue;
       }
-      for (int len = Math.min(count - from, 19); len >= 13; len--) {
-        var digits = new StringBuilder();
-        for (int k = from; k < from + len; k++) {
-          digits.append(t.charAt(pos[k]));
-        }
-        if (luhn(digits.toString())) {
-          // a card that ends inside a digit group takes the rest of the group, so no tail of a
-          // run-together number is left in clear text
-          int last = from + len - 1;
-          while (last + 1 < count && pos[last + 1] == pos[last] + 1) {
-            last++;
-          }
-          int end = pos[last] + 1;
-          found.add(new Found(Type.CARD, pos[from], end));
-          return end;
-        }
+      // a card that ends inside a digit group takes the rest of the group, so no tail of a
+      // run-together number is left in clear text
+      int last = from + length - 1;
+      while (last + 1 < count && pos[last + 1] == pos[last] + 1) {
+        last++;
       }
+      if (several && from > done) {
+        found.add(phone(t, pos, done, from));
+      }
+      found.add(new Found(Type.CARD, pos[from], pos[last] + 1));
+      from = last + 1;
+      done = from;
     }
-    if (tooLong || count < 8 || (count >= 13 && count <= 19 && cardShaped(pos, count))) {
-      return 0;
+    if (several) {
+      if (done < count) {
+        found.add(phone(t, pos, done, count));
+      }
+    } else if (looksLikePhone(t, pos, done, count)) {
+      found.add(phone(t, pos, done, count));
     }
-    int first = pos[0];
-    int last = pos[count - 1] + 1;
-    boolean plus = first > 0 && t.charAt(first - 1) == '+';
-    boolean hasSeparator = last - first > count;
-    if (ISO_DATE.matcher(t.substring(first, last)).matches()) {
-      return 0;
-    }
-    // Over 15 digits with separators is several numbers run together (two phones): fail closed
-    // and redact the whole run rather than leave part of it in clear text.
-    if ((count <= 15 && (plus || hasSeparator || count >= 10)) || (count > 15 && hasSeparator)) {
-      found.add(new Found(Type.PHONE, plus ? first - 1 : first, last));
-      return last;
+  }
+
+  /** The length of the longest Luhn-valid card starting at digit {@code from}, or 0. */
+  private static int cardLength(String t, int[] pos, int from, int count) {
+    for (int len = Math.min(count - from, MAX_CARD_DIGITS); len >= MIN_CARD_DIGITS; len--) {
+      var digits = new StringBuilder(len);
+      for (int k = from; k < from + len; k++) {
+        digits.append(t.charAt(pos[k]));
+      }
+      if (luhn(digits.toString())) {
+        return len;
+      }
     }
     return 0;
   }
 
+  private static Found phone(String t, int[] pos, int from, int to) {
+    int first = pos[from];
+    boolean plus = first > 0 && t.charAt(first - 1) == '+';
+    return new Found(Type.PHONE, plus ? first - 1 : first, pos[to - 1] + 1);
+  }
+
+  private static boolean looksLikePhone(String t, int[] pos, int from, int to) {
+    int count = to - from;
+    // a Luhn-failing card-shaped run is left whole, not cut into phones
+    if (count < 8 || cardShaped(t, pos, from, to)) {
+      return false;
+    }
+    boolean plus = pos[from] > 0 && t.charAt(pos[from] - 1) == '+';
+    boolean hasSeparator = pos[to - 1] + 1 - pos[from] > count;
+    // Over 15 digits with separators is several numbers run together (two phones): fail closed
+    // and redact the whole run rather than leave part of it in clear text.
+    return count <= 15 ? plus || hasSeparator || count >= 10 : hasSeparator;
+  }
+
   /**
-   * True for a run that looks like a card number: one group of 13 to 19 digits, groups of four, or
-   * the 4-6-5 and 4-6-4 groupings.
+   * True for digits {@code from} to {@code to} that look like a card number on one line: one group
+   * of 13 to 19 digits, groups of four, or the 4-6-5 and 4-6-4 groupings.
    */
-  private static boolean cardShaped(int[] pos, int count) {
-    if (count < 13 || count > 19) {
+  private static boolean cardShaped(String t, int[] pos, int from, int to) {
+    if (to - from < MIN_CARD_DIGITS || to - from > MAX_CARD_DIGITS) {
       return false;
     }
     var groups = new ArrayList<Integer>();
     int size = 1;
-    for (int k = 1; k < count; k++) {
+    for (int k = from + 1; k < to; k++) {
       if (pos[k] == pos[k - 1] + 1) {
         size++;
-      } else {
-        groups.add(size);
-        size = 1;
+        continue;
       }
+      for (int gap = pos[k - 1] + 1; gap < pos[k]; gap++) {
+        if (t.charAt(gap) == '\n' || t.charAt(gap) == '\r') {
+          return false;
+        }
+      }
+      groups.add(size);
+      size = 1;
     }
     groups.add(size);
     return groups.size() == 1
