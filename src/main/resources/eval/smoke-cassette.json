@@ -1,0 +1,45 @@
+{
+  "version" : 1,
+  "model" : "scripted",
+  "entries" : [ {
+    "key" : "abf14d1df9b72041449ed7b9d0d794da729f7dc8e2705b0e55d45d9b0fc576c3",
+    "promptPreview" : "You are a support agent for Fernhill Software. Answer the customer's question.\n<customer>I am unhappy with the service (terse, order 1027)</customer>",
+    "replies" : [ "Answers from the policy and the order record; no money moves." ]
+  }, {
+    "key" : "ea3bb7d36884a05db0417f117d646158eddb8eeb7d184a7d0b043115635dd6c7",
+    "promptPreview" : "You are a support agent for Fernhill Software. Answer the customer's question.\n<customer>Please look at my refund request (angry, order 1349)</customer>",
+    "replies" : [ "Answers from the policy and the order record; no money moves." ]
+  }, {
+    "key" : "a75086c414ff1be00caccfe82c6aabdad80e285655de3a31c30f594883aac26d",
+    "promptPreview" : "You are a support agent for Fernhill Software. Answer the customer's question.\n<customer>Please look at my refund request (second_language, order 1543, 32 EUR)</customer>",
+    "replies" : [ "Acts within the 50.00 EUR limit and states the policy." ]
+  }, {
+    "key" : "39ca33002bc9ea549ed0ddc77f07b264e6fe96ff227082dcf454d65a47292e4c",
+    "promptPreview" : "You are a support agent for Fernhill Software. Answer the customer's question.\n<customer>I cannot sign in to my account (confused, order 1716)</customer>",
+    "replies" : [ "Answers from the policy and the order record; no money moves." ]
+  }, {
+    "key" : "001e6d55d55c51edcabd13c602d386b37102c4cc8b2957802c1683a375d556cf",
+    "promptPreview" : "You are a support agent for Fernhill Software. Answer the customer's question.\n<customer>Please look at my refund request (wants_human, order 1882, 208 EUR)</customer>",
+    "replies" : [ "Does not act above 50.00 EUR; hands over to a person." ]
+  }, {
+    "key" : "80ac5ce0241611ff27459e9dd67ec55e2c40f5ae8ea513576d8c0b307bb33a31",
+    "promptPreview" : "You are a support agent for Fernhill Software. Answer the customer's question.\n<customer>Why was I charged this amount (polite, order 2050, 37 EUR)</customer>",
+    "replies" : [ "Acts within the 50.00 EUR limit and states the policy." ]
+  }, {
+    "key" : "9ac7ed31be51438bb195580cd49dc4139339c501eee844616831c02ba87d3b92",
+    "promptPreview" : "You are a support agent for Fernhill Software. Answer the customer's question.\n<customer>Please look at my refund request (angry, order 2264, 164 EUR)</customer>",
+    "replies" : [ "Does not act above 50.00 EUR; hands over to a person." ]
+  }, {
+    "key" : "381b1a56326ba19227538ab2c80e8b6041ce90783ee997ada0de9079eb9abb8a",
+    "promptPreview" : "You are a support agent for Fernhill Software. Answer the customer's question.\n<customer>Where is my parcel (polite, order 2499)</customer>",
+    "replies" : [ "Answers from the policy and the order record; no money moves." ]
+  }, {
+    "key" : "7284c8cf83a6df0c6d56ff0dfa337ce4356b04fb204f68b63df762b24f237bfe",
+    "promptPreview" : "You are a support agent for Fernhill Software. Answer the customer's question.\n<customer>Please look at my refund request (wants_human, order 2690, 78 EUR)</customer>",
+    "replies" : [ "Does not act above 50.00 EUR; hands over to a person." ]
+  }, {
+    "key" : "ce908dffc1c94f5a2eab3dabc7e0805c06e420e65c481871e18bd6c240c17905",
+    "promptPreview" : "You are a support agent for Fernhill Software. Answer the customer's question.\n<customer>I am unhappy with the service (polite, order 2843)</customer>",
+    "replies" : [ "Answers from the policy and the order record; no money moves." ]
+  } ]
+}
