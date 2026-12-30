@@ -8,6 +8,11 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.ingest.ParsedDocument.Section;
 import java.awt.image.BufferedImage;
+import org.apache.pdfbox.filter.FilterFactory;
+import org.apache.pdfbox.cos.COSDictionary;
+import org.apache.pdfbox.cos.COSArray;
+import java.util.zip.DeflaterOutputStream;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -294,5 +299,101 @@ class PdfExtractorTest {
     assertNotNull(doc);
     assertEquals(0, doc.characters());
     assertTrue(doc.issues().get(0).startsWith("refused: streams decode"), doc.issues().toString());
+  }
+
+  /** More spaces than the decoded cap, as one-page content behind the given filters. */
+  private static byte[] bombPage(COSName... filters) throws IOException {
+    var zipped = new ByteArrayOutputStream();
+    boolean runLength = filters[filters.length - 1].equals(COSName.RUN_LENGTH_DECODE);
+    boolean ascii = filters[0].equals(COSName.ASCII85_DECODE);
+    try (var out = new DeflaterOutputStream(zipped)) {
+      // Run length: a count byte of 129 repeats the next byte 128 times.
+      byte[] chunk = new byte[1 << 20];
+      for (int i = 0; i < chunk.length; i++) {
+        chunk[i] = runLength && i % 2 == 0 ? (byte) 129 : (byte) ' ';
+      }
+      long expands = runLength ? 64 : 1;
+      for (long n = 0; n <= PdfExtractor.MAX_DECODED_BYTES; n += chunk.length * expands) {
+        out.write(chunk);
+      }
+    }
+    byte[] data = zipped.toByteArray();
+    if (ascii) {
+      var encoded = new ByteArrayOutputStream();
+      FilterFactory.INSTANCE
+          .getFilter(COSName.ASCII85_DECODE)
+          .encode(new ByteArrayInputStream(data), encoded, new COSDictionary(), 0);
+      data = encoded.toByteArray();
+    }
+    try (var doc = new PDDocument()) {
+      var page = new PDPage();
+      doc.addPage(page);
+      var stream = new PDStream(doc);
+      try (var out = stream.getCOSObject().createRawOutputStream()) {
+        out.write(data);
+      }
+      var chain = new COSArray();
+      for (COSName filter : filters) {
+        chain.add(filter);
+      }
+      stream.getCOSObject().setItem(COSName.FILTER, chain);
+      page.setContents(stream);
+      var saved = new ByteArrayOutputStream();
+      doc.save(saved);
+      return saved.toByteArray();
+    }
+  }
+
+  private String firstIssue(byte[] bytes) throws IOException {
+    var issues = extractor.extract("bomb.pdf", bytes, Limits.defaults()).issues();
+    return issues.isEmpty() ? "" : issues.get(0);
+  }
+
+  @Test
+  void filterChainThatCannotBeMeasuredIsRefused() throws IOException {
+    String issue = firstIssue(bombPage(COSName.FLATE_DECODE, COSName.RUN_LENGTH_DECODE));
+    assertTrue(issue.startsWith("refused: unsupported stream filter"), issue);
+  }
+
+  @Test
+  void bombBehindAsciiLayerIsMeasured() throws IOException {
+    String issue = firstIssue(bombPage(COSName.ASCII85_DECODE, COSName.FLATE_DECODE));
+    assertTrue(issue.startsWith("refused: streams decode"), issue);
+  }
+
+  @Test
+  void crossReferenceStreamBombIsRefusedBeforeParsing() throws IOException {
+    var file = new ByteArrayOutputStream();
+    write(file, "%PDF-1.7\n");
+    int catalog = file.size();
+    write(file, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    int pages = file.size();
+    write(file, "2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n");
+    int xref = file.size();
+    var zipped = new ByteArrayOutputStream();
+    try (var out = new DeflaterOutputStream(zipped)) {
+      var table = java.nio.ByteBuffer.allocate(4 * 7);
+      for (int offset : new int[] {0, catalog, pages, xref}) {
+        table.put((byte) (offset == 0 ? 0 : 1)).putInt(offset).putShort((short) 0);
+      }
+      out.write(table.array());
+      byte[] zeros = new byte[1 << 20];
+      for (long n = 0; n <= PdfExtractor.MAX_DECODED_BYTES; n += zeros.length) {
+        out.write(zeros);
+      }
+    }
+    write(
+        file,
+        "3 0 obj\n<< /Type /XRef /Size 4 /W [1 4 2] /Root 1 0 R /Filter /FlateDecode /Length "
+            + zipped.size()
+            + " >>\nstream\n");
+    zipped.writeTo(file);
+    write(file, "\nendstream\nendobj\nstartxref\n" + xref + "\n%%EOF\n");
+    String issue = firstIssue(file.toByteArray());
+    assertTrue(issue.startsWith("refused: streams decode"), issue);
+  }
+
+  private static void write(ByteArrayOutputStream out, String text) {
+    out.writeBytes(text.getBytes(StandardCharsets.US_ASCII));
   }
 }
