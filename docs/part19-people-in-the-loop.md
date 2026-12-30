@@ -57,8 +57,9 @@ The changes are the useful part: an edit shows where the agent falls short.
 - **Order.** Overdue items first, then priority, then deadline, then age, from an injected `Clock`.
 - **Persistence.** One JSON file (`REVIEW_QUEUE_FILE`, default `target/review-queue.json`) written to a temp file and
   moved into place atomically, saved *before* the change becomes visible, so a failed write leaves the queue as it was.
-  Load reads at most 1 MiB, and a change whose file would be larger is refused (`TOO_LARGE`), so the queue never writes
-  a file it cannot read back. A file that is too large, does not parse or breaks a rule (item count, draft size, revision
+  Load reads at most 16 MiB, and a change whose file would be larger is refused (`TOO_LARGE`), so the queue never writes
+  a file it cannot read back. A submission or a revision is refused above 2 MiB, which keeps room for the decisions: a
+  queue that is full can still be worked down. A file that is too large, does not parse or breaks a rule (item count, draft size, revision
   count, risk, confidence or priority out of range, an id at or above `nextId`, a decision on a pending item) is
   **moved aside** to `<file>.corrupt` (`.corrupt.1` and so on if that exists) and the queue starts empty, with a report.
   The alternative, refusing to start, would make one bad byte stop all review; moving the file aside keeps the evidence
@@ -129,7 +130,7 @@ R-6 is now REJECTED (v2) by maria
 > approve R-6
 refused (ALREADY_DECIDED): R-6 is already decided
 > metrics
-pending 0, decided 6 (approved 5, edited 1, rejected 1); approval rate 83%, share edited 20%, average edit 90 chars, average time in queue 13800 s
+pending 0, decided 6 (approved 5, edited 1, rejected 1); approval rate 83% (5/6), share edited 20% (1/5), average edit 90 chars, average time in queue 13800 s
 ```
 
 **Going deeper.**
@@ -208,7 +209,7 @@ and when, with no word about the outcome. After the handoff the agent does nothi
   (`refusedCount`, `refusedTotal`). Resolving the case later does not unlock it.
 - **The outcome is recorded** by `EscalationLog` for chapter 109: case id, trigger, resolution text and date, in the
   JSON file named by `ESCALATION_FILE` (default `target/escalations.json`). It is written atomically, loaded with a
-  size cap, read as empty when corrupt or oversized (`loadProblem()` says why) but never overwritten (recording into
+  size cap, read as empty when corrupt, of another shape or oversized (`loadProblem()` says why) but never overwritten (recording into
   it fails), a record that would take the file over the cap is refused, and recording a case twice keeps the first
   outcome.
 
@@ -343,7 +344,8 @@ change. A mistake someone already paid to find then stays fixed.
   nothing, because a source that already has a case is skipped. The suite holds at most 100 cases, a call handles at most
   200 items, and everything over a limit is counted, never silently lost.
 - **The suite file.** It lives under a fixed root, is written atomically (temporary file, then move), is read with a size
-  cap, and a corrupt file is moved aside and reported. A symbolic link in place of the file is refused.
+  cap, and a corrupt file (or one that is not a suite) is moved aside to `cases.json.bad`, then `.bad.1` and so on, and
+  reported. A suite with no cases prints "no cases: nothing was checked". A symbolic link in place of the file is refused.
 - **Running it.** `compare` runs every case under two prompts through `EvalHarness` (made public for this chapter, with
   no change in behaviour) and prints which cases each passes; a case that passed before the change and fails after is
   reported as a regression, by name.

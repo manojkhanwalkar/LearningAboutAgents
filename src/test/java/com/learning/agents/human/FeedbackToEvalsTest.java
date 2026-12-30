@@ -474,16 +474,16 @@ class FeedbackToEvalsTest {
   }
 
   @Test
-  void tolerantLoadKeepsAtMostTheCapsAndSkipsNonObjects() throws IOException {
+  void loadKeepsAtMostTheCapsOfOneCase() throws IOException {
     Path suite = dir.resolve("suite");
     Files.createDirectories(suite);
     String longPhrase = "p".repeat(80);
     Files.writeString(
         suite.resolve(FeedbackToEvals.FILE_NAME),
-        "{\"cases\":[7,{\"id\":\"C-1\",\"kind\":\"TOO_LONG\",\"input\":\"q\","
+        "{\"cases\":[{\"id\":\"C-1\",\"kind\":\"TOO_LONG\",\"input\":\"q\","
             + "\"mustContain\":[\"a\",\"b\",\"c\",\"d\",\""
             + longPhrase
-            + "\"],\"mustNotContain\":\"x\",\"source\":\"s\",\"date\":\"2026-03-02\"}]}");
+            + "\"],\"mustNotContain\":[],\"source\":\"s\",\"date\":\"2026-03-02\"}]}");
     var c = pipeline(prompt -> "").cases();
     assertEquals(1, c.size());
     assertEquals(3, c.get(0).properties().mustContain().size());
@@ -640,5 +640,37 @@ class FeedbackToEvalsTest {
     assertTrue(out.contains("saved suite holds personal data: false"));
     assertTrue(out.contains("REGRESSION"));
     assertTrue(out.contains("the prompt change broke 1 case(s): [C-7]"));
+  }
+
+  @Test
+  void fileThatIsNotSuiteIsMovedAsideAndEarlierOneIsKept() throws IOException {
+    Path suite = dir.resolve("suite");
+    Files.createDirectories(suite);
+    Path file = suite.resolve(FeedbackToEvals.FILE_NAME);
+    var p = pipeline(prompt -> "");
+    for (String bad : List.of("{\"nextId\":3,\"items\":[]}", "{\"cases\":[7]}")) {
+      Files.writeString(file, bad);
+      assertTrue(p.cases().isEmpty());
+      assertTrue(p.loadProblem().isPresent(), bad);
+    }
+    assertTrue(Files.readString(suite.resolve("cases.json.bad")).contains("nextId"));
+    assertTrue(Files.readString(suite.resolve("cases.json.bad.1")).contains("[7]"));
+  }
+
+  @Test
+  void comparisonOfNoCasesDoesNotClaimNoRegressions() {
+    var cmp = pipeline(prompt -> "").compare(List.of(), model(), "(v1)", "(v2)", prompt -> "PASS");
+    assertFalse(cmp.checked());
+    var out = new ByteArrayOutputStream();
+    PrintStream original = System.out;
+    System.setOut(new PrintStream(out, true, StandardCharsets.UTF_8));
+    try {
+      FeedbackToEvals.print(cmp, List.of());
+    } finally {
+      System.setOut(original);
+    }
+    String printed = out.toString(StandardCharsets.UTF_8);
+    assertTrue(printed.contains("nothing was checked"), printed);
+    assertFalse(printed.contains("no regressions"), printed);
   }
 }

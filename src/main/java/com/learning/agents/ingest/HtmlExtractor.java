@@ -62,10 +62,10 @@ public final class HtmlExtractor implements Extractor {
       boolean heads = HEADINGS.contains(tagName);
       boolean block = BLOCKS.contains(tagName.replace("/", ""));
       // An unclosed title or heading would swallow the text: put it back in the section.
-      if (inHeading && (heads || block && headingText.length() > MAX_HEADING_CHARS)) {
+      if (inHeading && (heads || (block && headingText.length() > MAX_HEADING_CHARS))) {
         inHeading = unclosed(open, headingText, text, issues);
       }
-      if (inTitle && (heads || block && titleText.length() > MAX_HEADING_CHARS)) {
+      if (inTitle && (heads || (block && titleText.length() > MAX_HEADING_CHARS))) {
         inTitle = unclosed("title", titleText, text, issues);
       }
       if (tagName.equals("script") || tagName.equals("style")) {

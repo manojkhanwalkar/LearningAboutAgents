@@ -177,4 +177,17 @@ class EscalationLogTest {
   void theDefaultFileIsUnderTarget() {
     assertTrue(EscalationLog.defaultFile().toString().endsWith(".json"));
   }
+
+  @Test
+  void jsonThatIsNotAnEscalationLogIsNeverOverwritten() throws IOException {
+    for (String other :
+        new String[] {
+          "{\"nextId\":3,\"items\":[]}", "{\"outcomes\":[7]}", "{\"outcomes\":[{}]}"
+        }) {
+      Path file = Files.writeString(dir.resolve("other.json"), other);
+      var log = new EscalationLog(file, clock);
+      assertThrows(IOException.class, () -> log.record("c1", Trigger.AUTHORITY, "x"), other);
+      assertEquals(other, Files.readString(file));
+    }
+  }
 }

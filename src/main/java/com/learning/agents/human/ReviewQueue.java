@@ -2,6 +2,7 @@ package com.learning.agents.human;
 
 import com.fasterxml.jackson.databind.DeserializationFeature;
 import com.fasterxml.jackson.databind.ObjectMapper;
+import com.learning.agents.eval.Stats;
 import com.learning.agents.fakes.Company;
 import com.learning.agents.fakes.ManualClock;
 import com.learning.agents.llm.LlmProvider;
@@ -79,8 +80,15 @@ public final class ReviewQueue {
   /** Most sources per item. */
   public static final int MAX_SOURCES = 10;
 
-  /** Largest queue file read, in bytes. */
-  public static final int MAX_FILE_BYTES = 1_048_576;
+  /** Largest queue file read or written, in bytes. */
+  public static final int MAX_FILE_BYTES = 16 * 1_048_576;
+
+  /**
+   * A submission or revision that would take the file over this is refused. The rest of {@link
+   * #MAX_FILE_BYTES} is kept for decisions, which also grow the file, so a full queue can still be
+   * worked down.
+   */
+  static final int MAX_SUBMIT_BYTES = 2 * 1_048_576;
 
   /** Environment variable with the queue file path. */
   public static final String FILE_ENV = "REVIEW_QUEUE_FILE";
@@ -307,7 +315,7 @@ public final class ReviewQueue {
             null);
     var next = new LinkedHashMap<>(items);
     next.put(item.id(), item);
-    commit(next, nextId + 1);
+    commit(next, nextId + 1, MAX_SUBMIT_BYTES);
     return item;
   }
 
@@ -386,7 +394,7 @@ public final class ReviewQueue {
     var updated =
         item.with(item.version() + 1, revised, item.revisions() + 1, Status.PENDING, null);
     next.put(id, updated);
-    commit(next, nextId);
+    commit(next, nextId, MAX_SUBMIT_BYTES);
     return updated;
   }
 
@@ -442,7 +450,10 @@ public final class ReviewQueue {
     return dropped;
   }
 
-  /** Approval rate, share edited, average edit size and time in queue, over decided items. */
+  /**
+   * Approval rate, share edited, average edit size and time in queue, over decided items. A rate
+   * over nothing is {@code NaN}.
+   */
   public synchronized Metrics metrics() {
     int approved = 0;
     int edited = 0;
@@ -473,8 +484,8 @@ public final class ReviewQueue {
         approved,
         edited,
         rejected,
-        decided == 0 ? 0 : (double) approved / decided,
-        approved == 0 ? 0 : (double) edited / approved,
+        decided == 0 ? Double.NaN : (double) approved / decided,
+        approved == 0 ? Double.NaN : (double) edited / approved,
         edited == 0 ? 0 : (double) editChars / edited,
         decided == 0 ? 0 : seconds / decided);
   }
@@ -600,8 +611,12 @@ public final class ReviewQueue {
 
   /** Saves {@code next}, and only then makes it the current state. */
   private void commit(Map<String, ReviewItem> next, int newNextId) {
+    commit(next, newNextId, MAX_FILE_BYTES);
+  }
+
+  private void commit(Map<String, ReviewItem> next, int newNextId, int limit) {
     try {
-      save(next, newNextId);
+      save(next, newNextId, limit);
     } catch (IOException e) {
       throw new UncheckedIOException("could not save the review queue", e);
     }
@@ -610,13 +625,13 @@ public final class ReviewQueue {
     nextId = newNextId;
   }
 
-  private void save(Map<String, ReviewItem> state, int newNextId) throws IOException {
+  private void save(Map<String, ReviewItem> state, int newNextId, int limit) throws IOException {
     Path dir = file.toAbsolutePath().getParent();
     Files.createDirectories(dir);
     byte[] bytes = MAPPER.writeValueAsBytes(new Root(newNextId, List.copyOf(state.values())));
-    if (bytes.length > MAX_FILE_BYTES) {
+    if (bytes.length > limit) {
       // A file over the load cap would be moved aside as corrupt on the next start.
-      throw refuse(Reason.TOO_LARGE, "the queue file would be over " + MAX_FILE_BYTES + " bytes");
+      throw refuse(Reason.TOO_LARGE, "the queue file would be over " + limit + " bytes");
     }
     Path tmp = Files.createTempFile(dir, "review-queue", ".tmp");
     try {
@@ -844,17 +859,27 @@ public final class ReviewQueue {
   public static String formatMetrics(Metrics m) {
     return String.format(
         Locale.ROOT,
-        "pending %d, decided %d (approved %d, edited %d, rejected %d); approval rate %.0f%%,"
-            + " share edited %.0f%%, average edit %.0f chars, average time in queue %d s",
+        "pending %d, decided %d (approved %d, edited %d, rejected %d); approval rate %s,"
+            + " share edited %s, average edit %.0f chars, average time in queue %d s",
         m.pending(),
         m.decided(),
         m.approved(),
         m.edited(),
         m.rejected(),
-        m.approvalRate() * 100,
-        m.editedShare() * 100,
+        percent(m.approvalRate(), m.approved(), m.decided()),
+        percent(m.editedShare(), m.edited(), m.approved()),
         m.averageEditSize(),
         m.averageSecondsInQueue());
+  }
+
+  private static String percent(double rate, int part, int whole) {
+    return Stats.number(rate * 100, 0)
+        + (Double.isNaN(rate) ? "" : "%")
+        + " ("
+        + part
+        + "/"
+        + whole
+        + ")";
   }
 
   /** The agent's revision step with a canned reply, so the sample runs without a model. */
