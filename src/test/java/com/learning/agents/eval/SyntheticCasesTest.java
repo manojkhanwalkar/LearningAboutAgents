@@ -151,6 +151,47 @@ class SyntheticCasesTest {
   }
 
   @Test
+  void numberWithSeparatorIsOneWordSoItsTailDoesNotMatch() {
+    assertFalse(SyntheticCases.contains("It costs 1,500 euros.", "500 euros"));
+    assertFalse(SyntheticCases.contains("It costs 1.39 euros.", "39 euros"));
+    assertFalse(SyntheticCases.contains("It costs 39.50 euros.", "39"));
+    assertTrue(SyntheticCases.contains("It costs 1,500 euros.", "1,500 euros"));
+    assertTrue(SyntheticCases.contains("Plans: 29, 39. Then 49.", "29 39 then 49"));
+  }
+
+  @Test
+  void normalizingLongRunsOfPunctuationDoesNotOverflowTheStack() {
+    for (var unit : List.of("\n", "!", ".", ", ")) {
+      assertEquals("x y", SyntheticCases.normalize("x" + unit.repeat(100_000) + "y"));
+    }
+  }
+
+  @Test
+  void eachQuestionIsEmbeddedOnce() {
+    var embedded = new ArrayList<String>();
+    EmbeddingModel counting =
+        new EmbeddingModel() {
+          @Override
+          public Response<List<Embedding>> embedAll(List<TextSegment> segments) {
+            segments.forEach(s -> embedded.add(s.text()));
+            return DISTINCT.embedAll(segments);
+          }
+        };
+    var run =
+        SyntheticCases.generate(
+            List.of(CELL),
+            Corpus.load(),
+            List.of(),
+            byAttempt(List.of(good("a"), good("a")), new AtomicInteger()),
+            SyntheticCases.answererPlaceholder(),
+            SyntheticCases.baselinePlaceholder(),
+            counting,
+            new Config(2, 5, 1));
+    assertEquals(1, run.cells().get(0).count(Reason.DUPLICATE), "the kept vector is compared");
+    assertEquals(2, embedded.size(), "one call per candidate");
+  }
+
+  @Test
   void spotCheckSizeIsOneFifthRoundedUp() {
     // Integer arithmetic, so no floating-point rounding can add a case.
     assertEquals(0, SyntheticCases.spotCheckSize(0));

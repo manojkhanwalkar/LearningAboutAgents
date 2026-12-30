@@ -9,6 +9,7 @@ import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.rag.Corpus;
 import com.learning.agents.rag.KeywordRetriever;
+import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import java.text.Normalizer;
 import java.util.ArrayList;
@@ -46,7 +47,8 @@ import java.util.regex.Pattern;
  * <p>The generator, the answering model and the baseline are all {@code Function<String,String>},
  * and each placeholder is a script, so the run is not a measurement of any model. Model calls have
  * no timeout here: the caller's function owns it. At most {@code cells x attemptsPerCell} generator
- * calls and {@value #BASELINE_RUNS} + 1 further calls per accepted candidate are made.
+ * calls are made, plus one answering call per candidate that reaches the fourth check and at most
+ * {@value #BASELINE_RUNS} baseline calls per accepted one.
  */
 public final class SyntheticCases {
 
@@ -89,7 +91,11 @@ public final class SyntheticCases {
   static final int MAX_EXISTING = TestSet.MAX_CASES;
 
   private static final Pattern FACT_ID = Pattern.compile("[a-z0-9-]{1,64}");
-  private static final Pattern NOT_WORD = Pattern.compile("[^\\p{L}\\p{N}]+");
+  private static final Pattern NOT_WORD = Pattern.compile("[^\\p{L}\\p{N}.,]+");
+
+  /** A point or comma that is not between two digits, so not part of a number. */
+  private static final Pattern PLAIN_POINT = Pattern.compile("(?<!\\p{N})[.,]|[.,](?!\\p{N})");
+
   private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
 
   private SyntheticCases() {}
@@ -138,8 +144,8 @@ public final class SyntheticCases {
   }
 
   /**
-   * A rejected candidate. It holds the reason and a short detail with numbers only, never the
-   * generator's text.
+   * A rejected candidate. It holds the reason and a short detail: numbers and at most the document
+   * id the generator named (lower-case letters, digits and hyphens), never the question.
    *
    * @param attempt the attempt number in its cell, from 1
    * @param reason why it was rejected
@@ -229,7 +235,7 @@ public final class SyntheticCases {
    */
   public record GroupResult(TestCase.Kind kind, int passes, int n) {
 
-    /** Returns {@code real 0.28 (17/60) [0.185, 0.399]}. */
+    /** Returns {@code real 0.28 (17/60) [0.185, 0.408]}. */
     public String format() {
       return kind.name().toLowerCase(Locale.ROOT)
           + " "
@@ -285,11 +291,13 @@ public final class SyntheticCases {
 
   /**
    * Returns the text lower-cased, NFKC-normalised, with every run of characters that are not
-   * letters or digits turned into one space.
+   * letters or digits turned into one space. A point or comma between two digits stays, so {@code
+   * 1,500} and {@code 1.39} are one word each and {@code 500} is not found inside {@code 1,500}.
    */
   public static String normalize(String text) {
     var folded = Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
-    return NOT_WORD.matcher(folded).replaceAll(" ").strip();
+    var numbersKept = PLAIN_POINT.matcher(folded).replaceAll(" ");
+    return NOT_WORD.matcher(numbersKept).replaceAll(" ").strip();
   }
 
   /** Returns whether {@code answer} contains {@code phrase} as whole words after normalizing. */
@@ -398,7 +406,7 @@ public final class SyntheticCases {
                 embeddings);
         if (verdict.reason() == null) {
           var candidate = verdict.candidate();
-          known.add(embeddings.embed(candidate.question()).content().vector());
+          known.add(verdict.embedding().vector());
           var id = String.format(Locale.ROOT, "syn-%02d-%02d", cellIndex + 1, attempts);
           var expected =
               "Answer must mention: "
@@ -432,7 +440,13 @@ public final class SyntheticCases {
     return new Run(results, spotCheck(all, config.seed()));
   }
 
-  private record Verdict(Candidate candidate, Reason reason, String detail) {}
+  /** The outcome of the checks; the question's embedding is kept for an accepted candidate only. */
+  private record Verdict(Candidate candidate, Reason reason, String detail, Embedding embedding) {
+
+    static Verdict rejected(Candidate candidate, Reason reason, String detail) {
+      return new Verdict(candidate, reason, detail, null);
+    }
+  }
 
   private static Verdict judge(
       Optional<Candidate> parsed,
@@ -441,13 +455,14 @@ public final class SyntheticCases {
       Function<String, String> answerer,
       EmbeddingModel embeddings) {
     if (parsed.isEmpty()) {
-      return new Verdict(null, Reason.MALFORMED, "reply is not QUESTION, FACT and EXPECT lines");
+      return Verdict.rejected(
+          null, Reason.MALFORMED, "reply is not QUESTION, FACT and EXPECT lines");
     }
     var candidate = parsed.get();
     var hits = retriever.search(candidate.question(), RETRIEVAL_K);
     boolean found = hits.stream().anyMatch(h -> h.doc().id().equals(candidate.factId()));
     if (!found) {
-      return new Verdict(
+      return Verdict.rejected(
           candidate,
           Reason.NOT_RETRIEVABLE,
           "document "
@@ -458,25 +473,25 @@ public final class SyntheticCases {
               + hits.size()
               + " hits");
     }
-    var vector = embeddings.embed(candidate.question()).content().vector();
+    var embedding = embeddings.embed(candidate.question()).content();
     double best = 0;
     for (var other : known) {
-      best = Math.max(best, cosine01(vector, other));
+      best = Math.max(best, cosine01(embedding.vector(), other));
     }
     if (best >= DUPLICATE_THRESHOLD) {
-      return new Verdict(
+      return Verdict.rejected(
           candidate,
           Reason.DUPLICATE,
           "similarity " + Stats.number(best, 3) + " >= " + DUPLICATE_THRESHOLD);
     }
     var answer = answerer.apply(answerPrompt(candidate.question(), hits));
     if (!meets(answer, candidate.properties())) {
-      return new Verdict(
+      return Verdict.rejected(
           candidate,
           Reason.ANSWER_FAILS_PROPERTIES,
           "a required phrase is missing from the answer");
     }
-    return new Verdict(candidate, null, "");
+    return new Verdict(candidate, null, "", embedding);
   }
 
   private static boolean alwaysSolved(Function<String, String> baseline, Candidate candidate) {
