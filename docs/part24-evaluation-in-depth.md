@@ -1345,6 +1345,8 @@ The rules, each with a name in the result:
   re-run never rescues it. The set has only five injection cases, too few for a slice, so nothing else would catch them.
 - `hard:contamination`: a leak (exit 1 of chapter 125's `run`) blocks, and so does a check that could not run (exit 2),
   for example because a file was too large to scan: the gate fails closed.
+  The gate scans every file in the skills and corpus folders, whatever its extension, and fails on one it cannot read.
+  In the full tier every persona must have been run, even when the baseline lists none.
 - `overall`: blocks only when the pass rate fell by more than the tolerance **and** McNemar's exact test (chapter 126) on
   the same cases gives p below 0.05. The tolerance is `1.96 * sqrt(2) * spread / sqrt(n)`, where `spread` is the
   per-case standard deviation chapter 127 measures: here 0.152, so 0.039 for 120 cases.

@@ -370,7 +370,8 @@ class CiEvalGateTest {
             allPassBaseline(),
             SPREAD,
             OptionalInt.of(0));
-    assertEquals(List.of("persona:polite", "persona:terse"), failedRules(none));
+    assertEquals(
+        Personas.ALL.stream().map(x -> "persona:" + x.id()).sorted().toList(), failedRules(none));
     assertTrue(check(none, "persona:polite").detail().contains("not run"));
     assertFalse(gate(Set.of(), SPREAD, OptionalInt.of(0)).blocked(), "regression has no personas");
   }
@@ -755,6 +756,43 @@ class CiEvalGateTest {
     Files.writeString(
         skills.resolve("big.md"), leaked + " x".repeat((int) ContaminationCheck.MAX_FILE_BYTES));
     assertEquals(2, CiEvalGate.contaminationExit(skills, corpus, out));
+  }
+
+  @Test
+  void leakInFileOfAnotherTypeIsFound() throws IOException {
+    final var out = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+    var skills = Files.createDirectories(tmp.resolve("skills"));
+    var corpus = Files.createDirectories(tmp.resolve("corpus"));
+    Files.writeString(skills.resolve("SKILL.md"), "Be polite.");
+    Files.writeString(corpus.resolve("refunds.md"), "Refunds take five days.");
+    var leaked = TestSetDesign.frozenSet().cases().get(0);
+    Files.writeString(skills.resolve("examples.json"), leaked.question() + " " + leaked.expected());
+    assertEquals(1, CiEvalGate.contaminationExit(skills, corpus, out));
+    Files.writeString(
+        skills.resolve("examples.json"), "x".repeat((int) ContaminationCheck.MAX_FILE_BYTES + 1));
+    assertEquals(2, CiEvalGate.contaminationExit(skills, corpus, out), "unread is not clean");
+  }
+
+  @Test
+  void releaseFlagAloneRunsTheFullTierNotTheDemo() throws IOException {
+    assertTrue(runMain(0, "--release=true").contains("tier full"));
+  }
+
+  @Test
+  void fullTierBlocksWhenTheBaselineHasNoPersonasEither() {
+    var baseline = allPassBaseline();
+    var bare = new Baseline(baseline.setHash(), baseline.outcomes(), baseline.unstable(), Map.of());
+    var result =
+        CiEvalGate.gate(
+            Tier.FULL,
+            "t",
+            REGRESSION,
+            results(Set.of()),
+            Map.of(),
+            bare,
+            SPREAD,
+            OptionalInt.of(0));
+    assertEquals(Personas.ALL.size(), failedRules(result).size());
   }
 
   // ---------------------------------------------------------------- outputs

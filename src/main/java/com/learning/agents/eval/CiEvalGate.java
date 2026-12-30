@@ -19,6 +19,7 @@ import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.text.Normalizer;
@@ -763,7 +764,7 @@ public final class CiEvalGate {
       }
       checks.addAll(compare(own, baseline, spread));
       if (tier == Tier.FULL) {
-        checks.addAll(personaChecks(personas, baseline));
+        checks.addAll(personaChecks(tier, personas, baseline));
       }
     }
     return new Result(tier, candidate, results, personas, checks);
@@ -882,15 +883,18 @@ public final class CiEvalGate {
     return checks;
   }
 
-  private static List<Check> personaChecks(Map<String, Boolean> personas, Baseline baseline) {
+  private static List<Check> personaChecks(
+      Tier tier, Map<String, Boolean> personas, Baseline baseline) {
     var checks = new ArrayList<Check>();
-    for (var id : new TreeSet<>(baseline.personas().keySet())) {
+    var required = new TreeSet<>(baseline.personas().keySet());
+    if (tier == Tier.FULL) {
+      // A baseline printed from a candidate that runs no personas must not switch the rule off.
+      Personas.ALL.forEach(persona -> required.add(persona.id()));
+    }
+    for (var id : required) {
       if (!personas.containsKey(id)) {
         checks.add(
-            new Check(
-                "persona:" + id,
-                Status.FAIL,
-                "in the baseline but not run: the gate fails closed"));
+            new Check("persona:" + id, Status.FAIL, "required but not run: the gate fails closed"));
       }
     }
     for (var entry : new TreeMap<>(personas).entrySet()) {
@@ -985,6 +989,13 @@ public final class CiEvalGate {
       }
       var targets = new ArrayList<ContaminationCheck.ScanTarget>(skillFiles.targets());
       targets.addAll(corpusFiles.targets());
+      int unread =
+          addOtherFiles(ContaminationCheck.Kind.SKILL, skills, targets)
+              + addOtherFiles(ContaminationCheck.Kind.CORPUS, corpus, targets);
+      if (unread > 0) {
+        out.println("Contamination check could not run: " + unread + " files not readable");
+        return ContaminationCheck.EXIT_BAD_INPUT;
+      }
       targets.add(
           new ContaminationCheck.ScanTarget(
               ContaminationCheck.Kind.PROMPT, "system-prompt", SYSTEM_PROMPT));
@@ -998,6 +1009,43 @@ public final class CiEvalGate {
       out.println("Contamination check could not run: " + e.getClass().getSimpleName());
       return ContaminationCheck.EXIT_BAD_INPUT;
     }
+  }
+
+  /**
+   * Adds the files {@link ContaminationCheck#loadDirectory} leaves out because of their extension
+   * (a skill can have the agent read any file), and returns how many of them could not be read.
+   */
+  private static int addOtherFiles(
+      ContaminationCheck.Kind kind, Path root, List<ContaminationCheck.ScanTarget> targets)
+      throws IOException {
+    List<Path> others;
+    try (var files = Files.walk(root)) {
+      others =
+          files
+              .filter(f -> !Files.isDirectory(f, LinkOption.NOFOLLOW_LINKS))
+              .filter(f -> !isLoadedByExtension(f))
+              .sorted()
+              .limit(ContaminationCheck.MAX_FILES + 1L)
+              .toList();
+    }
+    if (others.size() > ContaminationCheck.MAX_FILES) {
+      return others.size();
+    }
+    int unread = 0;
+    for (var file : others) {
+      var target = ContaminationCheck.loadFile(kind, root, file);
+      if (target.isPresent()) {
+        targets.add(target.get());
+      } else {
+        unread++;
+      }
+    }
+    return unread;
+  }
+
+  private static boolean isLoadedByExtension(Path file) {
+    String name = String.valueOf(file.getFileName());
+    return name.endsWith(".md") || name.endsWith(".txt");
   }
 
   // ------------------------------------------------------------------ outputs
@@ -1307,7 +1355,7 @@ public final class CiEvalGate {
         printCassette(out);
         return EXIT_PASS;
       }
-      if (changed == null && tierName == null) {
+      if (args.length == 0) {
         return demo(out);
       }
       var result = runOne(chooseTier(tierName, changed, release), current);
