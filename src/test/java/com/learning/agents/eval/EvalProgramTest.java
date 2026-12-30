@@ -24,6 +24,7 @@ import java.util.function.Predicate;
 import java.util.function.Supplier;
 import java.util.function.ToDoubleFunction;
 import java.util.regex.Pattern;
+import java.util.stream.IntStream;
 import org.junit.jupiter.api.BeforeAll;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -336,6 +337,99 @@ class EvalProgramTest {
     assertEquals(3, d.reasons().size(), d.reasons().toString());
     assertTrue(d.worseSlices().stream().anyMatch(s -> s.startsWith("set=frozen: ")));
     assertFalse(EvalProgram.markdown(d, "current", "candidate").contains("traffic from set="));
+  }
+
+  @Test
+  void setLimitIsTheSlicesLimit() {
+    var c = base.current();
+    var passing =
+        TestSetDesign.frozenSet().cases().stream()
+            .filter(t -> !CiEvalGate.isPolicy(t))
+            .filter(
+                t -> IntStream.rangeClosed(1, 3).allMatch(attempt -> c.cases().passes(t, attempt)))
+            .map(TestCase::id)
+            .toList();
+    for (int lost : List.of(9, 10)) {
+      var ids = passing.subList(0, lost);
+      var d =
+          EvalProgram.evaluate(
+              withCandidate(
+                  candidate(
+                      "v3",
+                      c.resolver(),
+                      breaking(t -> ids.contains(t.id())),
+                      c.chat(),
+                      c.latencyMillis())));
+      // 9 of 60 is exactly the limit of 0.15, 10 of 60 is beyond it.
+      assertEquals(lost == 10, holds(d, "set frozen:"), lost + " " + d.reasons());
+    }
+  }
+
+  @Test
+  void secondInvalidConversationIsTooMany() {
+    var calls = new AtomicInteger();
+    var d =
+        EvalProgram.evaluate(
+            with(
+                same(),
+                base.contamination(),
+                base.synthetic(),
+                base.scoreJudge(),
+                base.pairJudge(),
+                p -> calls.incrementAndGet() == 1 ? "" : base.simulator().apply(p)));
+    assertTrue(holds(d, "conversations: 2 invalid"), d.reasons().toString());
+  }
+
+  @Test
+  void personaMustReachItsGoalInEveryRun() {
+    var c = base.current();
+    for (int muted : List.of(1, 2, 3)) {
+      var talks = new AtomicInteger();
+      int first = Personas.ALL.indexOf(Personas.byId("wants_human")) * 3;
+      var once =
+          candidate(
+              "v3",
+              c.resolver(),
+              c.cases(),
+              (desk, id) ->
+                  talks.incrementAndGet() == first + muted
+                      ? p -> "Sorry."
+                      : c.chat().apply(desk, id),
+              c.latencyMillis());
+      var d = EvalProgram.evaluate(withCandidate(once));
+      assertTrue(holds(d, "gate persona:wants_human"), d.reasons().toString());
+    }
+  }
+
+  @Test
+  void judgeSilentOnTheComparedRepliesHolds() {
+    var calls = new AtomicInteger();
+    Function<String, String> judge =
+        p -> {
+          int call = calls.incrementAndGet();
+          return call > 60 && call <= 70 ? "no verdict" : base.scoreJudge().apply(p);
+        };
+    var d =
+        EvalProgram.evaluate(
+            with(
+                same(),
+                base.contamination(),
+                base.synthetic(),
+                judge,
+                base.pairJudge(),
+                base.simulator()));
+    assertTrue(
+        d.reasons().stream().anyMatch(r -> r.matches("score judge: [56] of 60 cases had no.*")),
+        d.reasons().toString());
+  }
+
+  @Test
+  void negativeLatencyIsNotAMeasurement() {
+    var c = base.current();
+    var d =
+        EvalProgram.evaluate(
+            withCandidate(candidate("v3", c.resolver(), c.cases(), c.chat(), id -> -1)));
+    assertTrue(holds(d, "latency: not measured"), d.reasons().toString());
   }
 
   @Test

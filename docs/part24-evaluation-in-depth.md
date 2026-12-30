@@ -1656,7 +1656,8 @@ case latencies, and which of the lab dataset's replies it wrote (`v2` for the cu
 - **Contamination first.** The check of chapter 125 runs on the repository's skills and corpus and the frozen set. Any
   result but "clean" ends the program: scores from a leaked set mean nothing.
 - **Runs per case.** Ten pilot runs of the current version give the between-case and within-case spread, and the plan of
-  chapter 127 picks the runs per case (at least 3, at most 25; an unreachable plan is a reason to hold).
+  chapter 127 picks the runs per case (at least 3, at most 25; an unreachable plan is a reason to hold). With 120 cases
+  a half-width of 0.10 needs only one run, so here the minimum of 3 decides; the plan matters for a smaller set.
 - **Sets.** Regression, challenge and frozen (chapter 123) and the synthetic cases of chapter 124, each with a paired
   bootstrap interval of the difference per case (chapter 126). The challenge, frozen and synthetic sets have a slice's
   limit: a fall of more than 0.15 holds, so a candidate tuned to the regression set alone does not ship.

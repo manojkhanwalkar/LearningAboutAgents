@@ -267,14 +267,20 @@ public final class EvalProgram {
     d.notes.add(
         "Runs per case: "
             + runs
-            + " (chapter 127 plan from "
+            + " (the chapter 127 plan asks for "
+            + (plan.reachable() ? plan.runsPerCase() : "more than it can reach")
+            + ", at least "
+            + MIN_RUNS_PER_CASE
+            + " are made; "
             + PILOT_RUNS
             + " pilot runs on "
             + pilot.length
             + " cases, spread "
             + Stats.number(spread, 3)
-            + "). The set pass rates count runs; the gate's slices count cases that pass at least"
-            + " half of their runs.");
+            + ").");
+    d.notes.add(
+        "The set pass rates count runs; the gate's slices count cases that pass at least half of"
+            + " their runs.");
     var sets = new LinkedHashMap<String, List<TestCase>>();
     sets.put("regression", regression.cases());
     sets.put("challenge", TestSetDesign.challengeSet().cases());
