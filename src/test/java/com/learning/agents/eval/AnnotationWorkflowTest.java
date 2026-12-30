@@ -45,7 +45,17 @@ class AnnotationWorkflowTest {
   }
 
   private static Plan plan(int cases) {
-    return AnnotationWorkflow.plan(ids(cases), PEOPLE, 0.2, List.of(), 1);
+    var known = AnnotationWorkflow.knownChecks(CASES.subList(40, CASES.size()), 1);
+    return AnnotationWorkflow.plan(ids(cases), PEOPLE, 0.2, known, 1);
+  }
+
+  /** Answers every check: right, or wrong for the people named. */
+  private static void checks(Plan plan, AnnotationStore store, String... wrong) {
+    for (String who : PEOPLE) {
+      for (Known k : plan.known()) {
+        put(store, who, k.key(), List.of(wrong).contains(who) ? (k.score() + 1) % 3 : k.score());
+      }
+    }
   }
 
   private static void put(AnnotationStore store, String who, String item, int score) {
@@ -53,8 +63,9 @@ class AnnotationWorkflowTest {
   }
 
   /** Scores every assigned answer of the plan: the same score from both, cycling 0, 1, 2. */
-  private static AnnotationStore agreeing(Plan plan) {
+  private static AnnotationStore agreeing(Plan plan, String... inattentive) {
     var store = AnnotationStore.inMemory("t");
+    checks(plan, store, inattentive);
     int i = 0;
     for (String item : plan.items()) {
       for (String who : plan.byCase().get(item.substring(0, item.indexOf('/')))) {
@@ -209,7 +220,7 @@ class AnnotationWorkflowTest {
     boolean done = false;
     for (Label l : full.all()) {
       String id = l.item().substring(0, l.item().indexOf('/'));
-      if (!done && plan.byCase().get(id).size() == 2) {
+      if (!done && plan.byCase().getOrDefault(id, List.of()).size() == 2) {
         put(skipped, l.labeller(), l.item(), -1);
         done = true;
       } else {
@@ -223,6 +234,48 @@ class AnnotationWorkflowTest {
       assertEquals(1, b.missing());
       assertEquals(Status.NOT_ESTABLISHED, b.status());
     }
+  }
+
+  @Test
+  void aTargetReachedOnlyWithFlaggedLabellersIsNotEstablished() {
+    // The three overlap pairs hold 9, 9 and 6 answers; without cleo only ana-ben's 9 are left.
+    Plan plan = plan(40);
+    Agreement a = AnnotationWorkflow.agreement(plan, agreeing(plan, "cleo"));
+    assertEquals(1.0, a.alpha(), 1e-9);
+    assertEquals(List.of("cleo"), a.flagged());
+    assertEquals(9, a.attentivePaired());
+    assertEquals(Status.NOT_ESTABLISHED, a.status());
+    // Everybody scores everything: ana and ben alone still reach the target on enough answers.
+    var byCase = new LinkedHashMap<String, List<String>>();
+    ids(15).forEach(id -> byCase.put(id, PEOPLE));
+    var full = new Plan(PEOPLE, ids(15), byCase, plan.known(), 1);
+    assertEquals(Status.MET, AnnotationWorkflow.agreement(full, agreeing(full, "cleo")).status());
+    // No checks at all: nobody's attention was measured.
+    var unchecked = new Plan(PEOPLE, ids(15), byCase, List.of(), 1);
+    assertEquals(
+        Status.NOT_ESTABLISHED,
+        AnnotationWorkflow.agreement(unchecked, agreeing(unchecked)).status());
+  }
+
+  @Test
+  void theIntervalResamplesCasesAndNotTheirAnswers() {
+    // Case 1 agrees on 0, 1, 2 and case 2 disagrees on all three. Two cases drawn with replacement
+    // give only three samples: both (alpha 1), one of each, or case 2 twice (alpha below 0).
+    var byCase = new LinkedHashMap<String, List<String>>();
+    ids(2).forEach(id -> byCase.put(id, List.of("ana", "ben")));
+    var plan = new Plan(PEOPLE, ids(2), byCase, List.of(), 1);
+    var store = AnnotationStore.inMemory("t");
+    for (int i = 0; i < 6; i++) {
+      put(store, "ana", plan.items().get(i), i % 3);
+      put(store, "ben", plan.items().get(i), i < 3 ? i : (i + 1) % 3);
+    }
+    Agreement a = AnnotationWorkflow.agreement(plan, store);
+    // Case 2 twice: 12 ratings, 4 of each, all pairs differ: 1 - 11 * 12 / (144 - 48) = -0.375.
+    assertEquals(-0.375, a.bootstrap().interval().low(), 1e-9);
+    assertEquals(1.0, a.bootstrap().interval().high(), 1e-9);
+    // Kappa of case 2 twice: po = 0, pe = 1/3, so -1/2.
+    assertEquals(-0.5, a.pairs().get(0).bootstrap().interval().low(), 1e-9);
+    assertEquals(1.0, a.pairs().get(0).bootstrap().interval().high(), 1e-9);
   }
 
   @Test
@@ -265,6 +318,7 @@ class AnnotationWorkflowTest {
     // po = 7/9, pe = 1/3 -> kappa = (7/9 - 1/3) / (2/3) = 2/3.
     assertEquals(2.0 / 3, a.pairs().get(0).kappa(), 1e-9);
     assertEquals(9, a.pairs().get(0).n());
+    assertEquals(3, a.pairs().get(0).cases());
     assertEquals(0, a.pairs().get(1).n());
     assertEquals(Status.NOT_ESTABLISHED, a.status());
   }
@@ -297,6 +351,9 @@ class AnnotationWorkflowTest {
   void exportRoundTripsAndLeavesOutWhatTheFormatCannotHold() {
     Plan plan = plan(10);
     var store = AnnotationStore.inMemory("t");
+    var inattentive = AnnotationStore.inMemory("t");
+    checks(plan, store);
+    checks(plan, inattentive, "ben");
     for (String item : plan.items()) {
       String id = item.substring(0, item.indexOf('/'));
       List<String> who = plan.byCase().get(id);
@@ -328,6 +385,17 @@ class AnnotationWorkflowTest {
     var third = new LinkedHashMap<String, Ruling>();
     rulings.values().forEach(r -> third.put(r.item(), new Ruling(r.item(), "dana", 1, "why")));
     assertEquals(0, AnnotationWorkflow.export(plan, store, third, CASES, false).cases());
+    // Both shared cases (ana-ben, ben-cleo) hold scores of ben, who failed the checks here.
+    store.all().stream()
+        .filter(l -> plan.known().stream().noneMatch(k -> k.key().equals(l.item())))
+        .forEach(inattentive::add);
+    var flagged = AnnotationWorkflow.export(plan, inattentive, rulings, CASES, false);
+    assertEquals(0, flagged.cases());
+    assertEquals(
+        2,
+        flagged.leftOut().values().stream()
+            .filter("a labeller failed the known-answer checks"::equals)
+            .count());
   }
 
   @Test
@@ -362,6 +430,10 @@ class AnnotationWorkflowTest {
         AnnotationConsole.clean(
             esc + "[2Jred" + esc + "]0;title" + Character.toString(7) + "\r\nb" + bidi + "c");
     assertEquals("red b c", cleaned);
+    // An OSC sequence may also end with ESC and a backslash; the text after it must stay visible.
+    assertEquals(
+        "before after", AnnotationConsole.clean("before " + esc + "]0;t" + esc + "\\after"));
+    assertEquals("a b", AnnotationConsole.clean("a " + esc + "]0;t" + esc + "[0mb"));
     assertEquals(606, AnnotationConsole.clean("y".repeat(900)).length());
     var screen =
         new AnnotationConsole.Screen("k", esc + "[31mq", List.of(esc + "c"), "a" + esc + "[0m");
@@ -435,6 +507,65 @@ class AnnotationWorkflowTest {
             c.outputs(),
             c.labels()));
     assertFalse(one.equals(AnnotationWorkflow.round(plan, changed, 1)));
+    // The text of a known-answer check counts too.
+    String known = plan.known().get(0).key();
+    for (int i = 0; i < CASES.size(); i++) {
+      if (!known.startsWith(CASES.get(i).id() + "/")) {
+        changed.set(i, CASES.get(i));
+      }
+    }
+    assertFalse(one.equals(AnnotationWorkflow.round(plan, changed, 1)));
+  }
+
+  @Test
+  void adjudicatorConsoleNeedsReasonAndCannotSkip() {
+    var store = AnnotationStore.inMemory("t");
+    var out = new StringWriter();
+    new AnnotationConsole(new StringReader("s\n1\n\n1\nrule 2\nq\n"), out, new TickClock())
+        .adjudicate("dana", List.of(SCREEN_1, SCREEN_2), store, "rules");
+    assertEquals(List.of(new Label("dana", "lab-01/v1", 1, "rule 2", 500)), store.all());
+    assertTrue(out.toString().contains("1 of 2 answered"));
+    for (String input : List.of("", "2\n", "s\ns\ns\n2\nwhy\n")) {
+      var none = AnnotationStore.inMemory("t");
+      new AnnotationConsole(new StringReader(input), new StringWriter(), new TickClock())
+          .adjudicate("dana", List.of(SCREEN_1), none, "rules");
+      assertEquals(List.of(), none.all(), input);
+    }
+  }
+
+  @Test
+  void exportIsRefusedUntilEveryDisagreementHasRuling(@TempDir Path dir) throws IOException {
+    Path file = dir.resolve("labels.json");
+    Plan plan = AnnotationWorkflow.rounds(CASES).get(0);
+    var labels = AnnotationStore.open(file, AnnotationWorkflow.round(plan, CASES, 1));
+    checks(plan, labels);
+    String disputed = null;
+    for (String item : plan.items()) {
+      List<String> who = plan.byCase().get(item.substring(0, item.indexOf('/')));
+      put(labels, who.get(0), item, 0);
+      if (who.size() == 2) {
+        put(labels, who.get(1), item, disputed == null ? 2 : 0);
+        disputed = disputed == null ? item : disputed;
+      }
+    }
+    Path exported = dir.resolve("lab-export.json");
+    assertThrows(IllegalStateException.class, () -> run(file, "", "--export"));
+    assertFalse(Files.exists(exported));
+    String shown = run(file, "2\nfollows the context\n", "--adjudicate", "dana");
+    assertTrue(shown.contains("(scores given: [0, 2])"), shown);
+    assertTrue(shown.contains("1 of 1 answered"), shown);
+    assertTrue(run(file, "", "--adjudicate", "dana").contains("1 of 1 answered"));
+    assertTrue(run(file, "", "--export").contains("Export: 8 cases, 32 left out; agreement"));
+    String id = disputed.substring(0, disputed.indexOf('/'));
+    LabCase written =
+        LabDataset.parse(Files.readString(exported)).cases().stream()
+            .filter(c -> c.id().equals(id))
+            .findFirst()
+            .orElseThrow();
+    assertEquals(
+        new LabDataset.Labels(0, 2, 2),
+        written.labels(disputed.substring(disputed.indexOf('/') + 1)));
+    assertThrows(IllegalArgumentException.class, () -> run(file, "", "--adjudicate", "ana"));
   }
 
   private static String run(Path file, String input, String... args) {
@@ -465,7 +596,7 @@ class AnnotationWorkflowTest {
     String scripted = run(file, "");
     assertTrue(scripted.contains("BELOW"));
     assertTrue(scripted.contains("MET"));
-    assertTrue(scripted.contains("Export (two scores needed): 8 cases, 32 left out"));
+    assertTrue(scripted.contains("Export (two scores needed): 3 cases, 37 left out"));
     assertFalse(Files.exists(file));
     assertTrue(run(file, "1\n\n", "--label", "ana").contains("1 of 53 answered"));
     assertTrue(run(file, "", "--report").contains("NOT_ESTABLISHED"));

@@ -26,9 +26,12 @@ public final class AnnotationConsole {
           Character.toString(27)
               + "(\\[[0-?]*[ -/]*[@-~]|\\][^"
               + Character.toString(7)
-              + "]*"
+              + Character.toString(27)
+              + "]*("
               + Character.toString(7)
-              + "?|.)");
+              + "|"
+              + Character.toString(27)
+              + "\\\\)?|.)");
   private static final Pattern CONTROLS = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+");
 
   private final Reader in;
@@ -59,6 +62,26 @@ public final class AnnotationConsole {
    * @return how many of the screens are answered (scored or skipped), including earlier sessions
    */
   public int run(String labeller, List<Screen> screens, AnnotationStore store, String guidelines) {
+    return session(labeller, screens, store, guidelines, false);
+  }
+
+  /**
+   * Like {@link #run}, for the final scores of the adjudicator: the reason is required and nothing
+   * can be skipped.
+   *
+   * @return how many of the screens have a ruling, including earlier sessions
+   */
+  public int adjudicate(
+      String adjudicator, List<Screen> screens, AnnotationStore store, String guidelines) {
+    return session(adjudicator, screens, store, guidelines, true);
+  }
+
+  private int session(
+      String labeller,
+      List<Screen> screens,
+      AnnotationStore store,
+      String guidelines,
+      boolean ruling) {
     int done = 0;
     for (Screen screen : screens) {
       if (store.label(labeller, screen.key()) != null) {
@@ -76,7 +99,7 @@ public final class AnnotationConsole {
         print("Context:  " + clean(passage) + "\n");
       }
       print("Answer:   " + clean(screen.answer()) + "\n");
-      if (!ask(labeller, screen.key(), store)) {
+      if (!(ruling ? rule(labeller, screen.key(), store) : ask(labeller, screen.key(), store))) {
         break;
       }
       done++;
@@ -112,6 +135,30 @@ public final class AnnotationConsole {
             new AnnotationStore.Label(
                 labeller, key, Integer.parseInt(reply), note(note == null ? "" : note), millis));
         return true;
+      }
+    }
+    print("No usable reply; stopping.\n");
+    return false;
+  }
+
+  private boolean rule(String adjudicator, String key, AnnotationStore store) {
+    long shown = clock.millis();
+    for (int tries = 0; tries < MAX_TRIES; tries++) {
+      print("Final score 0, 1 or 2, q to stop: ");
+      String reply = readLine();
+      if (reply == null || reply.strip().equals("q")) {
+        return false;
+      }
+      if (reply.strip().matches("[012]")) {
+        print("Reason (required): ");
+        String reason = readLine();
+        if (reason == null) {
+          return false;
+        }
+        if (!note(reason).isBlank()) {
+          save(store, adjudicator, key, Integer.parseInt(reply.strip()), note(reason), shown);
+          return true;
+        }
       }
     }
     print("No usable reply; stopping.\n");

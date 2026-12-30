@@ -1449,14 +1449,19 @@ score or a skip with a reason, an optional note, and the time taken, and saves a
 foreign file (other texts, guidelines version or seed) is refused and left as it is, and one writer at a time is assumed.
 
 **Agreement** is Cohen's kappa for each pair and Krippendorff's alpha over all labellers, which allows missing scores,
-both with a bootstrap interval over the answers. The verdict is `MET`, `BELOW` or `NOT_ESTABLISHED`: an undefined alpha,
-fewer than 10 answers with two scores, or a missing or skipped score on an answer two people should score, is never
-`MET`. A labeller below 4 of 5 on the checks is flagged; their labels are still counted, and you decide what to do.
+both with a bootstrap interval that resamples cases, not answers: the three answers of a case are alike and come from the
+same two people, so resampling answers would make the interval too narrow. The verdict is `MET`, `BELOW` or
+`NOT_ESTABLISHED`: an undefined alpha, fewer than 10 answers with two scores, or a missing or skipped score on an answer
+two people should score, is never `MET`. A labeller below 4 of 5 on the checks is flagged. Alpha is then printed with and
+without their scores, and the verdict is `MET` only if the others also reach the target, on at least 10 answers.
 
 **Adjudication** records a third person's score and reason; it must be someone who did not score the answer, and an
-answer is ruled once. **Export** writes the cases whose three answers all have two scores, in the format `LabDataset`
-reads. That format requires the adjudicated score to equal one of the two annotators, so a ruling that gives a third
-score leaves its case out, with the reason reported.
+answer is ruled once. `--adjudicate dana` shows each disagreement with the scores given and saves the rulings in
+`rulings.json` next to the labels. **Export** writes the cases whose three answers all have two scores, in the format
+`LabDataset` reads, and leaves out cases scored by a flagged labeller, because the file names no labellers and a reader
+could not tell. The command line refuses to export while a disagreement has no ruling: dropping those cases would leave a
+file in which the annotators always agree. The format requires the adjudicated score to equal one of the two annotators,
+so a ruling that gives a third score also leaves its case out. Every reason is counted in the output.
 
 ### The run
 
@@ -1471,15 +1476,18 @@ Scripted labellers (ana careful, ben lenient, cleo inattentive): not a measureme
   cleo: 16 cases, 53 answers including 5 known-answer checks
 Round 1, guidelines version 1, 40 cases
   answers with two or more scores: 24 (assigned to two or more: 24); missing or skipped assigned scores: 0
-  Krippendorff's alpha 0.12 [-0.207, 0.397] over 24 answers; target 0.67: BELOW
-  kappa ana-ben 0.12 [-0.200, 0.571] (n=9)
-  kappa ana-cleo 0.75 [0.182, 1.000] (n=6)
-  kappa ben-cleo -0.13 [-0.328, 0.100] (n=9)
+  Krippendorff's alpha 0.12 [-0.207, 0.477] over 24 answers; target 0.67: BELOW
+  alpha without the flagged labellers [cleo]: 0.11 over 9 answers
+  kappa ana-ben 0.12 [0.000, 0.400] (n=9 answers from 3 cases)
+  kappa ana-cleo 0.75 [0.400, 1.000] (n=6 answers from 2 cases)
+  kappa ben-cleo -0.13 [-0.286, 0.000] (n=9 answers from 3 cases)
   known answers ana 1.00 (5/5)
   known answers ben 1.00 (5/5)
   known answers cleo 0.20 (1/5) FLAGGED
 Adjudicated by dana: 14 disputes
-Export (two scores needed): 8 cases, 32 left out
+Export (two scores needed): 3 cases, 37 left out
+  left out, a labeller failed the known-answer checks: 5
+  left out, an answer has fewer than two scores: 32
 Most disputed (up to 5):
   lab-57/v3 {ben=2, cleo=0}
   lab-02/v1 {ana=0, ben=1}
@@ -1488,26 +1496,28 @@ Most disputed (up to 5):
   lab-10/v2 {ben=2, cleo=1}
 Fresh sample, guidelines version 2, 15 cases
   answers with two or more scores: 45 (assigned to two or more: 45); missing or skipped assigned scores: 0
-  Krippendorff's alpha 0.87 [0.755, 0.956] over 45 answers; target 0.67: MET
-  kappa ana-ben 0.87 [0.727, 0.967] (n=45)
-  kappa ana-cleo 0.90 [0.767, 1.000] (n=45)
-  kappa ben-cleo 0.83 [0.685, 0.966] (n=45)
+  Krippendorff's alpha 0.87 [0.708, 0.978] over 45 answers; target 0.67: MET
+  alpha without the flagged labellers [cleo]: 0.87 over 45 answers
+  kappa ana-ben 0.87 [0.696, 1.000] (n=45 answers from 15 cases)
+  kappa ana-cleo 0.90 [0.732, 1.000] (n=45 answers from 15 cases)
+  kappa ben-cleo 0.83 [0.670, 0.967] (n=45 answers from 15 cases)
   known answers ana 1.00 (5/5)
   known answers ben 1.00 (5/5)
   known answers cleo 0.20 (1/5) FLAGGED
 ```
 
 Read the first round: alpha is 0.12, and one pair (ana and cleo) has a kappa of 0.75 on 6 answers, with an interval from
-0.18 to 1.00. Six answers cannot tell you much, which is why the count is printed. The disagreements go to Dana, and only
-8 of the 40 cases had a second labeller, so only those 8 can be exported.
+0.40 to 1.00. Those answers come from 2 cases, so even the interval cannot be trusted, which is why the counts are
+printed. The disagreements go to Dana. Only 8 of the 40 cases had a second labeller, and Cleo, who failed the checks,
+scored 5 of them, so 3 can be exported.
 
 **What to look for.** The "before" figure comes from 24 answers with two scores and the "after" figure from 45 answers
 scored by all three, on different cases. That is a comparison of two samples, not a paired one: read the intervals.
 
 **Try this.**
 - `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.AnnotationWorkflow -Dexec.args="--label ana"` to label
-  yourself; stop with `q` and run it again to resume. `--report` shows agreement, `--export` writes `lab-export.json`
-  next to the labels.
+  yourself; stop with `q` and run it again to resume. `--report` shows agreement, `--adjudicate dana` rules on the
+  disagreements, `--export` writes `lab-export.json` next to the labels.
 - Change `OVERLAP` to 0.5 and see the intervals narrow.
 - Skip one answer that two people should score and read the status.
 
@@ -1515,10 +1525,12 @@ scored by all three, on different cases. That is a comparison of two samples, no
 saying which, look at the disputes and not only at alpha, and never compare labels made under different versions as if
 they were one set.
 
-- *Limits.* The labellers are scripts. The console records no rulings, so its export leaves out every disputed case. The
-  adjudicator in the scripted run copies the dataset's label. In code, `repeatSingle` writes a lone label as both
-  annotators; agreement computed from such a file means nothing. Alpha treats the
-  three scores as unordered names, so a 0 against a 2 counts like a 1 against a 2.
+- *Limits.* The labellers are scripts, and the adjudicator in the scripted run copies the dataset's label. The command
+  line covers the first round only; the revision with a fresh sample runs in the scripted run. Both rounds use the same
+  five checks. Leaving out cases whose ruling is a third score makes the exported agreement look a little better than it
+  was. In code, `repeatSingle` writes a lone label as both annotators; agreement computed from such a file means
+  nothing. Alpha treats the three scores as unordered names, so a 0 against a 2 counts like a 1 against a 2.
+
 ## 130. Pairwise arena — `eval.PairwiseArena`
 
 ```mermaid
@@ -1719,6 +1731,7 @@ Chapter 129:
 - Why is a labeller's kappa with another labeller on 6 answers not enough to trust them?
 - What makes the status `NOT_ESTABLISHED`, and why is it not `BELOW`?
 - Why is an answer with a ruling that matches neither annotator left out of the export?
+- Why must an export wait until every disagreement has a ruling?
 - Why does the fresh sample matter when you compare agreement before and after a guideline change?
 Chapter 130:
 - Why is a result counted as a win only when both orders name the same answer, and what happens to a malformed reply?

@@ -19,6 +19,7 @@ import java.security.MessageDigest;
 import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.util.ArrayList;
+import java.util.Arrays;
 import java.util.Collections;
 import java.util.Comparator;
 import java.util.HexFormat;
@@ -27,6 +28,9 @@ import java.util.List;
 import java.util.Map;
 import java.util.Random;
 import java.util.SplittableRandom;
+import java.util.TreeMap;
+import java.util.function.Predicate;
+import java.util.function.ToDoubleFunction;
 
 /**
  * The annotation workflow of chapter 129: written guidelines, an assignment with overlap and
@@ -60,6 +64,7 @@ public final class AnnotationWorkflow {
   private static final long SEED = 97;
   private static final List<String> LABELLERS = List.of("ana", "ben", "cleo");
   private static final String ADJUDICATOR = "dana";
+  private static final String NO_RULING = "a disagreement has no ruling";
 
   private AnnotationWorkflow() {}
 
@@ -178,11 +183,17 @@ public final class AnnotationWorkflow {
 
   /** Whether the agreement is good enough. */
   public enum Status {
-    /** Alpha reaches the target and every answer that two people should score has both scores. */
+    /**
+     * Alpha reaches the target, also without the labellers who failed the known-answer checks, and
+     * every answer that two people should score has both scores.
+     */
     MET,
     /** Alpha is below the target. */
     BELOW,
-    /** It cannot be told: alpha is undefined, scores are missing or there are too few. */
+    /**
+     * It cannot be told: alpha is undefined, scores are missing, there are too few, or the target
+     * is reached only with the scores of a labeller who failed the known-answer checks.
+     */
     NOT_ESTABLISHED
   }
 
@@ -191,29 +202,36 @@ public final class AnnotationWorkflow {
    *
    * @param pair the two labellers, such as {@code ana-ben}
    * @param n the answers both scored
+   * @param cases the cases those answers come from
    * @param kappa NaN when undefined
-   * @param interval bootstrap interval over the answers
+   * @param bootstrap its interval, resampling cases and not their answers
    */
-  public record Pair(String pair, int n, double kappa, Stats.Interval interval) {}
+  public record Pair(String pair, int n, int cases, double kappa, Stats.Bootstrap bootstrap) {}
 
   /**
    * The agreement of one round.
    *
    * @param alpha Krippendorff's alpha, NaN when undefined
-   * @param interval its bootstrap interval
+   * @param bootstrap its interval, resampling cases and not their answers
    * @param paired the answers with at least two scores
    * @param assignedPairs the answers assigned to at least two people
    * @param missing assigned scores that are missing or skipped, checks left out
    * @param pairs kappa per pair
+   * @param flagged the labellers who failed the known-answer checks
+   * @param attentiveAlpha alpha without the flagged labellers, NaN when undefined
+   * @param attentivePaired the answers with at least two scores from labellers not flagged
    * @param status the verdict
    */
   public record Agreement(
       double alpha,
-      Stats.Interval interval,
+      Stats.Bootstrap bootstrap,
       int paired,
       int assignedPairs,
       int missing,
       List<Pair> pairs,
+      List<String> flagged,
+      double attentiveAlpha,
+      int attentivePaired,
       Status status) {}
 
   private static int score(AnnotationStore store, String labeller, String item) {
@@ -221,94 +239,145 @@ public final class AnnotationWorkflow {
     return label == null ? Stats.MISSING : label.score();
   }
 
-  private static Stats.Interval interval(int n, java.util.function.ToDoubleFunction<int[]> f) {
-    return n == 0
-        ? new Stats.Interval(Double.NaN, Double.NaN)
-        : Stats.bootstrap(n, RESAMPLES, 0.95, SEED, f).interval();
+  /**
+   * The bootstrap resamples whole cases: the three answers of a case are alike and come from the
+   * same labellers, so resampling single answers would make the interval too narrow.
+   */
+  private static Stats.Bootstrap bootstrap(
+      List<List<int[]>> byCase, ToDoubleFunction<List<int[]>> statistic) {
+    if (byCase.isEmpty()) {
+      return new Stats.Bootstrap(new Stats.Interval(Double.NaN, Double.NaN), RESAMPLES, 0);
+    }
+    return Stats.bootstrap(
+        byCase.size(),
+        RESAMPLES,
+        0.95,
+        SEED,
+        drawn -> {
+          var units = new ArrayList<int[]>();
+          for (int index : drawn) {
+            units.addAll(byCase.get(index));
+          }
+          return statistic.applyAsDouble(units);
+        });
+  }
+
+  /** Keeps the answers that {@code test} accepts, and the cases that still have one. */
+  private static List<List<int[]>> keep(List<List<int[]>> byCase, Predicate<int[]> test) {
+    return byCase.stream()
+        .map(units -> units.stream().filter(test).toList())
+        .filter(units -> !units.isEmpty())
+        .toList();
+  }
+
+  private static List<int[]> flat(List<List<int[]>> byCase) {
+    return byCase.stream().flatMap(List::stream).toList();
+  }
+
+  private static boolean twoScores(int[] column) {
+    return Arrays.stream(column).filter(score -> score != Stats.MISSING).count() > 1;
   }
 
   /** Measures the agreement on the answers of the round (the known-answer checks left out). */
   public static Agreement agreement(Plan plan, AnnotationStore store) {
     List<String> people = plan.labellers();
-    var paired = new ArrayList<int[]>();
+    List<String> flagged = flagged(plan, store);
+    var all = new ArrayList<List<int[]>>();
     int assignedPairs = 0;
     int missing = 0;
     boolean overlapGap = false;
-    for (String item : plan.items()) {
-      List<String> assigned = plan.byCase().get(item.substring(0, item.indexOf('/')));
-      int[] column = new int[people.size()];
-      int rated = 0;
-      for (int p = 0; p < people.size(); p++) {
-        column[p] = score(store, people.get(p), item);
-        if (column[p] != Stats.MISSING) {
-          rated++;
-        } else if (assigned.contains(people.get(p))) {
-          missing++;
-          overlapGap |= assigned.size() > 1;
+    for (String id : plan.cases()) {
+      List<String> assigned = plan.byCase().get(id);
+      var columns = new ArrayList<int[]>();
+      for (String version : LabDataset.VERSIONS) {
+        int[] column = new int[people.size()];
+        for (int p = 0; p < people.size(); p++) {
+          column[p] = score(store, people.get(p), id + "/" + version);
+          if (column[p] == Stats.MISSING && assigned.contains(people.get(p))) {
+            missing++;
+            overlapGap |= assigned.size() > 1;
+          }
         }
+        if (assigned.size() > 1) {
+          assignedPairs++;
+        }
+        columns.add(column);
       }
-      if (assigned.size() > 1) {
-        assignedPairs++;
-      }
-      if (rated > 1) {
-        paired.add(column);
-      }
+      all.add(columns);
     }
+    List<List<int[]>> byCase = keep(all, AnnotationWorkflow::twoScores);
     var pairs = new ArrayList<Pair>();
     for (int a = 0; a < people.size(); a++) {
       for (int b = a + 1; b < people.size(); b++) {
-        pairs.add(pair(people, a, b, paired));
+        pairs.add(pair(people, a, b, byCase));
       }
     }
-    int[] all = new int[paired.size()];
-    for (int i = 0; i < all.length; i++) {
-      all[i] = i;
-    }
-    double alpha = alpha(paired, all, people.size());
+    List<int[]> paired = flat(byCase);
+    List<int[]> attentive =
+        paired.stream()
+            .map(column -> without(column, people, flagged))
+            .filter(AnnotationWorkflow::twoScores)
+            .toList();
+    double alpha = alpha(paired, people.size());
+    double attentiveAlpha = alpha(attentive, people.size());
     Status status;
     if (Double.isNaN(alpha) || overlapGap || paired.size() < MIN_PAIRED) {
       status = Status.NOT_ESTABLISHED;
+    } else if (alpha < TARGET_ALPHA) {
+      status = Status.BELOW;
     } else {
-      status = alpha >= TARGET_ALPHA ? Status.MET : Status.BELOW;
+      boolean holds = attentiveAlpha >= TARGET_ALPHA && attentive.size() >= MIN_PAIRED;
+      status = holds ? Status.MET : Status.NOT_ESTABLISHED;
     }
     return new Agreement(
         alpha,
-        interval(paired.size(), drawn -> alpha(paired, drawn, people.size())),
+        bootstrap(byCase, units -> alpha(units, people.size())),
         paired.size(),
         assignedPairs,
         missing,
         pairs,
+        flagged,
+        attentiveAlpha,
+        attentive.size(),
         status);
   }
 
-  private static double alpha(List<int[]> units, int[] drawn, int coders) {
-    int[][] labels = new int[coders][drawn.length];
-    for (int u = 0; u < drawn.length; u++) {
+  private static int[] without(int[] column, List<String> people, List<String> flagged) {
+    int[] kept = column.clone();
+    for (int p = 0; p < kept.length; p++) {
+      if (flagged.contains(people.get(p))) {
+        kept[p] = Stats.MISSING;
+      }
+    }
+    return kept;
+  }
+
+  private static double alpha(List<int[]> units, int coders) {
+    int[][] labels = new int[coders][units.size()];
+    for (int u = 0; u < units.size(); u++) {
       for (int c = 0; c < coders; c++) {
-        labels[c][u] = units.get(drawn[u])[c];
+        labels[c][u] = units.get(u)[c];
       }
     }
     return Stats.krippendorffAlpha(labels, LabDataset.MAX_SCORE + 1);
   }
 
-  private static Pair pair(List<String> people, int a, int b, List<int[]> units) {
-    var both = units.stream().filter(u -> u[a] != Stats.MISSING && u[b] != Stats.MISSING).toList();
-    int[] left = both.stream().mapToInt(u -> u[a]).toArray();
-    int[] right = both.stream().mapToInt(u -> u[b]).toArray();
-    double kappa = Stats.cohensKappa(left, right, LabDataset.MAX_SCORE + 1);
-    Stats.Interval interval =
-        interval(
-            both.size(),
-            drawn -> {
-              int[] x = new int[drawn.length];
-              int[] y = new int[drawn.length];
-              for (int i = 0; i < drawn.length; i++) {
-                x[i] = left[drawn[i]];
-                y[i] = right[drawn[i]];
-              }
-              return Stats.cohensKappa(x, y, LabDataset.MAX_SCORE + 1);
-            });
-    return new Pair(people.get(a) + "-" + people.get(b), both.size(), kappa, interval);
+  private static double kappa(List<int[]> units, int a, int b) {
+    return Stats.cohensKappa(
+        units.stream().mapToInt(u -> u[a]).toArray(),
+        units.stream().mapToInt(u -> u[b]).toArray(),
+        LabDataset.MAX_SCORE + 1);
+  }
+
+  private static Pair pair(List<String> people, int a, int b, List<List<int[]>> byCase) {
+    var both = keep(byCase, u -> u[a] != Stats.MISSING && u[b] != Stats.MISSING);
+    List<int[]> units = flat(both);
+    return new Pair(
+        people.get(a) + "-" + people.get(b),
+        units.size(),
+        both.size(),
+        kappa(units, a, b),
+        bootstrap(both, drawn -> kappa(drawn, a, b)));
   }
 
   /**
@@ -338,6 +407,13 @@ public final class AnnotationWorkflow {
               labeller, correct, total, total == 0 || correct < MIN_KNOWN_ACCURACY * total));
     }
     return result;
+  }
+
+  private static List<String> flagged(Plan plan, AnnotationStore store) {
+    return attention(plan, store).stream()
+        .filter(Attention::flagged)
+        .map(Attention::labeller)
+        .toList();
   }
 
   /**
@@ -421,9 +497,10 @@ public final class AnnotationWorkflow {
 
   /**
    * Writes the labels in the lab dataset format. A case is written only when all three answers have
-   * two scores and, where they differ, a ruling that equals one of them (the format allows no third
-   * score). With {@code repeatSingle} an answer with one score is written with it as both
-   * annotators: the agreement in such a file is then not a measurement.
+   * two scores, none from a labeller who failed the known-answer checks (the file names no
+   * labellers, so a reader could not tell), and, where they differ, a ruling that equals one of
+   * them (the format allows no third score). With {@code repeatSingle} an answer with one score is
+   * written with it as both annotators: the agreement in such a file is then not a measurement.
    */
   public static Export export(
       Plan plan,
@@ -435,15 +512,21 @@ public final class AnnotationWorkflow {
     cases.forEach(c -> byId.put(c.id(), c));
     var rows = new ArrayList<Map<String, Object>>();
     var leftOut = new LinkedHashMap<String, String>();
+    List<String> flagged = flagged(plan, store);
     int repeated = 0;
     for (String id : plan.cases()) {
       var labels = new LinkedHashMap<String, Object>();
       int single = 0;
       for (String version : LabDataset.VERSIONS) {
         String item = id + "/" + version;
-        var values = new ArrayList<>(scores(plan, store, item).values());
+        var scores = scores(plan, store, item);
+        var values = new ArrayList<>(scores.values());
         if (values.isEmpty() || (values.size() == 1 && !repeatSingle)) {
           leftOut.put(id, "an answer has fewer than two scores");
+          break;
+        }
+        if (scores.keySet().stream().anyMatch(flagged::contains)) {
+          leftOut.put(id, "a labeller failed the known-answer checks");
           break;
         }
         int first = values.get(0);
@@ -451,8 +534,12 @@ public final class AnnotationWorkflow {
         int adjudicated = first;
         if (values.stream().distinct().count() > 1) {
           Ruling ruling = rulings.get(item);
-          if (ruling == null || (ruling.score() != first && ruling.score() != second)) {
-            leftOut.put(id, "a disagreement has no ruling the format can hold");
+          if (ruling == null) {
+            leftOut.put(id, NO_RULING);
+            break;
+          }
+          if (ruling.score() != first && ruling.score() != second) {
+            leftOut.put(id, "a ruling gives a score the format cannot hold");
             break;
           }
           adjudicated = ruling.score();
@@ -557,14 +644,22 @@ public final class AnnotationWorkflow {
     return store;
   }
 
-  /** Names a round: its answers, guidelines version, seed, labellers and a digest of the texts. */
+  /**
+   * Names a round: guidelines version, seed, labellers and a digest of the guidelines and of every
+   * text shown, the known-answer checks included.
+   */
   static String round(Plan plan, List<LabCase> cases, int version) {
     try {
       var digest = MessageDigest.getInstance("SHA-256");
-      for (AnnotationConsole.Screen s : screens(plan.items(), cases)) {
-        digest.update(
-            (s.key() + s.question() + s.context() + s.answer()).getBytes(StandardCharsets.UTF_8));
+      var shown = new ArrayList<>(plan.items());
+      plan.known().forEach(k -> shown.add(k.key()));
+      var texts = new ArrayList<Object>();
+      texts.add(guidelines(version));
+      for (AnnotationConsole.Screen s : screens(shown, cases)) {
+        texts.add(List.of(s.key(), s.question(), s.context(), s.answer()));
       }
+      // JSON quotes every text, so moving words from one field to the next changes the digest.
+      digest.update(Json.write(Map.of("texts", texts)).getBytes(StandardCharsets.UTF_8));
       return "v"
           + version
           + " seed "
@@ -597,6 +692,13 @@ public final class AnnotationWorkflow {
     return List.of(first, second);
   }
 
+  private static String format(Stats.Bootstrap b) {
+    return b.interval().format()
+        + (b.valid() > 0 && b.valid() < b.resamples()
+            ? " (" + b.valid() + " of " + b.resamples() + " resamples defined)"
+            : "");
+  }
+
   private static void report(PrintStream out, String title, Plan plan, AnnotationStore store) {
     Agreement a = agreement(plan, store);
     out.println(title);
@@ -611,13 +713,23 @@ public final class AnnotationWorkflow {
         "  Krippendorff's alpha "
             + Stats.number(a.alpha())
             + " "
-            + a.interval().format()
+            + format(a.bootstrap())
             + " over "
             + a.paired()
             + " answers; target "
             + Stats.number(TARGET_ALPHA)
             + ": "
             + a.status());
+    if (!a.flagged().isEmpty()) {
+      out.println(
+          "  alpha without the flagged labellers "
+              + a.flagged()
+              + ": "
+              + Stats.number(a.attentiveAlpha())
+              + " over "
+              + a.attentivePaired()
+              + " answers");
+    }
     for (Pair p : a.pairs()) {
       out.println(
           "  kappa "
@@ -625,10 +737,12 @@ public final class AnnotationWorkflow {
               + " "
               + Stats.number(p.kappa())
               + " "
-              + p.interval().format()
+              + format(p.bootstrap())
               + " (n="
               + p.n()
-              + ")");
+              + " answers from "
+              + p.cases()
+              + " cases)");
     }
     for (Attention t : attention(plan, store)) {
       out.println(
@@ -685,6 +799,7 @@ public final class AnnotationWorkflow {
             + " cases, "
             + export.leftOut().size()
             + " left out");
+    printLeftOut(out, export);
     if (agreement(first, store).status() != Status.BELOW) {
       return;
     }
@@ -698,6 +813,43 @@ public final class AnnotationWorkflow {
         "Fresh sample, guidelines version 2, " + second.cases().size() + " cases",
         second,
         scriptedRound(second, cases, 2));
+  }
+
+  private static void printLeftOut(PrintStream out, Export export) {
+    var reasons = new TreeMap<String, Integer>();
+    export.leftOut().values().forEach(reason -> reasons.merge(reason, 1, Integer::sum));
+    reasons.forEach((reason, count) -> out.println("  left out, " + reason + ": " + count));
+  }
+
+  /** Names a dispute with its scores, so a ruling never applies to other scores. */
+  private static String ruledKey(Dispute dispute) {
+    return dispute.item() + " " + dispute.scores();
+  }
+
+  /** Returns the saved rulings on {@code disputes}. */
+  private static Map<String, Ruling> rulings(List<Dispute> disputes, AnnotationStore saved) {
+    var rulings = new LinkedHashMap<String, Ruling>();
+    for (Dispute d : disputes) {
+      Label label = saved.label(ADJUDICATOR, ruledKey(d));
+      if (label != null) {
+        adjudicate(rulings, d, new Ruling(d.item(), ADJUDICATOR, label.score(), label.note()));
+      }
+    }
+    return rulings;
+  }
+
+  /** Returns the screens of the disputes: the answer and the scores given, without names. */
+  private static List<AnnotationConsole.Screen> rulingScreens(
+      List<Dispute> disputes, List<LabCase> cases) {
+    var screens = screens(disputes.stream().map(Dispute::item).toList(), cases);
+    var result = new ArrayList<AnnotationConsole.Screen>();
+    for (int i = 0; i < screens.size(); i++) {
+      var s = screens.get(i);
+      Dispute d = disputes.get(i);
+      String answer = "(scores given: " + d.scores().values() + ") " + s.answer();
+      result.add(new AnnotationConsole.Screen(ruledKey(d), s.question(), s.context(), answer));
+    }
+    return result;
   }
 
   /** Writes {@code text} to a new file; an existing file is never overwritten. */
@@ -714,9 +866,11 @@ public final class AnnotationWorkflow {
 
   /**
    * The command line: no arguments for the scripted run; {@code --label NAME} to label as that
-   * person; {@code --report} for the agreement of the labels saved so far; {@code --export} to
-   * write them in the lab dataset format to a new file next to the label file. The command line
-   * records no rulings, so a case with a disagreement is left out of the export.
+   * person; {@code --adjudicate dana} to rule on the disagreements so far, saved next to the label
+   * file; {@code --report} for the agreement of the labels saved so far; {@code --export} to write
+   * them in the lab dataset format to a new file next to the label file. The export is refused
+   * while a disagreement has no ruling: without those cases the file would show an agreement that
+   * the labellers did not have.
    */
   static void run(String[] args, Path file, Writer out, InputStreamReader in, PrintStream print) {
     if (args.length == 0) {
@@ -725,27 +879,47 @@ public final class AnnotationWorkflow {
     }
     boolean labelling =
         args.length == 2 && args[0].equals("--label") && LABELLERS.contains(args[1]);
+    boolean ruling =
+        args.length == 2 && args[0].equals("--adjudicate") && args[1].equals(ADJUDICATOR);
     boolean reading =
         args.length == 1 && (args[0].equals("--report") || args[0].equals("--export"));
-    if (!labelling && !reading) {
-      throw new IllegalArgumentException("usage: [--label ana|ben|cleo | --report | --export]");
+    if (!labelling && !ruling && !reading) {
+      throw new IllegalArgumentException(
+          "usage: [--label ana|ben|cleo | --adjudicate dana | --report | --export]");
     }
     List<LabCase> cases = LabDataset.load().cases();
     Plan plan = rounds(cases).get(0);
-    AnnotationStore store = AnnotationStore.open(file, round(plan, cases, 1));
-    if (labelling) {
+    String round = round(plan, cases, 1);
+    AnnotationStore store = AnnotationStore.open(file, round);
+    AnnotationStore saved =
+        AnnotationStore.open(file.resolveSibling("rulings.json"), "rulings " + round);
+    List<Dispute> disputes = disputes(plan, store);
+    if (ruling) {
+      new AnnotationConsole(in, out, Clock.systemUTC())
+          .adjudicate(ADJUDICATOR, rulingScreens(disputes, cases), saved, guidelines(1));
+    } else if (labelling) {
       new AnnotationConsole(in, out, Clock.systemUTC())
           .run(args[1], screens(plan.queue(args[1]), cases), store, guidelines(1));
     } else if (args[0].equals("--export")) {
-      Export export = export(plan, store, Map.of(), cases, false);
+      Export export = export(plan, store, rulings(disputes, saved), cases, false);
+      if (export.leftOut().containsValue(NO_RULING)) {
+        throw new IllegalStateException(
+            "some disagreements have no ruling; run --adjudicate " + ADJUDICATOR + " first");
+      }
       print.println(
-          "Export: " + export.cases() + " cases, " + export.leftOut().size() + " left out");
+          "Export: "
+              + export.cases()
+              + " cases, "
+              + export.leftOut().size()
+              + " left out; agreement "
+              + agreement(plan, store).status());
+      printLeftOut(print, export);
       if (export.json() != null) {
         writeNew(file.resolveSibling("lab-export.json"), export.json());
       }
     } else {
       report(print, "Saved labels", plan, store);
-      disputes(plan, store).forEach(d -> print.println("  dispute " + d.item() + " " + d.scores()));
+      disputes.forEach(d -> print.println("  dispute " + d.item() + " " + d.scores()));
     }
   }
 
