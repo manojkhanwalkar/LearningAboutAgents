@@ -132,7 +132,8 @@ src/main/java/com/learning/agents/
                              # one suite across PORTABILITY_MODELS, ModelAdapter per family from resources/local/model-adapters.json
   eval/                      # evaluation in depth (Part 24): LabDataset (strict loader of the 60-case lab dataset), Stats (Wilson, seeded
                              # bootstrap, Cohen's kappa, ConfusionMatrix), Judge (LlmJudge, HumanLabelJudge, CodeCheckJudge) and
-                             # JudgeCalibration (example 87); every later eval example reads the same dataset
+                             # JudgeCalibration (example 87); every later eval example reads the same dataset; PairwiseArena and
+                             # PairwiseRanking (example 98): both-orders pairwise games, Bradley-Terry with intervals, Elo
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part24-*.md (chapters by theme), glossary.md

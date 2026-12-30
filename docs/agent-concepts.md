@@ -134,3 +134,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 126 | [Statistics for evals](part24-evaluation-in-depth.md#126-statistics-for-evals--evalevalstatistics) | `eval.EvalStatistics` | Part 24 |
 | 127 | [Nondeterminism](part24-evaluation-in-depth.md#127-nondeterminism--evalnondeterminismlab) | `eval.NondeterminismLab` | Part 24 |
 | 128 | [A CI eval gate](part24-evaluation-in-depth.md#128-a-ci-eval-gate--evalcievalgate) | `eval.CiEvalGate` | Part 24 |
+| 130 | [Pairwise arena](part24-evaluation-in-depth.md#130-pairwise-arena--evalpairwisearena) | `eval.PairwiseArena` | Part 24 |

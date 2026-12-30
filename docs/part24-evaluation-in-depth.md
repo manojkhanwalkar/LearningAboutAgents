@@ -16,7 +16,7 @@ flowchart LR
     H["human labels<br/>two annotators + adjudication"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
     J --> T["test sets<br/>123 coverage and slices, 124 synthetic cases,<br/>125 contamination checks"]
     T --> R["run evals<br/>121 simulated users"]
-    R --> A["analyze<br/>126 statistics, 127 nondeterminism"]
+    R --> A["analyze<br/>126 statistics, 127 nondeterminism,<br/>130 pairwise ranking"]
     A --> G["128 CI gate"]
     G --> S{"ship or hold"}
     S --> M["monitor<br/>113 online evaluation"]
@@ -1416,6 +1416,97 @@ measure the noise again when the model or the sampling options change, and treat
 
 ---
 
+## 130. Pairwise arena — `eval.PairwiseArena`
+
+```mermaid
+flowchart TD
+    C["60 lab cases<br/>four reply versions"] --> P["every pair of versions,<br/>both orders"]
+    P --> V{"both replies valid?"}
+    V -->|"no"| I["counted as invalid,<br/>never a win"]
+    V -->|"yes"| A{"same winner in<br/>both orders?"}
+    A -->|"yes"| W["a win"]
+    A -->|"no"| T["a tie"]
+    W --> B["Bradley-Terry fit,<br/>bootstrap over cases"]
+    T --> B
+    B --> R["ranking with intervals,<br/>P(a beats b)"]
+    W --> E["Elo in three orders"]
+    T --> E
+    B --> D["adaptive pairing:<br/>more games for close pairs"]
+```
+
+**The idea.** A rubric score works when the requirement is clear ("no refund over the limit"). For quality that is harder
+to write down, people and judges are steadier when they compare two answers than when they grade one. Many comparisons
+can then be turned into a ranking. The **Bradley-Terry model** gives each version a strength, so that the chance that
+`a` beats `b` is `strength(a) / (strength(a) + strength(b))`, and fits all strengths to all games at once. **Elo
+ratings** are the simpler alternative: update two numbers after each game. They depend on the order in which the games
+were played, which a fit over the whole set does not.
+
+**How the sample does it.** `PairJudge` (chapter 120) replies `WINNER: A`, `B` or `TIE`. Every pair is judged on every
+case in both orders, 720 calls for four versions, and a win counts only when both orders name the same answer. A
+malformed reply or failed call makes the game invalid: it is counted and dropped, never a win or a tie. The fit uses the
+standard minorisation-maximisation iteration with ties as half a win each way. A version that won every game would have
+an infinite strength, so each version also plays one virtual game, half won and half lost, against an anchor of strength
+1. That is a mild prior which pulls strengths towards each other. A comparison graph in which some versions never met,
+directly or through others, is refused. The iteration is bounded and reports whether it converged. The intervals come
+from resampling **cases** (all games of a case go together), 1,000 times with a fixed seed. `Report.problems()` lists
+why a result should not be used (fewer than 10 cases, no convergence, over 5% invalid games, under 90% of resamples
+fit); a release decision must read any of them as "no evidence".
+
+**Adaptive pairing.** With a fixed budget of judge calls, half is spent evenly, then the rest goes to pairs whose
+strength intervals overlap, re-checked every round. If no close pair has unjudged cases left, the rest goes to the other
+pairs, so both methods always spend the same number of calls. On this seed the intervals of the close pairs narrow
+(0.193 to 0.157 and 0.168 to 0.151). The gain is small and is not guaranteed on another seed or judge.
+
+**Run it** (`./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.eval.PairwiseArena`). This is a scripted run, not
+a measurement of any model:
+
+```text
+Ranking (Bradley-Terry, 95% intervals over 60 cases)
+  v3 1.80 [1.452, 2.249]
+  v4 1.73 [1.448, 2.066]
+  v2 0.95 [0.776, 1.166]
+  v1 0.34 [0.258, 0.425]
+P(row beats column) by the fit; in brackets the share of 1000 resamples where the row is stronger
+  v3: v4 0.51 [0.59] v2 0.65 [1.00] v1 0.84 [1.00]
+  v4: v3 0.49 [0.41] v2 0.65 [1.00] v1 0.84 [1.00]
+  v2: v3 0.35 [0.00] v4 0.35 [0.00] v1 0.74 [1.00]
+  v1: v3 0.16 [0.00] v4 0.16 [0.00] v2 0.26 [0.00]
+Games: decided 0.69 (248/360), tied 0.31 (111/360), invalid 0.00 (1/360), judge calls 720
+Same verdict in both orders: 0.93 (334/359)
+Usable: yes
+Elo from the same 359 games
+  as judged: v3 1653 v4 1589 v2 1450 v1 1308
+  reversed: v4 1623 v3 1615 v2 1523 v1 1239
+  shuffled: v3 1650 v4 1522 v2 1452 v1 1376
+Same budget, spent two ways; pairs close after the first round: [v2/v4, v3/v4]
+  uniform: calls 480, games per pair [40, 40, 40, 40, 40, 40], width of P(v2 beats v4) 0.193, width of P(v3 beats v4) 0.168
+  adaptive: calls 480, games per pair [28, 28, 28, 38, 58, 60], width of P(v2 beats v4) 0.157, width of P(v3 beats v4) 0.151
+Agreement with human preferences (labelled replies only): 0.71 (127/179), on pairs people rank 0.76 (103/136), human ties 0.24 (43/179), kappa 0.37
+Pass/fail (adjudicated score 2) for comparison: v1 0.05 (3/60) v2 0.28 (17/60) v3 0.88 (53/60); v4 n/a (no labels)
+Use pass/fail for a rule that is true or false for one answer (a limit, a cited policy); use pairs to order answers that all pass but differ in quality.
+```
+
+The scripted judge draws each game from a hidden quality per answer (the version's strength times six per point of the
+human label), with near-ties, position bias and one unreadable reply. v3 and v4 (v3 with a closing courtesy, so it has
+v3's quality but no human labels) cannot be told apart. v3 is stronger in only 59% of resamples, and Elo puts v4 first
+when the same games are played backwards. The order of v2 and v1 is stable everywhere.
+
+**Agreement with people.** Human preference comes from the adjudicated labels: the higher score wins and equal scores are
+a tie. It applies only to replies that are exactly the labelled ones, so v4 is left out. Kappa is the honest figure:
+0.71 raw agreement shrinks to 0.37 once chance is taken off.
+
+**Pairwise or pass/fail.** Use a pass/fail check for a rule that is true or false for one answer, such as a refund limit
+or a cited policy; it is absolute and it can block a release on its own. Use pairs to order answers that all pass but
+differ in quality. A ranking says which is better, not whether either is good enough: the winner of two bad versions is
+still bad.
+
+**Honest limits.** A judge's preference is not the customer's. Every pair costs two calls and the number of pairs grows
+with the square of the number of versions. Bradley-Terry assumes one strength per version; if `a` beats `b` beats `c`
+beats `a`, the fit hides the cycle. The prior matters when there are few games. The bootstrap treats the 60 cases as a
+sample of real traffic, which only holds if they are.
+
+---
+
 ## Check yourself
 
 Chapter 119:
@@ -1513,3 +1604,12 @@ Chapter 128:
 - Which change is blocked although its overall rate is inside the tolerance, and by which rule?
 - Why does a contamination check that could not run block the gate?
 - Why is the baseline never written by a run?
+
+Chapter 130:
+- Why is a result counted as a win only when both orders name the same answer, and what happens to a malformed reply?
+- What would the Bradley-Terry fit do with a version that won every game without the anchor prior?
+- Why does the bootstrap resample cases and not games?
+- The same 359 games give a different Elo order when played backwards. What does that say about Elo and about v3 and v4?
+- Where does adaptive pairing send the extra calls, and why is that not guaranteed to narrow an interval?
+- The judge agrees with people on 0.71 of the games but kappa is 0.37. Why are both printed?
+- When would you use a pass/fail check instead of a ranking?
