@@ -323,6 +323,45 @@ class IncidentDrillTest {
   }
 
   @Test
+  void theBlastRadiusIsRefusedWhenTheTraceLogDroppedEvents() throws Exception {
+    var drill = drill();
+    drill.promoteBadConfig();
+    for (int i = 0; i < IncidentDrill.MAX_EVENTS; i++) {
+      drill.traces().add(event(clock.instant(), "T-" + i, Outcome.BLOCKED));
+    }
+    drill.traces().add(event(clock.instant(), "T-0001", Outcome.ISSUED));
+    var refused = assertThrows(IllegalStateException.class, drill::blastRadius);
+    assertTrue(refused.getMessage().contains("incomplete"), refused.getMessage());
+  }
+
+  @Test
+  void theSwitchForgetsTimeAndReasonTogether() {
+    var kill = new IncidentDrill.KillSwitch(clock);
+    kill.trip("refund", "first");
+    kill.reset("refund");
+    assertEquals(Optional.empty(), kill.trippedAt("refund"));
+    assertEquals(Optional.empty(), kill.reason("refund"));
+    clock.advance(Duration.ofMinutes(5));
+    assertEquals(clock.instant(), kill.trip("refund", "second"));
+    assertEquals(Optional.of("second"), kill.reason("refund"));
+  }
+
+  @Test
+  void theFirstDuplicateNamesTheTicketOfTheEarliestSecondRefund() {
+    var events =
+        List.of(
+            event(T0, "T-2", Outcome.ISSUED),
+            event(T0.plusSeconds(1), "T-2", Outcome.ISSUED),
+            event(T0.plusSeconds(2), "T-1", Outcome.ISSUED),
+            event(T0.plusSeconds(3), "T-1", Outcome.ISSUED));
+    var duplicates =
+        List.of(new Duplicate("T-1", 3, 2, 1_000), new Duplicate("T-2", 3, 2, 1_000));
+    var first = IncidentDrill.firstDuplicate(events, duplicates).orElseThrow();
+    assertEquals("T-2", first.ticketId());
+    assertEquals(T0.plusSeconds(1), first.at());
+  }
+
+  @Test
   void theAlertFiresInTheDrillOnceTheDuplicatesAreIn() throws Exception {
     var drill = drill();
     drill.promoteBadConfig();

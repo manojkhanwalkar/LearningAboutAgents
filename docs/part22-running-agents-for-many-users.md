@@ -553,7 +553,8 @@ and escalation rates looked healthy; nothing measured refunds per ticket. In 40 
   one outside is not listed, and a blocked attempt is not counted. The drill's window (`blastRadius`) starts when the bad
   config began serving, at the canary rather than the promotion, because canary sessions can refund twice too, and ends at
   the query rather than at the kill switch, because a refund that passed the switch's check just before the trip is
-  recorded after it. The drill finds exactly the 3 seeded tickets.
+  recorded after it. If the log ever dropped an event, `blastRadius` refuses with an error instead of returning a shorter
+  list that looks complete. The drill finds exactly the 3 seeded tickets.
 - **Remediation only through a person** (`Remediation`). One `ReviewQueue` item per duplicate ticket, with ids and amounts
   and no names. Nothing is reversed at that point (the test checks the ledger). When a reviewer approves, `applyApproved`
   books the reversal; the amount always comes from the trace and never from edited text; a rejected item reverses nothing;
