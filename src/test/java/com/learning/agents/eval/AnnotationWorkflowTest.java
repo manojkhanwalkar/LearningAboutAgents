@@ -555,6 +555,8 @@ class AnnotationWorkflowTest {
     String shown = run(file, "2\nfollows the context\n", "--adjudicate", "dana");
     assertTrue(shown.contains("(scores given: [0, 2])"), shown);
     assertTrue(shown.contains("1 of 1 answered"), shown);
+    String saved = Files.readString(dir.resolve("rulings.json"));
+    assertTrue(saved.contains(AnnotationWorkflow.round(plan, CASES, 1)), saved);
     assertTrue(run(file, "", "--adjudicate", "dana").contains("1 of 1 answered"));
     assertTrue(run(file, "", "--export").contains("Export: 8 cases, 32 left out; agreement"));
     String id = disputed.substring(0, disputed.indexOf('/'));

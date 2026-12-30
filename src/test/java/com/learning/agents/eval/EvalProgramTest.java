@@ -267,6 +267,40 @@ class EvalProgramTest {
             .noneMatch(m -> m.metric().startsWith("judged") || m.metric().startsWith("pairwise")));
   }
 
+  private static Decision withPairJudge(Function<String, String> pair) {
+    return EvalProgram.evaluate(
+        with(
+            same(),
+            base.contamination(),
+            base.synthetic(),
+            base.scoreJudge(),
+            pair,
+            base.simulator()));
+  }
+
+  @Test
+  void unusablePairwiseResultHoldsAlthoughTheJudgeAgreesWithPeople() {
+    var calls = new AtomicInteger();
+    // The first four games get no verdict: 4 of 60, over the 5% limit.
+    var d = withPairJudge(p -> calls.incrementAndGet() <= 8 ? "?" : base.pairJudge().apply(p));
+    assertEquals(List.of("pairwise: not usable: too many invalid games 0.07 (4/60)"), d.reasons());
+    assertTrue(d.metrics().stream().noneMatch(m -> m.metric().startsWith("pairwise")));
+  }
+
+  @Test
+  void usablePairwiseResultOfJudgeThatDisagreesWithPeopleIsNotShown() {
+    // Prefers the longer answer: consistent in both orders, but not what people look at.
+    var d =
+        withPairJudge(p -> {
+          int a = p.indexOf("</answer_a>") - p.indexOf("\n<answer_a>");
+          int b = p.indexOf("</answer_b>") - p.indexOf("\n<answer_b>");
+          return "WINNER: " + (a > b ? "A" : a < b ? "B" : "TIE");
+        });
+    assertEquals(1, d.reasons().size(), d.reasons().toString());
+    assertTrue(holds(d, "pairwise judge refused"), d.reasons().toString());
+    assertTrue(d.metrics().stream().noneMatch(m -> m.metric().startsWith("pairwise")));
+  }
+
   @Test
   void brokenStagesAndEmptySetsHold() {
     var d =
