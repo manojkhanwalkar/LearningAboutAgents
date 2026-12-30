@@ -1568,10 +1568,11 @@ the Elo runs and the budgets below all use the same remembered verdicts, so the 
 
 **When not to believe it.** `Report.problems()` lists why a result should not be used: fewer than 10 cases, no
 convergence, over 5% invalid games (or over 10% of the cases for any one pair), fewer than 100 resamples or under 90% of
-them fit, no decided game at all, or the same verdict in both orders in under 70% of the games. The last two matter
-most. A judge that always picks the first answer, or always says `TIE`, produces only ties, and the fit then reports
-exactly 0.5 with a zero-width interval: it looks like proof that two versions are equal, and it is only a judge that
-cannot tell. A release decision must read any problem as "no evidence".
+them fit, a winner in under 10% of the games, or the same verdict in both orders in under 70% of them. The last two
+matter most. A judge that always picks the first answer, or always says `TIE`, produces only ties, and the fit then
+reports exactly 0.5 with a zero-width interval; one that says `TIE` to almost everything gives nearly the same. It looks
+like proof that two versions are equal, and it is only a judge that cannot tell. The price is that two versions whose
+answers really are nearly always equal also get "no evidence". A release decision must read any problem that way.
 
 **Adaptive pairing.** With a fixed budget of judge calls, half is spent evenly, then the rest goes to pairs whose
 strength intervals overlap, re-checked every round. If no close pair has unjudged cases left, the rest goes to the other

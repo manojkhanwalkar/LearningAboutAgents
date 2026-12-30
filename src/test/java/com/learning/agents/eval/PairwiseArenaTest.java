@@ -203,13 +203,29 @@ class PairwiseArenaTest {
     assertEquals(0.5, alwaysFirst.fit().winProbabilityInterval("a", "b").low(), 1e-9);
     assertEquals(
         List.of(
-            "no game was decided",
+            "too few decided games 0.00 (0/20)",
             "the judge follows the order of the answers, same verdict in both orders only"
                 + " 0.00 (0/20)"),
         alwaysFirst.problems());
     var alwaysTie =
         PairwiseArena.evaluate(first(20), versions, new PairJudge(p -> "WINNER: TIE"), QUICK);
-    assertEquals(List.of("no game was decided"), alwaysTie.problems());
+    assertEquals(List.of("too few decided games 0.00 (0/20)"), alwaysTie.problems());
+  }
+
+  @Test
+  void judgeThatAlmostAlwaysTiesIsNoEvidenceOfEqualityEither() {
+    var slip = mostlyTied(1);
+    assertTrue(slip.fit().winProbabilityInterval("a", "b").low() > 0.45);
+    assertEquals(List.of("too few decided games 0.05 (1/20)"), slip.problems());
+    assertEquals(List.of(), mostlyTied(2).problems());
+  }
+
+  /** Twenty games of which only the first {@code decided} get a winner. */
+  private static PairwiseArena.Report mostlyTied(int decided) {
+    var calls = new int[1];
+    var judge = new PairJudge(p -> calls[0]++ < 2 * decided ? higherNumber(p) : "WINNER: TIE");
+    return PairwiseArena.evaluate(
+        first(20), List.of(version("a", 2, 20), version("b", 1, 20)), judge, QUICK);
   }
 
   @Test

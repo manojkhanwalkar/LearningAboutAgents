@@ -55,6 +55,12 @@ public final class PairwiseArena {
    */
   public static final double MIN_SAME_ANSWER = 0.70;
 
+  /**
+   * The share of valid games that must have a winner. A judge that says TIE to almost everything
+   * cannot tell the versions apart, and its few slips would give a tight interval around 0.5.
+   */
+  public static final double MIN_DECIDED_SHARE = 0.10;
+
   /** Below this many resamples the ends of a 95% interval are not measured. */
   public static final int MIN_RESAMPLES = 100;
 
@@ -227,10 +233,10 @@ public final class PairwiseArena {
         out.add(
             "too many invalid games in one pair " + Stats.rate(counts.mostInvalidInPair(), cases));
       }
-      if (counts.decided() == 0) {
-        out.add("no game was decided");
-      }
       int valid = counts.planned() - counts.invalid();
+      if (counts.decided() == 0 || counts.decided() < MIN_DECIDED_SHARE * valid) {
+        out.add("too few decided games " + Stats.rate(counts.decided(), valid));
+      }
       if (counts.sameAnswer() < MIN_SAME_ANSWER * valid) {
         out.add(
             "the judge follows the order of the answers, same verdict in both orders only "
