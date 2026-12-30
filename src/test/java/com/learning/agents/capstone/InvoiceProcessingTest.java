@@ -955,4 +955,21 @@ class InvoiceProcessingTest {
     assertTrue(out.contains("POSTING_FAILED"));
     assertTrue(out.contains("1 voided"));
   }
+
+  @Test
+  void invoiceLongerThanThePromptGoesToReviewWithoutModelCall() throws IOException {
+    var s = spec(1);
+    var longer =
+        custom(s.vendor(), s.number(), s.date(), s.po(), s.lines().get(0), "x ".repeat(1_700));
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    Result result =
+        one(
+            longer,
+            text -> {
+              calls.incrementAndGet();
+              return InvoiceSamples.reply(longer);
+            });
+    assertEquals(0, calls.get());
+    assertEquals(List.of("document"), result.failedChecks(), result.toString());
+  }
 }

@@ -701,4 +701,22 @@ class MeetingToTasksTest {
     assertTrue(out.contains("tasks in the tracker: 4"));
     assertTrue(out.contains("events in the calendar: 1"));
   }
+
+  @Test
+  void calendarThatCannotBeReadKeepsTheCountsAndTheEmail() throws Exception {
+    var bad =
+        new ResilientApiClient(
+            fakes.calendar().baseUri(),
+            new HttpJson(Duration.ofSeconds(5)),
+            "not-a-token",
+            clock::advance,
+            new Random(1));
+    var flow = new MeetingToTasks(MeetingToTasks.placeholder(), queue, tracker, bad, clock);
+    Plan plan = flow.plan(MeetingToTasks.sampleMeeting());
+    approve(plan);
+    Outcome out = flow.execute(plan);
+    assertEquals(3, out.created());
+    assertEquals(FollowUp.FAILED, out.followUp());
+    assertTrue(out.email().isPresent());
+  }
 }

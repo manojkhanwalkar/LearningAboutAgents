@@ -21,6 +21,7 @@ import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.rag.HybridSearchRag;
 import com.learning.agents.rag.KeywordRetriever.Doc;
+import java.text.Normalizer;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
@@ -39,6 +40,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Support ticket resolver (chapter 93), a capstone: one dependable workflow made of earlier
@@ -241,8 +243,22 @@ public final class SupportResolver {
           .build();
 
   private static final Pattern EVENT_ID = Pattern.compile("[A-Za-z0-9_-]{1,40}");
-  private static final Pattern CITATION = Pattern.compile("\\[policy:[^\\]]*\\]");
+  private static final Pattern CITATION = Pattern.compile("(?i)\\[\\s*policy\\s*:[^\\]]*\\]");
   private static final Pattern MONEY = Pattern.compile("\\d+[.,]\\d{2}");
+  private static final String NUMBER = "\\p{Nd}+(?:[.,']\\p{Nd}+)*";
+  private static final String CURRENCY =
+      "(?:(?<!\\p{L})(?:eur|usd|euros?|dollars?)(?!\\p{L})|[\\x{20AC}$])";
+  private static final Pattern PRICED =
+      Pattern.compile(
+          "(?iu)("
+              + NUMBER
+              + ")[\\s-]*"
+              + CURRENCY
+              + "|"
+              + CURRENCY
+              + "[\\s-]*("
+              + NUMBER
+              + ")");
   private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}+");
   private static final String FALLBACK_POLICY = "support-agent";
 
@@ -365,7 +381,8 @@ public final class SupportResolver {
     tickets.put(ticketId, rec);
     try {
       process(rec);
-    } catch (ToolErrorException | IllegalStateException e) {
+    } catch (RuntimeException e) {
+      // A model or service failure of any kind: the ticket is stored, so a person must get it.
       note(ticketId + " a service failed: " + e.getClass().getSimpleName());
       setOutcome(rec, Outcome.UNAVAILABLE);
     }
@@ -529,7 +546,7 @@ public final class SupportResolver {
         }
       } catch (ReviewException e) {
         note(rec.ticketId + " review action refused: " + e.reason());
-      } catch (ToolErrorException | IllegalStateException e) {
+      } catch (RuntimeException e) {
         note(rec.ticketId + " a service failed: " + e.getClass().getSimpleName());
         setOutcome(rec, Outcome.UNAVAILABLE);
       }
@@ -650,17 +667,36 @@ public final class SupportResolver {
       allowed.add(money(rec.cents));
     }
     MONEY.matcher(policy.text()).results().forEach(m -> allowed.add(m.group()));
-    String drafted = llm.apply(prompt);
+    priced(policy.text()).forEach(allowed::add);
+    String drafted;
+    try {
+      drafted = llm.apply(prompt);
+    } catch (RuntimeException e) {
+      // The outcome (a refund may be paid) still has to reach the customer: use the template.
+      note(rec.ticketId + " reply call failed: " + e.getClass().getSimpleName());
+      drafted = "";
+    }
     var guarded = GuardrailsAgent.checkOutput(drafted);
     String body = guarded.allowed() ? guarded.reply() : "";
-    body = flatten(CITATION.matcher(body).replaceAll(""));
+    // Flatten first: an invisible character inside "[policy:" must not hide a citation.
+    body = CITATION.matcher(flatten(body)).replaceAll("");
     body = PromptText.truncate(body.strip(), MAX_REPLY_CHARS);
-    boolean amountsOk = MONEY.matcher(body).results().allMatch(m -> allowed.contains(m.group()));
+    boolean amountsOk =
+        MONEY.matcher(body).results().allMatch(m -> allowed.contains(m.group()))
+            && priced(body).allMatch(allowed::contains);
     if (body.isBlank() || !amountsOk) {
       note(rec.ticketId + " model reply replaced by the template");
       body = template(rec, outcome, amount);
     }
     return body + " [policy: " + policy.id() + "]";
+  }
+
+  /** The numbers written next to a currency word or sign. */
+  private static Stream<String> priced(String text) {
+    return PRICED
+        .matcher(Normalizer.normalize(text, Normalizer.Form.NFKC))
+        .results()
+        .map(m -> m.group(1) != null ? m.group(1) : m.group(2));
   }
 
   private static String template(Rec rec, Outcome outcome, String amount) {
@@ -689,7 +725,9 @@ public final class SupportResolver {
   /** The order id and the amount must be written in the ticket, whatever the model extracted. */
   private static boolean grounded(String text, long orderId, long cents) {
     return Pattern.compile("(?<!\\d)" + orderId + "(?!\\d)").matcher(text).find()
-        && text.contains(money(cents));
+        && Pattern.compile("(?<![\\d.,])" + Pattern.quote(money(cents)) + "(?!\\d|[.,]\\d)")
+            .matcher(text)
+            .find();
   }
 
   /**

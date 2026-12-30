@@ -375,6 +375,11 @@ public final class InvoiceProcessing {
       return toReview(file, List.of("document"), -1);
     }
     audit.add(file, "ingest", "ok", doc.pages() + " pages, " + doc.characters() + " chars");
+    if (clean(doc.text()).length() > MAX_PROMPT_CHARS) {
+      // The model would see only the start, so nothing from this invoice may post by itself.
+      audit.add(file, "ingest", "too long", "over " + MAX_PROMPT_CHARS + " chars");
+      return toReview(file, List.of("document"), -1);
+    }
     String reply;
     try {
       reply = llm.apply(extractionPrompt(doc.text()));
@@ -402,9 +407,13 @@ public final class InvoiceProcessing {
     return post(file, x, total);
   }
 
+  private static String clean(String text) {
+    return text.replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}&&[^\n]]", " ");
+  }
+
   /** The extraction prompt: fixed instructions, then the escaped, flattened, capped text. */
   static String extractionPrompt(String text) {
-    String clean = text.replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}&&[^\n]]", " ");
+    String clean = clean(text);
     String capped = PromptText.truncate(clean, MAX_PROMPT_CHARS);
     String note = capped.length() < clean.length() ? "\n[text cut at the size cap]" : "";
     return String.join(

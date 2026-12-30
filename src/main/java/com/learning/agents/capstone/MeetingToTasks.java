@@ -619,23 +619,23 @@ public final class MeetingToTasks {
   }
 
   private FollowUp followUp(Meeting meeting) throws InterruptedException {
-    Optional<User> organizer =
-        users(calendar).stream()
-            .filter(u -> u.email().equalsIgnoreCase(meeting.organizerEmail()))
-            .findFirst();
-    if (organizer.isEmpty()) {
-      return FollowUp.SKIPPED;
-    }
-    String title =
-        "Follow-up: "
-            + meeting.title()
-            + " ("
-            + meeting.id()
-            + ", "
-            + meeting.date().plusWeeks(1)
-            + ")";
-    String body = Json.write(Map.of("user_id", organizer.get().id(), "title", title));
     try {
+      Optional<User> organizer =
+          users(calendar).stream()
+              .filter(u -> u.email().equalsIgnoreCase(meeting.organizerEmail()))
+              .findFirst();
+      if (organizer.isEmpty()) {
+        return FollowUp.SKIPPED;
+      }
+      String title =
+          "Follow-up: "
+              + meeting.title()
+              + " ("
+              + meeting.id()
+              + ", "
+              + meeting.date().plusWeeks(1)
+              + ")";
+      String body = Json.write(Map.of("user_id", organizer.get().id(), "title", title));
       HttpJson.Reply reply =
           calendar.send("POST", "/events", body, hash(meeting.id() + "\nfollow-up"), Map.of());
       return "true".equals(reply.header("idempotent-replayed"))
@@ -643,6 +643,8 @@ public final class MeetingToTasks {
           : FollowUp.BOOKED;
     } catch (ToolErrorException e) {
       return e.getMessage().contains("(422)") ? FollowUp.ALREADY_BOOKED : FollowUp.FAILED;
+    } catch (IllegalArgumentException e) {
+      return FollowUp.FAILED;
     }
   }
 

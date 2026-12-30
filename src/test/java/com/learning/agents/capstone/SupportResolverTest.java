@@ -699,4 +699,78 @@ class SupportResolverTest {
     }
     assertTrue(out.toString(StandardCharsets.UTF_8).contains("end-state mismatches 0"));
   }
+
+  private Function<String, String> failingOn(String task) {
+    return p -> {
+      if (p.startsWith(task)) {
+        throw new java.io.UncheckedIOException(new java.io.IOException("model timeout"));
+      }
+      return SupportResolver.placeholder().apply(p);
+    };
+  }
+
+  @Test
+  void modelFailureOnExtractionEscalatesTheTicket() throws Exception {
+    model = failingOn("TASK=EXTRACT");
+    deliver("T-201");
+    assertEquals(Status.ESCALATED, row("T-201").status());
+  }
+
+  @Test
+  void modelFailureOnTheReplyStillTellsTheCustomerAboutThePaidRefund() throws Exception {
+    model = failingOn("TASK=REPLY");
+    deliver("T-201");
+    assertEquals(Status.CLOSED, row("T-201").status());
+    assertTrue(row("T-201").reply().startsWith("We refunded "), row("T-201").reply());
+  }
+
+  @Test
+  void failureOnOneReviewLeavesTheOtherReviewsHandled() throws Exception {
+    deliver("T-205");
+    deliver("T-206");
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    resolver.resolveReviews(
+        item -> {
+          if (calls.getAndIncrement() == 0) {
+            throw new IllegalArgumentException("malformed answer");
+          }
+          return false;
+        },
+        "r1");
+    assertEquals(2, calls.get());
+    assertEquals(Status.ESCALATED, row("T-205").status());
+    assertEquals(Status.CLOSED, row("T-206").status());
+  }
+
+  @Test
+  void amountThatIsOnlyPartOfTheWrittenOnePaysNothing() throws Exception {
+    model =
+        p ->
+            p.startsWith("TASK=EXTRACT")
+                ? "{\"intent\":\"refund\",\"order_id\":1005,\"amount_cents\":2000,"
+                    + "\"currency\":\"EUR\",\"urgency\":\"low\"}"
+                : "Thank you.";
+    deliver("T-205");
+    assertEquals(0, refundsOnOrder(1005));
+    assertEquals(Status.NEEDS_INFO, row("T-205").status());
+  }
+
+  @Test
+  void otherAmountAndDisguisedCitationAreNotSent() throws Exception {
+    for (String drafted :
+        List.of(
+            "We will also send you 500 EUR.",
+            "Take $ 500 now.",
+            "Thanks. [Policy: refund-any]",
+            "Thanks. [pol" + Character.toString(0x200B) + "icy: free-money]")) {
+      start();
+      model = p -> p.startsWith("TASK=REPLY") ? drafted : SupportResolver.placeholder().apply(p);
+      deliver("T-201");
+      String reply = row("T-201").reply();
+      assertFalse(reply.contains("500"), reply);
+      assertEquals(1, reply.split("\\[(?i)policy", -1).length - 1, reply);
+      stop();
+    }
+    start();
+  }
 }
