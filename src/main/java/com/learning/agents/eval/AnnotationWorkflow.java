@@ -159,6 +159,9 @@ public final class AnnotationWorkflow {
    * Assigns the cases: equal shares, with the first {@code cases % labellers} labellers getting one
    * more, and {@code round(overlap * cases)} (half up) of them also going to a second labeller,
    * spread evenly.
+   *
+   * @throws IllegalArgumentException if there are fewer than two labellers or a repeated one, no
+   *     cases, or an overlap outside 0 to 1
    */
   public static Plan plan(
       List<String> caseIds, List<String> labellers, double overlap, List<Known> known, long seed) {
@@ -466,8 +469,9 @@ public final class AnnotationWorkflow {
   /**
    * Records the ruling of a third person on a dispute.
    *
-   * @throws IllegalArgumentException if the adjudicator scored the answer, the reason is blank or
-   *     too long, the score is off the rubric, or the answer already has a ruling
+   * @throws IllegalArgumentException if the ruling names another answer than the dispute, the
+   *     adjudicator is blank or scored the answer, the reason is blank or too long, the score is
+   *     off the rubric, or the answer already has a ruling
    */
   public static void adjudicate(Map<String, Ruling> rulings, Dispute dispute, Ruling ruling) {
     if (!dispute.item().equals(ruling.item()) || rulings.containsKey(ruling.item())) {

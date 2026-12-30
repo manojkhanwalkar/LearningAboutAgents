@@ -214,7 +214,14 @@ public final class PairwiseArena {
   public record HumanAgreement(
       int games, int agree, int decisive, int agreeDecisive, int humanTies, double kappa) {}
 
-  /** The outcome of an arena. */
+  /**
+   * The outcome of an arena.
+   *
+   * @param fit the Bradley-Terry ranking
+   * @param counts what happened to the games
+   * @param human agreement with the preferences implied by the labels
+   * @param cases how many cases were judged
+   */
   public record Report(Fit fit, Counts counts, HumanAgreement human, int cases) {
 
     /** Returns why the result should not be used for a decision; empty when nothing is wrong. */

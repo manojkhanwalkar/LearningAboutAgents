@@ -124,6 +124,8 @@ public final class EvalProgram {
   /**
    * Everything the program needs.
    *
+   * @param current the version in use, the baseline of every comparison
+   * @param candidate the version that may replace it
    * @param contamination runs the contamination check (chapter 125) and returns its exit code
    * @param synthetic the synthetic cases for the grid's gaps (chapter 124)
    * @param scoreJudge the model behind the 0 to 2 judge
@@ -157,7 +159,16 @@ public final class EvalProgram {
       String difference,
       int cases) {}
 
-  /** The outcome: no reason to hold means ship. */
+  /**
+   * The outcome: no reason to hold means ship.
+   *
+   * @param reasons why to hold; empty means ship
+   * @param metrics the rows of the metrics table
+   * @param worseSlices slices and test sets that fell by more than the limit
+   * @param judgeLimits how well each judge was measured
+   * @param unstable cases whose repeated runs disagree
+   * @param notes how the program measured
+   */
   public record Decision(
       List<String> reasons,
       List<Metric> metrics,
@@ -826,7 +837,12 @@ public final class EvalProgram {
     }
   }
 
-  /** Runs the program, writes the report to {@link #REPORT} and returns the exit code. */
+  /**
+   * Runs the program, writes the report to {@link #REPORT} and returns the exit code. An earlier
+   * report is deleted first, so none is left behind when this run cannot write one.
+   *
+   * @return {@link #EXIT_SHIP}, {@link #EXIT_HOLD} or {@link #EXIT_NO_REPORT}
+   */
   public static int run(Inputs in, PrintStream out) {
     return run(in, out, REPORT);
   }

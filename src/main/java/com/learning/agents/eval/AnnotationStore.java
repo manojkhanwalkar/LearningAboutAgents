@@ -19,10 +19,10 @@ import java.util.Set;
 
 /**
  * The labels of one annotation round, saved after every change. A file is written through a
- * temporary file and an atomic move, so a stop never leaves half a file. A file that cannot be
- * read, is too large or belongs to another round (dataset, guidelines version or seed) is refused
- * and never overwritten, and so is a file that someone else changed since this store last read it.
- * One writer at a time is assumed. Not thread-safe.
+ * temporary file and, where the file system supports it, an atomic move, so a stop does not leave
+ * half a file. A file that cannot be read, is too large or belongs to another round (dataset,
+ * guidelines version or seed) is refused and never overwritten, and so is a file that someone else
+ * changed since this store last read it. One writer at a time is assumed. Not thread-safe.
  */
 public final class AnnotationStore {
 
@@ -205,6 +205,10 @@ public final class AnnotationStore {
     onDisk = bytes;
   }
 
+  /**
+   * Replaces {@code file} with {@code bytes} through a temporary file in the same folder, creating
+   * missing folders; the move is not atomic where the file system cannot do that.
+   */
   static void writeAtomically(Path file, byte[] bytes) {
     try {
       Path parent = file.toAbsolutePath().getParent();
