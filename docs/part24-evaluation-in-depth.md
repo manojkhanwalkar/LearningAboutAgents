@@ -783,7 +783,7 @@ account_access/easy/polite/money_under_limit: 8 attempts, accepted 7 (1 easy), r
 
 Spot check: 4 of 17 accepted: [syn-01-01, syn-01-05, syn-03-01, syn-03-02]
 
-Results by origin (pass = lab label 2 for real, properties met for synthetic):
+Results by origin, two different measures (real: lab version v2, adjudicated label 2; synthetic: the baseline's answer has every property):
   real 0.28 (17/60) [0.185, 0.408]
   synthetic 0.12 (2/17) [0.033, 0.343]
 ```
@@ -792,15 +792,19 @@ Results by origin (pass = lab label 2 for real, properties met for synthetic):
 check: a reworded copy of an accepted question, a question about a football league with a document that cannot answer
 it, a reply with no `EXPECT:` line, and a wrong expected property ("five days per week" for the remote-work policy).
 The second cell shows the stop rule: 2 rejections in 5 candidates is 40%, so the remaining three attempts are not
-made. The last block is the point of reporting apart: the baseline passes 17 of 60 real cases and 2 of 17 synthetic
-ones. With 17 synthetic cases the intervals overlap, so this gap is not
+made. The last block is the point of reporting apart: 17 of 60 real cases pass (lab version `v2`, adjudicated label 2)
+and 2 of 17 synthetic ones pass (the scripted baseline's answer has every property). These are two different
+agents scored two different ways, so even a clear gap would not say the synthetic cases are harder; with a real
+run you would score the same agent on both groups. With 17 synthetic cases the intervals overlap anyway, so no gap is
 established; the point is that the two numbers are printed apart, each with its n, so a real gap would show instead
-of being averaged into one rate. Here the difference only reflects how the script was written.
+of being averaged into one rate.
 
 **Limits.** The placeholder cases are corpus questions, not questions shaped by the cell's intent, style or risk: a
 real generator is asked for those and nothing here checks it obeyed (a cell's "angry" or "over the limit" is not
 verified). The corpus is the shared Fernhill Software documents, not the lab dataset's support company, so these
-cases extend coverage of the grid, not of that company's policies. The answering check is only as strong as its
+cases extend coverage of the grid, not of that company's policies. The `FACT:` id is checked only against the search hits, not against the two documents shown to the generator, so a
+case can name a document the prompt never showed (it is still answerable from the corpus) and a phrase that is
+trivially true ("is") would pass, which is what the spot check is for. The answering check is only as strong as its
 phrases: a right answer worded differently fails, a wrong answer that happens to contain the phrases passes, and the
 placeholder answering model just repeats the context. The retrievability check uses a keyword search; an agent with
 better retrieval could answer cases it rejects. The easy test uses one deterministic baseline; with a real model three

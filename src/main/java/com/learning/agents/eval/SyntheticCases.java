@@ -792,7 +792,11 @@ public final class SyntheticCases {
       outcomes.put(a.testCase().id(), meets(answer, a.properties()));
     }
     System.out.println(
-        "\nResults by origin (pass = lab label 2 for real, properties met for synthetic):");
+        "\nResults by origin, two different measures (real: lab version "
+            + TestSetDesign.LAB_VERSION
+            + ", adjudicated label "
+            + TestSetDesign.PASS_LABEL
+            + "; synthetic: the baseline's answer has every property):");
     for (var group : byOrigin(all, outcomes)) {
       System.out.println("  " + group.format());
     }

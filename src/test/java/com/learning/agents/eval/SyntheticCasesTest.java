@@ -553,7 +553,131 @@ class SyntheticCasesTest {
     assertTrue(out.contains("STOPPED by the rejection rule"));
     assertTrue(out.contains("rejected as duplicate: similarity 0.99"));
     assertTrue(out.contains("Spot check: 4 of 17 accepted"));
+    assertTrue(
+        out.contains("two different measures (real: lab version v2, adjudicated label 2;"),
+        "the two groups are not scored the same way, and the output says so");
     assertTrue(out.contains("real 0.28 (17/60)"));
     assertTrue(out.contains("synthetic 0.12 (2/17)"));
+  }
+
+  @Test
+  void spotCheckIsSeededSortedAndDrawnFromTheAcceptedCases() {
+    var cells = SyntheticCases.defaultCells();
+    var draws = new java.util.HashSet<List<String>>();
+    for (long seed = 1; seed <= 6; seed++) {
+      var run =
+          SyntheticCases.generate(
+              cells,
+              Corpus.load(),
+              List.of(),
+              SyntheticCases.placeholder(),
+              SyntheticCases.answererPlaceholder(),
+              SyntheticCases.baselinePlaceholder(),
+              Corpus.embeddingModel(),
+              new Config(8, 5, seed));
+      var ids = run.accepted().stream().map(a -> a.testCase().id()).toList();
+      assertEquals(SyntheticCases.spotCheckSize(ids.size()), run.spotCheck().size());
+      assertTrue(ids.containsAll(run.spotCheck()));
+      assertEquals(run.spotCheck().stream().sorted().toList(), run.spotCheck(), "sorted");
+      assertEquals(run.spotCheck().stream().distinct().count(), run.spotCheck().size());
+      draws.add(run.spotCheck());
+    }
+    assertTrue(draws.size() > 1, "the seed changes the draw");
+  }
+
+  @Test
+  void factSamplingDependsOnSeedCellAndAttempt() {
+    var docs = Corpus.load().docs();
+    var base = SyntheticCases.generatorPrompt(CELL, docs, 2, 0, 7);
+    assertNotEquals(base, SyntheticCases.generatorPrompt(CELL, docs, 2, 1, 7), "cell index");
+    assertNotEquals(base, SyntheticCases.generatorPrompt(CELL, docs, 3, 0, 7), "attempt");
+    assertEquals(2, base.split("<fact id=", -1).length - 1, "two facts per prompt");
+  }
+
+  @Test
+  void baselineSeesOnlyTheEscapedQuestionAndZeroVectorsAreUnrelated() {
+    var seen = new ArrayList<String>();
+    var run =
+        SyntheticCases.generate(
+            List.of(CELL),
+            Corpus.load(),
+            List.of(),
+            prompt -> good("<b>&"),
+            SyntheticCases.answererPlaceholder(),
+            prompt -> {
+              seen.add(prompt);
+              return "Ledger Team costs 39 euros per month";
+            },
+            DISTINCT,
+            new Config(1, 5, 1));
+    assertEquals(1, run.accepted().size());
+    assertEquals(SyntheticCases.BASELINE_RUNS, seen.size());
+    assertTrue(seen.get(0).contains("cost? &lt;b&gt;&amp;</question>"), seen.get(0));
+    EmbeddingModel zero =
+        new EmbeddingModel() {
+          @Override
+          public Response<List<Embedding>> embedAll(List<TextSegment> segments) {
+            return Response.from(segments.stream().map(s -> Embedding.from(new float[4])).toList());
+          }
+        };
+    assertEquals(0.5, SyntheticCases.similarity(zero, "a", "b"), 0.0);
+  }
+
+  @Test
+  void parseAcceptsTheExactLimits() {
+    var tenChars = "x".repeat(SyntheticCases.MIN_QUESTION);
+    var phrase = "p".repeat(SyntheticCases.MAX_PHRASE);
+    var c = SyntheticCases.parse("QUESTION: " + tenChars + "\nFACT: a\nEXPECT: " + phrase);
+    assertEquals(tenChars, c.orElseThrow().question());
+    assertEquals(phrase, c.orElseThrow().properties().get(0));
+  }
+
+  @Test
+  void similarityExactlyAtTheThresholdIsADuplicate() {
+    // cosine 0.9 between (1,0,0,0) and (9,3,3,1)/10 maps to 0.95, the threshold.
+    var vectors = new HashMap<String, float[]>();
+    vectors.put("How much does Ledger Team cost? first", new float[] {1, 0, 0, 0});
+    vectors.put("How much does Ledger Team cost? second", new float[] {9, 3, 3, 1});
+    EmbeddingModel model =
+        new EmbeddingModel() {
+          @Override
+          public Response<List<Embedding>> embedAll(List<TextSegment> segments) {
+            return Response.from(
+                segments.stream().map(s -> Embedding.from(vectors.get(s.text()))).toList());
+          }
+        };
+    assertEquals(
+        SyntheticCases.DUPLICATE_THRESHOLD,
+        SyntheticCases.similarity(
+            model,
+            "How much does Ledger Team cost? first",
+            "How much does Ledger Team cost? second"),
+        1e-12);
+    var run =
+        SyntheticCases.generate(
+            List.of(CELL),
+            Corpus.load(),
+            List.of("How much does Ledger Team cost? first"),
+            prompt -> good("second"),
+            SyntheticCases.answererPlaceholder(),
+            SyntheticCases.baselinePlaceholder(),
+            model,
+            new Config(1, 5, 1));
+    assertEquals(List.of(), run.accepted());
+    assertEquals(1, run.cells().get(0).count(Reason.DUPLICATE));
+  }
+
+  @Test
+  void aRejectionOnTheLastAllowedAttemptEndsTheCellWithoutTheStoppedFlag() {
+    var replies = new ArrayList<String>();
+    for (int i = 1; i <= 4; i++) {
+      replies.add(good("n" + i));
+    }
+    replies.add(BAD);
+    var run = runWith(replies, new Config(5, 5, 1), new AtomicInteger(), List.of());
+    var cell = run.cells().get(0);
+    assertEquals(5, cell.attempts());
+    assertEquals(1, cell.count(Reason.MALFORMED));
+    assertFalse(cell.stopped(), "the attempt limit ended it, not the rule");
   }
 }
