@@ -424,7 +424,7 @@ class EvalProgramTest {
   }
 
   @Test
-  void negativeLatencyIsNotAMeasurement() {
+  void negativeLatencyHolds() {
     var c = base.current();
     var d =
         EvalProgram.evaluate(
