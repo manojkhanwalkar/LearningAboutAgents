@@ -96,9 +96,7 @@ public final class EscalationLog {
       throw new IllegalStateException("escalation log is full: " + MAX_OUTCOMES);
     }
     String text = resolution == null ? "" : PromptText.flatten(resolution).strip();
-    if (text.length() > MAX_RESOLUTION) {
-      text = text.substring(0, MAX_RESOLUTION);
-    }
+    text = PromptText.truncate(text, MAX_RESOLUTION);
     all.add(
         new Outcome(
             caseId, trigger.name(), text, LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC)));

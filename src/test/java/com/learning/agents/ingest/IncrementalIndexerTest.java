@@ -691,4 +691,36 @@ class IncrementalIndexerTest {
     assertTrue(text.contains("chunks left for p-leave.md: 0; tombstone: true"));
     assertTrue(text.contains("orphans [p-leave.md#0]"));
   }
+
+  @Test
+  void editedDocumentMakesTheIndexInconsistentUntilRun() throws IOException {
+    write("a.md", POLICY);
+    indexer.run();
+    write("a.md", POLICY.replace("alpha", "other"));
+    assertFalse(indexer.check().consistent());
+    indexer.run();
+    assertTrue(indexer.check().consistent());
+  }
+
+  @Test
+  void replacedChunkIsReportedNotServedAndRepaired() throws IOException {
+    write("a.md", POLICY);
+    indexer.run();
+    var id = indexer.chunkIdsOf("a.md").get(0);
+    var real = indexer.store().get(id);
+    indexer
+        .store()
+        .put(id, new StoredChunk("a.md", "PLANTED", "0".repeat(64), real.embedding()));
+    assertEquals(List.of(id), indexer.check().missingChunks());
+    var prompts = new java.util.ArrayList<String>();
+    indexer.answer(
+        p -> {
+          prompts.add(p);
+          return "ANSWER: x";
+        },
+        "What is the policy?");
+    assertFalse(prompts.get(0).contains("PLANTED"), prompts.get(0));
+    assertEquals(1, indexer.run().repaired());
+    assertTrue(indexer.check().consistent());
+  }
 }

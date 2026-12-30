@@ -153,4 +153,34 @@ class TextExtractorsTest {
     var tail = new HtmlExtractor().extract("d.html", utf8("a < b and <p"), limits);
     assertEquals("a < b and", tail.text());
   }
+
+  @Test
+  void headerPastTheCapIsReportedAndKeptOutOfTheBody() {
+    String mail =
+        "Received: x\n".repeat(EmailExtractor.MAX_HEADER_LINES + 20) + "From: a@b\n\nHello";
+    var doc = new EmailExtractor().extract("h.eml", utf8(mail), limits);
+    assertEquals("Hello", doc.sections().get(0).text());
+    assertEquals(List.of("header cap: 21 lines skipped"), doc.issues());
+    String ordinary = "Received: x\n".repeat(150) + "Subject: Refunds\n\nHello";
+    assertEquals("Refunds", new EmailExtractor().extract("o.eml", utf8(ordinary), limits).title());
+  }
+
+  @Test
+  void unclosedHeadingOrTitleKeepsItsText() {
+    var html = utf8("<h1>Refunds<p>Refunds are open for 30 days.</p><h2>Two</h2><p>b</p>");
+    var doc = new HtmlExtractor().extract("u.html", html, limits);
+    assertTrue(doc.text().contains("open for 30 days"), doc.text());
+    assertEquals(List.of("unclosed h1"), doc.issues());
+    var titled = utf8("<title>T<p>Kept text.</p>");
+    var doc2 = new HtmlExtractor().extract("t.html", titled, limits);
+    assertTrue(doc2.text().contains("Kept text."), doc2.text());
+    assertEquals(List.of("unclosed title"), doc2.issues());
+  }
+
+  @Test
+  void cappedTitleNeverSplitsSurrogatePair() {
+    String title = "a".repeat(119) + Character.toString(0x1F600);
+    var doc = new HtmlExtractor().extract("s.html", utf8("<title>" + title + "</title>"), limits);
+    assertEquals("a".repeat(119), doc.title());
+  }
 }

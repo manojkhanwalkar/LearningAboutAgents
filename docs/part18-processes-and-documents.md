@@ -319,10 +319,11 @@ the structure that gives it meaning (pages, headings, tables, thread order) and 
   difference between "scan" and "blank page" is whether the page holds an image.
 - **Email** (`EmailExtractor`). Headers are parsed (folded lines too); quoted lines, the "On ... wrote:" line, the
   signature after `-- ` and "Sent from my phone" are dropped. The subject minus `Re:` and `Fwd:` is the thread key, and
-  the thread's files are ordered by their `Date` header, not their file names.
+  the thread's files are ordered by their `Date` header, not their file names. At most 500 header lines are read; the
+  rest are skipped and reported.
 - **Markdown and HTML.** Markdown keeps its front matter and headings (a `#` inside a code fence is not a heading) and
   counts tables. HTML is read as text: tags are stripped, `script`, `style` and comments are dropped with their content
-  and links are never fetched.
+  and links are never fetched. A heading or title that never ends keeps its text and is reported.
 - **Where the LLM is used** (`classify`, `title`). Only where rules fail. A file whose type the name and content do not
   show goes to the model with an escaped, fenced, capped one-line excerpt, and its answer must be one of `EMAIL`,
   `MARKDOWN`, `HTML`, else the rules decide. A document with no title gets a model title, flattened and cut to 80
@@ -438,7 +439,7 @@ document and a hash and id for each chunk, and on each run do only the work the 
 - **All embedding happens before anything is changed.** If the model fails halfway the store and manifest stay as they
   were, and the next run repeats the work.
 - **Consistency check** (`check()`). Orphan chunks are in the store but not in the manifest; missing chunks are in the
-  manifest but not the store; documents missing from the index exist only in the source; documents missing from the
+  manifest but not the store, or stored with another hash (those are not served, and the next run repairs them); documents missing from the index exist only in the source; documents missing from the
   source are indexed but gone. Answers retrieve only chunks the manifest lists, so an orphan can never be served.
 - **Freshness** (`staleFor`). For each document whose source differs from the index, the time since a check first saw
   the difference, from an injected `Clock` (the tests advance a `ManualClock`; nothing sleeps).

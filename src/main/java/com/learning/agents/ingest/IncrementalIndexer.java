@@ -167,7 +167,8 @@ public final class IncrementalIndexer {
       return orphanChunks.isEmpty()
           && missingChunks.isEmpty()
           && missingFromIndex.isEmpty()
-          && missingFromSource.isEmpty();
+          && missingFromSource.isEmpty()
+          && staleFor.isEmpty();
     }
   }
 
@@ -351,7 +352,7 @@ public final class IncrementalIndexer {
       DocEntry old = active.get(item.getKey());
       if (old != null
           && old.contentHash().equals(item.getValue().contentHash())
-          && old.chunks().stream().allMatch(c -> store.get(c.id()) != null)) {
+          && old.chunks().stream().allMatch(this::intact)) {
         keep.add(item.getKey());
         plannedTotal += old.chunks().size();
       }
@@ -503,6 +504,12 @@ public final class IncrementalIndexer {
     return pool;
   }
 
+  /** Whether the store holds this chunk as the manifest recorded it. */
+  private boolean intact(ChunkEntry chunk) {
+    StoredChunk stored = store.get(chunk.id());
+    return stored != null && stored.hash().equals(chunk.hash());
+  }
+
   private void dropChunks(DocEntry entry) {
     entry.chunks().forEach(c -> store.remove(c.id()));
   }
@@ -528,7 +535,8 @@ public final class IncrementalIndexer {
 
   /**
    * Compares the index with the source without embedding anything. Orphan chunks are in the store
-   * but not in the manifest; missing chunks are in the manifest but not in the store; documents
+   * but not in the manifest; missing chunks are in the manifest but not in the store, or stored with
+   * another hash (they are not served, and {@link #run()} repairs them); documents
    * missing from the index are in the source only, and documents missing from the source are
    * indexed but gone. {@code staleFor} gives, for every stale document, the time since this check
    * first saw the source differ from the index (the clock is injected).
@@ -549,7 +557,7 @@ public final class IncrementalIndexer {
       }
       for (ChunkEntry chunk : entry.chunks()) {
         listed.add(chunk.id());
-        if (store.get(chunk.id()) == null) {
+        if (!intact(chunk)) {
           missingChunks.add(chunk.id());
         }
       }
@@ -635,7 +643,7 @@ public final class IncrementalIndexer {
       for (DocEntry entry : docs.values()) {
         for (ChunkEntry chunk : entry.chunks()) {
           StoredChunk stored = store.get(chunk.id());
-          if (stored != null) {
+          if (intact(chunk)) {
             scored.add(
                 Map.entry((double) CosineSimilarity.between(query, stored.embedding()), stored));
           }

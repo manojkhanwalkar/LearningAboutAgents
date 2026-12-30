@@ -1,5 +1,6 @@
 package com.learning.agents.ingest;
 
+import com.learning.agents.llm.PromptText;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
@@ -19,8 +20,7 @@ final class Text {
 
   /** Flattens, then cuts to {@code max} characters. */
   static String flattenAndCap(String text, int max) {
-    String flat = flatten(text);
-    return flat.length() <= max ? flat : flat.substring(0, max).strip();
+    return PromptText.truncate(flatten(text), max).strip();
   }
 
   /** A key for "the same line on another page": lower case, digits as {@code #}, spaces folded. */

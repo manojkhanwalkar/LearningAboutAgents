@@ -20,8 +20,8 @@ import java.util.regex.Pattern;
  */
 public final class EmailExtractor implements Extractor {
 
-  /** The most header lines read. */
-  static final int MAX_HEADER_LINES = 100;
+  /** The most header lines read; later ones are skipped and reported. */
+  static final int MAX_HEADER_LINES = 500;
 
   private static final Pattern REPLY_PREFIX =
       Pattern.compile("^(re|fw|fwd)\\s*:\\s*", Pattern.CASE_INSENSITIVE);
@@ -49,6 +49,14 @@ public final class EmailExtractor implements Extractor {
       }
     }
     var issues = new ArrayList<String>();
+    int skipped = 0;
+    while (i < lines.size() && !lines.get(i).isBlank()) {
+      i++;
+      skipped++;
+    }
+    if (skipped > 0) {
+      issues.add("header cap: " + skipped + " lines skipped");
+    }
     String date = isoDate(headers.getOrDefault("date", ""), issues);
     String from = Text.flattenAndCap(headers.getOrDefault("from", ""), 120);
     String body = body(lines.subList(Math.min(i, lines.size()), lines.size()));
