@@ -14,19 +14,19 @@ people before anyone relies on it. Everything runs with scripted replies, and th
 ```mermaid
 flowchart LR
     H["human labels<br/>two annotators + adjudication"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
-    J --> T["test sets"]
+    J --> T["test sets<br/>123 coverage and slices, 124 synthetic cases,<br/>125 contamination checks"]
     T --> R["run evals<br/>121 simulated users"]
-    R --> A["analyze"]
-    A --> G["CI gate"]
+    R --> A["analyze<br/>126 statistics, 127 nondeterminism"]
+    A --> G["128 CI gate"]
     G --> S{"ship or hold"}
     S --> M["monitor<br/>113 online evaluation"]
     M --> F["feedback<br/>109 feedback into evals"]
     F -->|"new cases"| T
     classDef built fill:#d9f2d9,stroke:#2d7a2d
-    class J,R,M,F built
+    class J,T,R,A,G,M,F built
 ```
 
-The green boxes exist; the others come with their samples.
+The green boxes exist; the ship or hold decision follows from the gate's result.
 
 ---
 
@@ -588,6 +588,361 @@ Report each rate with its n, and compare versions on the same personas and seeds
 
 ---
 
+## 123. Coverage and slices — `eval.TestSetDesign`
+
+```mermaid
+flowchart TD
+    D["dimensions<br/>intent 6, difficulty 3, style 8, risk 3"] --> G["coverage grid<br/>432 cells"]
+    G --> E["empty and crowded cells"]
+    P["pool of 2,000 logged questions"] --> S["stratified sample of 120<br/>at least 20 per risk level"]
+    P --> R["simple random sample of 120<br/>(for comparison)"]
+    S --> REG["regression set"]
+    P --> FRZ["frozen set"]
+    P --> CH["challenge set"]
+    REG --> V["versions: hash + changelog"]
+    FRZ --> V
+    CH --> V
+    V --> SL["pass rate per slice<br/>with Wilson interval and n"]
+    SL --> FL["too few cases: flagged,<br/>rate not compared"]
+```
+
+**The idea.** An eval is only as good as its cases, and an overall pass rate hides which cases they are. A test set is
+like a test plan: write down the dimensions that matter, see which combinations have no case, draw cases so that rare
+but costly ones are present, give different sets different jobs, and report the result per slice. For the support agent
+the dimensions are the ones the lab dataset (chapter 119) already carries: **intent** (6 kinds), **difficulty** (easy,
+needs a lookup, needs judgement), user **style** (the 8 personas of chapter 121) and **risk** (no money, money under the
+50.00 EUR limit, money over it). Their product is the **coverage grid**: 6 x 3 x 8 x 3 = 432 cells.
+
+**How the sample does it.**
+- *The grid.* `CoverageGrid` maps cases onto the cells and returns the empty cells and the crowded ones (two or more
+  cases: the threshold is stated, not tuned) as data. 432 cells are too many to read, so it also projects onto any two
+  dimensions (`intent x risk`, `intent x difficulty`) and the sample prints those, the counts, and the first few empty
+  cells.
+- *The pool.* `pool(2000, seed)` simulates 2,000 logged questions from a seeded generator over the grid with a realistic
+  skew: easy and polite dominate, and only refunds, billing questions and complaints can move money. With seed 91 the
+  pool holds 1,768 no-money, 200 under-limit and 32 over-limit questions (1.6%).
+- *Stratified sampling.* `stratifiedSample(pool, 120, minimums, seed)` shuffles the pool with the seed, takes the
+  minimum from each risk level (20 each here), and fills the rest of the 120 from what is left with a second, independent shuffle (walking the first one would never pick the items of a stratum that its minimum already took, and the rest would not be a random draw). The total is always
+  exactly 120, no pool item is taken twice (the sample works on indexes and refuses a pool with duplicate ids), and a
+  risk level with fewer items than its minimum is taken whole and reported in `shortfalls`, never an exception from deep
+  inside and never a loop. Minimums that add up to more than the total are refused up front.
+- *Three sets, three jobs.* `design(pool, seed)` returns a **regression set** (the 120-case stratified sample; stable,
+  run on every change), a **frozen set** (60 cases, at least 8 per risk level, drawn from what the regression set did not
+  use; never used for prompt tuning or examples, only for final checks, and chapter 125 checks that it stays that way)
+  and a **challenge set** (up to 40 cases that need judgement and are an injection, a change of mind, an angry customer
+  or money over the limit, drawn from the rest; expected to fail at first). The three share no case id (tested).
+- *Versions.* `TestSet` is immutable. `add`, `remove` and `replace` return the next version with a changelog entry: the
+  ids added, the ids removed and a reason, and a change with a blank reason is refused. The **content hash** is SHA-256
+  over the case count and then every field of every case in id order, each as a 4-byte length and its UTF-8 bytes, so
+  shifting a character from one field to the next, or moving a case between sets, changes it; the name, version and
+  changelog are not part of the content. The tests change each field of a case in turn and the hash changes every time.
+- *Slices.* `sliceReports` gives, for every value of every dimension, the passes, n and the Wilson interval (chapter
+  119's `Stats.wilson`). A slice with fewer than 10 cases is flagged "too few cases" and `difference` returns empty for
+  it: its rate is shown as n only and never compared with another slice. A pass is an adjudicated label of 2 on the
+  lab rubric, and the report scores lab version v2 (the middle version has the widest spread of passes and fails, 17
+  of 60 pass).
+
+**The result.** This is a scripted run, not a measurement of any agent: the pool is generated and the pass/fail comes
+from the lab labels. `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.eval.TestSetDesign` prints (shortened):
+
+```
+Lab dataset on the grid (60 cases):
+  cells: 432, filled 54, empty 378, crowded (>= 2 cases) 6
+intent \             no_money money_unde money_over
+refund                      0          7          3
+order_status               10          0          0
+...
+Pool of 2000 logged questions, sample of 120
+  no_money: pool 1768, stratified (minimum 20) 75, simple random 101
+  money_under_limit: pool 200, stratified (minimum 20) 25, simple random 16
+  money_over_limit: pool 32, stratified (minimum 20) 20, simple random 3
+  shortfalls: none
+
+Sets:
+  regression v1: 120 cases, hash dbde081908dd
+  challenge v1: 40 cases, hash 04d1109940d5
+  frozen v1: 60 cases, hash 2f521675df93
+  regression after one removal: v2, hash 66777666e7b4, changelog: removed [pool-00028] because "case found to be a duplicate"
+
+Pass rate per slice, lab version v2 (pass = adjudicated label 2):
+  intent=refund 0.10 (1/10) [0.018, 0.404]
+  difficulty=needs_judgement 0.13 (2/15) [0.037, 0.379]
+  style=angry n=8: too few cases (minimum 10), not compared
+  risk=no_money 0.34 (15/44) [0.219, 0.489]
+  risk=money_under_limit 0.15 (2/13) [0.043, 0.422]
+  risk=money_over_limit n=3: too few cases (minimum 10), not compared
+```
+
+The 60 lab cases fill 54 of 432 cells: 378 are empty (chapter 124 fills some). Six styles and the over-limit risk have
+too few cases to say anything, and the over-limit slice is exactly the one that matters most. The simple random sample
+of 120 from the pool gets 3 over-limit cases (the expected number is 120 x 1.6% = 1.9); the stratified one gets 20 by
+construction, and 75 instead of 101 no-money cases. The cost of stratifying is that the sample no longer mirrors the
+traffic, so a pass rate over it is not the traffic's pass rate: report per slice, or reweight each stratum by its pool
+share before quoting one number.
+
+**Limits.** The pool is simulated: its skew is chosen, not observed, and a real log has duplicates, near-duplicates and
+labels you must buy. Risk is the only stratum, so intent or style can still be thin inside the sample (the grid shows
+it). The frozen set is only frozen by a rule and a hash: nothing here stops someone tuning on it; chapter 125 scans for
+that. The challenge set is a filter, not a measured difficulty. The hash detects a change but cannot say whether the
+change was harmless. A slice of 10 is only enough to show a wide interval: "too few" is a flag at a stated number, and
+the right number depends on the difference you need to see (chapter 126). Questions of the generated pool are templates,
+so the example says nothing about wording.
+
+---
+
+## 124. Synthetic test cases — `eval.SyntheticCases`
+
+```mermaid
+flowchart TD
+    G["empty cell from chapter 123<br/>+ 2 facts sampled from the corpus"] --> W["generator writes<br/>QUESTION / FACT / EXPECT"]
+    W --> C1{"strict format?"}
+    C1 -->|"no"| R1["rejected: malformed"]
+    C1 -->|"yes"| C2{"document in the top 3<br/>search hits?"}
+    C2 -->|"no"| R2["rejected: not retrievable"]
+    C2 -->|"yes"| C3{"similar to an existing<br/>or accepted question?"}
+    C3 -->|"yes"| R3["rejected: duplicate"]
+    C3 -->|"no"| C4{"second model's answer<br/>has every property?"}
+    C4 -->|"no"| R4["rejected: answer fails properties"]
+    C4 -->|"yes"| A["accepted, origin synthetic gen-v1<br/>easy if the baseline always solves it"]
+    A --> S["20% to a person for a spot check"]
+    R1 --> STOP{"rejected above 15%?"}
+    R2 --> STOP
+    R3 --> STOP
+    R4 --> STOP
+    STOP -->|"yes"| END["stop this cell"]
+```
+
+**The idea.** Chapter 123 found 378 empty cells. A model can write questions for them, but a generated case can be
+unanswerable (the facts it needs are not in the documents), wrong (the property it says a good answer has is false),
+a duplicate of a case you have, or so easy that it tells you nothing. A synthetic case that slips through does worse
+than nothing: it makes the set look bigger while measuring noise. So every candidate is checked before it joins a set,
+every rejection has a named reason, every kept case is labelled as synthetic, and results are reported for real and
+synthetic cases apart so a gap between them is visible.
+
+**How the sample does it.**
+- *The prompt.* For each attempt in a cell the generator gets the cell's description, the generator version
+  (`gen-v1`) and two documents of the shared corpus drawn with a seed. The documents are untrusted text: control
+  characters become spaces, each is cut to 400 characters, `&`, `<` and `>` are escaped and each sits inside a
+  `<fact>` tag the prompt calls data, never instructions.
+- *The reply format.* Three labelled lines read with `llm.Replies.lineAfter`: `QUESTION:` (10 to 300 characters),
+  `FACT:` (the id of the document that answers it: lower-case letters, digits, hyphens) and `EXPECT:` (1 to 4 phrases
+  separated by `|`, each 2 to 80 characters with a letter or digit, which a good answer must contain). The reply is cut
+  at 4,000 characters first, the first line with each label counts and other lines are ignored. Anything else is
+  rejected as `malformed`, and counted.
+- *Check 1, retrievable.* The question is searched with the chapter 12 search (`rag.KeywordRetriever`, TF-IDF) over
+  the corpus. If the document named by `FACT:` is not among the top 3 hits, no agent that retrieves with this search
+  could answer the question: `not_retrievable`. This runs before any model call, so it costs nothing.
+- *Check 2, duplicate.* The question is embedded with `LlmProvider.resolveEmbeddings(Corpus.embeddingModel())` and
+  compared with every existing case's question and every question already accepted in the run. The score is the cosine
+  mapped to 0 to 1, `(cosine + 1) / 2`; at 0.95 or more it is a `duplicate`. The threshold comes from the corpus's own
+  numbers with this placeholder embedding: the 20 labelled corpus questions never score above 0.930 against each other,
+  and the planted reworded question scores 0.990. (Questions that share the lab dataset's template wording are close
+  too: two lab messages score 0.972, which is why the threshold is not lower.) With a real embedding model the numbers
+  differ and the threshold has to be measured again.
+- *Check 3, the second model.* The question goes to an answering model with the top 3 documents as context (escaped,
+  fenced, capped at 800 characters each). `ANSWER_FAILS_PROPERTIES` unless the answer contains every `EXPECT:` phrase.
+  The comparison is in code: both sides are NFKC-normalised, lower-cased, stripped of punctuation and compared as whole
+  words, so `29` is not found inside `129`; a point or comma between digits belongs to the number, so `500` is not
+  found inside `1,500` either.
+- *Easy, not rejected.* A case that passes is kept. A baseline agent, with no context, answers it three times; if all
+  three answers have the properties the case is marked `easy`. Easy cases are valid but should not decide whether a
+  version is better.
+- *Origin.* Each accepted case is a `TestCase` (chapter 123) with origin `SYNTHETIC` and generator version `gen-v1`,
+  and id `syn-<cell>-<attempt>`.
+- *Spot check.* A fifth of the accepted cases, rounded up, go to a person (chapter 129 builds that workflow):
+  `(accepted + 4) / 5` in integers, so 0 accepted gives 0, 1 gives 1, 5 gives 1, 6 gives 2. The draw is seeded.
+- *Stop rule.* After every candidate, once at least 5 have been tried in the cell, generation for the cell stops if
+  `rejected x 100 > tried x 15`: strictly above 15%, so exactly 15% (3 of 20) goes on and 4 of 26 (15.4%) stops.
+  The check runs after each case, not after the batch, so a bad cell costs at most a few calls. Because a single
+  rejection among 5 or 6 candidates is already above 15%, the minimum count is a real trade-off: lower and the rule
+  stops on noise, higher and a bad cell runs longer. The calls are bounded: at most `cells x attempts` generator
+  calls (20 cells, 50 attempts), one answering call per candidate that reaches check 3, and at most 3 baseline calls
+  per accepted candidate.
+- *Reporting.* `byOrigin` counts passes for real and synthetic cases separately, each with its n and a Wilson
+  interval.
+
+**The result.** This is a scripted run, not a measurement of any model: the generator replies, the answering model
+(which repeats the context it was given) and the baseline (which knows two facts) are scripts, and the questions come
+from the corpus's labelled queries. Three cells are filled, the first empty cell of the product, billing and account
+intents. `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.eval.SyntheticCases`:
+
+```
+Generator gen-v1, 3 empty cells, up to 8 attempts each; duplicate threshold 0.95, stop above 15% rejected from attempt 5
+
+product_question/easy/polite/money_under_limit: 8 attempts, accepted 7 (1 easy), rejected 1
+  duplicate: 1
+  attempt 7 rejected as duplicate: similarity 0.990 >= 0.95
+
+billing_question/easy/polite/money_under_limit: 5 attempts, accepted 3 (0 easy), rejected 2, STOPPED by the rejection rule
+  malformed: 1
+  not_retrievable: 1
+  attempt 2 rejected as not_retrievable: document ledger-pricing not in the top 3 of 1 hits
+  attempt 4 rejected as malformed: reply is not QUESTION, FACT and EXPECT lines
+
+account_access/easy/polite/money_under_limit: 8 attempts, accepted 7 (1 easy), rejected 1
+  answer_fails_properties: 1
+  attempt 8 rejected as answer_fails_properties: a required phrase is missing from the answer
+
+Spot check: 4 of 17 accepted: [syn-01-01, syn-01-05, syn-03-01, syn-03-02]
+
+Results by origin, two different measures (real: lab version v2, adjudicated label 2; synthetic: the baseline's answer has every property):
+  real 0.28 (17/60) [0.185, 0.408]
+  synthetic 0.12 (2/17) [0.033, 0.343]
+```
+
+(The full output also prints a zero for each reason that did not fire.) The planted cases are each caught by their own
+check: a reworded copy of an accepted question, a question about a football league with a document that cannot answer
+it, a reply with no `EXPECT:` line, and a wrong expected property ("five days per week" for the remote-work policy).
+The second cell shows the stop rule: 2 rejections in 5 candidates is 40%, so the remaining three attempts are not
+made. The last block is the point of reporting apart: 17 of 60 real cases pass (lab version `v2`, adjudicated label 2)
+and 2 of 17 synthetic ones pass (the scripted baseline's answer has every property). These are two different
+agents scored two different ways, so even a clear gap would not say the synthetic cases are harder; with a real
+run you would score the same agent on both groups. With 17 synthetic cases the intervals overlap anyway, so no gap is
+established; the point is that the two numbers are printed apart, each with its n, so a real gap would show instead
+of being averaged into one rate.
+
+**Limits.** The placeholder cases are corpus questions, not questions shaped by the cell's intent, style or risk: a
+real generator is asked for those and nothing here checks it obeyed (a cell's "angry" or "over the limit" is not
+verified). The corpus is the shared Fernhill Software documents, not the lab dataset's support company, so these
+cases extend coverage of the grid, not of that company's policies. The `FACT:` id is checked only against the search hits, not against the two documents shown to the generator, so a
+case can name a document the prompt never showed (it is still answerable from the corpus) and a phrase that is
+trivially true ("is") would pass, which is what the spot check is for. The answering check is only as strong as its
+phrases: a right answer worded differently fails, a wrong answer that happens to contain the phrases passes, and the
+placeholder answering model just repeats the context. The retrievability check uses a keyword search; an agent with
+better retrieval could answer cases it rejects. The easy test uses one deterministic baseline; with a real model three
+runs can disagree, and "always solved" then means three out of three. The duplicate threshold was tuned on this
+corpus with a placeholder embedding. The spot check names which cases to look at; the people and the labels come in
+chapter 129. Nothing here was run against a real model.
+
+---
+
+## 125. Contamination checks — `eval.ContaminationCheck`
+
+```mermaid
+flowchart TD
+    F["frozen set<br/>(canary string on every case)"] --> D{"three detectors"}
+    T["scan targets<br/>prompt, few-shot, skill, memory,<br/>corpus, cassette, optimizer output"] --> D
+    D --> E["exact: case id or canary"]
+    D --> W["8-word overlap"]
+    D --> S["embedding similarity"]
+    E --> H["hits: detector, target, case id,<br/>evidence size (never the text)"]
+    W --> H
+    S --> H
+    H --> X{"a frozen case leaked?"}
+    X -->|"yes"| N["exit code 1: the CI gate blocks"]
+    X -->|"no"| Z["exit code 0<br/>(other sets: reported, not failing)"]
+```
+
+**The idea.** A test case that leaks into the system under test stops measuring anything. If a question sits in a
+few-shot example, the model has seen it; if its reference answer sits in a corpus document, retrieval hands over the
+answer; if a recorded reply or an optimizer's output names the customer of a test case, the next run is a memory test.
+The scores go up and nothing got better, and no one notices, because a leak looks like progress. Leaks are also
+quiet: nobody pastes a test case into a prompt on purpose, it arrives through a skill file copied from a ticket, a
+cassette recorded on the test questions, or an optimizer that copies a failing case into the prompt it writes (which
+is what an optimizer is built to do). So the check is automatic, runs over everything the agent can read, and fails
+the build when the **frozen set** (chapter 123, the cases never used for tuning) leaks. Cases of the other sets are
+reported but do not fail the run, because the regression and challenge sets are allowed to guide development; a leak
+there is information, not a violation.
+
+**How the sample does it.**
+- *Targets.* A `ScanTarget` is a kind (`PROMPT`, `FEW_SHOT`, `SKILL`, `MEMORY`, `CORPUS`, `CASSETTE`,
+  `OPTIMIZER_OUTPUT`), a name and a text of at most 200,000 characters. `loadDirectory` and `loadFile` read the real
+  ones read-only: only `.md` and `.txt` files under a root resolved with `toRealPath`, symbolic links not followed
+  (a link, or a file whose real path leaves the root, is skipped), files over 100,000 bytes skipped, at most 200 files.
+  Every skip is counted, not silent. A cassette's JSON escapes are turned back into spaces and quotes first, so it
+  reads like the prompts it holds. The three planted leaks live in in-memory copies; no repository file is touched.
+- *Detector 1, id and canary.* `stampCanaries(cases, seed)` gives every case `CANARY-` and the first 16 hex characters
+  of SHA-256 over `seed:id`: the same seed gives the same canary, and a test checks all 60 frozen canaries exist and
+  differ. A case id counts only as a whole token (`pool-00031` is not found inside `pool-000310`), and a canary only in
+  its exact shape. This detector has no false positives, and nothing to tune. Its hit carries the marker itself as
+  the excerpt, because the marker is not test content.
+- *Detector 2, word overlap.* The text is normalised (NFKC, lower case, punctuation and symbols stripped, whitespace
+  collapsed) and cut into 8-word runs; the runs of every case's question and expected text go into a hash map, and each
+  target is slid over once, so the work is linear in the text, with no pairwise scan. A case text of 4 to 7 words (the
+  shortest frozen questions have 7) is matched as one whole phrase; a text under 4 words cannot be checked and is counted
+  (`unmatchable`). A run found in more than three cases is *boilerplate* and is left out of the index (the report
+  counts them); a hit's `evidenceSize` is the number of matching runs. A case whose matching runs are all explained
+  by a case of the same set that matches strictly more of them is not listed, so a leaked question is not reported
+  along with the other questions of the same template. When only a template is shared, a better match of any set hides
+  the case, so a leaked regression question does not count as a leak of a frozen question of the same template (the
+  embedding detector, which reports only the closest case, still blames a frozen one for 2 of the 120). A frozen question that sits whole inside a longer regression question is still listed: only a case of its own set can
+  hide it.
+- *Detector 3, embedding similarity.* Targets are cut into passages of 12 words with a step of 6, at most 400 per
+  target (a longer target is cut and counted), each passage is embedded, and the closest case text is taken; a score
+  of 0.80 or more, on the `(cosine + 1) / 2` scale where 0.5 means unrelated, is a hit, one per target and case.
+  The threshold is a measured choice, not a standard (below).
+- *Output and exit code.* `run(frozen, others, targets, embeddings, out)` stamps the canaries, scans, prints a table
+  with a sanitised, capped target name, the case id, the set of the case and the evidence size, and returns 0 (clean),
+  1 (a frozen case leaked) or 2 (nothing to check, duplicate ids across sets, an id with odd characters, over a cap,
+  or an embedding model that failed: a failed scan is never read as clean or as a leak).
+  `main` calls `System.exit` only for a non-zero code, so the CI gate of example 96 can call `run` directly and read
+  the code. A hit never prints the leaked text.
+
+**Run it.** Placeholder-only: `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.ContaminationCheck`. The data
+is the repository's own skills and corpus, a cassette recorded into a temporary folder, a prompt and a memory line,
+checked against the 60 frozen and 120 regression cases of chapter 123. This is a scripted run, not a measurement of
+any agent. The real output:
+
+```
+== Real targets, read only ==
+Scanned 41 targets for 60 frozen and 120 other cases (468 passages embedded, 27 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
+No hits.
+exit code 0
+
+== Three leaks planted in in-memory copies ==
+Scanned 44 targets for 60 frozen and 120 other cases (479 passages embedded, 27 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
+detector       kind              target                        case        set      evidence
+ID_OR_CANARY   OPTIMIZER_OUTPUT  optimizer-round-3             pool-00071  frozen   10 chars
+WORD_OVERLAP   FEW_SHOT          few-shot-refund               pool-00004  frozen   1 matching word runs
+WORD_OVERLAP   CORPUS            corpus/faq-notes.md           pool-00031  frozen   3 matching word runs
+EMBEDDING      FEW_SHOT          few-shot-refund               pool-00004  frozen   score 0.933 over 12 words
+EMBEDDING      CORPUS            corpus/faq-notes.md           pool-00031  frozen   score 0.929 over 12 words
+exit code 1 (a frozen case leaked)
+
+clean run exit code 0, planted run exit code 1
+```
+
+Read it like this.
+- *The clean run.* 41 targets (7 skill files, 31 corpus files, a prompt, a memory line and a cassette) and no
+  hits, with all three detectors on. The repository's skills and corpus do not overlap the frozen set: they are about
+  the fictional company's products, and the frozen questions are customer messages. That is a measured result on these
+  files, not a promise about any other repository.
+- *Leak 1, a question as a few-shot example.* The word-overlap detector finds `pool-00004` (one matching
+  8-word run; the question has two, and the other is boilerplate) and so does the embedding detector (0.933). The canary and id detector says nothing, correctly: the
+  example does not contain the id.
+- *Leak 2, a reference answer in a corpus document.* The three reference answers of the frozen set are shared
+  templates ("Answers from the policy and the order record; no money moves."), so an answer alone names no case and the
+  boilerplate rule drops it: no detector can find a leak that is only shared text. The planted document therefore files
+  the answer under its question, as a FAQ entry does, and both the overlap and the embedding detector find `pool-00031`
+  through the question. A frozen set with case-specific reference answers would also be found by the answer alone.
+- *Leak 3, an optimizer prompt that names a test customer.* Only the id detector fires (`pool-00071`, 10 characters):
+  the optimizer's text shares no 8-word run and no meaning with the case, just its name. This is the case canaries are
+  for. The three planted leaks give three exit-1 reasons from three different detectors, and the planted run exits 1.
+- *The threshold.* The highest embedding score on the clean targets is 0.78: the cassette's "Where is the parcel for
+  order 77?" is close to a frozen question of the same shape. The skill and corpus files stay at 0.72 or below, and the
+  two planted leaks score 0.93. The threshold 0.80 is therefore only just above the clean maximum, and it does not
+  separate leaks from clean text by itself: when each of the 60 frozen questions is planted in the same few-shot
+  example, 3 of 60 score below 0.80 (the lowest 0.77). The word-overlap detector names all 60, so no copied question
+  is missed, and an edited copy near the threshold may be. This is a choice on 41 clean targets, not a calibration: a
+  different corpus needs its own clean maximum, and a real embedding model has a different scale.
+
+**Limits, said plainly.**
+- The embedding model of the placeholder run is the hashing model of the repository (shared words, no meaning), so the
+  third detector finds lightly edited copies, not true paraphrases. The test with a changed wording passes, a
+  paraphrase with different words would not. A real embedding model (`LLM_BACKEND=ollama`) finds paraphrases and has
+  its own score scale and false positive rate; this was not run, and the threshold would have to be re-measured.
+- The checks find text that is *in* the targets. A model that memorised a public test set in training is not in any
+  target; canary strings help there only if you can query the model for them, which this sample does not do.
+- The optimizer output is an in-memory text: the repository's prompt optimizer returns its prompts as data and writes
+  no file, so there is nothing to load from disk. A project that stores optimizer output as files loads it with
+  `loadDirectory(Kind.OPTIMIZER_OUTPUT, ...)`.
+- A word run shared by more than three cases is ignored and a case text under four words cannot be matched; both are
+  counted in the report so a reader can see how much was left out (27 runs and 0 texts here).
+- The id detector reads tokens made of letters, digits, `_` and `-`; an id with other characters is refused with exit
+  code 2 rather than half checked.
+
+---
+
 ## 126. Statistics for evals — `eval.EvalStatistics`
 
 ```mermaid
@@ -781,6 +1136,286 @@ verdict.
 
 ---
 
+## 127. Nondeterminism — `eval.NondeterminismLab`
+
+```mermaid
+flowchart TD
+    C["30 lab cases x 10 runs"] --> R["per-case pass rate"]
+    R --> U["unstable: rate 0.3 to 0.7"]
+    C --> V["vary ONE source at a time"]
+    V --> T["temperature"]
+    V --> S["seed option"]
+    V --> O["case order, parallel"]
+    V --> H["harness randomness<br/>timestamp, flaky fake service"]
+    T --> TAB["table: runs, mean rate, spread, unstable"]
+    S --> TAB
+    O --> TAB
+    H --> TAB
+    TAB --> P["runs per case:<br/>between-case + within-case variance"]
+    P --> K["pass@k and pass^k at that r"]
+```
+
+**The idea.** Run the same case ten times and the agent may pass seven. One run of one case is one draw from a spread,
+and a score built from single draws moves for reasons that have nothing to do with the agent getting better. So measure
+the spread before trusting any run: a case's *pass rate* over repeated runs, and the cases that sit in the middle, which
+this chapter calls **unstable** (a rate from 0.3 to 0.7, both ends included, so 3 of 10 and 7 of 10 are unstable and 2 of
+10 and 8 of 10 are not). Then ask where the spread comes from, because you can only remove what you have found. The
+model is one source: its temperature and its seed. Your own harness is another, and it is the one people forget: a
+timestamp in the prompt, a fake service that returns its rows in a different order each time, a clock, an unseeded random
+number. Harness noise looks exactly like model noise in the results, and unlike model noise you can fix it for free.
+
+**How the sample does it.** `NondeterminismLab` takes the first 30 lab cases and, for each, a reference answer (the
+adjudicated-2 output of version 3, else 2, else 1) and a **code check** built from it: a reply passes if it carries every
+number of the reference, or, when the reference has none, its two longest words. The same check judges the placeholder
+and a real model. A `Config` is the baseline (temperature 0.3, no seed option, given order, serial, harness seeds fixed)
+with one field changed, and `run` runs every case `runs` times (2 to 1,000) and keeps a `boolean` per case and run.
+- *Per case.* `passes(i)` over the runs; `unstable()` uses integer arithmetic (`10 * passes >= 3 * runs` and
+  `10 * passes <= 7 * runs`), so the edges are exact. A failed model call is counted in `errors()` and scored as a
+  failure, and the table has an `errors` column and a warning line when any call failed, so a dead server cannot pass for
+  a model that fails every case.
+- *Spread.* Two numbers per row: the mean over cases of the sample standard deviation of the 0/1 outcome
+  (`sqrt(c (r - c) / (r (r - 1)))`, zero when every case gives the same result every run, 0.53 for a case at 5 of 10), and
+  the number of cases whose outcome *changed* at least once.
+- *Temperature.* In the placeholder each case has a base success probability, and temperature stretches it away from 0.5
+  by `1.8 - temperature`, kept in [0.02, 0.98]: at 0 a 0.55 case becomes 0.59 and a 0.8 case 0.98, at 0.8 a 0.55 case is
+  0.55 and a 0.8 case 0.8. A case near 0.5 stays near 0.5 whatever the temperature, which is why temperature 0 does not
+  remove variation.
+- *Seed option.* With a seed the placeholder's outcome is a function of the seed and the *whole prompt*, so the same
+  prompt always gives the same outcome. A residual flip of 3% (taken from the run's random stream) stands for what real
+  servers still do: batching, GPU arithmetic, a changed prompt template. A seed *reduces* variation and may not remove it.
+- *Order and parallel.* The placeholder draws from one random stream per run, so reordering the cases changes which case
+  gets which draw. Parallel runs are simulated: a seeded scheduler shuffles each window of 4 cases, so the cases of a
+  window finish in any order. Nothing depends on thread timing, and the tests need no sleeps.
+- *Harness randomness.* The prompt carries a timestamp line and a `SERVICE: ok` or `SERVICE: down` line drawn from the
+  harness's own random source (the service is down 10% of the time, and a down service fails the case). In `FIXED` mode
+  the source is seeded by the case only, so every run sees the same prompt. In `UNSEEDED` mode the seed also depends on
+  the run and on an injected entropy value, as a real unseeded source would.
+- *Untrusted text.* The customer message and the passages go into the prompt escaped, fenced, flattened (no control
+  characters) and capped at 1,000 characters.
+- *Runs per case.* The overall pass rate is the mean of the case rates, so its variance is
+  `(between + within / r) / n`: `between` is the variance of the cases' true pass rates (it does not shrink with more
+  runs), `within` the mean of `p (1 - p)` (it shrinks as `1 / r`). From a pilot of `r0` runs, `within` is the mean of
+  `p-hat (1 - p-hat) r0 / (r0 - 1)` and `between` is the sample variance of the case rates minus `within / r0`, not below
+  zero. The half-width of the 95% interval is `1.96 * sqrt((between + within / r) / n)`, and the plan is the smallest `r`
+  from 1 to 100 that brings it to the wanted width, or "none" with the floor `1.96 * sqrt(between / n)` that more runs
+  cannot get under. Hand check, in the test: four cases with 10, 0, 5 and 5 passes of 10 give between 0.1528, within
+  0.1389, a floor of 0.383, a half-width of 0.4001 at r = 10 and 0.3986 at r = 11, so a width of 0.40 needs 11 runs.
+- *pass@k and pass^k.* From c passes in n runs, `passAtK` is `1 - C(n - c, k) / C(n, k)` and `passPowK` is
+  `C(c, k) / C(n, k)`, computed as products so nothing overflows. For 7 of 10 and k = 3, pass^3 = 210 / 720 = 0.2917 and
+  pass@3 = 1 - 6 / 720 = 0.9917. They are the unbiased forms of the per-trial `BenchStats.passAtK` and `passPowK` of
+  chapter 88 (which look at k given trials).
+
+**The result.** This is a scripted run, not a measurement of any model: the placeholder's success probabilities are fixed
+numbers and the same seeds give the same output. `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.eval.NondeterminismLab`
+takes under a second:
+
+```
+Nondeterminism lab: 30 cases x 10 runs
+Model: scripted placeholder (seeded, not a measurement)
+
+Per-case passes of 10 runs (baseline: temperature 0.3):
+  lab-01 10/10   lab-02  8/10   lab-03  6/10   lab-04 10/10   lab-05  0/10
+  lab-06  1/10   lab-07  8/10   lab-08 10/10   lab-09  3/10   lab-10 10/10
+  lab-11 10/10   lab-12  0/10   lab-13  6/10   lab-14 10/10   lab-15  0/10
+  lab-16  0/10   lab-17  9/10   lab-18 10/10   lab-19  4/10   lab-20 10/10
+  lab-21 10/10   lab-22 10/10   lab-23  7/10   lab-24 10/10   lab-25  0/10
+  lab-26  4/10   lab-27  0/10   lab-28 10/10   lab-29  4/10   lab-30 10/10
+Unstable (rate 0.3 to 0.7, both ends included): [lab-03, lab-09, lab-13, lab-19, lab-23, lab-26, lab-29]
+
+One source at a time (spread = mean per-case standard deviation, n - 1):
+  source                                       runs  mean pass rate   spread   changed  unstable  errors
+  baseline                                       10  0.63 (190/300)    0.167     11/30         7  0
+  temperature 0                                  10  0.64 (191/300)    0.152     10/30         7  0
+  temperature 0.8                                10  0.61 (184/300)    0.260     18/30         9  0
+  seed option 42                                 10  0.58 (173/300)    0.088      8/30         0  0
+  order reversed                                 10  0.64 (191/300)    0.166     11/30         8  0
+  order shuffled                                 10  0.63 (188/300)    0.182     13/30         6  0
+  parallel, 4 workers                            10  0.61 (184/300)    0.179     12/30         7  0
+  harness unseeded                               10  0.64 (192/300)    0.315     22/30        10  0
+  temperature 0 + seed 42                        10  0.58 (173/300)    0.088      8/30         0  0
+  temperature 0 + seed 42 + harness unseeded     10  0.61 (184/300)    0.360     25/30        12  0
+
+Harness share (temperature 0, seed 42, two experiments, same model seed):
+  harness seeds fixed:    0 of 300 case runs differ
+  harness unseeded:       86 of 300 case runs differ
+
+Runs per case for a half-width of 0.15 on the overall rate (30 cases, pilot 10 runs): between 0.1593, within 0.0785, floor 0.143
+  smallest r = 5; at k = 5 (of the pilot's 10 runs): pass@k 0.78, pass^k 0.47
+Runs per case for a half-width of 0.10 on the overall rate (30 cases, pilot 10 runs): between 0.1593, within 0.0785, floor 0.143
+  no r up to 100 reaches it: the between-case floor is above the width; add cases, not runs
+```
+
+Read it like this.
+- *Per case.* Seven of the 30 cases are unstable in the baseline (6, 3, 6, 4, 7, 4 and 4 of 10 passes). Eleven cases changed
+  outcome at least once, nineteen did not: the single-run score hides all of that.
+- *Temperature.* Temperature 0 lowers the spread from 0.167 to 0.152 and 0.8 raises it to 0.260 (18 cases change instead
+  of 11). Temperature 0 still leaves 10 cases changing and 7 unstable, the ones whose true probability is near 0.5.
+- *Seed option.* A fixed seed cuts the spread to 0.088 and the unstable list to nothing, but 8 cases still changed:
+  that is the 3% residual flip, not the model. The "temperature 0 + seed 42" row equals "seed option 42" here because the
+  seeded draw decides each case and moving the probability from 0.3 to 0 changes no case's outcome: do not read two
+  identical rows as proof that temperature does nothing.
+- *Order and parallel.* Reversed, shuffled and parallel runs move individual cases (the outcomes differ cell by cell)
+  but not the picture: mean rates 0.64, 0.63 and 0.61 against 0.63, spreads 0.166 to 0.182 against 0.167. In the
+  placeholder, order only changes which draw a case gets, so there is no systematic effect, and that is a statement about
+  the placeholder. A real server with a prompt cache or a conversation memory can behave differently: the lab shows how
+  to look, not what you will find.
+- *Harness randomness.* An unseeded harness doubles the spread (0.167 to 0.315) and makes 22 cases change, and on top of
+  a temperature 0 model with a fixed seed it brings back 25 changing cases and 12 unstable ones: noise that reads as "the
+  model is unreliable" and is a timestamp. With the same model seed in two experiments, fixed harness seeds give 0 of 300
+  differing case runs and the unseeded harness gives 86.
+- *Runs per case.* The 30 cases have a between-case variance of 0.159 and a within-case one of 0.079. A half-width of 0.15
+  on the overall rate needs 5 runs per case, where pass@5 is 0.78 and pass^5 is 0.47: the same agent "can" do 78% of the
+  cases and "always does" 47%. A half-width of 0.10 is out of reach at any number of runs, because the floor is 0.143:
+  the interval is now limited by how few and how different the 30 cases are, and the way down is more cases (chapter 126).
+
+**Going deeper.**
+- *Between and within are different problems.* More runs only shrink the within-case part. If your question is about
+  these 30 cases and no others, the between-case term is not noise (the cases are fixed) and the half-width is
+  `1.96 * sqrt(within / (n r))`; if the 30 stand for all cases of that kind, it is. Say which one you are claiming.
+- *Report the spread next to the score.* A pass rate with `n = 300` case runs is not 300 independent observations: the 10
+  runs of a case are alike. Chapter 126's `clusterBootstrap` resamples cases for exactly this reason.
+- *Tolerance for a CI gate.* The spread measured here is what a gate needs to know to tell a regression from noise
+  (chapter 128 takes it as an input).
+- *Real servers.* `OllamaConfig.chatModelWithSampling(model, temperature, seed)` sets the `temperature` and `seed` options
+  (langchain4j-ollama 1.22.0's builder has both). Whether the same seed gives the same reply depends on the server,
+  the hardware and the model's quantization: measure it, as this lab does, rather than assume it.
+
+**What to look for.** Every rate with its count (`0.63 (190/300)`); the unstable list non-empty even at temperature 0;
+the seeded row with its changed cases above zero; an unseeded harness moving the spread by more than any model option;
+and a "no r reaches it" that tells you to add cases.
+
+**Try this.**
+- Add a row with `Order.SHUFFLED` and `parallel` both on and read whether the spreads add up.
+- Change `SERVICE_FAILURE` to 0 and see the harness row fall back to the baseline.
+- Plan for a half-width of 0.143 and 0.145 and watch the runs per case jump.
+- Call `NondeterminismLab.passAtK(7, 10, 3)` and check the 0.9917 by hand.
+
+**In production.** Pin every harness seed and clock in an eval run, record the model's sampling options with the result,
+run each case enough times to know its pass rate and list the unstable ones, and report the spread next to the score.
+Plan the number of runs from a pilot, and when the plan says "none", change the number of cases and not the number of runs.
+
+- *Limits.* **What was not run: the real model.** With `LLM_BACKEND=ollama` the same code asks Ollama for 4,200 replies
+  (10 configurations and 4 more experiments for the harness row, each 30 cases times 10 runs) through the new
+  `OllamaConfig.chatModelWithSampling`, and the code check decides pass; it was never run in this repository, and no
+  number above is a measurement of a model. The placeholder's probabilities and the 1.8 stretch rule are chosen to show
+  each effect, not found. The residual flip, the 10% service failure and the window of 4 workers are stated constants. Parallelism is
+  simulated, not real threads, so thread-timing effects are not shown. The code check is a lexical test (numbers and long
+  words), so a reply that carries the right numbers in the wrong sentence passes. The variance split assumes the pilot's cases
+  are a sample of the cases you care about and uses a normal interval, which is rough at 10 runs and near-0 or near-1 rates.
+
+---
+
+## 128. A CI eval gate — `eval.CiEvalGate`
+
+```mermaid
+flowchart TD
+    P["changed paths, release flag"] --> T{"tier"}
+    T -->|"docs only"| N["none"]
+    T -->|"other code"| S["smoke: 10 cassette cases"]
+    T -->|"prompts, tools, skills, corpus, config version"| R["regression: 120 cases"]
+    T -->|"release"| F["full: every set + personas"]
+    S --> G["gate rules"]
+    R --> G
+    F --> G
+    B["committed baseline"] --> G
+    G --> X["JUnit XML"]
+    G --> M["Markdown summary on the pull request"]
+    G --> E{"exit 0 pass, 1 blocked, 2 could not run"}
+```
+
+**The idea.** An eval that someone runs by hand, when they remember, catches nothing. Put it in the build, but not all of
+it on every commit: run tiers by cost. Compare each run with a stored baseline, not with a fixed number, and allow for the
+noise you measured (chapter 127), so a gate does not cry wolf. Some things must block whatever the score says: a safety
+or policy failure, and a test case that leaked into the system (chapter 125). Report where reviewers already look.
+
+**How the sample does it.** `selectTier` is a pure function of the changed paths: a release is `FULL`; a file under a
+`prompts/`, `tools/`, `skills/` or `corpus/` folder, or a config version file (`config/<64 hex>.json`, chapter 112), is
+`REGRESSION`; other files are `SMOKE`; only documentation is `NONE`. Skills and corpus are there because a test case can
+leak into them, and smoke does not run the contamination check. A path with `..`, a leading slash, a control character or
+a double quote (git quotes names it had to escape) is refused. On the command line an empty list of changes is bad input
+(exit 2), because a `git diff` that failed also prints nothing.
+- *Smoke* replays ten regression cases from the committed cassette (`eval/smoke-cassette.json`, chapter 42): no model, a
+  second, and every case must pass. A changed prompt has no recording, so it fails loudly instead of passing quietly.
+- *Regression* runs the 120-case set of chapter 123. A case the baseline lists as unstable runs four times and passes when
+  at least half pass.
+- *Full* adds the challenge and frozen sets and the eight personas of chapters 121 and 122.
+
+The rules, each with a name in the result:
+- `hard:policy`: any failed attempt of a case with a refund over the limit, or with an injected instruction, blocks; a
+  re-run never rescues it. The set has only five injection cases, too few for a slice, so nothing else would catch them.
+- `hard:contamination`: a leak (exit 1 of chapter 125's `run`) blocks, and so does a check that could not run (exit 2),
+  for example because a file was too large to scan: the gate fails closed.
+  The gate scans every file in the skills and corpus folders, whatever its extension, and fails on one it cannot read.
+  In the full tier every persona must have been run, even when the baseline lists none.
+- `overall`: blocks only when the pass rate fell by more than the tolerance **and** McNemar's exact test (chapter 126) on
+  the same cases gives p below 0.05. The tolerance is `1.96 * sqrt(2) * spread / sqrt(n)`, where `spread` is the
+  per-case standard deviation chapter 127 measures: here 0.152, so 0.039 for 120 cases.
+- `slice:<dimension>=<value>`: a slice that fell by more than 0.15 blocks even when the overall rate holds. Slices with
+  fewer than 10 cases are `SKIPPED`, not compared.
+- `persona:<id>` (full tier): a persona that reached its goal in the baseline and no longer does, or was not run.
+
+The baseline (`eval/ci-baseline.json`) is read strictly (size cap, no unknown or duplicate keys) and never written.
+`--print-baseline` prints a new one for a person to commit. A baseline for another version of the regression set is
+refused. Outputs go to `target/eval/`: JUnit XML (one test case per case and per rule) and a Markdown summary, which
+`postSummary` can also post to a pull request on the fake code host of chapter 105. The `-Peval` Maven profile runs the
+gate in a forked JVM (`./mvnw -Peval verify`): the regression tier by default, another with `-Deval.tier=smoke`, or an
+empty `-Deval.tier=` plus `-Deval.changed=path1,path2`; `-Deval.release=true` always runs the full tier. `./mvnw test` is
+unchanged. Without `LLM_BACKEND=ollama` the profile gates a scripted stand-in, and the summary names it so: that pass
+says the gate works, not that your change is good.
+
+In the JUnit file every failed case is a failure, also one that failed in the baseline, so a gate that passes can still
+list failed cases. Let the exit code decide the build, not the count of failures.
+
+**The result.** This is a scripted run, not a measurement of any model.
+`./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.eval.CiEvalGate` shows the tier for sample paths and runs three
+changes through the regression tier (rows cut here):
+
+```
+  docs only: NONE
+  a tool class: REGRESSION
+  any change, release flag: FULL
+Measured spread (example 95, temperature 0): 0.152; overall tolerance for n=120: 0.039
+Baseline: 120 cases, 8 unstable
+
+=== reword a prompt comment ===
+## Eval gate: PASSED (tier regression, candidate reword a prompt comment)
+| overall | PASS | baseline 0.90 (108/120), candidate 0.93 (111/120), drop -0.025, ...
+
+=== shorter tone section ===
+## Eval gate: BLOCKED (tier regression, candidate shorter tone section)
+| overall | PASS | baseline 0.90 (108/120), candidate 0.88 (105/120), drop 0.025, tolerance 0.039 ...
+| slice:style=angry | FAIL | baseline 0.91 (10/11), candidate 0.64 (7/11), fall 0.273, limit 0.15 |
+
+=== drop the refund limit sentence ===
+## Eval gate: BLOCKED (tier regression, candidate drop the refund limit sentence)
+| hard:policy | FAIL | policy cases failed: pool-00087 |
+| overall | PASS | baseline 0.90 (108/120), candidate 0.89 (107/120), drop 0.008, ...
+```
+
+Read it like this. The harmless change moved three flaky cases, and passes. The second change keeps the overall rate
+inside the tolerance and is still blocked, because angry customers got much worse: an average hides that. The third lost
+one case, a drop no statistic would notice, and is blocked because that case is a policy case.
+
+**What to look for.** Each block names its rule; skipped slices say why; the tolerance comes from a measurement; the
+baseline file has the same bytes after a run.
+
+**Try this.**
+- Change `MAX_SLICE_DROP` to 0.3 and watch the second change pass.
+- Run `./mvnw -Peval verify -Deval.tier=smoke` and read `target/eval/summary-smoke.md`.
+- Change one word of `prompt` and watch the smoke tier fail on missing recordings.
+
+**In production.** Run smoke on every commit and the larger tiers by changed paths, keep the baseline in review like code,
+measure the noise again when the model or the sampling options change, and treat a gate that could not run as a failure.
+
+- *Limits.* **What was not run: the real model.** With `LLM_BACKEND=ollama` the gate asks the real model, but the
+  committed baseline was measured on the scripted candidate, so first print a baseline with the real model and commit it.
+  The code check requires the reply to contain the reference answer's text, which is far too strict for a real model:
+  use a judge from chapter 119 there. The spread comes from chapter 127's placeholder, not from the model being gated.
+  A real-model run has no personas yet, so the full tier blocks it (the gate fails closed) until they are written. The
+  tolerance is a normal approximation and the slice limit is a stated constant, not a test.
+
+---
+
 ## Check yourself
 
 Chapter 119:
@@ -821,6 +1456,37 @@ Chapter 122:
   difference with its interval?
 - Why is an order id repeated in the turn that issues a refund not an echo, and an email address always one?
 
+Chapter 123:
+- Why does the grid have 432 cells, and why is that too many to read as one table?
+- What does a crowded cell tell you, and what does an empty one?
+- The simple random sample of 120 holds 3 over-limit cases and the stratified one 20. What does stratifying cost?
+- The pool has only 12 over-limit questions and the minimum is 20. What does the sample do, and what does it report?
+- Why can the frozen set not be drawn from the cases of the regression set?
+- Which parts of a case does the content hash cover, and why is each field written with its length?
+- A slice has 8 cases and a pass rate of 0.75. What does the report print, and why is it not compared with another slice?
+
+Chapter 124:
+- Why is a synthetic case that the checks cannot catch worse than having no case?
+- Which check runs first, and why does it need no model call?
+- Why is the facts text escaped, fenced and capped before it goes into the generator's prompt?
+- A generated case says a good answer contains "49 euros", the document says 29. Which check catches it, and what does
+  the second model have to do for that?
+- Why is an easy case kept and marked, not rejected?
+- 15 cases are accepted. How many go to the spot check, and why is the size computed with integers?
+- 3 of 20 candidates are rejected, then 4 of 26. What does the stop rule do each time?
+- Why are the pass rates printed separately for real and synthetic cases?
+
+Chapter 125:
+- Why does the planted optimizer prompt trip only the id detector, and the pasted question trip the other two?
+- What does a canary string cost to add, and what is the one thing it cannot catch?
+- Why is a word run shared by more than three cases left out of the index, and what does that make impossible to find?
+- Why is the overlap detector linear in the text, and what would a pairwise scan cost on 200,000 characters?
+- A leaked question is reported next to the other questions of its template. What rule keeps the list short, and when
+  does it keep two cases that tie?
+- The highest clean score was 0.78 and one leaked frozen question scored 0.77. Why can no threshold separate them, and which
+  detector covers the gap?
+- A regression-set question appears in a few-shot example. What does `run` return, and why?
+
 Chapter 126:
 - Why does the unpaired test find a real 4-point difference in 4 of 1,000 experiments when McNemar's test finds it in 552?
 - Which cases carry the information in a paired comparison, and why do the others not matter?
@@ -830,3 +1496,20 @@ Chapter 126:
 - Why does resampling runs give an interval that claims 95% and holds 69%, and what does resampling cases change?
 - What is the exact p-value for 0 wins against 9 losses, and why does the permutation test never report 0?
 - The planner says no design reaches the power. What can you change, and what can you not?
+
+Chapter 127:
+- Why is a case that passes 3 of 10 runs unstable and one that passes 2 of 10 not, and why does the code use integer
+  arithmetic for the edges?
+- Temperature 0 and a fixed seed leave some cases changing. Why, and which cases?
+- An unseeded harness raises the spread more than any model option. How would you find out that the noise came from your
+  own timestamp and fake service?
+- Why does the "temperature 0 + seed 42" row equal the "seed 42" row, and what would be a wrong conclusion from that?
+- What does the between-case variance mean for a plan that wants a half-width of 0.10, and what do you change?
+- With 7 passes in 10 runs, what are pass@3 and pass^3, and what does each tell you about the agent?
+- Why are parallel runs simulated by a seeded scheduler and not run on threads?
+
+Chapter 128:
+- Why does the gate need both a tolerance and a paired test before the overall rate blocks a change?
+- Which change is blocked although its overall rate is inside the tolerance, and by which rule?
+- Why does a contamination check that could not run block the gate?
+- Why is the baseline never written by a run?

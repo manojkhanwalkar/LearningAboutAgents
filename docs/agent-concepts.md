@@ -128,4 +128,9 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 120 | [Probing judge bias](part24-evaluation-in-depth.md#120-probing-judge-bias--evaljudgebiasprobe) | `eval.JudgeBiasProbe` | Part 24 |
 | 121 | [Simulated users](part24-evaluation-in-depth.md#121-simulated-users--evalusersimulator) | `eval.UserSimulator` | Part 24 |
 | 122 | [Scoring conversations](part24-evaluation-in-depth.md#122-scoring-conversations--evalconversationeval) | `eval.ConversationEval` | Part 24 |
+| 123 | [Coverage and slices](part24-evaluation-in-depth.md#123-coverage-and-slices--evaltestsetdesign) | `eval.TestSetDesign` | Part 24 |
+| 124 | [Synthetic test cases](part24-evaluation-in-depth.md#124-synthetic-test-cases--evalsyntheticcases) | `eval.SyntheticCases` | Part 24 |
+| 125 | [Contamination checks](part24-evaluation-in-depth.md#125-contamination-checks--evalcontaminationcheck) | `eval.ContaminationCheck` | Part 24 |
 | 126 | [Statistics for evals](part24-evaluation-in-depth.md#126-statistics-for-evals--evalevalstatistics) | `eval.EvalStatistics` | Part 24 |
+| 127 | [Nondeterminism](part24-evaluation-in-depth.md#127-nondeterminism--evalnondeterminismlab) | `eval.NondeterminismLab` | Part 24 |
+| 128 | [A CI eval gate](part24-evaluation-in-depth.md#128-a-ci-eval-gate--evalcievalgate) | `eval.CiEvalGate` | Part 24 |

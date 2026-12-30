@@ -29,6 +29,7 @@ Library versions are defined once as properties in `pom.xml`. Add LangChain4j an
 ./mvnw test                            # unit tests (no Ollama needed)
 ./mvnw verify                          # tests + JaCoCo coverage + spotless:check + Checkstyle (google_checks)
 ./mvnw spotless:apply                  # format with google-java-format before committing
+./mvnw -Peval verify                   # the CI eval gate (example 96); needs LLM_BACKEND=ollama for real-model tiers
 ./mvnw exec:java                       # run the default example (HelloOllama)
 ./mvnw exec:java -Dexec.mainClass=com.learning.agents.tools.ToolCallingAgent
 ./mvnw exec:java -Dexec.mainClass=com.learning.agents.graph.WriterReviewerGraph
@@ -141,6 +142,7 @@ src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software
                              # index.txt and queries.json (labelled questions), loaded by rag.Corpus
 src/main/resources/eval/     # the evaluation lab dataset: lab-cases.json, 60 support cases with the outputs of three agent versions
                              # and two annotators' and an adjudicated label on a 0-2 rubric, loaded by eval.LabDataset
+                             # plus ci-baseline.json and smoke-cassette.json (eval.CiEvalGate; a run only reads them)
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
 ```
 
@@ -150,6 +152,7 @@ src/main/resources/eval/     # the evaluation lab dataset: lab-cases.json, 60 su
   google-java-format (Spotless) formats, Checkstyle's `google_checks.xml` and Error Prone (in the compiler) check,
   and `./mvnw verify` fails on any violation. Run `./mvnw spotless:apply` before committing; never format by hand.
   A suppression needs a reason in a comment. Error Prone's JDK flags live in `.mvn/jvm.config`.
+- Eval suites that need a real model run under the `-Peval` profile, never in `./mvnw test`.
 - Create models through `OllamaConfig`. Do not hard-code URLs or model names in examples.
 - Samples that embed text take a LangChain4j `EmbeddingModel` and get it through
   `LlmProvider.resolveEmbeddings(new HashingEmbeddingModel())`; samples on the shared corpus use
