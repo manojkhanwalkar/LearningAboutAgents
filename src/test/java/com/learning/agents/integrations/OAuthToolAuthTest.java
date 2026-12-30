@@ -364,6 +364,74 @@ class OAuthToolAuthTest {
   }
 
   @Test
+  void revocationThatFailsOnceIsTriedAgain() {
+    var layer = layer();
+    layer.consent(OAuthToolAuth.START_SCOPES);
+    String old = tokens.current().orElseThrow().refreshToken();
+    fakes.oauth().faults().unavailable("/oauth/revoke", 1);
+    layer.consent(Set.of("orders:read", "refunds:write"));
+    tokens.accessToken();
+    assertThrows(DeviceFlowClient.ConsentDeclinedException.class, () -> flow.refresh(old));
+  }
+
+  @Test
+  void interruptedRefreshKeepsTheTokens() {
+    var layer = layer();
+    layer.consent(OAuthToolAuth.START_SCOPES);
+    final String refreshToken = tokens.current().orElseThrow().refreshToken();
+    clock.advance(FakeServices.ACCESS_TTL);
+    Thread.currentThread().interrupt();
+    try {
+      assertThrows(UncheckedIOException.class, tokens::accessToken);
+      assertTrue(Thread.currentThread().isInterrupted());
+    } finally {
+      Thread.interrupted();
+    }
+    assertEquals(refreshToken, tokens.current().orElseThrow().refreshToken());
+  }
+
+  @Test
+  void repliesWithoutOptionalFieldsUseTheDefaults() throws Exception {
+    var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    var replies =
+        new java.util.ArrayDeque<>(
+            List.of(
+                "{\"device_code\":\"d\",\"user_code\":\"u\",\"verification_uri\":\"http://x/device\"}",
+                "{\"access_token\":\"access-token-one\",\"refresh_token\":\"refresh-token-one\"}",
+                "{\"access_token\":\"access-token-two\"}",
+                "{\"token_type\":\"Bearer\"}"));
+    server.createContext(
+        "/",
+        ex -> {
+          try (ex) {
+            byte[] body = replies.poll().getBytes(java.nio.charset.StandardCharsets.UTF_8);
+            ex.sendResponseHeaders(200, body.length);
+            ex.getResponseBody().write(body);
+          }
+        });
+    server.start();
+    try {
+      var client =
+          new DeviceFlowClient(
+              URI.create("http://127.0.0.1:" + server.getAddress().getPort() + "/"),
+              http,
+              SecretStore.environment(Map.of(DeviceFlowClient.CLIENT_SECRET, "s")),
+              clock,
+              clock::advance,
+              trace,
+              redactor);
+      var first = client.authorize(Set.of("orders:read"), (uri, code, scopes) -> {});
+      assertEquals(Set.of("orders:read"), first.scopes());
+      var second = client.refresh(first.refreshToken(), first.scopes());
+      assertEquals("refresh-token-one", second.refreshToken());
+      assertEquals(Set.of("orders:read"), second.scopes());
+      assertThrows(UncheckedIOException.class, () -> client.refresh("refresh-token-one"));
+    } finally {
+      server.stop(0);
+    }
+  }
+
+  @Test
   void revokedRefreshTokenNeedsConsent() {
     var layer = layer();
     layer.consent(OAuthToolAuth.START_SCOPES);

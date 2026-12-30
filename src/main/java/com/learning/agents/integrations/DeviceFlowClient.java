@@ -3,6 +3,7 @@ package com.learning.agents.integrations;
 import com.learning.agents.fakes.Json;
 import com.learning.agents.fakes.OAuthServer;
 import java.io.IOException;
+import java.io.InterruptedIOException;
 import java.io.UncheckedIOException;
 import java.net.URI;
 import java.time.Clock;
@@ -27,6 +28,9 @@ public final class DeviceFlowClient {
 
   /** The name of the client secret in the secret store. */
   public static final String CLIENT_SECRET = "FERNHILL_CLIENT_SECRET";
+
+  /** The life assumed for an access token whose reply gives none. */
+  private static final Duration DEFAULT_LIFE = Duration.ofMinutes(5);
 
   /** The most token polls for one device code before giving up. */
   public static final int MAX_POLLS = 20;
@@ -130,7 +134,8 @@ public final class DeviceFlowClient {
     Map<String, Object> code = post("/oauth/device_authorization", form, "device code");
     String deviceCode = (String) code.get("device_code");
     String userCode = (String) code.get("user_code");
-    long interval = ((Number) code.get("interval")).longValue();
+    // RFC 8628 section 3.2: the interval is optional and defaults to 5 seconds.
+    long interval = code.get("interval") instanceof Number n ? n.longValue() : 5;
     prompt.show(URI.create((String) code.get("verification_uri")), userCode, scopes);
     for (int poll = 0; poll < MAX_POLLS; poll++) {
       var tokenForm = credentials();
@@ -139,7 +144,7 @@ public final class DeviceFlowClient {
       HttpJson.Reply reply = send("/oauth/token", tokenForm);
       trace("POST /oauth/token grant=device_code", reply.status());
       if (reply.ok()) {
-        return tokens(Json.readObject(reply.body()));
+        return tokens(Json.readObject(reply.body()), scopes, null);
       }
       failIfTransient(reply, "device code poll");
       String error = String.valueOf(Json.readObject(reply.body()).get("error"));
@@ -162,17 +167,30 @@ public final class DeviceFlowClient {
    *     token is still good, so keep it
    */
   public Tokens refresh(String refreshToken) {
+    return refresh(refreshToken, Set.of());
+  }
+
+  /** {@link #refresh(String)} for tokens holding {@code held}, kept if the reply names none. */
+  Tokens refresh(String refreshToken, Set<String> held) {
     var form = credentials();
     form.put("grant_type", "refresh_token");
     form.put("refresh_token", refreshToken);
-    return tokens(post("/oauth/token", form, "refresh"));
+    // RFC 6749 section 6: without a new refresh token the old one stays.
+    return tokens(post("/oauth/token", form, "refresh"), held, refreshToken);
   }
 
-  /** Revokes a token at the server; a dead token is not an error. */
+  /**
+   * Revokes a token at the server; a dead token is not an error.
+   *
+   * @throws UncheckedIOException if the server cannot be reached or answers 429 or 5xx, so the
+   *     token may still be live and the call should be tried again
+   */
   public void revoke(String token) {
     var form = credentials();
     form.put("token", token);
-    trace("POST /oauth/revoke", send("/oauth/revoke", form).status());
+    HttpJson.Reply reply = send("/oauth/revoke", form);
+    trace("POST /oauth/revoke", reply.status());
+    failIfTransient(reply, "revoke");
   }
 
   private Map<String, Object> post(String path, Map<String, String> form, String what) {
@@ -209,8 +227,9 @@ public final class DeviceFlowClient {
     } catch (IOException e) {
       throw new UncheckedIOException("the authorization server cannot be reached", e);
     } catch (InterruptedException e) {
+      // Says nothing about consent, so the caller keeps its tokens.
       Thread.currentThread().interrupt();
-      throw new ConsentDeclinedException("interrupted while waiting for consent");
+      throw new UncheckedIOException("interrupted", new InterruptedIOException("interrupted"));
     }
   }
 
@@ -225,19 +244,32 @@ public final class DeviceFlowClient {
     return form;
   }
 
-  private Tokens tokens(Map<String, Object> body) {
-    var scopes = new TreeSet<String>();
-    for (String s : SPACES.split(String.valueOf(body.get("scope")), -1)) {
-      if (!s.isBlank()) {
-        scopes.add(s);
-      }
+  private Tokens tokens(Map<String, Object> body, Set<String> asked, String oldRefresh) {
+    if (!(body.get("access_token") instanceof String access && !access.isBlank())) {
+      throw new UncheckedIOException(
+          "the token reply had no access token", new IOException("no access_token"));
     }
+    var scopes = new TreeSet<String>();
+    // Without a scope the grant is what was asked for.
+    if (body.get("scope") instanceof String granted) {
+      for (String s : SPACES.split(granted, -1)) {
+        if (!s.isBlank()) {
+          scopes.add(s);
+        }
+      }
+    } else {
+      scopes.addAll(asked);
+    }
+    Duration life =
+        body.get("expires_in") instanceof Number n
+            ? Duration.ofSeconds(n.longValue())
+            : DEFAULT_LIFE;
     var tokens =
         new Tokens(
-            (String) body.get("access_token"),
-            (String) body.get("refresh_token"),
+            access,
+            body.get("refresh_token") instanceof String fresh ? fresh : oldRefresh,
             scopes,
-            clock.instant().plusSeconds(((Number) body.get("expires_in")).longValue()));
+            clock.instant().plus(life));
     redactor.register(tokens.accessToken());
     redactor.register(tokens.refreshToken());
     return tokens;
