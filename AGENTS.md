@@ -229,6 +229,21 @@ folder (below, `<fast-loop>`); they need one earlier Maven build in the worktree
 - Run independent work in parallel, one git worktree per agent (about 3 agents), and start every Maven call with
   `<fast-loop>/mvnslot.sh` so at most two builds run at once (a third can be killed for memory).
 
+## Orchestration (keep the lead's context small)
+
+Subagents are files in `.claude/agents/`: `task-builder` (Sonnet), `task-reviewer` (Opus, report only) and
+`task-fixer` (Sonnet). Each holds its own prompt, tools and model and reads the repository's files instead of a long
+brief. The lead (the main session) is a thin orchestrator: it gives each pull request or task to one fresh task agent,
+reads a summary of 12 lines or fewer, then checks the claim itself (`gh pr view`, the CI runs, `git worktree list`).
+The task agent does not build or review: it starts a builder, a reviewer and, for findings, a fixer, checks their
+facts, merges once CI is green, syncs and cleans up. The reviewer gets only the PR number and posts its own findings
+table; no finding is dropped or downgraded by the task agent. Helpers go one level deep, and at most 3 agents run at a
+time, one worktree each. State lives in pull requests and project memory, so a fresh session can resume.
+
+Measure, do not relay: `scripts/pr-facts.sh <pr>` gives changed lines, test count and CI state,
+`scripts/ci-local.sh` runs what CI runs, and `scripts/wait-ci.sh <pr> --head <sha>` waits for CI in one call. Shared
+lessons are in `docs/agent-lessons.md`, read once per agent.
+
 ## Before finishing a change
 
 1. `./mvnw test` passes.
