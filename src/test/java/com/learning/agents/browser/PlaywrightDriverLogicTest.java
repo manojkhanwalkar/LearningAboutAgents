@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.microsoft.playwright.Locator;
 import com.microsoft.playwright.Page;
 import com.microsoft.playwright.PlaywrightException;
+import com.microsoft.playwright.options.ServiceWorkerPolicy;
 import java.lang.reflect.Proxy;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -156,5 +157,23 @@ class PlaywrightDriverLogicTest {
     var driver = driver(new FakeWindow());
     driver.close();
     assertFalse(Files.exists(temp.resolve("downloads")));
+  }
+
+  @Test
+  void javaDriverMessageShapeKeepsItsMessage() {
+    var window = new FakeWindow();
+    var driver = driver(window);
+    window.onClick =
+        new PlaywrightException(
+            "Error {\n  message='Timeout 5000ms exceeded.\n  name='TimeoutError\n}\n");
+    var e = assertThrows(BrowserException.class, () -> driver.click("1"));
+    assertEquals("Timeout 5000ms exceeded.", e.getMessage());
+  }
+
+  @Test
+  void serviceWorkersAreBlockedOnTheContext() {
+    var options = PlaywrightDriver.contextOptions();
+    assertEquals(ServiceWorkerPolicy.BLOCK, options.serviceWorkers);
+    assertEquals(Boolean.TRUE, options.acceptDownloads);
   }
 }

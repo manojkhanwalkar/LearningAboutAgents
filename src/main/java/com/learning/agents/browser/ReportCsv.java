@@ -140,13 +140,14 @@ public final class ReportCsv {
     if (!text.isEmpty() && text.charAt(0) == BOM) {
       text = text.substring(1);
     }
-    List<List<String>> records = records(text);
+    Records read = records(text);
+    List<List<String>> records = read.records();
     if (records.isEmpty() || !String.join(",", records.get(0)).equals(HEADER)) {
       throw new IllegalArgumentException("report header is not the expected one");
     }
     var rows = new ArrayList<Row>();
     int rejected = 0;
-    boolean truncated = false;
+    boolean truncated = read.stopped();
     for (List<String> fields : records.subList(1, records.size())) {
       if (rows.size() >= MAX_ROWS) {
         truncated = true;
@@ -178,8 +179,11 @@ public final class ReportCsv {
     }
   }
 
+  /** The records read; {@code stopped} if the text had more after the last one. */
+  private record Records(List<List<String>> records, boolean stopped) {}
+
   /** Splits CSV text into records of fields, reading at most {@link #MAX_ROWS} + 2 records. */
-  private static List<List<String>> records(String text) {
+  private static Records records(String text) {
     var records = new ArrayList<List<String>>();
     var fields = new ArrayList<String>();
     var field = new StringBuilder();
@@ -222,6 +226,6 @@ public final class ReportCsv {
       fields.add(field.toString());
       records.add(fields);
     }
-    return records;
+    return new Records(records, i < n);
   }
 }

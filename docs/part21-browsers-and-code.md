@@ -81,14 +81,22 @@ The page is untrusted input, so the code around the model decides what may happe
   agent checks the address again, because a click can follow a redirect: it then goes back to the last good page and
   says so, and if the browser will not come back the run stops (`STOPPED_OFF_ORIGIN`), as it does before the first
   model call when the start page redirects elsewhere. `PlaywrightDriver` adds a
-  second layer: every request the page makes is checked against the origin and aborted if it is elsewhere.
+  second layer: a request the page or one of its resources starts is checked against the origin and aborted if it is
+  elsewhere, and service workers are blocked. It is **not** a network boundary: Playwright does not route the hop of
+  a redirect, so an open redirect on the allowed site (the sample's `/go?to=`) does make a real browser request the
+  other address, and the agent only leaves it afterwards; WebSockets are not routed either. For real use, block other
+  hosts at the network.
+- **A page that cannot be read.** A look that fails (the page is navigating) is tried once more; after that the run
+  ends with `BROWSER_FAILED` and keeps its history.
 - **Secrets** (`Secrets`). The model never types a password. It writes `type_secret 3 shop_password`; code looks the
   value up by name and types it into a field that must be a password field on the allowed origin. The model sees the
   name, the snapshot shows `****`, and every text on its way out (prompt, trace, observation, approval request, final
   answer, exception message) is scrubbed of secret values, also in the forms page text gives them on the way: as
   `PageText.clean` writes them (a password with `<` or `"` changes when cleaned) and URL-encoded in an address.
+  Where text is cut to a length, it is scrubbed **before** the cut, because half a secret is not recognised.
 - **Approval** (`Approver`). A click on a button that commits a form (the last step) or whose name says submit,
-  confirm, pay, purchase, delete or place order asks the approver first. A refusal means nothing is clicked and the model is told so. The sample's approver denies, since nobody is there to ask.
+  confirm, pay, purchase, delete, place order or subscribe asks the approver first (`SubmitNames`: an English list,
+  matched after NFKC and without format characters, so an invisible character does not hide a word). A refusal means nothing is clicked and the model is told so. The sample's approver denies, since nobody is there to ask.
 - **Downloads in code** (`ReportCsv`). The export is size-capped (256 KiB) and read as strict UTF-8; the header must
   match exactly; quoting follows RFC 4180 (commas, quotes and line breaks inside quotes); rows are capped at 5,000;
   a row with a bad number, date or field count is counted and skipped. The best-selling product is computed here, by
@@ -198,8 +206,10 @@ checked in code, and when the whole run works the repaired recording is saved, s
   then only the page elements *of that role*, each cleaned like a snapshot line, fenced, at most 40 and 3000
   characters. The table rows, with the poisoned product name, never reach it. The model answers `REF: 12` or `REF:
   none`. The code accepts the reference only if it is in the current snapshot of the same page load, has the step's
-  role, is enabled, is not a button that commits or a name with *submit, confirm, pay, delete, subscribe*, and then the
-  step's own effect is seen (the download happened). A page that leaves the allowed origin is sent back and the repair
+  role, is enabled, is not a button that commits or a name in the `SubmitNames` list, and then the
+  step's own effect is seen (the download happened; a file left by an earlier step does not count). A script step
+  types or clicks nothing while the page is off the allowed origin, and `TYPE_SECRET` goes only into a `password`
+  element. A page that leaves the allowed origin is sent back and the repair
   is refused.
 - **Saving** (`RecordingStore`). After a successful run with at least one repair, the recording is written to a
   temporary file and moved into place in one step, under one folder, with a name of at most 40 letters, digits and
@@ -242,7 +252,8 @@ computed in code: Pine Desk, 43 units
 - *Why a heal is saved only after the run works.* A repair that clicked the wrong thing and left the task unfinished is
   not stored. Saving after success also means a crash leaves the old recording in place.
 - *Limits.* A link's address is not in the snapshot, so a wrong-origin link is caught after the click, by sending the
-  browser back; with a real browser the page was visited for a moment (the driver also blocks other origins). A
+  browser back; with a real browser the page was visited for a moment if the site redirected there (see chapter 103:
+  redirect hops are not routed). A
   rename and a changed meaning look the same to the script, so effects matter. Two broken steps in a row use more of the
   cap, and a third heal in a run is refused. The 800 ms and the 2 s per call are made up for the simulation.
 
