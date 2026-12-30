@@ -165,7 +165,9 @@ recovery (another carrier), chosen from a list the code allows.
   first run, so it is retried too; only the service's own answer (404, 409, 400 ...) says the step did not happen.
   The same holds for a step rerun after a crash. If the outcome stays unknown after three attempts, the saga stops in
   `NEEDS_ATTENTION` with the step as an open item. The request bodies keep their field order, so a rerun by a new
-  process sends the same body under the same key.
+  process sends the same body under the same key. A step with no undo (the confirmation email) is replayed at once
+  instead: if that answers, the saga carries on, and if it still cannot be told, the compensated saga lists it as an
+  open item.
 - **Bounded recovery by the agent.** When a step with options fails, the model sees the step, the allowed options, what
   was tried and the failure message (flattened to one line, escaped, cut to 200 characters, fenced) and replies `TRY: <option>` or `GIVE UP`. Code
   accepts only an untried option from the list; anything else is **refused** and logged. Each proposal, refused or not,

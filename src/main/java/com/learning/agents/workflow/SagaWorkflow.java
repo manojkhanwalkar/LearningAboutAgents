@@ -163,7 +163,8 @@ public final class SagaWorkflow {
    * @param status the final status
    * @param recoveries recovery proposals used
    * @param events the transitions, in order
-   * @param openItems what a person must still do (empty unless {@code NEEDS_ATTENTION})
+   * @param openItems what a person must still do (empty unless {@code NEEDS_ATTENTION}, or a step
+   *     without an undo may have happened before compensation)
    */
   public record Result(
       Status status, int recoveries, List<String> events, List<String> openItems) {}
@@ -343,7 +344,21 @@ public final class SagaWorkflow {
           transition(step.name(), "DONE", resource, option);
           break;
         } catch (StepException e) {
-          if (e.outcomeUnknown() || (rerun && e.refusedBeforeLookup())) {
+          boolean unknown = e.outcomeUnknown() || (rerun && e.refusedBeforeLookup());
+          if (unknown && step.compensate() == null) {
+            // Nothing could undo it, so find out now rather than cancel around it.
+            try {
+              String resource = checkUnknown(step, option);
+              if (resource != null) {
+                transition(step.name(), "DONE", resource, option);
+                break;
+              }
+              unknown = false;
+            } catch (StepException stillUnknown) {
+              // Stays unknown, and is listed for a person.
+            }
+          }
+          if (unknown) {
             // It may have happened: no other option (that could book twice), and compensation
             // checks it by replaying the same key.
             transition(step.name(), "UNKNOWN", "", option);
@@ -485,7 +500,8 @@ public final class SagaWorkflow {
     }
     log.append(Map.of("saga", Status.COMPENSATED.name()));
     events.add("saga compensated");
-    return new Result(Status.COMPENSATED, recoveries, List.copyOf(events), List.of());
+    return new Result(
+        Status.COMPENSATED, recoveries, List.copyOf(events), openItems(Status.COMPENSATED));
   }
 
   /**
@@ -534,9 +550,12 @@ public final class SagaWorkflow {
     return error;
   }
 
-  /** For a person: each step's last state, and the steps still not undone. */
+  /**
+   * For a person: each step's last state, and the steps still not undone. A compensated saga lists
+   * only a step that may have happened and has no undo.
+   */
   private List<String> openItems(Status status) {
-    if (status != Status.NEEDS_ATTENTION) {
+    if (status != Status.NEEDS_ATTENTION && status != Status.COMPENSATED) {
       return List.of();
     }
     var last = new LinkedHashMap<String, Map<String, String>>();
@@ -548,6 +567,15 @@ public final class SagaWorkflow {
     var open = new ArrayList<String>();
     for (var entry : last.entrySet()) {
       String state = entry.getValue().get("state");
+      if (status == Status.COMPENSATED) {
+        boolean noUndo =
+            steps.stream()
+                .anyMatch(s -> s.name().equals(entry.getKey()) && s.compensate() == null);
+        if (state.equals("UNKNOWN") && noUndo) {
+          open.add(entry.getKey() + " may have happened and has no undo: check it by hand");
+        }
+        continue;
+      }
       if (state.equals("DONE")
           || state.equals("UNKNOWN")
           || state.equals("COMPENSATING")

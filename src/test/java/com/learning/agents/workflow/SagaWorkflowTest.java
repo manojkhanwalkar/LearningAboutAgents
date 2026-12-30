@@ -461,6 +461,46 @@ class SagaWorkflowTest {
     assertEquals(0, proposals.get());
   }
 
+  private List<Step> withConfirmation(SagaWorkflow.Action run) {
+    var s = steps();
+    return List.of(s.get(0), s.get(1), s.get(2), new Step("send_confirmation", List.of(), run, null));
+  }
+
+  @Test
+  void confirmationWithOneLostReplyIsCheckedAndCompletes() {
+    var send = steps().get(3).run();
+    var calls = new AtomicInteger();
+    var result =
+        saga(
+                withConfirmation(
+                    (option, key) -> {
+                      String id = send.apply(option, key);
+                      if (calls.getAndIncrement() == 0) {
+                        throw new SagaWorkflow.StepException("no reply", true);
+                      }
+                      return id;
+                    }),
+                SagaWorkflow.placeholder(),
+                -1)
+            .run();
+    assertEquals(Status.COMPLETED, result.status());
+    assertEquals(1, fakes.crm().messages().size());
+  }
+
+  @Test
+  void confirmationThatStaysUnknownIsListedAfterCompensation() {
+    var steps =
+        withConfirmation(
+            (option, key) -> {
+              throw new SagaWorkflow.StepException("no reply", true);
+            });
+    var result = saga(steps, SagaWorkflow.placeholder(), -1).run();
+    assertEquals(Status.COMPENSATED, result.status());
+    assertEquals(
+        List.of("send_confirmation may have happened and has no undo: check it by hand"),
+        result.openItems());
+  }
+
   @Test
   void outcomeThatStaysUnknownNeedsAttention() {
     SagaWorkflow.Action noReply =
