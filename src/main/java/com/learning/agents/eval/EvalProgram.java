@@ -616,7 +616,6 @@ public final class EvalProgram {
             + " invalid. Both orders are asked, which removes position bias but not length bias.");
     if (!report.usable()) {
       d.reasons.add("pairwise: not usable: " + String.join("; ", report.problems()));
-      return;
     }
     if (!(kappa >= MIN_PAIR_KAPPA)) {
       d.reasons.add(
@@ -625,6 +624,8 @@ public final class EvalProgram {
               + " (got "
               + Stats.number(kappa, 2)
               + ")");
+    }
+    if (!report.usable() || !(kappa >= MIN_PAIR_KAPPA)) {
       return;
     }
     double win = report.fit().winProbability(b, a);
