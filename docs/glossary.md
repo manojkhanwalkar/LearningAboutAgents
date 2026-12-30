@@ -310,4 +310,6 @@
 | **Eval tier** | How much of an eval suite one build runs: smoke (a few recorded cases, no model) on every commit, regression when prompts, tools or config change, full before a release |
 | **Baseline** | The committed results a new run is compared with. It changes only in a commit that says so, never automatically |
 | **Tolerance** | How far a pass rate may fall before it counts as a regression, set from the measured noise between runs rather than picked |
+| **Metrics tree** | The list, written before measuring, of what an eval program measures, grouped by concern (task success, safety, user effort, quality, cost), with the method behind each metric |
+| **Release report** | The written result of an eval program: a ship or hold decision with its reasons, each metric with sample size and interval, the slices that got worse, the judges' limits, unstable cases and what to monitor |
 | **Synthetic case** | A test case written by a model, not taken from real use. It is checked before it joins a set (answerable from the documents, not a duplicate, a second model's answer has the required properties), keeps its origin and generator version, and is reported apart from real cases |

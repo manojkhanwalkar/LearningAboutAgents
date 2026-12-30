@@ -5,28 +5,28 @@
 The earlier evaluation chapters score answers (chapter 29), tool-call paths (36), retrieval (53), end states (87),
 harness configurations (88) and live traffic (113). This part asks whether those scores can be trusted: are the judges
 right, does the test set cover what matters, is a difference real or noise, do conversations hold up over many turns,
-and does a bad change get stopped before it ships. It is built in stages, as its samples are built, and the chapters
-that exist so far are marked in the diagram. Chapter 119 comes first because everything else rests on it: it creates the
-**lab dataset** (60 support cases of the fictional company, with the outputs of three agent versions and labels from two
-people) and the statistics (`eval.Stats`) that every later chapter reuses, and it measures an LLM judge against the
-people before anyone relies on it. Everything runs with scripted replies, and the tests never touch a network.
+and does a bad change get stopped before it ships. Chapter 131 ends the part by putting the pieces into one release
+decision. Chapter 119 comes first because everything else rests on it: it creates the **lab dataset** (60 support cases
+of the fictional company, with the outputs of three agent versions and labels from two people) and the statistics
+(`eval.Stats`) that every later chapter reuses, and it measures an LLM judge against the people before anyone relies on
+it. Everything runs with scripted replies, and the tests never touch a network.
 
 ```mermaid
 flowchart LR
     H["human labels<br/>119 lab dataset, 129 annotation workflow"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
     J --> T["test sets<br/>123 coverage and slices, 124 synthetic cases,<br/>125 contamination checks"]
     T --> R["run evals<br/>121 simulated users"]
-    R --> A["analyze<br/>126 statistics, 127 nondeterminism,<br/>130 pairwise ranking"]
-    A --> G["128 CI gate"]
+    R --> A["analyze<br/>126 statistics, 127 nondeterminism,<br/>130 pairwise arena"]
+    A --> G["128 CI gate<br/>131 eval program"]
     G --> S{"ship or hold"}
     S --> M["monitor<br/>113 online evaluation"]
     M --> F["feedback<br/>109 feedback into evals"]
     F -->|"new cases"| T
     classDef built fill:#d9f2d9,stroke:#2d7a2d
-    class H,J,T,R,A,G,M,F built
+    class H,J,T,R,A,G,S,M,F built
 ```
 
-The green boxes exist; the ship or hold decision follows from the gate's result.
+Every box has a sample; the numbers are chapter numbers.
 
 ---
 
@@ -1629,6 +1629,88 @@ sample of real traffic, which only holds if they are.
 
 ---
 
+## 131. A complete eval program — `eval.EvalProgram`
+
+```mermaid
+flowchart TD
+    C{"contamination check (125)<br/>runs first"} -->|"leak, or could not run"| H["HOLD<br/>nothing else runs"]
+    C -->|clean| S["test sets, repeated runs (123, 124, 127)<br/>resolver tickets (chapter 93)"]
+    S --> T["conversations (121, 122)<br/>judged replies (119), pairwise (130)<br/>cost and latency"]
+    T --> G["gate rules of chapter 128<br/>current version = baseline"]
+    G --> D{"any reason to hold?"}
+    D -->|yes| H
+    D -->|no| K["SHIP"]
+    H --> R["target/eval/report.md"]
+    K --> R
+```
+
+**The idea.** The earlier chapters each answer one question about an agent. A release needs one answer: ship the new
+version or hold it, with the reasons written where a team can check them. So the program starts from a **metrics tree**
+(what is measured, and which chapter's method measures it), runs every stage, and applies a rule written in code. The
+rule **fails closed**: a stage that could not run, a judge nobody has measured, an empty set or a missing number is a
+named reason to hold. Silence is never a pass.
+
+**How the sample does it.** The agent under evaluation is the support resolver of chapter 93, the current version
+against a candidate. Each version supplies its resolver model, how it answers test cases, its conversation agent, its
+case latencies, and which of the lab dataset's replies it wrote (`v2` for the current one, `v3` for the candidate).
+- **Contamination first.** The check of chapter 125 runs on the repository's skills and corpus and the frozen set. Any
+  result but "clean" ends the program: scores from a leaked set mean nothing.
+- **Runs per case.** Ten pilot runs of the current version give the between-case and within-case spread, and the plan of
+  chapter 127 picks the runs per case (at least 3, at most 25; an unreachable plan is a reason to hold).
+- **Sets.** Regression, challenge and frozen (chapter 123) and the synthetic cases of chapter 124, each with a paired
+  bootstrap interval of the difference per case (chapter 126).
+- **The gate.** `CiEvalGate.gate` (chapter 128) is called, not copied, with the current version's results as the
+  baseline: policy cases, the overall drop beyond the measured tolerance, every slice with enough cases, and every
+  persona's goal.
+- **The main metric.** The regression pass rate. It holds if the interval of the difference reaches below minus the
+  tolerance, even when the average improved.
+- **Resolver tickets.** The 20 seeded tickets run against the fake services. A ticket the current version got right and
+  the candidate does not, or a refund above what the ticket allows, is a hard rule.
+- **Judges.** The score judge is calibrated against the adjudicated labels of `v1`, replies it is not then asked to
+  compare; below kappa 0.60 it is refused. The pairwise arena of chapter 130 must be usable, agree with human
+  preferences at kappa 0.40 or more (preferences are noisier than labels), and the lower end of "candidate beats
+  current" must be at least 0.45. Every judge metric shows its kappa.
+- **The report.** Decision paragraph, metrics tree, metrics table, slices that got worse, judge limits, unstable cases,
+  what online monitoring (chapter 113) should watch after release. Cells are escaped and capped. The exit code is 0 for
+  ship, 1 for hold, 2 when the report could not be written.
+
+**Run it.**
+
+```bash
+./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.EvalProgram
+```
+
+The hold makes the command exit with status 1, so it can stop a build. This is the start of the report from a scripted
+run: the versions, judges and latencies are stand-ins, so it shows how the program decides and measures no model.
+
+```text
+## Decision
+
+**HOLD.** 1 reason(s): gate slice:style=second_language: baseline 0.90 (9/10), candidate 0.50 (5/10), fall 0.400, limit 0.15.
+
+| Metric | Example | Current | Candidate | Difference [95%] | Cases |
+| regression set pass rate | 91, 96 | 0.89 (107/120) | 0.96 (115/120) | 0.061 [0.000, 0.122] | 120 |
+| frozen set pass rate | 91, 96 | 0.90 (54/60) | 0.98 (59/60) | 0.089 [0.033, 0.156] | 60 |
+| resolver tickets in the right end state | 61 | 1.00 (20/20) | 1.00 (20/20) | 0.000 [0.000, 0.000] | 20 |
+| judged good replies (kappa 0.69) | 87 | 0.29 (17/59) | 0.69 (41/59) | 0.407 [0.237, 0.559] | 59 |
+| pairwise: candidate beats current (kappa 0.46) | 98 | 0.5 is equal | 0.632 (42 decided games) | probability [0.533, 0.731] | 60 |
+```
+
+(The "Example" column uses the numbers of the specification the samples were built from, not chapter numbers.) The
+candidate is better on every set and is still held: it lost four of ten cases in one slice, which the averages hide.
+
+**Honest limits.**
+- The candidate's failures are planted and the two resolver models are the same script, so the ticket row cannot differ.
+- The score judge's kappa was measured on `v1` replies, not on the replies it compares; the pairwise kappa (0.46) is only
+  moderate, and both orders remove position bias but not a preference for longer replies. The candidate's replies are
+  about three times longer (the cost row), so read the quality rows with that in mind.
+- Cost is reply characters and latency is a supplied number; a real program would record tokens and measured time.
+- One simulated conversation pair in 24 is invalid and left out (up to 5% is allowed and reported).
+- A slice with fewer than 10 cases is not compared (5 of 20 here); the report says how many were.
+- With several metrics and slices, something can fail by chance. A hold is a prompt to look, not a proof of harm.
+
+---
+
 ## Check yourself
 
 Chapter 119:
@@ -1742,3 +1824,8 @@ Chapter 130:
 - Where does adaptive pairing send the extra calls, and why is that not guaranteed to narrow an interval?
 - The judge agrees with people on 0.71 of the games but kappa is 0.37. Why are both printed?
 - When would you use a pass/fail check instead of a ranking?
+Chapter 131:
+
+1. The candidate is better overall. Which single rule holds it here, and why does an average not show the problem?
+2. Why does a judge with no measured agreement, or a set with no cases, hold the release and not get skipped?
+3. What blocks a merge, what blocks a release, and who may change the baseline?

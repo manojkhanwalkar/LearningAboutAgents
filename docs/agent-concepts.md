@@ -136,3 +136,4 @@ Every chapter kept its number. If you followed a link to a chapter here, find it
 | 128 | [A CI eval gate](part24-evaluation-in-depth.md#128-a-ci-eval-gate--evalcievalgate) | `eval.CiEvalGate` | Part 24 |
 | 129 | [Annotation workflow](part24-evaluation-in-depth.md#129-annotation-workflow--evalannotationworkflow) | `eval.AnnotationWorkflow` | Part 24 |
 | 130 | [Pairwise arena](part24-evaluation-in-depth.md#130-pairwise-arena--evalpairwisearena) | `eval.PairwiseArena` | Part 24 |
+| 131 | [A complete eval program](part24-evaluation-in-depth.md#131-a-complete-eval-program--evalevalprogram) | `eval.EvalProgram` | Part 24 |

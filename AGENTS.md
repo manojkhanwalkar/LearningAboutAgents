@@ -131,11 +131,12 @@ src/main/java/com/learning/agents/
                              # with a scripted fake local model as its placeholder (example 85); ModelPortability (example 86):
                              # one suite across PORTABILITY_MODELS, ModelAdapter per family from resources/local/model-adapters.json
   eval/                      # evaluation in depth (Part 24): LabDataset (strict loader of the 60-case lab dataset), Stats (Wilson, seeded
-                             # bootstrap, Cohen's kappa, ConfusionMatrix), Judge (LlmJudge, HumanLabelJudge, CodeCheckJudge) and
-                             # JudgeCalibration (example 87); every later eval example reads the same dataset; AnnotationWorkflow (example 97)
-                             # with AnnotationStore and AnnotationConsole, guidelines in resources/eval/annotation-guidelines-v*.md
-                             # PairwiseArena and
-                             # PairwiseRanking (example 98): both-orders pairwise games, Bradley-Terry with intervals, Elo
+                             # bootstrap, Cohen's kappa, Krippendorff's alpha, paired tests, ConfusionMatrix), Judge (LlmJudge, HumanLabelJudge,
+                             # CodeCheckJudge, PairJudge), JudgeCalibration (87), JudgeBiasProbe (88), UserSimulator and ConversationEval
+                             # (89, 90), TestSetDesign, SyntheticCases and ContaminationCheck (91 to 93), EvalStatistics (94),
+                             # NondeterminismLab (95), CiEvalGate (96), AnnotationWorkflow (97, console labelling, adjudication, export),
+                             # PairwiseArena (98, both-order games, Bradley-Terry, Elo, adaptive pairing), EvalProgram (99, ship or hold
+                             # release report); every eval example reads the same dataset
 src/test/java/...            # tests mirror main packages
 docs/                        # the concepts guide: README.md (index and chapter map), how-the-samples-are-built.md,
                              # core-ideas.md, part1-…part24-*.md (chapters by theme), glossary.md
@@ -144,8 +145,9 @@ src/main/resources/harness/workspace/  # the sample workspace for the harness ex
 src/main/resources/corpus/   # the shared retrieval corpus: 30 Fernhill Software docs (frontmatter + ## sections),
                              # index.txt and queries.json (labelled questions), loaded by rag.Corpus
 src/main/resources/eval/     # the evaluation lab dataset: lab-cases.json, 60 support cases with the outputs of three agent versions
-                             # and two annotators' and an adjudicated label on a 0-2 rubric, loaded by eval.LabDataset
-                             # plus ci-baseline.json and smoke-cassette.json (eval.CiEvalGate; a run only reads them)
+                             # and two annotators' and an adjudicated label on a 0-2 rubric, loaded by eval.LabDataset; the CI gate's
+                             # baseline and smoke cassette (ci-baseline.json, smoke-cassette.json) and the annotation guidelines
+                             # (Markdown, eval.AnnotationWorkflow)
 .claude/skills/              # Claude Code skills (e.g. new-agent-example scaffolds a new sample)
 ```
 

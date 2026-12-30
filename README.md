@@ -336,8 +336,9 @@ Read both in [Part 23](docs/part23-privacy-and-local-models.md). Unlike most sam
 The earlier evaluation samples score answers, tool-call paths, retrieval and live traffic. These samples ask whether
 those scores can be trusted. They run on one shared lab dataset (60 cases of the Fernhill support agent, with the outputs
 of three agent versions and labels from two annotators) and on scripted replies, so their numbers can be compared and
-need no model. Follow them in order on the evaluation path in
-[Reading paths](docs/README.md#reading-paths) and read the chapters in [Part 24](docs/part24-evaluation-in-depth.md).
+need no model. Start from the evaluation path in
+[Reading paths](docs/README.md#reading-paths), which gives the order to follow them in, and read the chapters in
+[Part 24](docs/part24-evaluation-in-depth.md).
 
 | Example | Concept | Run |
 |---|---|---|
