@@ -492,6 +492,45 @@ class ContaminationCheckTest {
   }
 
   @Test
+  void leakedRegressionCaseDoesNotBlameFrozenCaseOfTheSameTemplate() {
+    var template = "alpha beta gamma delta epsilon zeta eta theta ";
+    var frozen = caseWith("fz-1", template + "order 1095", "xa1 xb2 xc3 xd4");
+    var sibling = caseWith("rg-1", template + "order 1350", "ya1 yb2 yc3 yd4");
+    var report =
+        ContaminationCheck.scan(
+            List.of(frozen, sibling),
+            List.of(target(Kind.PROMPT, "p", "Customer: " + sibling.question())),
+            MODEL,
+            1.0,
+            Map.of("fz-1", "frozen", "rg-1", "regression"));
+    var overlap =
+        report.hits().stream()
+            .filter(h -> h.detector() == Detector.WORD_OVERLAP)
+            .map(ContaminationCheck.Hit::caseId)
+            .toList();
+    assertEquals(List.of("rg-1"), overlap);
+  }
+
+  @Test
+  void leakedRegressionQuestionsOfTheRealSetsAreNotFrozenOverlapHits() {
+    var frozen = TestSetDesign.frozenSet().cases();
+    var regression = TestSetDesign.regressionSet().cases();
+    var all = new ArrayList<>(frozen);
+    all.addAll(regression);
+    var groups = new java.util.HashMap<String, String>();
+    frozen.forEach(c -> groups.put(c.id(), "frozen"));
+    regression.forEach(c -> groups.put(c.id(), "regression"));
+    var targets =
+        regression.stream().map(c -> target(Kind.FEW_SHOT, c.id(), c.question())).toList();
+    var blamed =
+        ContaminationCheck.scan(all, targets, MODEL, 1.0, groups).hits().stream()
+            .filter(h -> h.detector() == Detector.WORD_OVERLAP)
+            .filter(h -> groups.get(h.caseId()).equals("frozen"))
+            .toList();
+    assertEquals(List.of(), blamed);
+  }
+
+  @Test
   void embeddingModelThatFailsGivesExitTwoNotLeakOrPass() {
     var failing =
         new dev.langchain4j.model.embedding.EmbeddingModel() {

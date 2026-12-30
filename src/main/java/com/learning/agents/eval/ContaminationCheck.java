@@ -32,6 +32,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.TreeMap;
 import java.util.TreeSet;
+import java.util.function.Predicate;
 import java.util.regex.Pattern;
 
 /**
@@ -317,8 +318,9 @@ public final class ContaminationCheck {
   /**
    * Scans like {@link #scan(List, List, EmbeddingModel, double)}, with the cases in named groups (a
    * case id missing from {@code groups} is in the group {@code ""}). The word-overlap detector
-   * hides a case only behind a better match of its own group, so a frozen question that sits inside
-   * a longer case of another set is still listed.
+   * hides a case whose whole text is in the target only behind a better match of its own group, so
+   * a frozen question that sits inside a longer case of another set is still listed. A case that
+   * only shares part of its text (a template) is hidden by a better match of any group.
    */
   public static Report scan(
       List<TestCase> cases,
@@ -438,6 +440,10 @@ public final class ContaminationCheck {
   /** The hash index from word runs to the cases that contain them. */
   private static final class GramIndex {
     private final Map<Integer, Map<String, List<String>>> byLength = new HashMap<>();
+
+    /** The texts of each case that have a run no more than MAX_SHARERS cases share. */
+    private final Map<String, List<String>> tellingTexts = new HashMap<>();
+
     private int boilerplate;
     private int unmatchable;
 
@@ -468,6 +474,26 @@ public final class ContaminationCheck {
         }
         byLength.put(entry.getKey(), kept);
       }
+      for (var testCase : cases) {
+        for (var text : List.of(testCase.question(), testCase.expected())) {
+          var words = words(text);
+          int length = Math.min(words.size(), GRAM_WORDS);
+          var kept = byLength.getOrDefault(length, Map.of());
+          for (int i = 0; i + length <= words.size(); i++) {
+            if (kept.containsKey(join(words, i, length))) {
+              tellingTexts
+                  .computeIfAbsent(testCase.id(), k -> new ArrayList<>())
+                  .add(" " + String.join(" ", words) + " ");
+              break;
+            }
+          }
+        }
+      }
+    }
+
+    /** Returns whether a whole question or expected text of the case is in the padded target. */
+    boolean wholeTextIn(String caseId, String paddedTarget) {
+      return tellingTexts.getOrDefault(caseId, List.of()).stream().anyMatch(paddedTarget::contains);
     }
 
     int boilerplate() {
@@ -495,7 +521,8 @@ public final class ContaminationCheck {
           }
         }
       }
-      hits.addAll(explained(target, matched, groups));
+      var padded = " " + String.join(" ", words) + " ";
+      hits.addAll(explained(target, matched, groups, id -> index.wholeTextIn(id, padded)));
     }
     return hits;
   }
@@ -503,29 +530,39 @@ public final class ContaminationCheck {
   /**
    * Turns matched runs into hits. A case that only shares runs with a template (the same runs sit
    * in a better-matching case) is not listed: cases are taken from most to fewest matching runs,
-   * and a case is dropped when a case of its own group with strictly more matching runs already
-   * accounts for every run it matched. Cases with equal counts never hide each other.
+   * and a case is dropped when cases with strictly more matching runs already account for every run
+   * it matched. When its whole text is in the target, only cases of its own group can hide it.
+   * Cases with equal counts never hide each other.
    */
   private static List<Hit> explained(
-      ScanTarget target, Map<String, Set<String>> matched, Map<String, String> groups) {
+      ScanTarget target,
+      Map<String, Set<String>> matched,
+      Map<String, String> groups,
+      Predicate<String> wholeTextInTarget) {
     var order = new ArrayList<>(matched.entrySet());
     order.sort(
         Comparator.<Map.Entry<String, Set<String>>>comparingInt(e -> -e.getValue().size())
             .thenComparing(Map.Entry::getKey));
     var hits = new ArrayList<Hit>();
     var covered = new HashMap<String, Set<String>>();
+    var coveredByAny = new HashSet<String>();
     var tier = new HashMap<String, Set<String>>();
     int tierSize = -1;
     for (var entry : order) {
       int size = entry.getValue().size();
       if (size != tierSize) {
         tier.forEach((g, runs) -> covered.computeIfAbsent(g, k -> new HashSet<>()).addAll(runs));
+        tier.values().forEach(coveredByAny::addAll);
         tier.clear();
         tierSize = size;
       }
       var group = groups.getOrDefault(entry.getKey(), "");
       tier.computeIfAbsent(group, k -> new HashSet<>()).addAll(entry.getValue());
-      if (!covered.getOrDefault(group, Set.of()).containsAll(entry.getValue())) {
+      boolean hidden =
+          covered.getOrDefault(group, Set.of()).containsAll(entry.getValue())
+              || (coveredByAny.containsAll(entry.getValue())
+                  && !wholeTextInTarget.test(entry.getKey()));
+      if (!hidden) {
         hits.add(
             new Hit(
                 Detector.WORD_OVERLAP, target.kind(), target.name(), entry.getKey(), size, 0, ""));

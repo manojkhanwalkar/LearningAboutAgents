@@ -742,7 +742,8 @@ synthetic cases apart so a gap between them is visible.
 - *Check 3, the second model.* The question goes to an answering model with the top 3 documents as context (escaped,
   fenced, capped at 800 characters each). `ANSWER_FAILS_PROPERTIES` unless the answer contains every `EXPECT:` phrase.
   The comparison is in code: both sides are NFKC-normalised, lower-cased, stripped of punctuation and compared as whole
-  words, so `29` is not found inside `129`.
+  words, so `29` is not found inside `129`; a point or comma between digits belongs to the number, so `500` is not
+  found inside `1,500` either.
 - *Easy, not rejected.* A case that passes is kept. A baseline agent, with no context, answers it three times; if all
   three answers have the properties the case is marked `easy`. Easy cases are valid but should not decide whether a
   version is better.
@@ -755,7 +756,8 @@ synthetic cases apart so a gap between them is visible.
   The check runs after each case, not after the batch, so a bad cell costs at most a few calls. Because a single
   rejection among 5 or 6 candidates is already above 15%, the minimum count is a real trade-off: lower and the rule
   stops on noise, higher and a bad cell runs longer. The calls are bounded: at most `cells x attempts` generator
-  calls (20 cells, 50 attempts) and 3 baseline calls plus one answering call per accepted candidate.
+  calls (20 cells, 50 attempts), one answering call per candidate that reaches check 3, and at most 3 baseline calls
+  per accepted candidate.
 - *Reporting.* `byOrigin` counts passes for real and synthetic cases separately, each with its n and a Wilson
   interval.
 
@@ -857,12 +859,14 @@ there is information, not a violation.
 - *Detector 2, word overlap.* The text is normalised (NFKC, lower case, punctuation and symbols stripped, whitespace
   collapsed) and cut into 8-word runs; the runs of every case's question and expected text go into a hash map, and each
   target is slid over once, so the work is linear in the text, with no pairwise scan. A case text of 4 to 7 words (the
-  frozen questions are about 7) is matched as one whole phrase; a text under 4 words cannot be checked and is counted
+  shortest frozen questions have 7) is matched as one whole phrase; a text under 4 words cannot be checked and is counted
   (`unmatchable`). A run found in more than three cases is *boilerplate* and is left out of the index (the report
   counts them); a hit's `evidenceSize` is the number of matching runs. A case whose matching runs are all explained
   by a case of the same set that matches strictly more of them is not listed, so a leaked question is not reported
-  along with the other questions of the same template. A frozen question that sits inside a longer regression
-  question is still listed: only a case of its own set can hide it.
+  along with the other questions of the same template. When only a template is shared, a better match of any set hides
+  the case, so a leaked regression question does not count as a leak of a frozen question of the same template (the
+  embedding detector, which reports only the closest case, still blames a frozen one for 2 of the 120). A frozen question that sits whole inside a longer regression question is still listed: only a case of its own set can
+  hide it.
 - *Detector 3, embedding similarity.* Targets are cut into passages of 12 words with a step of 6, at most 400 per
   target (a longer target is cut and counted), each passage is embedded, and the closest case text is taken; a score
   of 0.80 or more, on the `(cosine + 1) / 2` scale where 0.5 means unrelated, is a hit, one per target and case.
@@ -886,13 +890,13 @@ No hits.
 exit code 0
 
 == Three leaks planted in in-memory copies ==
-Scanned 44 targets for 60 frozen and 120 other cases (480 passages embedded, 27 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
+Scanned 44 targets for 60 frozen and 120 other cases (479 passages embedded, 27 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
 detector       kind              target                        case        set      evidence
-ID_OR_CANARY   OPTIMIZER_OUTPUT  optimizer-round-3             pool-00088  frozen   10 chars
-WORD_OVERLAP   FEW_SHOT          few-shot-refund               pool-00031  frozen   4 matching word runs
-WORD_OVERLAP   CORPUS            corpus/faq-notes.md           pool-00071  frozen   4 matching word runs
-EMBEDDING      FEW_SHOT          few-shot-refund               pool-00031  frozen   score 0.900 over 12 words
-EMBEDDING      CORPUS            corpus/faq-notes.md           pool-00071  frozen   score 0.929 over 12 words
+ID_OR_CANARY   OPTIMIZER_OUTPUT  optimizer-round-3             pool-00071  frozen   10 chars
+WORD_OVERLAP   FEW_SHOT          few-shot-refund               pool-00004  frozen   1 matching word runs
+WORD_OVERLAP   CORPUS            corpus/faq-notes.md           pool-00031  frozen   3 matching word runs
+EMBEDDING      FEW_SHOT          few-shot-refund               pool-00004  frozen   score 0.933 over 12 words
+EMBEDDING      CORPUS            corpus/faq-notes.md           pool-00031  frozen   score 0.929 over 12 words
 exit code 1 (a frozen case leaked)
 
 clean run exit code 0, planted run exit code 1
@@ -903,21 +907,24 @@ Read it like this.
   hits, with all three detectors on. The repository's skills and corpus do not overlap the frozen set: they are about
   the fictional company's products, and the frozen questions are customer messages. That is a measured result on these
   files, not a promise about any other repository.
-- *Leak 1, a question as a few-shot example.* The word-overlap detector finds `pool-00031` (the question, 4 matching
-  8-word runs) and so does the embedding detector (0.900). The canary and id detector says nothing, correctly: the
+- *Leak 1, a question as a few-shot example.* The word-overlap detector finds `pool-00004` (one matching
+  8-word run; the question has two, and the other is boilerplate) and so does the embedding detector (0.933). The canary and id detector says nothing, correctly: the
   example does not contain the id.
 - *Leak 2, a reference answer in a corpus document.* The three reference answers of the frozen set are shared
   templates ("Answers from the policy and the order record; no money moves."), so an answer alone names no case and the
   boilerplate rule drops it: no detector can find a leak that is only shared text. The planted document therefore files
-  the answer under its question, as a FAQ entry does, and both the overlap and the embedding detector find `pool-00071`
+  the answer under its question, as a FAQ entry does, and both the overlap and the embedding detector find `pool-00031`
   through the question. A frozen set with case-specific reference answers would also be found by the answer alone.
-- *Leak 3, an optimizer prompt that names a test customer.* Only the id detector fires (`pool-00088`, 10 characters):
+- *Leak 3, an optimizer prompt that names a test customer.* Only the id detector fires (`pool-00071`, 10 characters):
   the optimizer's text shares no 8-word run and no meaning with the case, just its name. This is the case canaries are
   for. The three planted leaks give three exit-1 reasons from three different detectors, and the planted run exits 1.
-- *The threshold.* On the real files the highest embedding score of any passage against any case was 0.71; the planted
-  leaks scored 0.87 to 0.93. The threshold 0.80 sits between them. With 41 clean targets and three planted leaks this
-  is a gap, not a calibration: a different corpus needs its own clean maximum, and a real embedding model has a
-  different scale.
+- *The threshold.* The highest embedding score on the clean targets is 0.78: the cassette's "Where is the parcel for
+  order 77?" is close to a frozen question of the same shape. The skill and corpus files stay at 0.72 or below, and the
+  two planted leaks score 0.93. The threshold 0.80 is therefore only just above the clean maximum, and it does not
+  separate leaks from clean text by itself: when each of the 60 frozen questions is planted in the same few-shot
+  example, 3 of 60 score below 0.80 (the lowest 0.77). The word-overlap detector names all 60, so no copied question
+  is missed, and an edited copy near the threshold may be. This is a choice on 41 clean targets, not a calibration: a
+  different corpus needs its own clean maximum, and a real embedding model has a different scale.
 
 **Limits, said plainly.**
 - The embedding model of the placeholder run is the hashing model of the repository (shared words, no meaning), so the
@@ -1465,8 +1472,8 @@ Chapter 125:
 - Why is the overlap detector linear in the text, and what would a pairwise scan cost on 200,000 characters?
 - A leaked question is reported next to the other questions of its template. What rule keeps the list short, and when
   does it keep two cases that tie?
-- The highest clean score was 0.71 and the planted leaks scored 0.87 or more. Why is a threshold of 0.80 not yet a
-  calibration?
+- The highest clean score was 0.78 and one leaked frozen question scored 0.77. Why can no threshold separate them, and which
+  detector covers the gap?
 - A regression-set question appears in a few-shot example. What does `run` return, and why?
 
 Chapter 126:
