@@ -19,6 +19,8 @@ it is fixed.
 8. **A local gate is CI's gate.** Run `scripts/ci-local.sh`, and again after each cherry-pick or merge; a "Checkstyle
    clean" claim from a narrower command has been wrong.
 9. **A fix that adds logic is read again** (delta review of that commit) before merge.
+10. **Wait, don't poll.** A long build or test run is one foreground call with the Bash `timeout` at 600000, never a
+    background call checked with `sleep`. The token review counted about 800 polling commands across the example build.
 
 ## Bug classes reviewers keep finding here
 
