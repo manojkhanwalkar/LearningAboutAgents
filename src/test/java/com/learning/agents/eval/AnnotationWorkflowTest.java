@@ -237,7 +237,7 @@ class AnnotationWorkflowTest {
   }
 
   @Test
-  void aTargetReachedOnlyWithFlaggedLabellersIsNotEstablished() {
+  void targetReachedOnlyWithFlaggedLabellersIsNotEstablished() {
     // The three overlap pairs hold 9, 9 and 6 answers; without cleo only ana-ben's 9 are left.
     Plan plan = plan(40);
     Agreement a = AnnotationWorkflow.agreement(plan, agreeing(plan, "cleo"));
@@ -260,7 +260,8 @@ class AnnotationWorkflowTest {
   @Test
   void theIntervalResamplesCasesAndNotTheirAnswers() {
     // Case 1 agrees on 0, 1, 2 and case 2 disagrees on all three. Two cases drawn with replacement
-    // give only three samples: both (alpha 1), one of each, or case 2 twice (alpha below 0).
+    // give only three samples: case 1 twice (alpha 1), one of each, or case 2 twice (alpha below
+    // 0).
     var byCase = new LinkedHashMap<String, List<String>>();
     ids(2).forEach(id -> byCase.put(id, List.of("ana", "ben")));
     var plan = new Plan(PEOPLE, ids(2), byCase, List.of(), 1);
@@ -566,6 +567,29 @@ class AnnotationWorkflowTest {
         new LabDataset.Labels(0, 2, 2),
         written.labels(disputed.substring(disputed.indexOf('/') + 1)));
     assertThrows(IllegalArgumentException.class, () -> run(file, "", "--adjudicate", "ana"));
+    // The ruling was on 0 against 2: it does not apply when the scores behind it are others.
+    String other =
+        Files.readString(file)
+            .replace(
+                "\"item\":\"" + disputed + "\",\"score\":2",
+                "\"item\":\"" + disputed + "\",\"score\":1");
+    Files.writeString(file, other);
+    Files.delete(exported);
+    assertThrows(IllegalStateException.class, () -> run(file, "", "--export"));
+  }
+
+  @Test
+  void disputesListTheWidestGapFirstThenById() {
+    Plan plan = AnnotationWorkflow.plan(List.of("lab-01"), PEOPLE, 1, List.of(), 1);
+    var store = AnnotationStore.inMemory("t");
+    int[] second = {1, 2, 1};
+    for (int i = 0; i < 3; i++) {
+      put(store, "ana", plan.items().get(i), 0);
+      put(store, "ben", plan.items().get(i), second[i]);
+    }
+    assertEquals(
+        List.of("lab-01/v2", "lab-01/v1", "lab-01/v3"),
+        AnnotationWorkflow.disputes(plan, store).stream().map(Dispute::item).toList());
   }
 
   private static String run(Path file, String input, String... args) {

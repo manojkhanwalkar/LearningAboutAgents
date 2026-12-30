@@ -650,7 +650,6 @@ public final class AnnotationWorkflow {
    */
   static String round(Plan plan, List<LabCase> cases, int version) {
     try {
-      var digest = MessageDigest.getInstance("SHA-256");
       var shown = new ArrayList<>(plan.items());
       plan.known().forEach(k -> shown.add(k.key()));
       var texts = new ArrayList<Object>();
@@ -659,6 +658,7 @@ public final class AnnotationWorkflow {
         texts.add(List.of(s.key(), s.question(), s.context(), s.answer()));
       }
       // JSON quotes every text, so moving words from one field to the next changes the digest.
+      var digest = MessageDigest.getInstance("SHA-256");
       digest.update(Json.write(Map.of("texts", texts)).getBytes(StandardCharsets.UTF_8));
       return "v"
           + version
