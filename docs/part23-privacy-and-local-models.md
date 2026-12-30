@@ -202,13 +202,13 @@ request and the scheduled clean-up, and a **sweep** afterwards checks that the p
 - **Deletion request** (`delete`). Delete the user's records from every store, then sweep. The sweep searches every
   store, and any unregistered copy you pass in, for the identifiers you give (an email, a phone number, a name), for the
   real values behind the user's placeholders (read from the vault before it is deleted), for **normalised forms** of each
-  (NFKC, case, spaces, dots and dashes, zero-width characters, so `A.L.I.C.E @ x . y` still matches) and for the user's
+  (NFKD with accents dropped, case, spaces, dots and dashes, zero-width characters, so `A.L.I.C.E @ x . y` still matches) and for the user's
   **placeholders**, which count only in records of the user's own conversation, because `<EMAIL_1>` is a different value in
   every conversation. The export file is itself a copy of everything about the person, so the deletion removes it too
   (store `exports`). An identifier with fewer than 4 letters or digits is refused: it would match everything. The sweep
   cannot delete an unregistered copy, only report it; that is its job.
 - **Legal hold** (`placeHold`). A hold on one record pauses its deletion, by a request and by the retention job alike, and
-  the hold's reason goes in the audit. A held record is reported as kept, not as a leftover, and the person is not reported
+  the hold's reason goes in the audit. A held record is reported as kept, not as a leftover (also one that only the sweep found), and the person is not reported
   gone (`nothingLeft` is false) until it is released. The reason must be plain text, so an email address or a name cannot
   be smuggled into the audit through it.
 - **Retention job** (`runRetention`). On an injected clock, delete every record whose age is at least its store's

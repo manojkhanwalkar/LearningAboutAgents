@@ -42,8 +42,9 @@ public final class SessionDataStore implements DataStore {
       if (session.isEmpty()) {
         return Optional.empty();
       }
-      store.save(session.get().with(turns.toArray(new SessionStore.Turn[0])));
+      // noted before the save: a session that failed to save must still be found and deleted
       created.put(session.get().id(), clock.instant());
+      store.save(session.get().with(turns.toArray(new SessionStore.Turn[0])));
       return Optional.of(session.get().id());
     } catch (IOException e) {
       throw new UncheckedIOException(e);
@@ -102,8 +103,10 @@ public final class SessionDataStore implements DataStore {
   @Override
   public synchronized boolean delete(String recordId) {
     try {
+      boolean deleted = store.delete(recordId);
+      // only now: a delete that threw must leave the session visible to the retry
       created.remove(recordId);
-      return store.delete(recordId);
+      return deleted;
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
