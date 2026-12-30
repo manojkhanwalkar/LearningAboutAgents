@@ -1815,6 +1815,7 @@ Chapter 129:
 - Why is an answer with a ruling that matches neither annotator left out of the export?
 - Why must an export wait until every disagreement has a ruling?
 - Why does the fresh sample matter when you compare agreement before and after a guideline change?
+
 Chapter 130:
 - Why is a result counted as a win only when both orders name the same answer, and what happens to a malformed reply?
 - What would the Bradley-Terry fit do with a version that won every game without the anchor prior?
@@ -1824,6 +1825,7 @@ Chapter 130:
 - Where does adaptive pairing send the extra calls, and why is that not guaranteed to narrow an interval?
 - The judge agrees with people on 0.71 of the games but kappa is 0.37. Why are both printed?
 - When would you use a pass/fail check instead of a ranking?
+
 Chapter 131:
 
 1. The candidate is better overall. Which single rule holds it here, and why does an average not show the problem?

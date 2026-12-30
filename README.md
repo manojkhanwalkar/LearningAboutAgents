@@ -354,7 +354,7 @@ need no model. Start from the evaluation path in
 | `eval.CiEvalGate` | **A CI eval gate**: smoke, regression and full tiers chosen by changed files, hard rules, noise-aware regression and slice checks, a committed baseline, JUnit XML and a pull-request summary. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.CiEvalGate` |
 | `eval.AnnotationWorkflow` | **Annotation workflow**: rubric guidelines, a console labelling tool, overlap and known-answer checks, kappa and Krippendorff’s alpha, adjudication and measured guideline revisions. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.AnnotationWorkflow` |
 | `eval.PairwiseArena` | **Pairwise arena**: both-orders pairwise judging, Bradley-Terry strengths with intervals, Elo order dependence, adaptive pairing and agreement with human preferences. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.PairwiseArena` |
-| `eval.EvalProgram` | A complete eval program: a metrics tree, validated judges, single-turn, multi-turn and pairwise runs, paired statistics and slice checks, ending in a release report with a ship or hold decision. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.EvalProgram` |
+| `eval.EvalProgram` | **A complete eval program**: a metrics tree, validated judges, single-turn, multi-turn and pairwise runs, paired statistics and slice checks, ending in a release report with a ship or hold decision. | `./mvnw exec:java -Dexec.mainClass=com.learning.agents.eval.EvalProgram` |
 
 Running them against your Ollama server, for example on another machine on your network:
 
