@@ -11,15 +11,16 @@ case ${1:-pr} in
   pr | full) want=${1:-pr} ;;
   *) echo "usage: ci-local.sh [full]" >&2; exit 64 ;;
 esac
+dirty=$(git status --porcelain)
 # The samples must use their scripted placeholders, as in CI.
 unset LLM_BACKEND
-mvn() { ${MVN_SLOT:+"$MVN_SLOT"} ./mvnw -B -ntp "$@"; }
+# CI starts from a fresh checkout: without clean, coverage of an earlier run (target/jacoco.exec) still counts.
+mvn() { ${MVN_SLOT:+"$MVN_SLOT"} ./mvnw -B -ntp clean "$@"; }
 
 python3 -I .github/scripts/test_select_tests.py
 mode=full tests=''
 if [ "$want" = pr ]; then
-  status=$(git status --porcelain)
-  if [ -n "$status" ]; then
+  if [ -n "$dirty" ]; then
     echo "ci-local.sh: uncommitted changes, running the whole suite"
   else
     base=$(git merge-base origin/main HEAD)
@@ -34,3 +35,6 @@ case $mode in
   none) mvn verify -Djacoco.skip=true -DskipTests ;;
   *) mvn verify ;;
 esac
+if [ -n "$dirty" ]; then
+  echo "ci-local.sh: WARNING: the result is for the worktree with its uncommitted changes, not for HEAD" >&2
+fi
