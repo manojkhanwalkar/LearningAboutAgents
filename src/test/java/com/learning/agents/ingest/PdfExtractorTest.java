@@ -372,8 +372,9 @@ class PdfExtractorTest {
     int xref = file.size();
     var zipped = new ByteArrayOutputStream();
     try (var out = new DeflaterOutputStream(zipped)) {
-      var table = java.nio.ByteBuffer.allocate(4 * 7);
-      for (int offset : new int[] {0, catalog, pages, xref}) {
+      // The stream leaves itself out of the table, so only the parser ever sees it.
+      var table = java.nio.ByteBuffer.allocate(3 * 7);
+      for (int offset : new int[] {0, catalog, pages}) {
         table.put((byte) (offset == 0 ? 0 : 1)).putInt(offset).putShort((short) 0);
       }
       out.write(table.array());
@@ -384,7 +385,7 @@ class PdfExtractorTest {
     }
     write(
         file,
-        "3 0 obj\n<< /Type /XRef /Size 4 /W [1 4 2] /Root 1 0 R /Filter /FlateDecode /Length "
+        "3 0 obj\n<< /Type /XRef /Size 3 /W [1 4 2] /Root 1 0 R /Filter /FlateDecode /Length "
             + zipped.size()
             + " >>\nstream\n");
     zipped.writeTo(file);
