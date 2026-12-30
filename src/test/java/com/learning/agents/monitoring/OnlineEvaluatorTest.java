@@ -430,6 +430,61 @@ class OnlineEvaluatorTest {
   }
 
   @Test
+  void judgeWhoseRepliesAreUnusableAlerts() {
+    var broken = new java.util.concurrent.atomic.AtomicBoolean();
+    try (var e =
+        evaluator(
+            prompt -> broken.get() ? "PASS." : "PASS",
+            new Settings(10_000, 1, 100, 5, 0.10, 0.01, 0.20, 14, 0.10))) {
+      for (int day = 0; day < 4; day++) {
+        broken.set(day == 3);
+        for (int i = 0; i < 10; i++) {
+          e.observe(trace("c" + day + "-" + i, clock.instant(), "order delivery late", "ok"));
+        }
+        assertTrue(e.awaitIdle(Duration.ofSeconds(5)));
+        if (day < 3) {
+          assertTrue(e.evaluateDay("2026-03-0" + (2 + day)).isEmpty());
+          clock.advance(Duration.ofDays(1));
+        }
+      }
+      var alerts = e.evaluateDay("2026-03-05");
+      assertEquals(
+          List.of("groundedness-coverage", "policy-coverage", "tone-coverage"),
+          alerts.stream().map(OnlineEvaluator.Alert::rule).toList());
+      assertEquals("10 of 10 verdicts for tone were unusable", alerts.get(2).text());
+    }
+  }
+
+  @Test
+  void samplesThatAreNeverJudgedAlertAndAreWrittenToTheMetrics(@TempDir Path dir)
+      throws IOException {
+    UnaryOperator<String> broken =
+        text -> {
+          throw new IllegalStateException("redactor down");
+        };
+    try (var e =
+        new OnlineEvaluator(
+            prompt -> "PASS", broken, clock, new HashingEmbeddingModel(), ALL)) {
+      for (int i = 0; i < 6; i++) {
+        e.observe(trace("s" + i, clock.instant(), "order delivery late", "ok"));
+        assertTrue(e.awaitIdle(Duration.ofSeconds(5)));
+      }
+      var alerts = e.evaluateDay("2026-03-02");
+      assertEquals(List.of("sample-loss"), alerts.stream().map(OnlineEvaluator.Alert::rule).toList());
+      assertEquals("6 of 6 sampled sessions were never judged", alerts.get(0).text());
+      Path file = e.writeMetrics(dir, "m.json");
+      assertTrue(Files.readString(file).contains("\"skippedSamples\":6"));
+    }
+  }
+
+  @Test
+  void dayWithNothingJudgedPrintsNoPassRate() throws IOException {
+    var report = OnlineEvaluator.simulate(1, 5, prompt -> "no", text -> text, null);
+    String row = report.lines().get(1);
+    assertTrue(row.contains("n/a") && !row.contains(" 0%     0%"), row);
+  }
+
+  @Test
   void futureTracesAreRejectedAndOldDaysEvictedWithCount() {
     var settings = new Settings(0, 1, 4, 5, 0.1, 0.01, 0.2, 4, 0.1);
     try (var e = evaluator(prompt -> "PASS", settings)) {

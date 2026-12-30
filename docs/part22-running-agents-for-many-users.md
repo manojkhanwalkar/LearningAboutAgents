@@ -437,7 +437,10 @@ notices) and to alert on noise (so that people stop reading alerts).
 - **Alerts with a floor.** A quality alert needs at least 50 judged sessions today and in the baseline, a significant
   difference at the 1% level **and** a fall of at least 10 points; a topic alert needs 50 sampled sessions on each
   side and a distance of at least 0.20. The text names the change and where the failures are: "groundedness fell from
-  92% to 77% on 140 sampled sessions; 75% of failures are about aurora". Numbers use `Locale.ROOT`.
+  92% to 77% on 140 sampled sessions; 75% of failures are about aurora". Numbers use `Locale.ROOT`. A judge that stops
+  answering cleanly must not look like a quiet day: with at least 50 sampled sessions, a judge with a valid verdict for
+  under half of them alerts (`groundedness-coverage` and so on), and `sample-loss` alerts when at least 50 sampled
+  sessions, and most of the sample, were skipped or dropped. A pass rate with nothing judged prints as `n/a`.
 - **Rules you can add.** `addRule(name, rule)` takes a function from today's `DayMetrics` and the baseline to an optional
   alert text. Chapter 114 adds "refunds per ticket over 1" this way.
 - **A file for the dashboard.** `writeMetrics` writes the daily counters as JSON to a plain file name under a folder you

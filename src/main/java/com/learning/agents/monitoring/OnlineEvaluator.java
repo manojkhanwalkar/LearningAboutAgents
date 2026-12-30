@@ -91,6 +91,9 @@ public final class OnlineEvaluator implements AutoCloseable {
   /** Most custom alert rules. */
   public static final int MAX_RULES = 20;
 
+  /** Drop, coverage per judge, topic drift and sample loss. */
+  private static final int BUILT_IN_RULES = 2 * JUDGE_NAMES.size() + 2;
+
   /** Longest session text that is redacted and judged; longer samples are skipped and counted. */
   public static final int MAX_RAW_CHARS = 20_000;
 
@@ -319,6 +322,7 @@ public final class OnlineEvaluator implements AutoCloseable {
     private long escalations;
     private long refunds;
     private long sampled;
+    private long lost;
     private final Map<String, long[]> judges = new LinkedHashMap<>();
     private final Map<String, Long> topics = new LinkedHashMap<>();
     private final Map<String, Map<String, Long>> failures = new LinkedHashMap<>();
@@ -416,6 +420,10 @@ public final class OnlineEvaluator implements AutoCloseable {
     rules.put("policy-drop", judgeRule("policy"));
     rules.put("tone-drop", judgeRule("tone"));
     rules.put("topic-drift", this::topicDrift);
+    for (String judge : JUDGE_NAMES) {
+      rules.put(judge + "-coverage", coverageRule(judge));
+    }
+    rules.put("sample-loss", this::sampleLoss);
   }
 
   /**
@@ -435,7 +443,7 @@ public final class OnlineEvaluator implements AutoCloseable {
       if (rules.containsKey(name)) {
         throw new IllegalArgumentException("a rule with that name exists");
       }
-      if (rules.size() >= JUDGE_NAMES.size() + 1 + MAX_RULES) {
+      if (rules.size() >= BUILT_IN_RULES + MAX_RULES) {
         throw new IllegalStateException("too many rules");
       }
       rules.put(name, rule);
@@ -497,6 +505,7 @@ public final class OnlineEvaluator implements AutoCloseable {
       try {
         pending--;
         droppedSamples++;
+        lose(day);
         idle.signalAll();
       } finally {
         lock.unlock();
@@ -535,7 +544,7 @@ public final class OnlineEvaluator implements AutoCloseable {
       String question;
       String answer;
       if (trace.question().length() > MAX_RAW_CHARS || trace.answer().length() > MAX_RAW_CHARS) {
-        count(() -> skippedSamples++);
+        skip(day);
         return;
       }
       try {
@@ -543,7 +552,7 @@ public final class OnlineEvaluator implements AutoCloseable {
         answer = prepare(trace.answer());
       } catch (RuntimeException e) {
         // The redactor failed: nothing raw may reach a model, so the sample is skipped.
-        count(() -> skippedSamples++);
+        skip(day);
         return;
       }
       String topic = topicOf(question);
@@ -568,6 +577,21 @@ public final class OnlineEvaluator implements AutoCloseable {
       } finally {
         lock.unlock();
       }
+    }
+  }
+
+  private void skip(String day) {
+    count(() -> {
+      skippedSamples++;
+      lose(day);
+    });
+  }
+
+  /** Counts a sampled session of this day that no judge will see; the caller holds the lock. */
+  private void lose(String day) {
+    Window w = windows.get(day);
+    if (w != null) {
+      w.lost++;
     }
   }
 
@@ -774,6 +798,41 @@ public final class OnlineEvaluator implements AutoCloseable {
     return alerts;
   }
 
+  /** Alerts when under half of a day's judged sessions got a PASS or a FAIL from this judge. */
+  private AlertRule coverageRule(String judge) {
+    return (today, baseline) -> {
+      long sampled = today.sampled();
+      long valid = today.judge(judge).judged();
+      if (sampled < settings.minCount() || valid * 2 >= sampled) {
+        return Optional.empty();
+      }
+      return Optional.of(
+          String.format(
+              Locale.ROOT,
+              "%d of %d verdicts for %s were unusable",
+              sampled - valid,
+              sampled,
+              judge));
+    };
+  }
+
+  /** Alerts when most of a day's sample was skipped or dropped before any judge saw it. */
+  private Optional<String> sampleLoss(DayMetrics today, List<DayMetrics> baseline) {
+    long lost =
+        read(
+            () -> {
+              Window w = windows.get(today.day());
+              return w == null ? 0L : w.lost;
+            });
+    long chosen = lost + today.sampled();
+    if (lost < settings.minCount() || lost <= today.sampled()) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        String.format(
+            Locale.ROOT, "%d of %d sampled sessions were never judged", lost, chosen));
+  }
+
   private AlertRule judgeRule(String judge) {
     return (today, baseline) -> {
       long x1 = today.judge(judge).pass();
@@ -886,6 +945,7 @@ public final class OnlineEvaluator implements AutoCloseable {
     var doc = new LinkedHashMap<String, Object>();
     doc.put("days", rows);
     doc.put("droppedSamples", droppedSamples());
+    doc.put("skippedSamples", skippedSamples());
     Path target = root.toRealPath().resolve(fileName);
     Path temp = Files.createTempFile(target.getParent(), "metrics", ".tmp");
     try {
@@ -1028,11 +1088,15 @@ public final class OnlineEvaluator implements AutoCloseable {
         0);
   }
 
+  private static String passText(JudgeCounts counts) {
+    return counts.judged() == 0 ? "n/a" : percent(counts.pass(), counts.judged()) + "%";
+  }
+
   private static String row(DayMetrics d, long dropped) {
     long invalid = d.judges().values().stream().mapToLong(JudgeCounts::invalid).sum();
     return String.format(
         Locale.ROOT,
-        "%s  %8d  %3d%%  %7d  %5dms  %12s  %6d  %5d%%  %5d%%  %3d%%  %7d  %7d",
+        "%s  %8d  %3d%%  %7d  %5dms  %12s  %6d  %6s  %6s  %4s  %7d  %7d",
         d.day(),
         d.sessions(),
         percent(d.escalations(), d.sessions()),
@@ -1040,9 +1104,9 @@ public final class OnlineEvaluator implements AutoCloseable {
         d.sessions() == 0 ? 0 : d.latencyMillis() / d.sessions(),
         RolloutMetrics.money(d.sessions() == 0 ? 0 : d.costMicros() / d.sessions()),
         d.sampled(),
-        Math.round(d.judge("groundedness").passRate() * 100),
-        Math.round(d.judge("policy").passRate() * 100),
-        Math.round(d.judge("tone").passRate() * 100),
+        passText(d.judge("groundedness")),
+        passText(d.judge("policy")),
+        passText(d.judge("tone")),
         invalid,
         dropped);
   }
