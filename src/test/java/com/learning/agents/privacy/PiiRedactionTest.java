@@ -220,6 +220,30 @@ class PiiRedactionTest {
   }
 
   @Test
+  void modelValueOverlappingRuleSpanStillRedactsTheRest() {
+    var redaction = withModel(prompt -> "ADDRESS|14 Elm Street, Springfield 62704-1234");
+    assertEquals(
+        "I live at [ADDRESS] [PHONE].",
+        redaction.mask("I live at 14 Elm Street, Springfield 62704-1234."));
+  }
+
+  @Test
+  void theLongerModelNameIsNotCutByTheShorterOne() {
+    var redaction = withModel(prompt -> "PERSON|Priya\nPERSON|Priya Raman");
+    assertEquals(
+        "I am [PERSON]. Regards, [PERSON]", redaction.mask("I am Priya Raman. Regards, Priya"));
+  }
+
+  @Test
+  void everyOccurrenceOfModelValueIsRedacted() {
+    var redaction = withModel(prompt -> "PERSON|Priya");
+    assertEquals("[PERSON] ".repeat(25), redaction.mask("Priya ".repeat(25)));
+    var shortName = withModel(prompt -> "PERSON|al");
+    assertEquals(
+        "balance ".repeat(25) + "[PERSON]", shortName.mask("balance ".repeat(25) + "al"));
+  }
+
+  @Test
   void encodedFormsAreDocumentedLimit() {
     assertEquals(List.of(), types("alice%40example.com"));
     assertEquals(List.of(), types("YWxpY2VAZXhhbXBsZS5jb20="));

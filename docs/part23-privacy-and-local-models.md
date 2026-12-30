@@ -62,7 +62,8 @@ index leaks nothing, and deleting a person later (chapter 116) has less to find.
 - **A local-model detector** for names and street addresses, which rules cannot do. It takes a `Function<String, String>`
   (run it on the local model so the text does not leave the machine). Its reply is untrusted: each line must be
   `PERSON|<text>` or `ADDRESS|<text>`, and the text must be an exact, whole-word substring of the input. Anything else
-  is ignored and counted (`ignoredModelLines`). If the model fails, the rules still run.
+  is ignored and counted (`ignoredModelLines`). If the model fails, the rules still run. Every occurrence of a value is
+  redacted, and where it overlaps something a rule already found, the parts of it outside that find are redacted too.
 - **`PiiVault`** keeps the mapping per conversation. The same value gets the same placeholder inside a conversation and a
   different one in another. Restoring runs an **access check** first (by default only the conversation's owner); a denied
   request gets the text back unchanged, and the audit holds the conversation id, the requester id and a count, never a
@@ -134,14 +135,14 @@ miss and a false alarm, which is why it is a second layer and not a replacement.
 - *Limits.* Values in words ("four one one one"), spelled out ("alice at example dot com"), URL-encoded (`%40`) or in
   base64 are not detected; decode before redacting if your inputs can contain them. The look-alike table is short. A
   Luhn-valid 13 to 19 digit number is treated as a card even when it is an order number. An 8 or 9 digit run with no
-  separator is not a phone. Only one national ID format is covered. Numbers separated by a space or a line break can merge into one
-  long run (`1. 4111 1111 1111 1111`, or a list of phone numbers). The scanner tries a card at every group start, and a
-  card that ends inside a digit group takes the rest of the group. A run with separators that holds more than 19 digits
-  is several numbers: every digit outside its cards is redacted as a phone, and a run of 16 to 19 digits with no card
-  and not grouped like one is redacted whole. It over-redacts rather than leave part of a number in clear text. An ISO
-  date at the start of a run is left out of it. A card-shaped run on one line that fails Luhn is taken as a mistyped
-  card and left alone. Separators other than spaces, dots, dashes, brackets and line breaks (`/`, `_`, a Hangul filler)
-  split a value and are not caught.
+  separator is not a phone. Only one national ID format is covered. Numbers separated by a space or a line break can
+  merge into one long run (`1. 4111 1111 1111 1111`, or a list of phone numbers). The scanner tries a card at every
+  group start, and a card that ends inside a digit group takes the rest of the group. A run with separators that holds
+  more than 19 digits is several numbers: every digit outside its cards is redacted as a phone, and a run of 16 to 19
+  digits with no card and not grouped like one is redacted whole. It over-redacts rather than leave part of a number in
+  clear text. An ISO date at the start of a run is left out of it. A card-shaped run on one line that fails Luhn is
+  taken as a mistyped card and left alone. Separators other than spaces, dots, dashes, brackets and line breaks (`/`,
+  `_`, a Hangul filler) split a value and are not caught.
   The vault is in memory; a real one is an encrypted store with its own retention.
 
 **What to look for.** The same text three ways: the model and the trace see only tokens, the owner sees real values, and

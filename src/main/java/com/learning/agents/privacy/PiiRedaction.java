@@ -12,8 +12,10 @@ import java.time.ZoneOffset;
 import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.Arrays;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.Deque;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -95,7 +97,6 @@ public final class PiiRedaction {
   private static final int MAX_MODEL_REPLY = 4_000;
   private static final int MAX_MODEL_LINES = 50;
   private static final int MAX_MODEL_VALUE = 100;
-  private static final int MAX_OCCURRENCES = 20;
   private static final int MIN_CARD_DIGITS = 13;
   private static final int MAX_CARD_DIGITS = 19;
   private static final int MAX_GAP = 3;
@@ -549,6 +550,7 @@ public final class PiiRedaction {
       return List.of();
     }
     var spans = new ArrayList<Span>();
+    var values = new HashSet<String>();
     int lineCount = 0;
     for (String raw : PromptText.truncate(reply, MAX_MODEL_REPLY).lines().toList()) {
       if (++lineCount > MAX_MODEL_LINES) {
@@ -568,18 +570,14 @@ public final class PiiRedaction {
         ignoredModelLines.incrementAndGet();
         continue;
       }
+      if (!values.add(value)) {
+        continue;
+      }
+      // every occurrence: the input and the number of lines are both bounded
       int before = spans.size();
-      int from = 0;
-      int seen = 0;
-      while (seen < MAX_OCCURRENCES) {
-        int at = text.indexOf(value, from);
-        if (at < 0) {
-          break;
-        }
-        seen++;
-        from = at + value.length();
-        if (wholeWord(text, at, from)) {
-          spans.add(new Span(type, at, from));
+      for (int at = text.indexOf(value); at >= 0; at = text.indexOf(value, at + value.length())) {
+        if (wholeWord(text, at, at + value.length())) {
+          spans.add(new Span(type, at, at + value.length()));
         }
       }
       if (spans.size() == before) {
@@ -601,7 +599,7 @@ public final class PiiRedaction {
    * Finds personal data in {@code text}.
    *
    * @return non-overlapping spans in the original text, in order; rules take priority over the
-   *     model detector where they overlap
+   *     model detector where they overlap, and the rest of the model's value is still found
    * @throws IllegalArgumentException if the text is longer than {@link #MAX_INPUT_CHARS}
    */
   public List<Span> detect(String text) {
@@ -618,24 +616,41 @@ public final class PiiRedaction {
     findNationalIds(t, taken, found);
     findDigitRuns(t, taken, found);
     var accepted = new ArrayList<Span>();
+    var covered = new BitSet(text.length());
     for (Found f : found) {
-      addIfFree(
-          accepted, new Span(f.type(), folded.starts()[f.start()], folded.ends()[f.end() - 1]));
+      var span = new Span(f.type(), folded.starts()[f.start()], folded.ends()[f.end() - 1]);
+      addUncovered(text, span, covered, accepted);
     }
-    for (Span s : modelSpans(text)) {
-      addIfFree(accepted, s);
+    // longest first, so a short value ("Priya") does not cut a longer one ("Priya Raman")
+    var fromModel = new ArrayList<>(modelSpans(text));
+    fromModel.sort(Comparator.comparingInt((Span s) -> s.end() - s.start()).reversed());
+    for (Span s : fromModel) {
+      addUncovered(text, s, covered, accepted);
     }
     accepted.sort(Comparator.comparingInt(Span::start));
     return List.copyOf(accepted);
   }
 
-  private static void addIfFree(List<Span> accepted, Span candidate) {
-    for (Span s : accepted) {
-      if (candidate.start() < s.end() && s.start() < candidate.end()) {
-        return;
+  /** Accepts the parts of {@code candidate} that no earlier span covers. */
+  private static void addUncovered(String text, Span candidate, BitSet covered, List<Span> out) {
+    int start = covered.nextClearBit(candidate.start());
+    while (start < candidate.end()) {
+      int next = covered.nextSetBit(start);
+      int end = next < 0 ? candidate.end() : Math.min(next, candidate.end());
+      int from = start;
+      int to = end;
+      while (from < to && Character.isWhitespace(text.charAt(from))) {
+        from++;
       }
+      while (to > from && Character.isWhitespace(text.charAt(to - 1))) {
+        to--;
+      }
+      if (text.substring(from, to).codePoints().anyMatch(Character::isLetterOrDigit)) {
+        out.add(new Span(candidate.type(), from, to));
+        covered.set(from, to);
+      }
+      start = covered.nextClearBit(end);
     }
-    accepted.add(candidate);
   }
 
   /**
