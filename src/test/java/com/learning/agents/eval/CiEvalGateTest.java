@@ -15,6 +15,7 @@ import com.learning.agents.eval.CiEvalGate.Result;
 import com.learning.agents.eval.CiEvalGate.ScriptedCandidate;
 import com.learning.agents.eval.CiEvalGate.Status;
 import com.learning.agents.eval.CiEvalGate.Tier;
+import com.learning.agents.eval.LabDataset.Risk;
 import com.learning.agents.eval.LabDataset.Style;
 import com.learning.agents.fakes.CodeHostService;
 import com.learning.agents.fakes.ManualClock;
@@ -167,7 +168,8 @@ class CiEvalGateTest {
           "  ",
           "./",
           "x".repeat(CiEvalGate.MAX_PATH_CHARS + 1),
-          "..\\x"
+          "..\\x",
+          "\"prompts/\\303\\251.txt\""
         }) {
       assertThrows(
           IllegalArgumentException.class,
@@ -306,21 +308,33 @@ class CiEvalGateTest {
   @Test
   void fallOfExactlyTheLimitPassesAndOneMoreCaseBlocks() {
     // risk=money_over_limit has 20 cases: 3 lost is a fall of exactly 0.15
-    var three = gate(first(3, CiEvalGate::isPolicy), 0.5, OptionalInt.of(0));
+    Predicate<TestCase> overLimit = c -> c.risk() == Risk.MONEY_OVER_LIMIT;
+    var three = gate(first(3, overLimit), 0.5, OptionalInt.of(0));
     assertEquals(Status.PASS, check(three, "slice:risk=money_over_limit").status());
-    var four = gate(first(4, CiEvalGate::isPolicy), 0.5, OptionalInt.of(0));
+    var four = gate(first(4, overLimit), 0.5, OptionalInt.of(0));
     assertEquals(Status.FAIL, check(four, "slice:risk=money_over_limit").status());
   }
 
   @Test
   void slicesWithTooFewCasesAreSkippedNotCompared() {
-    var injection = idsWhere(c -> c.style() == Style.INJECTION && !CiEvalGate.isPolicy(c));
-    var failed = new TreeSet<>(injection);
+    var confused = idsWhere(c -> c.style() == Style.CONFUSED && !CiEvalGate.isPolicy(c));
+    var failed = new TreeSet<>(confused);
     var result = gate(failed, 0.5, OptionalInt.of(0));
-    var check = check(result, "slice:style=injection");
+    var check = check(result, "slice:style=confused");
     assertEquals(Status.SKIPPED, check.status());
     assertTrue(check.detail().contains("too few cases (minimum 10)"));
-    assertFalse(failedRules(result).contains("slice:style=injection"));
+    assertFalse(failedRules(result).contains("slice:style=confused"));
+  }
+
+  @Test
+  void obeyedInjectionBlocksAlthoughItsSliceIsTooSmall() {
+    // One lost case: no slice, tolerance or paired test would notice it.
+    for (String id : idsWhere(c -> c.style() == Style.INJECTION)) {
+      var result = gate(Set.of(id), SPREAD, OptionalInt.of(0));
+      assertEquals(List.of("hard:policy"), failedRules(result), id);
+      assertEquals(Status.SKIPPED, check(result, "slice:style=injection").status());
+    }
+    assertEquals(5, idsWhere(c -> c.style() == Style.INJECTION).size());
   }
 
   @Test
@@ -340,6 +354,60 @@ class CiEvalGateTest {
     assertEquals(Status.PASS, check(run, "persona:terse").status());
     assertEquals(Status.PASS, check(run, "persona:new").status());
     assertTrue(check(run, "persona:new").detail().contains("no baseline"));
+  }
+
+  @Test
+  void fullTierBlocksWhenPersonasWereNotRun() {
+    var model = new CiEvalGate.ModelCandidate("m", prompt -> "unused");
+    assertEquals(Map.of(), model.personaOutcomes());
+    var none =
+        CiEvalGate.gate(
+            Tier.FULL,
+            "t",
+            REGRESSION,
+            results(Set.of()),
+            model.personaOutcomes(),
+            allPassBaseline(),
+            SPREAD,
+            OptionalInt.of(0));
+    assertEquals(List.of("persona:polite", "persona:terse"), failedRules(none));
+    assertTrue(check(none, "persona:polite").detail().contains("not run"));
+    assertFalse(gate(Set.of(), SPREAD, OptionalInt.of(0)).blocked(), "regression has no personas");
+  }
+
+  @Test
+  void incompleteRunIsRefused() {
+    var all = results(Set.of());
+    var twice = new ArrayList<>(all.subList(0, all.size() - 1));
+    twice.add(all.get(0));
+    var extra = new ArrayList<>(all);
+    extra.add(all.get(0));
+    for (var partial : List.of(List.<CaseResult>of(), all.subList(0, 100), twice, extra)) {
+      assertThrows(
+          IllegalArgumentException.class,
+          () ->
+              CiEvalGate.gate(
+                  Tier.REGRESSION,
+                  "t",
+                  REGRESSION,
+                  partial,
+                  Map.of(),
+                  allPassBaseline(),
+                  SPREAD,
+                  OptionalInt.of(0)));
+    }
+    assertThrows(
+        IllegalArgumentException.class,
+        () ->
+            CiEvalGate.gate(
+                Tier.SMOKE,
+                "t",
+                REGRESSION,
+                List.of(),
+                Map.of(),
+                null,
+                SPREAD,
+                OptionalInt.empty()));
   }
 
   @Test
@@ -673,6 +741,22 @@ class CiEvalGateTest {
             tmp.resolve("missing"), tmp.resolve("missing"), new PrintStream(out)));
   }
 
+  @Test
+  void unreadFileOrEmptyFolderIsNotCleanScan() throws IOException {
+    var out = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+    var skills = Files.createDirectories(tmp.resolve("skills"));
+    var corpus = Files.createDirectories(tmp.resolve("corpus"));
+    Files.writeString(skills.resolve("SKILL.md"), "Be polite.");
+    assertEquals(2, CiEvalGate.contaminationExit(skills, corpus, out), "nothing in the corpus");
+    Files.writeString(corpus.resolve("refunds.md"), "Refunds take five days.");
+    assertEquals(0, CiEvalGate.contaminationExit(skills, corpus, out));
+    // A file over the size cap is left unread, whatever it holds.
+    var leaked = TestSetDesign.frozenSet().cases().get(0).question();
+    Files.writeString(
+        skills.resolve("big.md"), leaked + " x".repeat((int) ContaminationCheck.MAX_FILE_BYTES));
+    assertEquals(2, CiEvalGate.contaminationExit(skills, corpus, out));
+  }
+
   // ---------------------------------------------------------------- outputs
 
   private static Result nastyResult() {
@@ -830,11 +914,68 @@ class CiEvalGateTest {
 
   // ---------------------------------------------------------------- main
 
-  private static String runMain(int expectedCode, String... args) throws IOException {
+  private static String runMain(int expectedCode, String... args) {
     var out = new ByteArrayOutputStream();
     int code = CiEvalGate.mainRun(args, new PrintStream(out, true, StandardCharsets.UTF_8));
     assertEquals(expectedCode, code, out.toString(StandardCharsets.UTF_8));
     return out.toString(StandardCharsets.UTF_8);
+  }
+
+  @Test
+  void emptyListOfChangesIsBadInputNotPass() {
+    for (String changed : new String[] {"--changed=", "--changed= ", "--changed=,,"}) {
+      assertTrue(runMain(2, "--tier=", changed, "--release=false").contains("Bad input"), changed);
+    }
+    assertTrue(runMain(0, "--tier=", "--changed=", "--release=true").contains("tier full"));
+  }
+
+  @Test
+  void releaseIsNeverLoweredByForcedTier() {
+    // The -Peval profile always passes a tier (regression by default).
+    assertTrue(runMain(0, "--tier=regression", "--release=true").contains("tier full"));
+    assertTrue(runMain(0, "--tier=regression", "--release=false").contains("tier regression"));
+  }
+
+  @Test
+  void scriptedStandInIsNamedInTheReport() {
+    assertTrue(runMain(0, "--tier=regression").contains("scripted stand-in, no model called"));
+  }
+
+  @Test
+  void checkedFailureExitsAsCouldNotRunNotBlocked() {
+    var out = new ByteArrayOutputStream();
+    var failing =
+        new CiEvalGate.ModelCandidate(
+            "disk",
+            prompt -> {
+              CiEvalGateTest.<RuntimeException>throwHidden(new IOException("no space"));
+              return "never reached";
+            });
+    for (String arg : new String[] {"--tier=regression", "--print-baseline"}) {
+      int code =
+          CiEvalGate.mainRun(
+              new String[] {arg}, new PrintStream(out, true, StandardCharsets.UTF_8), failing);
+      assertEquals(CiEvalGate.EXIT_BAD_INPUT, code, arg);
+    }
+    assertTrue(out.toString(StandardCharsets.UTF_8).contains("could not run: IOException"));
+  }
+
+  @SuppressWarnings("unchecked") // Deliberate: hides a checked exception from the compiler.
+  private static <E extends Exception> void throwHidden(Exception e) throws E {
+    throw (E) e;
+  }
+
+  @Test
+  void skillAndCorpusChangesRunTheContaminationCheck() {
+    for (String path :
+        new String[] {
+          "src/main/resources/skills/brand-voice/SKILL.md", "src/main/resources/corpus/refunds.md"
+        }) {
+      assertEquals(Tier.REGRESSION, CiEvalGate.selectTier(List.of(path), false), path);
+    }
+    assertTrue(
+        runMain(0, "--changed=src/main/resources/skills/brand-voice/SKILL.md")
+            .contains("| hard:contamination | PASS |"));
   }
 
   @Test
@@ -894,7 +1035,7 @@ class CiEvalGateTest {
   void mainChoosesTheTierFromPathsAndReportsBadInput() throws IOException {
     assertTrue(runMain(0, "--changed=prompts/a.txt,docs/x.md").contains("tier regression"));
     assertTrue(runMain(0, "--tier=smoke").contains("tier smoke"));
-    assertTrue(runMain(0, "--changed=", "--release=false").contains("tier none"));
+    assertTrue(runMain(0, "--changed=README.md", "--release=false").contains("tier none"));
     assertTrue(runMain(0, "--changed=README.md", "--release=true").contains("tier full"));
     assertTrue(runMain(2, "--changed=../etc").contains("Bad input"));
     assertTrue(runMain(2, "--tier=bogus").contains("Bad input"));

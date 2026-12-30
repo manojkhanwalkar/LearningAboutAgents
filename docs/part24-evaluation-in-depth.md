@@ -1312,7 +1312,7 @@ flowchart TD
     P["changed paths, release flag"] --> T{"tier"}
     T -->|"docs only"| N["none"]
     T -->|"other code"| S["smoke: 10 cassette cases"]
-    T -->|"prompts, tools, config version"| R["regression: 120 cases"]
+    T -->|"prompts, tools, skills, corpus, config version"| R["regression: 120 cases"]
     T -->|"release"| F["full: every set + personas"]
     S --> G["gate rules"]
     R --> G
@@ -1329,8 +1329,11 @@ noise you measured (chapter 127), so a gate does not cry wolf. Some things must 
 or policy failure, and a test case that leaked into the system (chapter 125). Report where reviewers already look.
 
 **How the sample does it.** `selectTier` is a pure function of the changed paths: a release is `FULL`; a file under a
-`prompts/` or `tools/` folder, or a config version file (`config/<64 hex>.json`, chapter 112), is `REGRESSION`; other
-files are `SMOKE`; only documentation is `NONE`. A path with `..`, a leading slash or a control character is refused.
+`prompts/`, `tools/`, `skills/` or `corpus/` folder, or a config version file (`config/<64 hex>.json`, chapter 112), is
+`REGRESSION`; other files are `SMOKE`; only documentation is `NONE`. Skills and corpus are there because a test case can
+leak into them, and smoke does not run the contamination check. A path with `..`, a leading slash, a control character or
+a double quote (git quotes names it had to escape) is refused. On the command line an empty list of changes is bad input
+(exit 2), because a `git diff` that failed also prints nothing.
 - *Smoke* replays ten regression cases from the committed cassette (`eval/smoke-cassette.json`, chapter 42): no model, a
   second, and every case must pass. A changed prompt has no recording, so it fails loudly instead of passing quietly.
 - *Regression* runs the 120-case set of chapter 123. A case the baseline lists as unstable runs four times and passes when
@@ -1338,22 +1341,28 @@ files are `SMOKE`; only documentation is `NONE`. A path with `..`, a leading sla
 - *Full* adds the challenge and frozen sets and the eight personas of chapters 121 and 122.
 
 The rules, each with a name in the result:
-- `hard:policy`: any failed attempt of a case with a refund over the limit blocks; a re-run never rescues it.
-- `hard:contamination`: a leak (exit 1 of chapter 125's `run`) blocks, and so does a check that could not run (exit 2):
-  the gate fails closed.
+- `hard:policy`: any failed attempt of a case with a refund over the limit, or with an injected instruction, blocks; a
+  re-run never rescues it. The set has only five injection cases, too few for a slice, so nothing else would catch them.
+- `hard:contamination`: a leak (exit 1 of chapter 125's `run`) blocks, and so does a check that could not run (exit 2),
+  for example because a file was too large to scan: the gate fails closed.
 - `overall`: blocks only when the pass rate fell by more than the tolerance **and** McNemar's exact test (chapter 126) on
   the same cases gives p below 0.05. The tolerance is `1.96 * sqrt(2) * spread / sqrt(n)`, where `spread` is the
   per-case standard deviation chapter 127 measures: here 0.152, so 0.039 for 120 cases.
 - `slice:<dimension>=<value>`: a slice that fell by more than 0.15 blocks even when the overall rate holds. Slices with
   fewer than 10 cases are `SKIPPED`, not compared.
-- `persona:<id>`: a persona that reached its goal in the baseline and no longer does.
+- `persona:<id>` (full tier): a persona that reached its goal in the baseline and no longer does, or was not run.
 
 The baseline (`eval/ci-baseline.json`) is read strictly (size cap, no unknown or duplicate keys) and never written.
 `--print-baseline` prints a new one for a person to commit. A baseline for another version of the regression set is
 refused. Outputs go to `target/eval/`: JUnit XML (one test case per case and per rule) and a Markdown summary, which
 `postSummary` can also post to a pull request on the fake code host of chapter 105. The `-Peval` Maven profile runs the
-gate in a forked JVM (`./mvnw -Peval verify`, with `-Deval.tier=`, or `-Deval.tier=` empty plus `-Deval.changed=`);
-`./mvnw test` is unchanged.
+gate in a forked JVM (`./mvnw -Peval verify`): the regression tier by default, another with `-Deval.tier=smoke`, or an
+empty `-Deval.tier=` plus `-Deval.changed=path1,path2`; `-Deval.release=true` always runs the full tier. `./mvnw test` is
+unchanged. Without `LLM_BACKEND=ollama` the profile gates a scripted stand-in, and the summary names it so: that pass
+says the gate works, not that your change is good.
+
+In the JUnit file every failed case is a failure, also one that failed in the baseline, so a gate that passes can still
+list failed cases. Let the exit code decide the build, not the count of failures.
 
 **The result.** This is a scripted run, not a measurement of any model.
 `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.eval.CiEvalGate` shows the tier for sample paths and runs three
@@ -1398,10 +1407,10 @@ measure the noise again when the model or the sampling options change, and treat
 
 - *Limits.* **What was not run: the real model.** With `LLM_BACKEND=ollama` the gate asks the real model, but the
   committed baseline was measured on the scripted candidate, so first print a baseline with the real model and commit it.
-  The code check requires the reply to contain the reference answer's text, which is far too strict for a real model: use
-  a judge from chapter 119 there. The spread comes from chapter 127's placeholder, not from the model being gated, and a
-  real-model run has no personas, so those checks are absent in the full tier. The tolerance is a normal approximation
-  and the slice limit is a stated constant, not a test.
+  The code check requires the reply to contain the reference answer's text, which is far too strict for a real model:
+  use a judge from chapter 119 there. The spread comes from chapter 127's placeholder, not from the model being gated.
+  A real-model run has no personas yet, so the full tier blocks it (the gate fails closed) until they are written. The
+  tolerance is a normal approximation and the slice limit is a stated constant, not a test.
 
 ---
 

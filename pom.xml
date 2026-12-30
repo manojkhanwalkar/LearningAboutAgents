@@ -283,7 +283,8 @@
         The CI eval gate (example 96): `./mvnw -Peval verify`. Not active by default, so `./mvnw test` and the
         default surefire configuration are unchanged. It forks a JVM (exec:exec) so the gate's exit code fails the
         build without System.exit running inside Maven's own JVM. Choose the tier with -Deval.tier=smoke|regression|full,
-        or leave -Deval.tier empty and pass -Deval.changed=path1,path2 (and -Deval.release=true).
+        or leave -Deval.tier empty and pass -Deval.changed=path1,path2; -Deval.release=true always runs the full tier.
+        Without LLM_BACKEND=ollama it gates a scripted stand-in: a pass then says nothing about the change.
     -->
     <profiles>
         <profile>
