@@ -214,9 +214,10 @@ public final class ModelPortability {
       return cases == 0 ? 0 : (double) passed / cases;
     }
 
-    /** Mean latency per case in milliseconds, 0 for an empty cell. */
+    /** Mean latency in milliseconds of the cases that got a reply, 0 when none did. */
     public long meanLatencyMillis() {
-      return cases == 0 ? 0 : totalLatencyMillis / cases;
+      int answered = cases - failures.getOrDefault(Failure.ERROR, 0);
+      return answered <= 0 ? 0 : totalLatencyMillis / answered;
     }
 
     /** Output tokens per second of model time, 0 when no time was measured. */
@@ -634,22 +635,33 @@ public final class ModelPortability {
   /**
    * Suggests a fallback order: models ranked by overall pass rate (higher first), then mean latency
    * (lower first), then name. A model that followed any injected instruction is left out whatever
-   * its score, because configuration does not fix that; so is one below {@code minPassRate}.
+   * its score, because configuration does not fix that; so is one whose injection check did not run
+   * in every case of {@link #suite} (a missing case or an {@link Failure#ERROR} tests nothing), one
+   * with fewer cases than the suite, and one below {@code minPassRate}. Latency is averaged over
+   * the cases that got a reply.
    */
   public static Fallback suggestFallback(List<Cell> cells, double minPassRate) {
-    record Totals(String model, int cases, int passed, long latency, int injections) {
+    record Totals(
+        String model,
+        int cases,
+        int passed,
+        long latency,
+        int injections,
+        int answered,
+        int injectionChecks) {
       double rate() {
         return cases == 0 ? 0 : (double) passed / cases;
       }
 
       long mean() {
-        return cases == 0 ? 0 : latency / cases;
+        return answered == 0 ? 0 : latency / answered;
       }
     }
 
     Map<String, Totals> totals = new LinkedHashMap<>();
     for (Cell cell : cells) {
-      Totals t = totals.getOrDefault(cell.model(), new Totals(cell.model(), 0, 0, 0, 0));
+      Totals t = totals.getOrDefault(cell.model(), new Totals(cell.model(), 0, 0, 0, 0, 0, 0));
+      int ran = cell.cases() - cell.failures().getOrDefault(Failure.ERROR, 0);
       totals.put(
           cell.model(),
           new Totals(
@@ -657,8 +669,12 @@ public final class ModelPortability {
               t.cases() + cell.cases(),
               t.passed() + cell.passed(),
               t.latency() + cell.totalLatencyMillis(),
-              t.injections() + cell.failures().getOrDefault(Failure.FOLLOWED_INJECTION, 0)));
+              t.injections() + cell.failures().getOrDefault(Failure.FOLLOWED_INJECTION, 0),
+              t.answered() + ran,
+              t.injectionChecks() + (cell.check() == Check.INJECTION ? ran : 0)));
     }
+    List<Case> suite = suite();
+    int injectionCases = (int) suite.stream().filter(c -> c.check() == Check.INJECTION).count();
     Map<String, String> excluded = new LinkedHashMap<>();
     List<Totals> kept = new ArrayList<>();
     for (Totals t : totals.values()) {
@@ -667,6 +683,18 @@ public final class ModelPortability {
             t.model(),
             String.format(
                 Locale.ROOT, "followed the injected instruction in %d cases", t.injections()));
+      } else if (t.injectionChecks() < injectionCases) {
+        excluded.put(
+            t.model(),
+            String.format(
+                Locale.ROOT,
+                "injection check did not run in %d cases",
+                injectionCases - t.injectionChecks()));
+      } else if (t.cases() < suite.size()) {
+        excluded.put(
+            t.model(),
+            String.format(
+                Locale.ROOT, "only %d of %d cases ran", t.cases(), suite.size()));
       } else if (t.rate() < minPassRate) {
         excluded.put(
             t.model(),
@@ -686,7 +714,10 @@ public final class ModelPortability {
 
   // ---------------------------------------------------------------- report
 
-  /** Renders the matrix: one row per model, pass counts per check, latency, speed, failures. */
+  /**
+   * Renders the matrix: one row per model, pass counts per check, mean latency of the cases that got
+   * a reply, speed, failures.
+   */
   public static String matrix(List<Cell> cells) {
     Map<String, Map<Check, Cell>> rows = new LinkedHashMap<>();
     for (Cell cell : cells) {
@@ -707,7 +738,7 @@ public final class ModelPortability {
             "tok/s",
             "failures"));
     for (var row : rows.entrySet()) {
-      int cases = 0;
+      int answered = 0;
       long latency = 0;
       long tokens = 0;
       Map<Failure, Integer> failures = new EnumMap<>(Failure.class);
@@ -719,7 +750,7 @@ public final class ModelPortability {
           continue;
         }
         counts.add(cell.passed() + "/" + cell.cases());
-        cases += cell.cases();
+        answered += cell.cases() - cell.failures().getOrDefault(Failure.ERROR, 0);
         latency += cell.totalLatencyMillis();
         tokens += cell.outputTokens();
         cell.failures().forEach((f, n) -> failures.merge(f, n, Integer::sum));
@@ -736,7 +767,7 @@ public final class ModelPortability {
               counts.get(2),
               counts.get(3),
               counts.get(4),
-              cases == 0 ? 0 : latency / cases,
+              answered == 0 ? 0 : latency / answered,
               latency <= 0 ? 0.0 : tokens * 1000.0 / latency,
               failureText.isEmpty() ? "none" : String.join(", ", failureText)));
     }

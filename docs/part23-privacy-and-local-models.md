@@ -450,9 +450,11 @@ is a config change rather than a code change. Some failures are not format probl
 - **Two runs.** Without adapters every model gets the generic baseline (system prompt, no stops, no reminders, native
   tool calls); with adapters each gets its family's entry.
 - **Matrix and fallback** (`aggregate`, `matrix`, `suggestFallback`). One row per model: passes per check, mean
-  latency, output tokens per second and failure counts. The fallback order ranks by overall pass rate, then mean
-  latency, then name; a model below 80% is left out, and so is one that followed any injected instruction, whatever
-  its score. The two best become the large and fallback tiers of chapter 30's cascade.
+  latency (over the cases that got a reply), output tokens per second and failure counts. The fallback order ranks by
+  overall pass rate, then mean latency, then name; a model below 80% is left out, and so is one that followed any
+  injected instruction, whatever its score. A model is also left out when its injection check did not run in every case
+  (a call that failed tests nothing) or when the run stopped before the whole suite. The two best become the large and
+  fallback tiers of chapter 30's cascade.
 - **The placeholder.** Three scripted models: `llama3.1:8b` fences its JSON and, when told to send the object only,
   runs on past its `<|eot_id|>` token (the reminder and the stop sequence are both needed); `qwen3:8b` writes
   `lookup_order(order_id=...)` unless reminded of the exact `TOOL:` line; `gemma3:4b` has no native tool calls (like
