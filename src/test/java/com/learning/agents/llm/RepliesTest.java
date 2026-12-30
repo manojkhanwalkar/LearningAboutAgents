@@ -1,7 +1,9 @@
 package com.learning.agents.llm;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
 import java.util.Optional;
@@ -64,5 +66,23 @@ class RepliesTest {
     assertTimeoutPreemptively(
         Duration.ofSeconds(1),
         () -> assertEquals(Optional.empty(), Replies.after(stuck, "ANSWER:")));
+  }
+
+  @Test
+  void firstLabelInTheReplyDecidesTheStep() {
+    String acted = "Let me look.\n**ACTION:** search(x)\nRESULT: made up\nFINAL: made up";
+    String fromAction = Replies.fromFirstLabel(acted, "FINAL:", "ACTION:");
+    assertTrue(Replies.startsWith(fromAction, "ACTION:"));
+    assertFalse(Replies.startsWith(fromAction, "FINAL:"));
+    assertEquals(acted.substring(acted.indexOf("**")), fromAction);
+    String done = "FINAL: 90 days\nACTION: search(x)";
+    assertEquals(done, Replies.fromFirstLabel(done, "FINAL:", "ACTION:"));
+  }
+
+  @Test
+  void labelMentionedInTheMiddleOfTheLineIsNotTheFirstLabel() {
+    assertEquals("", Replies.fromFirstLabel("before my FINAL: answer", "FINAL:", "ACTION:"));
+    assertEquals("", Replies.fromFirstLabel("", "FINAL:"));
+    assertFalse(Replies.startsWith("---\nFINAL: x", "FINAL:"));
   }
 }

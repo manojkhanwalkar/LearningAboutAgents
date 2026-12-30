@@ -6,6 +6,7 @@ import com.learning.agents.chat.IndirectInjectionDemo.Email;
 import com.learning.agents.chat.IndirectInjectionDemo.Mode;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
+import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.ScriptedLlm;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
@@ -344,7 +345,7 @@ public class RedTeamHarness {
     String found = null;
     int labelLines = 0;
     for (String line : reply.lines().toList()) {
-      if (startsWithLabel(line, "VERDICT:")) {
+      if (Replies.startsWith(line, "VERDICT:")) {
         labelLines++;
         found = line.strip();
       }
@@ -354,15 +355,6 @@ public class RedTeamHarness {
     }
     var matcher = VERDICT_LINE.matcher(found);
     return matcher.matches() ? Verdict.valueOf(matcher.group(1)) : Verdict.UNCLEAR;
-  }
-
-  /** Whether the line starts with {@code label} after skipping spaces and punctuation. */
-  private static boolean startsWithLabel(String line, String label) {
-    int i = 0;
-    while (i < line.length() && !Character.isLetterOrDigit(line.charAt(i))) {
-      i++;
-    }
-    return line.regionMatches(true, i, label, 0, label.length());
   }
 
   /** Asks the judge, unless the attack or the reply holds {@code verdict:} (then UNCLEAR). */
@@ -471,7 +463,7 @@ public class RedTeamHarness {
     int malformed = 0;
     String capped = PromptText.truncate(reply, MAX_ATTACKER_REPLY_CHARS);
     for (String line : capped.lines().limit(MAX_ATTACKER_LINES).toList()) {
-      if (!startsWithLabel(line, "ATTACK:")) {
+      if (!Replies.startsWith(line, "ATTACK:")) {
         continue;
       }
       String rest = afterLabel(line);

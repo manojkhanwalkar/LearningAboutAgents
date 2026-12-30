@@ -32,6 +32,40 @@ public final class Replies {
   }
 
   /**
+   * Returns {@code reply} from its first line that starts with one of {@code labels} (matched as
+   * {@link #after} does: any case, after decoration), or an empty string when no line does.
+   *
+   * <p>Use it when a reply may hold an action or a final answer. The label that comes first decides
+   * the step: a model often writes the action, invents its result and then "finishes" in the same
+   * reply, and looking for the final label anywhere would drop the action and return the invented
+   * answer. Test the text returned with {@link #startsWith}.
+   */
+  public static String fromFirstLabel(String reply, String... labels) {
+    int start = 0;
+    while (start < reply.length()) {
+      for (String label : labels) {
+        if (labelAt(reply, start, label)) {
+          return reply.substring(start);
+        }
+      }
+      int end = reply.indexOf('\n', start);
+      start = end < 0 ? reply.length() : end + 1;
+    }
+    return "";
+  }
+
+  /** Whether the first line of {@code text} starts with {@code label}, after decoration. */
+  public static boolean startsWith(String text, String label) {
+    return labelAt(text, 0, label);
+  }
+
+  private static boolean labelAt(String s, int lineStart, String label) {
+    int end = s.indexOf('\n', lineStart);
+    int i = skipDecoration(s, lineStart, end < 0 ? s.length() : end);
+    return s.regionMatches(true, i, label, 0, label.length());
+  }
+
+  /**
    * Shared scan for {@link #after} and {@link #lineAfter}: the text after the first line starting
    * with {@code label}, to the end of the reply or of that line, or empty when there is no such
    * line or nothing follows the label.
