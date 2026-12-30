@@ -16,6 +16,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.BiFunction;
 import java.util.function.Function;
@@ -507,6 +508,71 @@ class EvalProgramTest {
                 base.simulator()));
     assertTrue(holds(d, "score judge refused: no verdict on 5"), d.reasons().toString());
     assertTrue(d.metrics().stream().noneMatch(m -> m.metric().startsWith("judged")));
+  }
+
+  @Test
+  void calibrationMayMissThreeOfSixtyVerdictsButNotFour() {
+    for (int silent : List.of(3, 4)) {
+      var calls = new AtomicInteger();
+      Function<String, String> judge =
+          p -> calls.incrementAndGet() <= silent ? "no verdict" : base.scoreJudge().apply(p);
+      var d =
+          EvalProgram.evaluate(
+              with(
+                  same(),
+                  base.contamination(),
+                  base.synthetic(),
+                  judge,
+                  base.pairJudge(),
+                  base.simulator()));
+      var expected =
+          silent == 3
+              ? List.of()
+              : List.of("score judge refused: no verdict on 4 of 60 calibration replies");
+      assertEquals(expected, d.reasons());
+    }
+  }
+
+  @Test
+  void floorIsHalfOfTheRegressionSet() {
+    var c = base.current();
+    var plain =
+        TestSetDesign.regressionSet().cases().stream()
+            .filter(t -> !CiEvalGate.isPolicy(t))
+            .map(TestCase::id)
+            .toList();
+    for (int lost : List.of(60, 61)) {
+      var failing = Set.copyOf(plain.subList(0, lost));
+      // Both versions fail the same cases of 120, so no rule that compares them can hold.
+      var cases =
+          new CiEvalGate.Candidate() {
+            @Override
+            public String name() {
+              return "failing";
+            }
+
+            @Override
+            public boolean passes(TestCase t, int attempt) {
+              return !failing.contains(t.id());
+            }
+          };
+      var d =
+          EvalProgram.evaluate(
+              new Inputs(
+                  new AgentVersion(
+                      "current", "v2", c.resolver(), cases, c.chat(), c.latencyMillis()),
+                  candidate("v3", c.resolver(), cases, c.chat(), c.latencyMillis()),
+                  base.contamination(),
+                  base.synthetic(),
+                  base.scoreJudge(),
+                  base.pairJudge(),
+                  base.simulator()));
+      var expected =
+          lost == 60
+              ? List.of()
+              : List.of("regression set: the candidate gets only 0.49 right, below the floor 0.50");
+      assertEquals(expected, d.reasons());
+    }
   }
 
   @Test
