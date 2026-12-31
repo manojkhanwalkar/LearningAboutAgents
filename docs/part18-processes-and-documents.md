@@ -441,7 +441,7 @@ document and a hash and id for each chunk, and on each run do only the work the 
 - **All embedding happens before anything is changed.** If the model fails halfway the store and manifest stay as they
   were, and the next run repeats the work.
 - **Consistency check** (`check()`). Orphan chunks are in the store but not in the manifest; missing chunks are in the
-  manifest but not the store, or stored with another hash (those are not served, and the next run repairs them); documents missing from the index exist only in the source; documents missing from the
+  manifest but not the store, or stored with another text or hash (those are not served, and the next run repairs them); documents missing from the index exist only in the source; documents missing from the
   source are indexed but gone. Answers retrieve only chunks the manifest lists, so an orphan can never be served.
 - **Freshness** (`staleFor`). For each document whose source differs from the index, the time since a check first saw
   the difference, from an injected `Clock` (the tests advance a `ManualClock`; nothing sleeps).
