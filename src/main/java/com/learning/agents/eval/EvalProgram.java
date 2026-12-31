@@ -16,7 +16,6 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -888,9 +887,7 @@ public final class EvalProgram {
       Files.deleteIfExists(report);
       decision = evaluate(in);
       text = markdown(decision, in.current().name(), in.candidate().name());
-      Path temp = Files.createTempFile(folder, "report", ".tmp");
-      Files.writeString(temp, text, StandardCharsets.UTF_8);
-      Files.move(temp, report, StandardCopyOption.ATOMIC_MOVE);
+      CiEvalGate.atomicWrite(report.toAbsolutePath(), text);
     } catch (IOException e) {
       out.println("HOLD: the report could not be written (" + e.getClass().getSimpleName() + ")");
       return EXIT_NO_REPORT;

@@ -15,7 +15,7 @@ it. Everything runs with scripted replies, and the tests never touch a network.
 flowchart LR
     H["human labels<br/>119 lab dataset, 129 annotation workflow"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
     J --> T["test sets<br/>123 coverage and slices, 124 synthetic cases,<br/>125 contamination checks"]
-    T --> R["run evals<br/>121 simulated users"]
+    T --> R["run evals<br/>121 simulated users, 122 scoring conversations"]
     R --> A["analyze<br/>126 statistics, 127 nondeterminism,<br/>130 pairwise arena"]
     A --> G["128 CI gate<br/>131 eval program"]
     G --> S{"ship or hold"}
@@ -1324,7 +1324,7 @@ flowchart TD
     P["changed paths, release flag"] --> T{"tier"}
     T -->|"docs only"| N["none"]
     T -->|"other code"| S["smoke: 10 cassette cases"]
-    T -->|"prompts, tools, skills, corpus, config version"| R["regression: 120 cases"]
+    T -->|"prompts, tools, skills, corpus, eval, config version"| R["regression: 120 cases"]
     T -->|"release"| F["full: every set + personas"]
     S --> G["gate rules"]
     R --> G
@@ -1341,9 +1341,10 @@ noise you measured (chapter 127), so a gate does not cry wolf. Some things must 
 or policy failure, and a test case that leaked into the system (chapter 125). Report where reviewers already look.
 
 **How the sample does it.** `selectTier` is a pure function of the changed paths: a release is `FULL`; a file under a
-`prompts/`, `tools/`, `skills/` or `corpus/` folder, or a config version file (`config/<64 hex>.json`, chapter 112), is
+`prompts/`, `tools/`, `skills/`, `corpus/` or `eval/` folder, or a config version file (`config/<64 hex>.json`, chapter 112), is
 `REGRESSION`; other files are `SMOKE`; only documentation is `NONE`. Skills and corpus are there because a test case can
-leak into them, and smoke does not run the contamination check. A path with `..`, a leading slash, a control character, white space (separate paths with commas) or
+leak into them, and smoke does not run the contamination check; `eval` holds the baseline and the test sets, which
+smoke does not read. A path with `..`, a leading slash, a control character, white space (separate paths with commas) or
 a double quote (git quotes names it had to escape) is refused. On the command line an empty list of changes is bad input
 (exit 2), because a `git diff` that failed also prints nothing.
 - *Smoke* replays ten regression cases from the committed cassette (`eval/smoke-cassette.json`, chapter 42): no model, a

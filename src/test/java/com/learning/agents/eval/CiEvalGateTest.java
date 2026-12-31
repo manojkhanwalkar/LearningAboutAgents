@@ -1028,6 +1028,43 @@ class CiEvalGateTest {
   }
 
   @Test
+  void runThatCannotFinishLeavesNoEarlierOutputBehind() throws IOException {
+    runMain(0, "--tier=regression");
+    Path summary = CiEvalGate.OUTPUT_DIR.resolve("summary-regression.md");
+    Path junit = CiEvalGate.OUTPUT_DIR.resolve("junit-regression.xml");
+    assertTrue(Files.exists(summary) && Files.exists(junit));
+    runMain(2, "--tier=bogus");
+    assertFalse(Files.exists(summary));
+    assertFalse(Files.exists(junit));
+  }
+
+  @Test
+  void blockedContaminationCheckSaysWhy(@TempDir Path empty) {
+    var out = new ByteArrayOutputStream();
+    int code =
+        CiEvalGate.mainRun(
+            new String[] {"--tier=regression"},
+            new PrintStream(out, true, StandardCharsets.UTF_8),
+            CiEvalGate.ScriptedCandidate.baseline(),
+            empty.resolve("missing"),
+            empty);
+    String text = out.toString(StandardCharsets.UTF_8);
+    assertEquals(CiEvalGate.EXIT_BLOCKED, code, text);
+    assertTrue(text.contains("a scan folder is missing"), text);
+  }
+
+  @Test
+  void gateBaselineAndTestSetsChooseRegression() {
+    for (String path :
+        new String[] {
+          "src/main/resources/eval/ci-baseline.json",
+          "src/main/java/com/learning/agents/eval/TestSetDesign.java"
+        }) {
+      assertEquals(Tier.REGRESSION, CiEvalGate.selectTier(List.of(path), false), path);
+    }
+  }
+
+  @Test
   void toolFilesChooseRegression() {
     assertEquals(
         Tier.REGRESSION,

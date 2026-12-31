@@ -13,6 +13,7 @@ import com.learning.agents.llm.HashingEmbeddingModel;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.ops.RecordReplayLlm;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.io.OutputStream;
@@ -144,7 +145,7 @@ public final class CiEvalGate {
   private static final Pattern ID = Pattern.compile("[A-Za-z0-9_.-]{1,64}");
   private static final Pattern CONFIG_FILE = Pattern.compile("[0-9a-f]{64}\\.json");
   private static final List<String> REGRESSION_FOLDERS =
-      List.of("prompts", "tools", "skills", "corpus");
+      List.of("prompts", "tools", "skills", "corpus", "eval");
   private static final String SYSTEM_PROMPT =
       "You are a support agent for Fernhill Software. Answer the customer's question.";
   private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]");
@@ -164,9 +165,9 @@ public final class CiEvalGate {
    *
    * <ol>
    *   <li>{@code release}: FULL.
-   *   <li>a path under a {@code prompts/}, {@code tools/}, {@code skills/} or {@code corpus/}
-   *       folder (skills and corpus are what the contamination check scans, and the smoke tier does
-   *       not run it), or a config version file (a {@code <64 hex>.json} file in a {@code config/}
+   *   <li>a path under a {@code prompts/}, {@code tools/}, {@code skills/}, {@code corpus/} or
+   *       {@code eval/} folder (skills and corpus are what the contamination check scans, {@code
+   *       eval} holds the gate's baseline and test sets, and the smoke tier reads neither), or a config version file (a {@code <64 hex>.json} file in a {@code config/}
    *       or {@code configs/} folder, the layout of {@code service.ConfigRegistry}): REGRESSION.
    *   <li>a path under {@code docs/} or a top-level {@code .md} file: documentation only.
    *   <li>any other path: SMOKE.
@@ -1216,7 +1217,7 @@ public final class CiEvalGate {
     atomicWrite(folder.resolve("summary-" + tier + ".md"), markdown(result));
   }
 
-  private static void atomicWrite(Path target, String text) throws IOException {
+  static void atomicWrite(Path target, String text) throws IOException {
     Path temp = Files.createTempFile(target.getParent(), "gate", ".tmp");
     try {
       Files.writeString(temp, text, StandardCharsets.UTF_8);
@@ -1327,6 +1328,16 @@ public final class CiEvalGate {
   }
 
   static int mainRun(String[] args, PrintStream out, Candidate current) {
+    return mainRun(
+        args,
+        out,
+        current,
+        Path.of("src/main/resources/skills"),
+        Path.of("src/main/resources/corpus"));
+  }
+
+  static int mainRun(
+      String[] args, PrintStream out, Candidate current, Path skills, Path corpus) {
     String changed = null;
     String tierName = null;
     boolean release = false;
@@ -1363,8 +1374,23 @@ public final class CiEvalGate {
       if (args.length == 0) {
         return demo(out);
       }
-      var result = runOne(chooseTier(tierName, changed, release), current);
+      // First, so that a run that cannot finish leaves no earlier PASSED file to be published.
+      deleteOutputs();
+      var why = new ByteArrayOutputStream();
+      var result =
+          runOne(
+              chooseTier(tierName, changed, release),
+              current,
+              skills,
+              corpus,
+              new PrintStream(why, true, StandardCharsets.UTF_8));
       out.println(markdown(result));
+      if (result.checks().stream()
+          .anyMatch(c -> c.rule().equals("hard:contamination") && c.status() != Status.PASS)) {
+        String text = why.toString(StandardCharsets.UTF_8);
+        // One line per message, each cut and made safe: the check names files and case ids.
+        text.lines().limit(20).forEach(l -> out.println(PromptText.printable(l, 300)));
+      }
       writeOutputs(result);
       return exitCode(result);
     } catch (IllegalArgumentException | IllegalStateException e) {
@@ -1402,16 +1428,21 @@ public final class CiEvalGate {
     }
   }
 
-  private static Result runOne(Tier tier, Candidate candidate) {
+  private static void deleteOutputs() throws IOException {
+    for (Tier tier : Tier.values()) {
+      String name = tier.name().toLowerCase(Locale.ROOT);
+      Files.deleteIfExists(OUTPUT_DIR.resolve("junit-" + name + ".xml"));
+      Files.deleteIfExists(OUTPUT_DIR.resolve("summary-" + name + ".md"));
+    }
+  }
+
+  private static Result runOne(
+      Tier tier, Candidate candidate, Path skills, Path corpus, PrintStream why) {
     var baseline = committedBaseline();
     OptionalInt contamination =
         tier == Tier.SMOKE || tier == Tier.NONE
             ? OptionalInt.empty()
-            : OptionalInt.of(
-                contaminationExit(
-                    Path.of("src/main/resources/skills"),
-                    Path.of("src/main/resources/corpus"),
-                    new PrintStream(OutputStream.nullOutputStream())));
+            : OptionalInt.of(contaminationExit(skills, corpus, why));
     return run(tier, candidate, baseline, measuredSpread(), contamination, null);
   }
 
