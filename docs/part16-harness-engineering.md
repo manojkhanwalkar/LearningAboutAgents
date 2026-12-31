@@ -2642,7 +2642,7 @@ features.json at the end:
 - Refusals that say why, and counters that add up.
 
 **Try this.**
-- Make the initializer add a ninth feature. What refuses it?
+- Make the initializer add seven features. What stops it, and how many are in the list?
 - Change the script so session 3 passes feature 2 without running its test. What does `feature_pass` say?
 - Let session 2 write `progress.md` through `write_file`. Where does it stop?
 - Make the budget 4 calls. Which sessions run out, and does the run still finish in five sessions?
@@ -2749,7 +2749,8 @@ the lead has at most 8 turns and at most 6 subagent runs per task. A request for
    `OUT_OF_TURNS`. Each run also has a timeout (30 s by default); a run that passes it is cancelled and shown as
    `TIMED_OUT` with the tokens it had used so far.
 5. **Parallel, in order, isolated.** The runs of one `SPAWN_ALL:` start together on virtual threads (at most three, which
-   is also the most lines it accepts), and the results are put in the order of the request, not of completion. A test
+   is also the most lines it accepts; a timed-out run that ignores its interrupt may still be running beside the next
+   batch), and the results are put in the order of the request, not of completion. A test
    makes the first agent wait until the second has finished and still gets them in request order. A subagent that
    throws is `FAILED` with a fixed message that holds the exception's class name and not its text; one that times out is
    `TIMED_OUT`; the others return normally.
@@ -2846,7 +2847,7 @@ Final diff of the workspace:
 
 **What to look for.**
 - Every subagent's tools are a subset of its parent's, and a call outside the subset is refused and counted.
-- Nothing a subagent read appears in the lead's prompt, the tree or the events; only its summary does.
+- Nothing a subagent read appears in the lead's prompt or the tree; only its summary does.
 - A subagent cannot start another one, whatever its summary says.
 - One failing or slow subagent costs only its own row.
 - Counters that add up: rows against totals, turns against `max_turns`.

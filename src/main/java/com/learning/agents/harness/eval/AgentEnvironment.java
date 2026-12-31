@@ -252,16 +252,11 @@ public interface AgentEnvironment extends AutoCloseable {
                 + flat(c.detail(), 80));
       }
       Grade g = ep.grade();
-      System.out.println("  grade: " + share(g.passed(), g.total()));
+      System.out.println("  grade: " + BenchStats.share(g.passed(), g.total()));
       passed += g.passed();
       total += g.total();
     }
-    System.out.println("All environments: " + share(passed, total) + " checks passed");
-  }
-
-  /** Formats {@code s/n (p%)} the way the samples print counts. */
-  private static String share(int s, int n) {
-    return String.format(Locale.ROOT, "%d/%d (%.0f%%)", s, n, n == 0 ? 0.0 : 100.0 * s / n);
+    System.out.println("All environments: " + BenchStats.share(passed, total) + " checks passed");
   }
 
   private static String flat(String text, int max) {

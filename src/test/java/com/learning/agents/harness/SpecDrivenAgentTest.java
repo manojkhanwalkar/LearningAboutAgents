@@ -552,6 +552,23 @@ class SpecDrivenAgentTest {
   }
 
   @Test
+  void nullRepliesWhilePlanningAndImplementingAreEmptyOnes() throws Exception {
+    Result r =
+        go(
+            p -> {
+              if (p.startsWith("PHASE: specify")) {
+                return "1. a CHECK: test gcd";
+              }
+              return p.startsWith("PHASE: tasks") ? "T1: x | COVERS: 1" : null;
+            },
+            spec -> new Decision(true, ""),
+            ALL_PASS,
+            p -> "");
+    assertEquals(Outcome.DONE, r.outcome());
+    assertEquals(0, r.results().get(0).noteChars());
+  }
+
+  @Test
   void fencedTextThatIsCutSaysSo() {
     assertEquals(
         "<t>\n" + "y".repeat(600) + "\n</t>", SpecDrivenAgent.fence("t", "y".repeat(600)));

@@ -1121,7 +1121,7 @@ public final class SandboxedWorkspace implements Sandbox {
   }
 
   /** Flattens one diff line for printing but keeps its first character (the diff sign). */
-  private static String plain(String line) {
+  static String plain(String line) {
     return line.isEmpty() ? line : line.charAt(0) + PermissionModes.clean(line.substring(1), 99);
   }
 

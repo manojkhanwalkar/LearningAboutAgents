@@ -8,6 +8,7 @@ import static org.bsc.langgraph4j.action.AsyncNodeAction.node_async;
 
 import com.learning.agents.harness.SandboxedWorkspace.Limits;
 import com.learning.agents.harness.SandboxedWorkspace.Refusal;
+import com.learning.agents.harness.eval.BenchStats;
 import com.learning.agents.harness.core.ReviewReply;
 import com.learning.agents.harness.core.SampleWorkspace;
 import com.learning.agents.harness.core.WorkspaceTests;
@@ -26,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -966,7 +968,8 @@ public final class SpecDrivenAgent {
             "PHASE: plan",
             "Write a short plan (one paragraph) that meets every criterion of the approved spec.",
             specFence(state.criteria()));
-    String plan = PermissionModes.clean(llm.apply(prompt), MAX_PLAN_CHARS);
+    String plan =
+        PermissionModes.clean(Objects.requireNonNullElse(llm.apply(prompt), ""), MAX_PLAN_CHARS);
     return Map.of(
         SpecState.PLAN, plan, SpecState.EVENTS, List.of("plan: " + plan.length() + " chars"));
   }
@@ -1008,14 +1011,14 @@ public final class SpecDrivenAgent {
       if (interrupted.getAsBoolean()) {
         return stopped(task, results, evidence);
       }
-      int noteChars =
+      String note =
           llm.apply(
                   String.join(
                       "\n",
                       "PHASE: implement",
                       "Do this task and reply with one line saying what you did.",
-                      fence("task", task.id() + " " + task.title())))
-              .length();
+                      fence("task", task.id() + " " + task.title())));
+      int noteChars = note == null ? 0 : note.length();
       List<Evidence> mine = verifyTask(verifier, byNumber, task, board, interrupted);
       if (mine == null) {
         return stopped(task, results, evidence);
@@ -1263,11 +1266,6 @@ public final class SpecDrivenAgent {
                     + " check.");
   }
 
-  private static String percent(int part, int whole) {
-    return String.format(
-        Locale.ROOT, "%d/%d (%.0f%%)", part, whole, whole == 0 ? 0.0 : 100.0 * part / whole);
-  }
-
   /** Runs the scripted task and prints the spec, the evidence and the traceability matrix. */
   public static void main(String[] args) throws Exception {
     String request = args.length > 0 ? String.join(" ", args) : REQUEST;
@@ -1328,7 +1326,7 @@ public final class SpecDrivenAgent {
               row.text()));
     }
     long passed = r.matrix().stream().filter(x -> x.status() == Status.PASSED).count();
-    System.out.println("Criteria passed: " + percent((int) passed, r.counters().criteria()));
+    System.out.println("Criteria passed: " + BenchStats.share((int) passed, r.counters().criteria()));
     var c = r.counters();
     System.out.println(
         String.format(

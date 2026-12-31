@@ -530,10 +530,6 @@ public final class VerificationLoop {
         r.approved() ? "APPROVED" : "REJECTED");
   }
 
-  private static String plain(String line) {
-    return line.isEmpty() ? line : line.charAt(0) + PermissionModes.clean(line.substring(1), 99);
-  }
-
   /** Runs the three scripted agents and prints each run, then the table. */
   public static void main(String[] args) throws IOException {
     System.out.println("The agents and the reviewer are scripts: this shows how the three checks");
@@ -570,7 +566,7 @@ public final class VerificationLoop {
               + ", test run after last edit passed: "
               + r.evidenceFresh());
       System.out.println("  diff:");
-      r.diff().lines().forEach(l -> System.out.println("    " + plain(l)));
+      r.diff().lines().forEach(l -> System.out.println("    " + SandboxedWorkspace.plain(l)));
       System.out.println("  reviewer: " + r.review().kind() + " - " + r.review().reason());
     }
     System.out.println();
