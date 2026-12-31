@@ -23,7 +23,6 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
-import java.util.stream.Collectors;
 
 /**
  * Memory that is maintained, not just appended to. After a session a background pass makes one
@@ -67,7 +66,13 @@ public final class MemoryConsolidation {
   /** U+2019, which phones and word processors write in "doesn't". */
   private static final char CURLY_APOSTROPHE = 0x2019;
 
-  private static final Pattern NUMBER = Pattern.compile("\\d+(?:[.,]\\d+)*");
+  private static final List<String> NUMBER_WORDS =
+      List.of(
+          "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+          "eleven", "twelve");
+  private static final Pattern NUMBER =
+      Pattern.compile("\\d+(?:[.,]\\d+)*|\\b(?:" + String.join("|", NUMBER_WORDS) + ")\\b");
+  private static final Pattern THOUSANDS = Pattern.compile("(?<=\\d),(?=\\d{3}(?!\\d))");
   private static final Pattern NEGATION =
       Pattern.compile("\\b(?:no longer|no|not|never|cannot|stopped|quit)\\b|n't\\b");
   private static final String CANDIDATE_LABEL = "CANDIDATE:";
@@ -429,17 +434,26 @@ public final class MemoryConsolidation {
     return Optional.empty();
   }
 
+  /** Whether one text is negated and the other is not, or their numbers differ in order. */
   private static boolean contradicts(String a, String b) {
-    return !found(NUMBER, a).equals(found(NUMBER, b))
-        || !found(NEGATION, a).equals(found(NEGATION, b));
+    return !numbers(a).equals(numbers(b)) || negated(a) != negated(b);
   }
 
-  private static Set<String> found(Pattern pattern, String text) {
-    return pattern
-        .matcher(lower(text).replace(CURLY_APOSTROPHE, '\''))
+  private static boolean negated(String text) {
+    return NEGATION.matcher(lower(text).replace(CURLY_APOSTROPHE, '\'')).find();
+  }
+
+  /** The numbers in order, number words as digits and without thousands separators. */
+  private static List<String> numbers(String text) {
+    return NUMBER
+        .matcher(THOUSANDS.matcher(lower(text)).replaceAll(""))
         .results()
         .map(MatchResult::group)
-        .collect(Collectors.toSet());
+        .map(n -> {
+          int word = NUMBER_WORDS.indexOf(n);
+          return word < 0 ? n : Integer.toString(word);
+        })
+        .toList();
   }
 
   /** Replaces {@code fact} with {@code base} (its text without the note), keeping its metadata. */

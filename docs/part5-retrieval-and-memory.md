@@ -426,8 +426,8 @@ exact fact).
      checks the fact, the "derived from" phrase and the slot, after folding full-width and other scripts' digits
      to ASCII; slots keep only letters. `main` prints a rejected secret as `(hidden)`.
   3. A candidate whose embedding similarity to a stored fact is at least 0.8 is a duplicate and is merged: nothing
-     is added (`MERGED`). Two texts that differ in their numbers or negation words ("not", "no longer", "n't" and
-     the like) are never merged, however similar; other changes of meaning can still be merged. A fact with a "previously" note is compared by its current text alone, so going back to
+     is added (`MERGED`). Two texts that differ in their numbers (in order; "two" is 2), or of which only one is
+     negated ("not", "no longer", "n't" and the like), are never merged, however similar; other changes of meaning can still be merged. A fact with a "previously" note is compared by its current text alone, so going back to
      an old job is a change, not a duplicate of the note.
   4. A candidate in the same slot as a stored fact, with different text, replaces it. The new fact reads
      "... (previously: ...)" and the change is also kept in a bounded history list (`REPLACED`).

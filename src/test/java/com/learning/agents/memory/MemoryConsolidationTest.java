@@ -17,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -524,5 +525,33 @@ class MemoryConsolidationTest {
 
     assertTrue(output.contains("REJECTED_SECRET    (hidden)"), output);
     assertFalse(output.contains("4111"), output);
+  }
+
+  @Test
+  void sameNegationOrNumberSpeltAnotherWayMergesAndSwappedNumbersReplace() throws IOException {
+    var cases =
+        Map.of(
+            new String[] {"cannot eat gluten.", "can't eat gluten."}, Outcome.MERGED,
+            new String[] {"has 2 children.", "has two children."}, Outcome.MERGED,
+            new String[] {
+                "collects 1,000 loyalty points at the corner grocery store every single month.",
+                "collects 1000 loyalty points at the corner grocery store every single month."
+            },
+            Outcome.MERGED,
+            new String[] {"has 2 cats and 3 dogs.", "has 3 cats and 2 dogs."}, Outcome.REPLACED);
+    for (var c : cases.entrySet()) {
+      String[] pair = c.getKey();
+      var texts =
+          new ArrayList<>(
+              List.of(
+                  "CANDIDATE: stated|durable|x|-|The user " + pair[0],
+                  "CANDIDATE: stated|durable|x|-|The user " + pair[1]));
+      dir.resolve("facts.json").toFile().delete();
+      dir.resolve("facts.json.meta").toFile().delete();
+      var m = memory(prompt -> texts.removeFirst());
+      m.consolidate(List.of("a"));
+
+      assertEquals(c.getValue(), only(m.consolidate(List.of("b"))), pair[1]);
+    }
   }
 }
