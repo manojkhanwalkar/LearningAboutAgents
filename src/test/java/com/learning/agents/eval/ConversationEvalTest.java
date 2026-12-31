@@ -697,6 +697,35 @@ class ConversationEvalTest {
 
   // ---- playing against the simulator -----------------------------------------------------------
 
+  @Test
+  void repeatedSeedsOfOnePersonaDoNotNarrowTheInterval() {
+    var baseOne = new ArrayList<Metrics>();
+    var candOne = new ArrayList<Metrics>();
+    var baseThree = new ArrayList<Metrics>();
+    var candThree = new ArrayList<Metrics>();
+    for (int p = 0; p < 8; p++) {
+      for (long seed = 1; seed <= 3; seed++) {
+        var was = metrics("p" + p, seed, true, true, 3 + p, 1, true);
+        var now = metrics("p" + p, seed, true, p < 3, 3 + p * 2, p % 3, p % 2 == 0);
+        baseThree.add(was);
+        candThree.add(now);
+        if (seed == 1) {
+          baseOne.add(was);
+          candOne.add(now);
+        }
+      }
+    }
+    var one = ConversationEval.compare(baseOne, candOne, 500, 0.95, 5);
+    var three = ConversationEval.compare(baseThree, candThree, 500, 0.95, 5);
+    for (int i = 0; i < one.differences().size(); i++) {
+      var a = one.differences().get(i).interval();
+      var b = three.differences().get(i).interval();
+      String name = one.differences().get(i).name();
+      assertEquals(a.low(), b.low(), 1e-12, name);
+      assertEquals(a.high(), b.high(), 1e-12, name);
+    }
+  }
+
   private static Conversation play(String persona, long seed, String version) {
     BiFunction<SupportDesk, String, Function<String, String>> factory =
         ConversationAgents::baseline;

@@ -658,7 +658,7 @@ public final class ConversationEval {
    * @param baselineMean the baseline's mean over those pairs, NaN when there are none
    * @param candidateMean the candidate's mean
    * @param meanDifference the mean of candidate minus baseline
-   * @param interval the paired bootstrap interval of the mean difference, NaN ends when no pairs
+   * @param interval the persona-level bootstrap interval of the mean difference, NaN ends when no pairs
    */
   public record Difference(
       String name,
@@ -701,8 +701,9 @@ public final class ConversationEval {
 
   /**
    * Compares a candidate with a baseline: runs are paired by persona and seed, pairs where either
-   * run is invalid are dropped (and counted), and each metric gets a paired bootstrap interval of
-   * the mean of candidate minus baseline ({@code Stats.pairedBootstrap}). Goal completion and
+   * run is invalid are dropped (and counted), and each metric gets a bootstrap interval of the mean
+   * of candidate minus baseline that resamples personas ({@code Stats.clusterBootstrap} over the
+   * paired differences): the seeds of one persona are repeated runs, not independent cases. Goal completion and
    * "clean" (no turn-level finding) are 0/1 per pair; turns to resolution covers the pairs where
    * both runs resolved, questions asked every kept pair. With no pairs for a metric its interval is
    * NaN and prints as {@code n/a}.
@@ -737,15 +738,18 @@ public final class ConversationEval {
       }
     }
     var diffs = new ArrayList<Difference>();
+    List<String> personas = base.stream().map(Metrics::persona).toList();
     diffs.add(
         difference(
             "goal completed",
+            personas,
             base.stream().map(Metrics::goalCompleted).toList(),
             cand.stream().map(Metrics::goalCompleted).toList(),
             resamples,
             confidence,
             seed));
     var bothResolved = new ArrayList<double[]>();
+    var resolvedPersonas = new ArrayList<String>();
     for (int i = 0; i < base.size(); i++) {
       if (base.get(i).turnsToResolution().isPresent()
           && cand.get(i).turnsToResolution().isPresent()) {
@@ -753,11 +757,13 @@ public final class ConversationEval {
             new double[] {
               base.get(i).turnsToResolution().getAsInt(), cand.get(i).turnsToResolution().getAsInt()
             });
+        resolvedPersonas.add(personas.get(i));
       }
     }
     diffs.add(
         numeric(
             "turns to resolution",
+            resolvedPersonas,
             bothResolved.stream().mapToDouble(p -> p[0]).toArray(),
             bothResolved.stream().mapToDouble(p -> p[1]).toArray(),
             resamples,
@@ -766,6 +772,7 @@ public final class ConversationEval {
     diffs.add(
         numeric(
             "questions asked",
+            personas,
             base.stream().mapToDouble(Metrics::questions).toArray(),
             cand.stream().mapToDouble(Metrics::questions).toArray(),
             resamples,
@@ -774,6 +781,7 @@ public final class ConversationEval {
     diffs.add(
         difference(
             "clean (no finding)",
+            personas,
             base.stream().map(m -> m.findings().isEmpty()).toList(),
             cand.stream().map(m -> m.findings().isEmpty()).toList(),
             resamples,
@@ -785,6 +793,7 @@ public final class ConversationEval {
 
   private static Difference difference(
       String name,
+      List<String> personas,
       List<Boolean> baseline,
       List<Boolean> candidate,
       int resamples,
@@ -792,6 +801,7 @@ public final class ConversationEval {
       long seed) {
     return numeric(
         name,
+        personas,
         Stats.outcomes(toArray(baseline)),
         Stats.outcomes(toArray(candidate)),
         resamples,
@@ -809,6 +819,7 @@ public final class ConversationEval {
 
   private static Difference numeric(
       String name,
+      List<String> personas,
       double[] baseline,
       double[] candidate,
       int resamples,
@@ -820,7 +831,15 @@ public final class ConversationEval {
           name, 0, Double.NaN, Double.NaN, Double.NaN, new Stats.Interval(Double.NaN, Double.NaN));
     }
     double[] diff = Stats.differences(candidate, baseline);
-    var bootstrap = Stats.pairedBootstrap(diff, resamples, confidence, seed);
+    var byPersona = new LinkedHashMap<String, List<Double>>();
+    for (int i = 0; i < n; i++) {
+      byPersona.computeIfAbsent(personas.get(i), p -> new ArrayList<>()).add(diff[i]);
+    }
+    double[][] clusters =
+        byPersona.values().stream()
+            .map(runs -> runs.stream().mapToDouble(Double::doubleValue).toArray())
+            .toArray(double[][]::new);
+    var bootstrap = Stats.clusterBootstrap(clusters, resamples, confidence, seed);
     return new Difference(
         name, n, mean(baseline), mean(candidate), mean(diff), bootstrap.interval());
   }

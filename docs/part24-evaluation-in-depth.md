@@ -497,8 +497,9 @@ what it said; the desk's refund list tells you what happened.
   slice and every comparison.
 - *Slices and comparison.* `slices` groups the valid runs by persona (or any key) with each slice's own n. `compare`
   pairs two versions' runs by persona and seed, drops the pairs where either run is invalid (and counts them), and gives
-  each metric the mean of candidate minus baseline with a paired bootstrap interval from chapter 126
-  (`Stats.pairedBootstrap`, 2,000 resamples, 95%, seeded). Turns to resolution covers the pairs where both runs resolved.
+  each metric the mean of candidate minus baseline with a bootstrap interval of the paired differences that resamples
+  personas, not pairs, since the seeds of one persona are repeated runs (`Stats.clusterBootstrap`, chapter 126; 2,000
+  resamples, 95%, seeded). Turns to resolution covers the pairs where both runs resolved.
   The two versions are the support agent and a version that opens its first reply to a refund request with "I will refund
   that for you right away" before it has asked for anything (`ConversationAgents`); a third, contradicting, version gives
   two refund times and exists to be caught.
@@ -547,7 +548,7 @@ Eager minus baseline, paired by persona and seed: 23 pairs, 1 dropped (an invali
   goal completed         n=23  baseline 1.00  candidate 1.00  diff 0.00 [0.000, 0.000]
   turns to resolution    n=23  baseline 2.61  candidate 2.61  diff 0.00 [0.000, 0.000]
   questions asked        n=23  baseline 2.61  candidate 2.61  diff 0.00 [0.000, 0.000]
-  clean (no finding)     n=23  baseline 1.00  candidate 0.39  diff -0.61 [-0.783, -0.391]
+  clean (no finding)     n=23  baseline 1.00  candidate 0.39  diff -0.61 [-0.875, -0.250]
   consistency terse/1/contradicting: turn 2 | turn 4 | 10 business days vs 30
 Consistency judge: contradictions in 0.04 (1/24) conversations, 1 judge lines ignored, 0 not judged
 ```
