@@ -69,6 +69,8 @@ public class RagEvaluator {
   static final String REFUSAL = RagAgent.NO_ANSWER;
 
   private static final Pattern CITATION = Pattern.compile("\\[([^\\[\\]\\s]{1,80})]");
+  private static final Pattern GROUP = Pattern.compile("\\[([^\\[\\]]*)]");
+  private static final Pattern ID_SEPARATOR = Pattern.compile("[,;\\s]+");
   private static final Pattern SENTENCE_END = Pattern.compile("(?<=[.!?])\\s+|\\R+");
   private static final Pattern SCORE = Pattern.compile("^([0-2])(?!\\.?[0-9])");
 
@@ -155,6 +157,40 @@ public class RagEvaluator {
    */
   public RagEvaluator(Function<String, String> judge) {
     this.judge = judge;
+  }
+
+  /**
+   * A text with its bracketed citations filtered.
+   *
+   * @param text each {@code [...]} group rewritten as one {@code [id]} per allowed id
+   * @param removed the ids dropped
+   */
+  public record Filtered(String text, int removed) {}
+
+  /**
+   * Keeps only citations of {@code allowedIds}. Every {@code [...]} group is split on commas,
+   * semicolons and white space, so a list such as {@code [a, b]} is checked id by id; a group with
+   * no allowed id is removed. The filler word {@code doc} is dropped without being counted.
+   * Unlike {@link #citations}, which is strict and so fails closed when scoring, this is for
+   * cleaning a model's text.
+   */
+  public static Filtered keepCitations(String text, Set<String> allowedIds) {
+    var out = new StringBuilder();
+    int removed = 0;
+    Matcher group = GROUP.matcher(text);
+    while (group.find()) {
+      var kept = new StringBuilder();
+      for (String id : ID_SEPARATOR.split(group.group(1), -1)) {
+        if (allowedIds.contains(id)) {
+          kept.append(kept.isEmpty() ? "[" : " [").append(id).append(']');
+        } else if (!id.isEmpty() && !id.equalsIgnoreCase("doc")) {
+          removed++;
+        }
+      }
+      group.appendReplacement(out, Matcher.quoteReplacement(kept.toString()));
+    }
+    group.appendTail(out);
+    return new Filtered(out.toString(), removed);
   }
 
   /** The document ids cited as {@code [id]} in {@code answer}, in order, without repeats. */

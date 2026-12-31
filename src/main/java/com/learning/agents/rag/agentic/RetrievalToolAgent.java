@@ -202,13 +202,12 @@ public class RetrievalToolAgent {
       String labelled = Replies.fromFirstLabel(reply, "FINAL:", "ACTION:");
       if (Replies.startsWith(labelled, "FINAL:")) {
         String raw = Replies.after(labelled, "FINAL:").orElse("").strip();
-        String answer = raw;
-        int dropped = 0;
-        for (String id : RagEvaluator.citations(raw)) {
-          if (!read.contains(id)) {
-            answer = answer.replace("[" + id + "]", "");
-            dropped++;
-          }
+        var checked = RagEvaluator.keepCitations(raw, read);
+        String answer = checked.text();
+        if (answer.isBlank()) {
+          steps.add("ERROR: empty answer");
+          history.append("(your last answer was empty: cite only documents you read)\n");
+          continue;
         }
         steps.add("FINAL (" + answer.length() + " chars)");
         return new Run(
@@ -220,7 +219,7 @@ public class RetrievalToolAgent {
             calls,
             List.copyOf(queries),
             List.copyOf(read),
-            dropped,
+            checked.removed(),
             steps,
             true);
       }

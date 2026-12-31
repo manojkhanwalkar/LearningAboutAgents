@@ -700,8 +700,9 @@ public class ResearchAgent {
     var notes = new ArrayList<Note>();
     for (String line : Replies.after(reply, "NOTES:").orElse("").lines().toList()) {
       String body = LEADING_MARK.matcher(line.strip()).replaceFirst("");
-      var ids = RagEvaluator.citations(body).stream().filter(seen::containsKey).toList();
-      String text = CITATION.matcher(body).replaceAll("").replaceAll("\\s+", " ").strip();
+      String cited = RagEvaluator.keepCitations(body, seen.keySet()).text();
+      var ids = RagEvaluator.citations(cited);
+      String text = CITATION.matcher(cited).replaceAll("").replaceAll("\\s+", " ").strip();
       if (!ids.isEmpty() && !text.isEmpty() && notes.size() < MAX_NOTES) {
         notes.add(new Note(question, PromptText.truncate(text, MAX_NOTE_CHARS), ids));
       }
@@ -782,14 +783,9 @@ public class ResearchAgent {
       }
       var sentences = new ArrayList<String>();
       for (String sentence : SENTENCE_BREAK.splitAsStream(line).toList()) {
-        String s = sentence;
-        for (String id : RagEvaluator.citations(sentence)) {
-          if (!valid.contains(id)) {
-            s = s.replace("[" + id + "]", "");
-            invalid++;
-          }
-        }
-        s = s.replaceAll("\\s+", " ").replace(" .", ".").strip();
+        var filtered = RagEvaluator.keepCitations(sentence, valid);
+        invalid += filtered.removed();
+        String s = filtered.text().replaceAll("\\s+", " ").replace(" .", ".").strip();
         if (RagEvaluator.citations(s).isEmpty()) {
           uncited++;
         } else {

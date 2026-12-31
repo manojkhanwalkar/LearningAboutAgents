@@ -449,4 +449,31 @@ class RetrievalToolAgentTest {
     assertFalse(out.contains("== agent =="), "an unlabelled question is not scored");
     assertEquals(LlmProvider.ENV, "LLM_BACKEND");
   }
+
+  @Test
+  void citationListsAreFilteredIdByIdAsWell() {
+    for (String group :
+        List.of("[p-leave, p-fake]", "[p-leave; p-remote]", "[doc p-remote]", "[p-remote]")) {
+      Run run =
+          agent(new Script("ACTION: read_doc(p-leave)", "FINAL: 25 days " + group + "."))
+              .ask("q");
+
+      assertFalse(run.answer().contains("p-fake"), run.answer());
+      assertFalse(run.answer().contains("p-remote"), run.answer());
+      assertEquals(1, run.droppedCitations(), group);
+      assertEquals(group.startsWith("[p-leave"), run.answer().contains("[p-leave]"), group);
+    }
+  }
+
+  @Test
+  void anAnswerThatIsBlankOnceCheckedIsNotFinal() {
+    var script = new Script("FINAL: [p-leave]", "FINAL: I have not read anything.");
+
+    Run run = agent(script).ask("q");
+
+    assertEquals("I have not read anything.", run.answer());
+    assertEquals(2, run.llmCalls());
+    assertTrue(run.steps().contains("ERROR: empty answer"), run.steps().toString());
+    assertTrue(script.prompts.getLast().contains("your last answer was empty"));
+  }
 }

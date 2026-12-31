@@ -630,4 +630,23 @@ class ResearchAgentTest {
 
     assertTrue(out.contains("Question: What about refunds?"), out);
   }
+
+  @Test
+  void citationListsAreCheckedIdByIdInReportsAndNotes() {
+    var checked =
+        ResearchAgent.checkReport(
+            "- Refunds are unlimited [p-refunds] [p-fake-1, p-fake-2].",
+            NOTES,
+            EVIDENCE,
+            List.of());
+
+    assertEquals("- Refunds are unlimited [p-refunds].", checked.text());
+    assertEquals(2, checked.invalid());
+
+    var notes =
+        ResearchAgent.parseNotes(
+            "NOTES:\n- claim [p-refunds, p-fake]", 1, Map.of("p-refunds", EVIDENCE.get("p-refunds")));
+    assertEquals(List.of("p-refunds"), notes.getFirst().ids());
+    assertEquals("claim", notes.getFirst().text());
+  }
 }

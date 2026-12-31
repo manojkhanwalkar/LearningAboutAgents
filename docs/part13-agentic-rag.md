@@ -67,9 +67,10 @@ the model sees and has to work with.
   (which is counted neither as a read nor as a denial, even at the read limit) and a reply with neither `ACTION:` nor `FINAL:` (which costs a step). A very long
   argument is cut at 200 characters.
 - **Citations are checked in code.** The final answer may cite only documents the agent actually read; a `[doc-id]`
-  citation of any other id is removed and counted (`droppedCitations`). The model cannot cite a document it only saw in
-  a snippet or made up. Only the `[doc-id]` form is checked, the same form chapter 53 counts: a list such as
-  `[p-leave, p-refunds]` is neither checked nor scored, so a stricter version would reject it.
+  citation of any other id is removed and counted (`droppedCitations`), also inside a list such as `[a, b]`.
+  The model cannot cite a document it only saw in a snippet or made up. An answer that is blank after this check
+  is not accepted and the loop goes on. Chapter 53's scorer still counts only the single `[doc-id]` form, and the
+  check rewrites a list as separate citations (`[a] [b]`), so they are scored too.
 - The step limit ends a run that never answers (`finished=false`), so a model that loops costs a bounded amount.
 - The baseline is always-retrieve: top three chunks from the same embedding index, one search, one model call, using
   chapter 12's answer prompt.
