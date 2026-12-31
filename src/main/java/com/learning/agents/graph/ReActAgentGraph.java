@@ -171,18 +171,20 @@ public class ReActAgentGraph {
   }
 
   /**
-   * Parses a model reply into a {@link Step}; a final answer wins over an action, and a reply with
-   * neither becomes an action with a blank tool.
+   * Parses a model reply into a {@link Step}. Whichever of the action and the final answer comes
+   * first wins, because an answer written after an action is invented; a reply with neither becomes
+   * an action with a blank tool.
    */
   static Step parse(String reply) {
     var thought = THOUGHT.matcher(reply);
     String t = thought.find() ? thought.group(1).strip() : "";
     var answer = FINAL_ANSWER.matcher(reply);
-    if (answer.find()) {
+    var action = ACTION.matcher(reply);
+    boolean acts = action.find();
+    if (answer.find() && !(acts && action.start() < answer.start())) {
       return new Step.FinalAnswer(t, answer.group(1).strip());
     }
-    var action = ACTION.matcher(reply);
-    if (action.find()) {
+    if (acts) {
       return new Step.Action(t, action.group(1).strip(), action.group(2).strip());
     }
     return new Step.Action(t, "", ""); // no readable action: the act node answers "Invalid action"

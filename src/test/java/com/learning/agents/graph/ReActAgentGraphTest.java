@@ -169,4 +169,20 @@ class ReActAgentGraphTest {
     assertTrue(ReActTools.lookup("EIFFEL TOWER height").contains("330"));
     assertTrue(ReActTools.lookup("Atlantis").startsWith("No fact found"));
   }
+
+  @Test
+  void anActionWrittenBeforeAnInventedFinalAnswerStillRuns() throws Exception {
+    ReActState result =
+        ReActAgentGraph.build(prompt ->
+                prompt.contains("Observation:")
+                    ? "Final Answer: 330 metres"
+                    : "Action: lookup[Eiffel Tower]\nFinal Answer: 999 metres")
+            .invoke(
+                GraphInput.args(Map.of(ReActState.QUESTION, "How tall?")),
+                RunnableConfig.builder().build())
+            .orElseThrow();
+
+    assertEquals("330 metres", result.answer().orElseThrow());
+    assertEquals(2, result.steps());
+  }
 }

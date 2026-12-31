@@ -11,6 +11,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class SkillsAgentTest {
@@ -222,5 +223,20 @@ class SkillsAgentTest {
     assertTrue(out.contains("step 2  READ: incident-report/template.md"));
     assertTrue(out.contains("all 5 skills inlined"));
     assertTrue(out.contains("# Incident: checkout unavailable for 40 minutes"));
+  }
+
+  @Test
+  void aLoadWrittenBeforeAnInventedFinalStillLoads() {
+    var calls = new AtomicInteger();
+    var result =
+        agent(
+                p ->
+                    calls.getAndIncrement() == 0
+                        ? "LOAD: brand-voice\nFINAL: made up"
+                        : "FINAL: real")
+            .run("write");
+
+    assertEquals("real", result.answer());
+    assertEquals("LOAD: brand-voice", result.steps().getFirst().action());
   }
 }

@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.learning.agents.MainRunner;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class SqlAgentTest {
@@ -176,5 +177,20 @@ class SqlAgentTest {
 
     assertEquals(
         "z".repeat(SqlAgent.MAX_RESULT_CHARS - 1) + "... (truncated)", SqlAgent.capped(text));
+  }
+
+  @Test
+  void aQueryWrittenBeforeInventedRowsAndAnswerStillRuns() throws Exception {
+    var calls = new AtomicInteger();
+    String first =
+        "SQL: SELECT COUNT(*) AS n FROM customers\nROWS: 99\nANSWER: There are 99 customers.";
+    try (var agent =
+        new SqlAgent(p -> calls.getAndIncrement() == 0 ? first : "ANSWER: There are 10.")) {
+      var result = agent.run("How many customers?");
+
+      assertEquals("There are 10.", result.answer());
+      assertEquals("SELECT COUNT(*) AS n FROM customers", result.attempts().getFirst().sql());
+      assertTrue(result.attempts().getFirst().outcome().contains("\n10\n"));
+    }
   }
 }

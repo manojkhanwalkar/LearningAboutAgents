@@ -251,14 +251,21 @@ public class CodeExecutionAgent {
     var history = new ArrayList<String>();
     for (int step = 0; step <= MAX_ATTEMPTS; step++) {
       String reply = llm.apply(prompt(task, history));
-      Optional<String> answer = Replies.after(reply, "ANSWER:");
-      if (answer.isPresent()) {
-        return new Result(answer.get(), true, List.copyOf(attempts));
+      // Whichever label comes first decides: an ANSWER: written after a CODE: block is invented.
+      String next = Replies.fromFirstLabel(reply, "CODE:", "ANSWER:");
+      if (Replies.startsWith(next, "ANSWER:")) {
+        Optional<String> answer = Replies.after(next, "ANSWER:");
+        if (answer.isPresent()) {
+          return new Result(answer.get(), true, List.copyOf(attempts));
+        }
       }
       if (attempts.size() == MAX_ATTEMPTS) {
         break;
       }
-      Optional<String> code = Replies.after(reply, "CODE:").map(CodeExecutionAgent::unfence);
+      Optional<String> code =
+          Replies.after(next, "CODE:")
+              .map(block -> Replies.upToLabel(block, "ROWS:", "OUTPUT:", "ANSWER:"))
+              .map(CodeExecutionAgent::unfence);
       if (code.isEmpty() || code.get().isBlank()) {
         history.add("ERROR: reply had no CODE: block or ANSWER: line; try again");
         continue;

@@ -54,6 +54,34 @@ public final class Replies {
     return "";
   }
 
+  /**
+   * Returns {@code block} up to its first line that starts with one of {@code labels} (matched as
+   * {@link #after} does) and is outside a Markdown code fence, stripped. Use it on a multi-line
+   * {@code SQL:} or {@code CODE:} block, so an invented result and answer written after it do not
+   * become part of the query or program. A line that opens a {@code //} or {@code --} comment is
+   * not a label.
+   */
+  public static String upToLabel(String block, String... labels) {
+    boolean fenced = false;
+    int start = 0;
+    while (start < block.length()) {
+      int end = block.indexOf('\n', start);
+      int next = end < 0 ? block.length() : end + 1;
+      String line = block.substring(start, next).strip();
+      if (line.startsWith("```")) {
+        fenced = !fenced;
+      } else if (!fenced && !line.startsWith("//") && !line.startsWith("--")) {
+        for (String label : labels) {
+          if (labelAt(block, start, label)) {
+            return block.substring(0, start).strip();
+          }
+        }
+      }
+      start = next;
+    }
+    return block.strip();
+  }
+
   /** Whether the first line of {@code text} starts with {@code label}, after decoration. */
   public static boolean startsWith(String text, String label) {
     return labelAt(text, 0, label);

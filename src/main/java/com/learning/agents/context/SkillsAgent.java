@@ -100,7 +100,10 @@ public class SkillsAgent {
       String prompt = prompt(task);
       String reply = llm.apply(prompt);
       int tokens = ObservedLlm.estimateTokens(prompt);
-      Optional<String> answer = Replies.after(reply, "FINAL:");
+      // Whichever label comes first decides: a FINAL: written after an action is invented.
+      String next = Replies.fromFirstLabel(reply, "LOAD:", "READ:", "FINAL:");
+      Optional<String> answer =
+          Replies.startsWith(next, "FINAL:") ? Replies.after(next, "FINAL:") : Optional.empty();
       if (answer.isPresent()) {
         steps.add(new Step(step, "FINAL", tokens, allInlined));
         return new Result(answer.get(), true, steps);

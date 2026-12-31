@@ -245,4 +245,27 @@ class CodeExecutionAgentTest {
     assertTrue(out.contains("fib40=102334155 even=13"));
     assertTrue(out.contains("Answer: The 40th Fibonacci number is 102334155"));
   }
+
+  @Test
+  void codeWrittenBeforeAnInventedOutputAndAnswerStillRuns() throws Exception {
+    var ran = new ArrayList<String>();
+    var replies =
+        new ArrayList<>(
+            List.of(
+                "CODE:\n6 * 7\nOUTPUT: 41\nANSWER: 41",
+                "CODE:\n```java\n1 + 1\n```\n**Output:** 3\n```\n3\n```\nANSWER: 3",
+                "ANSWER: 42"));
+    var agent =
+        new CodeExecutionAgent(
+            p -> replies.removeFirst(),
+            code -> {
+              ran.add(code);
+              return new RunResult("42", List.of(), false);
+            });
+
+    var result = agent.run("multiply");
+
+    assertEquals(List.of("6 * 7", "1 + 1"), ran);
+    assertEquals("42", result.answer());
+  }
 }

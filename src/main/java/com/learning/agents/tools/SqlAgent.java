@@ -95,14 +95,21 @@ public class SqlAgent implements AutoCloseable {
     var attempts = new ArrayList<Attempt>();
     for (int step = 0; step <= MAX_ATTEMPTS; step++) {
       String reply = llm.apply(prompt(schema, question, history));
-      Optional<String> answer = Replies.after(reply, "ANSWER:");
-      if (answer.isPresent()) {
-        return new Result(answer.get(), true, attempts);
+      // Whichever label comes first decides: an ANSWER: written after a query is invented.
+      String next = Replies.fromFirstLabel(reply, "SQL:", "ANSWER:");
+      if (Replies.startsWith(next, "ANSWER:")) {
+        Optional<String> answer = Replies.after(next, "ANSWER:");
+        if (answer.isPresent()) {
+          return new Result(answer.get(), true, attempts);
+        }
       }
       if (attempts.size() == MAX_ATTEMPTS) {
         break;
       }
-      Optional<String> sql = Replies.after(reply, "SQL:").map(SqlAgent::unfence);
+      Optional<String> sql =
+          Replies.after(next, "SQL:")
+              .map(block -> Replies.upToLabel(block, "ROWS:", "OUTPUT:", "ANSWER:"))
+              .map(SqlAgent::unfence);
       if (sql.isEmpty()) {
         history.add("ERROR: reply had no SQL: or ANSWER: line; try again");
         continue;

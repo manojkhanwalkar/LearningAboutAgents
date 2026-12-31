@@ -278,11 +278,15 @@ public class ToolPermissionsAgent {
     var steps = new ArrayList<String>();
     for (int step = 1; step <= MAX_STEPS; step++) {
       String reply = llm.apply(prompt(request, steps));
-      Optional<String> answer = Replies.after(reply, "FINAL:");
-      if (answer.isPresent()) {
-        return answer.get();
+      // Whichever label comes first decides: a FINAL: written after an action is invented.
+      String next = Replies.fromFirstLabel(reply, "ACTION:", "FINAL:");
+      if (Replies.startsWith(next, "FINAL:")) {
+        Optional<String> answer = Replies.after(next, "FINAL:");
+        if (answer.isPresent()) {
+          return answer.get();
+        }
       }
-      var call = CALL.matcher(Replies.lineAfter(reply, "ACTION:").orElse("").strip());
+      var call = CALL.matcher(Replies.lineAfter(next, "ACTION:").orElse("").strip());
       if (!call.matches()) {
         steps.add("ERROR: reply had no ACTION: tool(args) or FINAL: line; try again");
         continue;
