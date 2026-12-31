@@ -32,7 +32,12 @@ public class WriterReviewerGraph {
   static final int MAX_REVISIONS = 2;
   static final String APPROVED = "APPROVED";
 
-  private static final Pattern DECORATION = Pattern.compile("[^\\p{L}\\p{N}\\s]+");
+  /** A first line that opens with the word; the group is what follows it. */
+  private static final Pattern VERDICT =
+      Pattern.compile("(?i)[^\\p{L}\\p{N}]*+approved(?![\\p{L}\\p{N}])[*_`\"')\\]\\s]*+(.*)");
+
+  private static final Pattern CONDITION =
+      Pattern.compile("(?i)\\b(?:but|with|if|after|once|except|however)\\b");
 
   /**
    * Builds the graph around two pluggable functions so it can be tested without an LLM.
@@ -83,8 +88,9 @@ public class WriterReviewerGraph {
   }
 
   /**
-   * Whether the loop ends: the revision limit is reached, or the feedback's first line is exactly
-   * {@code APPROVED} once Markdown and punctuation are removed. "Approved with changes" is not.
+   * Whether the loop ends: the revision limit is reached, or the feedback's first line is {@code
+   * APPROVED}, alone or followed by {@code .} or {@code !} and a remark that sets no condition.
+   * "Approved with changes" is not an approval.
    */
   static boolean isDone(WriterState state) {
     return state.feedback().map(WriterReviewerGraph::approves).orElse(false)
@@ -93,7 +99,13 @@ public class WriterReviewerGraph {
 
   private static boolean approves(String feedback) {
     String first = feedback.strip().lines().findFirst().orElse("");
-    return DECORATION.matcher(first).replaceAll("").strip().equalsIgnoreCase(APPROVED);
+    var verdict = VERDICT.matcher(first);
+    if (!verdict.matches()) {
+      return false;
+    }
+    String rest = verdict.group(1);
+    return rest.isEmpty()
+        || ((rest.startsWith(".") || rest.startsWith("!")) && !CONDITION.matcher(rest).find());
   }
 
   /**

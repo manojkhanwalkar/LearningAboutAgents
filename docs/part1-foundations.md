@@ -198,7 +198,7 @@ than a single call gives.
 
 **How the sample does it.** Two nodes, `writer` and `reviewer`, share a `WriterState`. The reviewer replies with
 exactly `APPROVED` or with feedback. The conditional edge after `reviewer` calls `isDone(state)`, which is true when
-the feedback starts with `APPROVED` or `MAX_REVISIONS` (2) drafts have been written. If it is false, the graph goes
+the feedback's first line is `APPROVED` (a remark after `.` or `!` is fine, a condition such as "but" is not) or `MAX_REVISIONS` (2) drafts have been written. If it is false, the graph goes
 back to `writer`, whose prompt now includes the feedback.
 
 ```

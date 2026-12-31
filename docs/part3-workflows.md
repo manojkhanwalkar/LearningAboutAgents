@@ -215,8 +215,8 @@ always returns to the supervisor, so the order is decided at run time, not fixed
 **How the sample does it.**
 - `AGENTS` is an ordered list of `Agent(name, persona)` records. The graph adds one node per agent, each with an edge
   back to `supervisor`.
-- The supervisor replies "NEXT: writer" or "FINISH". `parseNext` takes the first word after `NEXT:` (a "the" aside), so
-  "NEXT: the writer" and "**NEXT:** writer" both work. Anything else means finish.
+- The supervisor replies "NEXT: writer" or "FINISH". `parseNext` takes the first agent name or `finish` after `NEXT:`, so
+  "NEXT: call the writer" and "**NEXT:** writer" both work. Anything else means finish.
 - `MAX_TURNS` (6) stops a supervisor that never finishes.
 - `WORK` keeps every contribution as "agent: output", duplicates included.
 
