@@ -175,8 +175,8 @@ public record AgentDefinition(
    * name of {@code [a-z0-9-]{1,32}} (the orchestrator matches the verdict agent and writes the name
    * into the lead's prompt as it is), one to eight different tools (copied), a {@code maxTurns}
    * from 1 to {@value #HARD_MAX_TURNS}, no missing text and a prompt that is not blank and has at
-   * most {@value #MAX_PROMPT_CHARS} chars. The model allow-list is a {@link
-   * #parse} argument and is checked there.
+   * most {@value #MAX_PROMPT_CHARS} chars. The model allow-list is a {@link #parse} argument and is
+   * checked there.
    *
    * @throws DefinitionException on any problem
    */

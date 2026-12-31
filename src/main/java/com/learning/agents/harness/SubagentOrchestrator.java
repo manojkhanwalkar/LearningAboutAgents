@@ -62,8 +62,8 @@ import java.util.function.Function;
  *   <li><b>Budgets.</b> Each subagent has its own turn budget ({@code max_turns}, at most {@value
  *       AgentDefinition#HARD_MAX_TURNS}): the call after the last one is refused before it reaches
  *       the model. Each run has a timeout; at most {@value #MAX_RUNS} subagent runs and {@value
- *       #MAX_MAIN_TURNS} lead turns per task, and at most {@value #MAX_PARALLEL} subagents started at
- *       once; a timed-out run that ignores its interrupt may still be running beside the next.
+ *       #MAX_MAIN_TURNS} lead turns per task, and at most {@value #MAX_PARALLEL} subagents started
+ *       at once; a timed-out run that ignores its interrupt may still be running beside the next.
  *   <li><b>Parallel, in order.</b> The runs of a {@code SPAWN_ALL:} run at the same time on virtual
  *       threads; the results are put in the order of the request, not of completion. A subagent
  *       that fails or times out is reported (outcome and a fixed message) and the others still

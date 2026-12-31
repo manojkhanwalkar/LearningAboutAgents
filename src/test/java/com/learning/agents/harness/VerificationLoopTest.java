@@ -481,8 +481,7 @@ class VerificationLoopTest {
               + "\\n".repeat(460)
               + "\"}");
     }
-    replies.add(
-        "TOOL: write_file {\"path\": \"src/fee.fn\", \"content\": \"else n * 3 + 5\\n\"}");
+    replies.add("TOOL: write_file {\"path\": \"src/fee.fn\", \"content\": \"else n * 3 + 5\\n\"}");
     replies.add("TOOL: run_tests {}");
     replies.add("FINAL: done");
     var asked = new AtomicInteger();

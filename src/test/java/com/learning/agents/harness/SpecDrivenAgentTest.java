@@ -570,11 +570,9 @@ class SpecDrivenAgentTest {
 
   @Test
   void fencedTextThatIsCutSaysSo() {
+    assertEquals("<t>\n" + "y".repeat(600) + "\n</t>", SpecDrivenAgent.fence("t", "y".repeat(600)));
     assertEquals(
-        "<t>\n" + "y".repeat(600) + "\n</t>", SpecDrivenAgent.fence("t", "y".repeat(600)));
-    assertEquals(
-        "<t>\n" + "y".repeat(600) + " [cut]\n</t>",
-        SpecDrivenAgent.fence("t", "y".repeat(601)));
+        "<t>\n" + "y".repeat(600) + " [cut]\n</t>", SpecDrivenAgent.fence("t", "y".repeat(601)));
     assertTrue(SpecDrivenAgent.fence("t", "a" + " ".repeat(2000) + "b").contains(" [cut]"));
   }
 

@@ -159,13 +159,11 @@ class PermissionModesTest {
     PermissionModes.run(
         prompt -> replies.remove(0),
         Options.of(Mode.DEFAULT)
-            .withApprover(
-                call -> {
-                  asked.add(call);
-                  return false;
-                }));
-    assertEquals(
-        List.of("write_file(config/" + "a".repeat(193) + " [cut: 45 more chars])"), asked);
+            .withApprover(call -> {
+              asked.add(call);
+              return false;
+            }));
+    assertEquals(List.of("write_file(config/" + "a".repeat(193) + " [cut: 45 more chars])"), asked);
   }
 
   @Test

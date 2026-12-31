@@ -235,7 +235,8 @@ public final class SelfImprovingHarness {
         Edit edit = proposal.get();
         String summary = flat(Objects.requireNonNullElse(edit.summary(), ""), MAX_SUMMARY_CHARS);
         String path = edit.path() == null ? "" : flat(edit.path(), MAX_SUMMARY_CHARS);
-        Optional<String> refusal = refuse(edit).or(() -> noRoomForTask(readConfig(workspace), edit));
+        Optional<String> refusal =
+            refuse(edit).or(() -> noRoomForTask(readConfig(workspace), edit));
         if (refusal.isEmpty()) {
           try {
             workspace.write(edit.path(), edit.content());

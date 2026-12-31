@@ -8,10 +8,10 @@ import static org.bsc.langgraph4j.action.AsyncNodeAction.node_async;
 
 import com.learning.agents.harness.SandboxedWorkspace.Limits;
 import com.learning.agents.harness.SandboxedWorkspace.Refusal;
-import com.learning.agents.harness.eval.BenchStats;
 import com.learning.agents.harness.core.ReviewReply;
 import com.learning.agents.harness.core.SampleWorkspace;
 import com.learning.agents.harness.core.WorkspaceTests;
+import com.learning.agents.harness.eval.BenchStats;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
@@ -108,6 +108,7 @@ public final class SpecDrivenAgent {
 
   /** The longest human notes kept. */
   public static final int MAX_NOTES_CHARS = 300;
+
   private static final int FENCE_CHARS = 600;
 
   /** The most tasks in a plan. */
@@ -791,8 +792,8 @@ public final class SpecDrivenAgent {
   // ---- text helpers --------------------------------------------------------------------------
 
   /**
-   * Puts untrusted text in a tag: flattened, escaped and capped at {@value #FENCE_CHARS} chars, with
-   * a {@code [cut]} marker when something was left out.
+   * Puts untrusted text in a tag: flattened, escaped and capped at {@value #FENCE_CHARS} chars,
+   * with a {@code [cut]} marker when something was left out.
    */
   static String fence(String tag, String text) {
     String clean = PermissionModes.clean(text, FENCE_CHARS + 1);
@@ -1013,11 +1014,11 @@ public final class SpecDrivenAgent {
       }
       String note =
           llm.apply(
-                  String.join(
-                      "\n",
-                      "PHASE: implement",
-                      "Do this task and reply with one line saying what you did.",
-                      fence("task", task.id() + " " + task.title())));
+              String.join(
+                  "\n",
+                  "PHASE: implement",
+                  "Do this task and reply with one line saying what you did.",
+                  fence("task", task.id() + " " + task.title())));
       int noteChars = note == null ? 0 : note.length();
       List<Evidence> mine = verifyTask(verifier, byNumber, task, board, interrupted);
       if (mine == null) {
@@ -1326,7 +1327,8 @@ public final class SpecDrivenAgent {
               row.text()));
     }
     long passed = r.matrix().stream().filter(x -> x.status() == Status.PASSED).count();
-    System.out.println("Criteria passed: " + BenchStats.share((int) passed, r.counters().criteria()));
+    System.out.println(
+        "Criteria passed: " + BenchStats.share((int) passed, r.counters().criteria()));
     var c = r.counters();
     System.out.println(
         String.format(
