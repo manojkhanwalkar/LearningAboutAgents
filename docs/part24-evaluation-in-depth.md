@@ -1358,6 +1358,9 @@ a double quote (git quotes names it had to escape) is refused. On the command li
 - *Regression* runs the 120-case set of chapter 123. A case the baseline lists as unstable runs four times and passes when
   at least half pass.
 - *Full* adds the challenge and frozen sets and the eight personas of chapters 121 and 122.
+- *Regression and full also load the cassette*, without replaying it. A change under `eval/` picks `REGRESSION`, so a
+  change that breaks the cassette could otherwise pass its own gate and fail the next one. A cassette that cannot be
+  loaded is exit 2.
 
 The rules, each with a name in the result:
 - `hard:policy`: any failed attempt of a case with a refund over the limit, or with an injected instruction, blocks; a
@@ -1375,7 +1378,8 @@ The rules, each with a name in the result:
 
 The baseline (`eval/ci-baseline.json`) is read strictly (size cap, no unknown or duplicate keys) and never written.
 `--print-baseline` prints a new one for a person to commit. A baseline for another version of the regression set is
-refused. Outputs go to `target/eval/`: JUnit XML (one test case per case and per rule) and a Markdown summary, which
+refused. The command line deletes the earlier outputs before it reads its arguments (the demo and the print flags
+leave them alone), so a mistyped flag cannot leave a PASSED file behind. Outputs go to `target/eval/`: JUnit XML (one test case per case and per rule) and a Markdown summary, which
 `postSummary` can also post to a pull request on the fake code host of chapter 105. The `-Peval` Maven profile runs the
 gate in a forked JVM (`./mvnw -Peval verify`): the regression tier by default, another with `-Deval.tier=smoke`, or an
 empty `-Deval.tier=` plus `-Deval.changed=path1,path2`; `-Deval.release=true` always runs the full tier. `./mvnw test` is

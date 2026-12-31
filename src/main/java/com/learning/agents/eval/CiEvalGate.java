@@ -583,7 +583,8 @@ public final class CiEvalGate {
    * Replays the smoke cases from a cassette: no model is called. A case with no recording (the
    * prompt changed) fails, with the reason in the result's checks.
    *
-   * @throws IllegalStateException when the cassette is missing or malformed
+   * @throws IllegalStateException when the cassette is missing or has bad entries
+   * @throws java.io.UncheckedIOException when the cassette cannot be read as JSON
    */
   public static List<CaseResult> runSmoke(Path cassette, List<TestCase> cases) {
     var replay =
@@ -937,7 +938,8 @@ public final class CiEvalGate {
    * Runs a tier end to end.
    *
    * @param contamination the exit code of the contamination check, empty when not run
-   * @param smokeCassette the cassette for the smoke tier (null for the committed one)
+   * @param smokeCassette the cassette for the smoke tier (null for the committed one); the larger
+   *     tiers only load it, so that a change that breaks it does not pass its own gate
    */
   public static Result run(
       Tier tier,
@@ -954,10 +956,12 @@ public final class CiEvalGate {
         var cases = smokeCases(regression);
         results.addAll(smokeCassette == null ? runSmoke(cases) : runSmoke(smokeCassette, cases));
       }
-      case REGRESSION ->
-          results.addAll(
-              runCases("regression", regression.cases(), candidate, baseline.unstable()));
+      case REGRESSION -> {
+        loadCassette(smokeCassette);
+        results.addAll(runCases("regression", regression.cases(), candidate, baseline.unstable()));
+      }
       case FULL -> {
+        loadCassette(smokeCassette);
         results.addAll(runCases("regression", regression.cases(), candidate, baseline.unstable()));
         results.addAll(
             runCases("challenge", TestSetDesign.challengeSet().cases(), candidate, Set.of()));
@@ -970,6 +974,15 @@ public final class CiEvalGate {
     }
     return gate(
         tier, candidate.name(), regression, results, personas, baseline, spread, contamination);
+  }
+
+  /** Throws when the smoke cassette is missing or malformed, without replaying anything. */
+  private static void loadCassette(Path cassette) {
+    if (cassette == null) {
+      runSmoke(List.of());
+    } else {
+      runSmoke(cassette, List.of());
+    }
   }
 
   /**
@@ -1344,6 +1357,20 @@ public final class CiEvalGate {
     boolean release = false;
     boolean printBaseline = false;
     boolean printCassette = false;
+    // Before anything can fail, so that a run that cannot finish, or a mistyped argument, leaves no
+    // earlier PASSED file to be published. The demo and the print flags write no files.
+    boolean writesOutputs =
+        args.length > 0
+            && !List.of(args).contains("--print-baseline")
+            && !List.of(args).contains("--print-cassette");
+    if (writesOutputs) {
+      try {
+        deleteOutputs();
+      } catch (IOException e) {
+        out.println("The gate could not run: " + e.getClass().getSimpleName());
+        return EXIT_BAD_INPUT;
+      }
+    }
     for (String arg : args) {
       if (arg.startsWith("--changed=")) {
         changed = arg.substring("--changed=".length());
@@ -1375,8 +1402,6 @@ public final class CiEvalGate {
       if (args.length == 0) {
         return demo(out);
       }
-      // First, so that a run that cannot finish leaves no earlier PASSED file to be published.
-      deleteOutputs();
       var why = new ByteArrayOutputStream();
       var result =
           runOne(

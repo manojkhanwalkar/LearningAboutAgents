@@ -24,6 +24,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -1036,6 +1037,31 @@ class CiEvalGateTest {
     runMain(2, "--tier=bogus");
     assertFalse(Files.exists(summary));
     assertFalse(Files.exists(junit));
+  }
+
+  @Test
+  void unknownArgumentLeavesNoEarlierOutputBehind() {
+    runMain(0, "--tier=regression");
+    Path summary = CiEvalGate.OUTPUT_DIR.resolve("summary-regression.md");
+    assertTrue(Files.exists(summary));
+    runMain(2, "--tier=regression", "--chnged=x");
+    assertFalse(Files.exists(summary));
+  }
+
+  @Test
+  void brokenCassetteDoesNotPassTheRegressionTier(@TempDir Path dir) throws IOException {
+    var broken = Files.writeString(dir.resolve("smoke-cassette.json"), "{not json");
+    var baseline = CiEvalGate.committedBaseline();
+    assertThrows(
+        UncheckedIOException.class,
+        () ->
+            CiEvalGate.run(
+                Tier.REGRESSION,
+                CiEvalGate.ScriptedCandidate.baseline(),
+                baseline,
+                0,
+                OptionalInt.of(0),
+                broken));
   }
 
   @Test
