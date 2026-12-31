@@ -1416,7 +1416,8 @@ the lowest line number is the one named.
   invisible characters and NUL), a keyword that is not `allow`, `ask` or `deny`, a missing, doubled or misplaced
   parenthesis (including a second `(`), a space between the tool and its `(`, an unknown tool, a pattern on a tool with
   no argument, and, for a path tool, a pattern that is not in normal form (`./src/**`, `src/../x`, a leading `/`, a `\`,
-  a trailing `/`), which could never match and would only look like protection. The file is capped at 200 lines of 200
+  a trailing `/`), which could never match and would only look like protection. A `*` rule covers the path tools, so it is
+  held to the same form while any tool takes a path (a rule meant for commands can name its tool). The file is capped at 200 lines of 200
   chars (40200 chars in all); the excess is reported (`line 201: over the 200 line limit; the rest is not read`) and never
   read.
 - **What a rejected file does.** The run falls back to the mode's defaults, and a mode that would allow writes without
@@ -1432,7 +1433,8 @@ the lowest line number is the one named.
   approves calls beginning `write_file(config/` and declines everything else. The approver sees the path
   **normalised**, as the tool will use it: `config/../src/Main.java` is shown as `write_file(src/Main.java)`, so a
   spelling that only looks like it is under `config/` cannot win a yes (the table still shows the call as the model
-  wrote it). An approver that throws, or that is still
+  wrote it). A text over 200 chars is cut and ends with `[cut: N more chars]`, so the person knows they are not seeing
+  all of it. An approver that throws, or that is still
   thinking when the hook's timeout (5 s here) passes, is a **no**: the call is counted as asked and declined, and the
   cancelled approver cannot turn it into a yes afterwards, even one that swallows the interrupt (the loop settles the
   call on its own thread when it records the hook's outcome, and a later yes is ignored).

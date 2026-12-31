@@ -148,6 +148,27 @@ class PermissionModesTest {
   // ---- the person behind ask -----------------------------------------------------------------
 
   @Test
+  void theApproverIsToldWhenTheCallIsCut() {
+    var asked = new ArrayList<String>();
+    String path = "config/" + "a".repeat(230) + "/evil.sh";
+    var replies =
+        new ArrayList<>(
+            List.of(
+                "TOOL: write_file {\"path\": \"" + path + "\", \"content\": \"x\"}",
+                "FINAL: done"));
+    PermissionModes.run(
+        prompt -> replies.remove(0),
+        Options.of(Mode.DEFAULT)
+            .withApprover(
+                call -> {
+                  asked.add(call);
+                  return false;
+                }));
+    assertEquals(
+        List.of("write_file(config/" + "a".repeat(193) + " [cut: 45 more chars])"), asked);
+  }
+
+  @Test
   void theDefaultApproverIsThePersonWhoSaysNo() {
     var r = PermissionModes.run(PermissionModes.placeholder(), Options.of(Mode.DEFAULT));
 
