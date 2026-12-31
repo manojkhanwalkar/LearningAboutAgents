@@ -432,7 +432,7 @@ public final class OnlineEvaluator implements AutoCloseable {
    * @param name a short unique name
    * @param rule the rule
    * @throws IllegalArgumentException if the name is bad or taken
-   * @throws IllegalStateException if {@link #MAX_RULES} rules exist
+   * @throws IllegalStateException if {@link #MAX_RULES} custom rules exist
    */
   public void addRule(String name, AlertRule rule) {
     if (name == null || !ID.matcher(name).matches() || rule == null) {

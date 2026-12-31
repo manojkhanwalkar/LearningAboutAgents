@@ -95,7 +95,8 @@ public class EvalHarness {
 
   /**
    * Runs every case through {@code agent}, then scores each answer with the code check and the
-   * judge.
+   * judge. A failed agent call gives a failed result that names the exception class; a failed judge
+   * call leaves the judge's verdict empty. An interrupted thread stops the run instead.
    */
   public Report evaluate(String candidate, Function<String, String> agent, List<Case> dataset) {
     List<Result> results = new ArrayList<>();

@@ -81,7 +81,7 @@ public final class SemanticCache implements Function<String, String> {
 
   /**
    * Returns a cached answer if a similar enough, unexpired question was asked before; otherwise
-   * asks the model.
+   * asks the model. A blank answer is returned but not cached.
    */
   public Lookup lookup(String question) {
     Embedding q = embeddings.embed(question).content();

@@ -69,6 +69,7 @@ public class TrajectoryEval {
    * @param redundant how many calls repeat an earlier one
    * @param forbidden how many calls use a forbidden tool
    * @param answerPass the answer passed the {@link Case#mustContain()} check
+   * @param error the run failed with an exception, so the answer does not pass
    */
   record Score(
       String caseId,

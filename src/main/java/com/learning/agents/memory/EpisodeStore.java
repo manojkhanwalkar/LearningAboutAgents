@@ -145,7 +145,7 @@ public final class EpisodeStore {
   /**
    * Stores a correctly routed ticket. The text is whitespace-normalised and cut to {@link
    * #MAX_TEXT_CHARS}. Refused (false) when it is blank, looks like a secret, the team is unknown,
-   * or the same ticket and team are already stored.
+   * the same ticket and team are already stored, or the episode counter is used up.
    */
   public boolean addEpisode(String ticket, String team) {
     String text = PromptText.truncate(normalize(ticket), MAX_TEXT_CHARS);
@@ -202,7 +202,7 @@ public final class EpisodeStore {
    * to" or names another team (the failure count blames a rule only for the team at its end, so a
    * rule that steers to another team would never be retired), or the same text is stored already,
    * even as a retired rule: a retired lesson cannot come back by being proposed again ({@link
-   * #forget} removes it for good).
+   * #forget} removes it for good). Also refused when the rule counter is used up.
    *
    * @return the new rule's id, unique across runs
    */
