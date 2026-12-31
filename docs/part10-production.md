@@ -44,7 +44,7 @@ model, and scores every answer the same way. Then you compare numbers, always on
 - `GOLDEN` has five cases. Each has a question, a reference answer and the facts the answer must contain.
 - Every answer is scored twice:
   - The **code check** (`codeCheck`) asks whether the answer contains every required fact as whole words, ignoring case
-    ("12" doesn't match "120"). It is repeatable, but blind to wording: "Twelve" fails where "12" was expected.
+    ("12" doesn't match "120" or "12.5"). It is repeatable, but blind to wording: "Twelve" fails where "12" was expected.
   - The **LLM judge** compares the answer with the reference and must start its reply with PASS or FAIL. Anything else
     is recorded as unreadable, not guessed. The answer being graded is fenced as data, so an answer can't tell the
     judge to pass it.

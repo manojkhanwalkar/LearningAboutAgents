@@ -108,13 +108,16 @@ public class EvalHarness {
 
   /**
    * True if the answer contains every required fact as whole words, ignoring case, so "12" doesn't
-   * match "120" and "yes" doesn't match "eyes".
+   * match "120" and "yes" doesn't match "eyes". A number is not found inside a longer one either:
+   * "12" doesn't match "12.5" and "250" doesn't match "1,250", so "49" also fails on "49.00".
    */
   public static boolean codeCheck(String answer, List<String> mustContain) {
     return mustContain.stream()
         .allMatch(fact ->
             Pattern.compile(
-                    "(?<![\\p{L}\\p{N}])" + Pattern.quote(fact) + "(?![\\p{L}\\p{N}])",
+                    "(?<![\\p{L}\\p{N}])(?<!\\p{N}[.,])"
+                        + Pattern.quote(fact)
+                        + "(?![\\p{L}\\p{N}])(?![.,]\\p{N})",
                     Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
                 .matcher(answer)
                 .find());

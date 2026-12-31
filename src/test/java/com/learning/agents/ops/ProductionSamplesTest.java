@@ -76,6 +76,8 @@ class ProductionSamplesTest {
     assertFalse(EvalHarness.codeCheck("It is 120.", List.of("12")));
     assertFalse(EvalHarness.codeCheck("My eyes", List.of("yes")));
     assertTrue(EvalHarness.codeCheck("It is 12.", List.of("12")));
+    assertFalse(EvalHarness.codeCheck("15% of 80 is 12.5.", List.of("12")));
+    assertFalse(EvalHarness.codeCheck("1,250 centimetres", List.of("250")));
   }
 
   @Test
