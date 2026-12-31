@@ -1,11 +1,11 @@
 # Part 16: Harness engineering
 
-[Guide home](README.md) · Previous: [Part 15, Further topics](part15-further-topics.md)
+[Guide home](README.md) · Previous: [Part 15, Further topics](part15-further-topics.md) · Next: [Part 17, Connecting to real systems](part17-real-systems.md)
 
 A model alone answers one prompt. What turns it into an agent is the code around it: the loop, the prompt it builds
 each turn, the tools it offers, what it does with their results, and the rules that hold when the model misbehaves.
 That code is the **harness**. The chapters in this part read in order, and each adds one part to the loop that chapter
-73 builds. This file holds the chapters written so far; the rest follow as their samples are added.
+73 builds.
 
 ## What a harness is
 
@@ -16,8 +16,18 @@ prompt, and the cycle repeats until a stop condition. Around the cycle sit thing
 traces). Chapter 73 builds the cycle itself: parse, check, run and stop. Chapter 74 builds the box that decides what goes
 into the prompt and in what order. Chapter 75 designs the tools the loop calls, and chapter 76 shapes what they return
 before it reaches the prompt. Chapter 77 handles what goes wrong at every step: a handler for each kind of failure,
-retries only where they are safe, and a circuit breaker for a tool that keeps failing. Later chapters of this part add
-the other boxes one at a time, and this section will point to each when it exists.
+retries only where they are safe, and a circuit breaker for a tool that keeps failing. The rest of the part adds
+the other boxes: hooks and permissions (78, 79), a sandbox (80), steering and a todo list (81, 82), verification (83),
+work across sessions, subagents and specs (84 to 86), and ways to measure all of it (87 to 90).
+
+```mermaid
+flowchart TD
+    L["73 the loop"] --> B["74-77 each turn<br/>prompt, tools, results, errors"]
+    B --> C["78-80 limits<br/>hooks, permissions, sandbox"]
+    C --> S["81-83 long runs<br/>steering, todos, verification"]
+    S --> M["84-86 bigger jobs<br/>sessions, subagents, specs"]
+    M --> E["87-90 measuring<br/>environments, benchmark, debugger, self-improvement"]
+```
 
 ---
 
@@ -3894,3 +3904,5 @@ Chapter 90:
 
 Chapters 73 to 77 together:
 - With the same model, which harness choices change the outcome, and how would you show it?
+
+**Next:** [Part 17, Connecting to real systems](part17-real-systems.md): tools that call other people's services.

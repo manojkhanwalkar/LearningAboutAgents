@@ -1,6 +1,6 @@
 # Part 17: Connecting to real systems
 
-[Guide home](README.md) · Previous: [Part 16, Harness engineering](part16-harness-engineering.md)
+[Guide home](README.md) · Previous: [Part 16, Harness engineering](part16-harness-engineering.md) · Next: [Part 18, Processes and documents](part18-processes-and-documents.md)
 
 Up to here the tools were functions in the same program. Real tools call other people's services, and three things
 change. The agent acts **for someone**, with rights that person granted. The service **misbehaves**: it limits your
@@ -27,6 +27,14 @@ flowchart LR
     W["webhook receiver<br/>signature, queue"] --> P["event processor<br/>dedupe, order"]
     S -->|"signed webhook"| W
     P --> TL
+```
+
+How the chapters relate:
+
+```mermaid
+flowchart LR
+    A["96 OAuth, scopes and secrets<br/>who the agent acts for"] --> B["97 real API behaviour<br/>limits, retries, pages"]
+    B --> C["98 webhooks and schedules<br/>work that starts from events"]
 ```
 
 ---
@@ -394,3 +402,5 @@ Chapter 98:
 
 Chapters 96 to 98 together:
 - Where do tokens live, and what makes retrying a call safe?
+
+**Next:** [Part 18, Processes and documents](part18-processes-and-documents.md): processes that run for days, and the documents behind them.

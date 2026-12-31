@@ -583,3 +583,8 @@ Chapter 106:
 - Which three response kinds may the model choose for a review comment, and what happens to any other?
 - When is a thread resolved, and how is that checked without trusting the model?
 - Name three ways the agent is stopped from passing CI dishonestly.
+
+Chapters 103 to 106 together:
+- When is a recorded script better than an agent, and what keeps a coding agent from passing CI dishonestly?
+
+**Next:** [Part 22, Running agents for many users](part22-running-agents-for-many-users.md): serving one agent to many users.

@@ -1,6 +1,6 @@
 # Part 19: People in the loop
 
-[Guide home](README.md) · Previous: [Part 18, Processes and documents](part18-processes-and-documents.md)
+[Guide home](README.md) · Previous: [Part 18, Processes and documents](part18-processes-and-documents.md) · Next: [Part 20, Capstones](part20-capstones.md)
 
 An agent that works with customers and staff will meet cases it should not finish alone, and people whose decisions are
 worth learning from. The chapters in this part follow one case: chapter 107 puts work in front of reviewers, chapter 108
@@ -428,3 +428,5 @@ Chapter 109:
 
 Chapters 107 to 109 together:
 - What does a reviewer need to decide in under a minute, and where do their corrections go?
+
+**Next:** [Part 20, Capstones](part20-capstones.md): workflows that combine earlier chapters.

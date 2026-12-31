@@ -540,3 +540,8 @@ Chapter 118:
 - gemma3 is the fastest model and passes 24 of 30 cases with adapters. Why is it left out of the fallback order?
 - Why does the adapter loader reject an unknown field instead of ignoring it?
 - What does a 5 of 6 cell tell you, and what would you need before choosing between two models on it?
+
+Chapters 115 to 118 together:
+- Where does a user's data end up, and how do you know your model saw the whole prompt?
+
+**Next:** [Part 24, Evaluation in depth](part24-evaluation-in-depth.md): whether your evaluation scores can be trusted.

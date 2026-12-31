@@ -15,7 +15,7 @@ it. Everything runs with scripted replies, and the tests never touch a network.
 flowchart LR
     H["human labels<br/>119 lab dataset, 129 annotation workflow"] --> J["check the judges<br/>119 calibration, 120 bias probes"]
     J --> T["test sets<br/>123 coverage and slices, 124 synthetic cases,<br/>125 contamination checks"]
-    T --> R["run evals<br/>121 simulated users"]
+    T --> R["run evals<br/>121 simulated users, 122 scoring conversations"]
     R --> A["analyze<br/>126 statistics, 127 nondeterminism,<br/>130 pairwise arena"]
     A --> G["128 CI gate<br/>131 eval program"]
     G --> S{"ship or hold"}
@@ -27,6 +27,18 @@ flowchart LR
 ```
 
 Every box has a sample; the numbers are chapter numbers.
+
+## Study stages
+
+Another way through the part: five stages, each ending in a question to answer before you go on.
+
+| Stage | Read | The question to end with |
+|---|---|---|
+| 1. Trusting the measurement | 129, 119, 120 | How well does your judge agree with people, and which biases did you test? |
+| 2. Deciding what to test | 123, 124, 125 | Which slices have too few cases, and how do you know no test case leaked into the system? |
+| 3. Conversations | 121, 122 | Is a failure the agent's fault or the simulator's, and how would you tell? |
+| 4. Numbers you can act on | 126, 127, 130 | How many cases do you need to trust a 3-point gain, and why compare on the same cases? |
+| 5. Making it routine | 128, 131 | What blocks a merge, what blocks a release, and who may change the baseline? |
 
 ---
 

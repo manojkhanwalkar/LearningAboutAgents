@@ -5,7 +5,7 @@
 
 Numbers in parentheses are chapter numbers; the [chapter map](README.md#chapter-map) says which part each one is in.
 
-The 46 chapters are variations on a handful of ideas. Once you can see these, each new pattern reads as a
+The chapters are variations on a handful of ideas. Once you can see these, each new pattern reads as a
 recombination of them rather than something to memorise.
 
 **1. The model predicts text; it doesn't look things up.** An LLM turns the prompt into tokens, computes a

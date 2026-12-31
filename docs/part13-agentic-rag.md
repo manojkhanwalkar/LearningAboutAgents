@@ -533,3 +533,5 @@ flowchart TD
 - Which side does a contradiction the report leaves out prefer, where in the code is that decided, and what does code not check about a line the model wrote?
 - What stops `web-2` from putting `p-fake-1` in the report?
 - Why does the run stop after two follow-up rounds, and where do gaps still open at that point go?
+
+**Next:** [Part 14, Swarms](part14-swarms.md): agents that coordinate with no lead agent.

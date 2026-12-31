@@ -684,3 +684,5 @@ Chapter 114:
 
 Chapters 110 to 114 together:
 - What would leak between customers in your design, and how fast can you stop a misbehaving tool?
+
+**Next:** [Part 23, Privacy and local models](part23-privacy-and-local-models.md): keeping personal data contained, and running on your own models.
