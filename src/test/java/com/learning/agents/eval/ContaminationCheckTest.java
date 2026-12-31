@@ -442,6 +442,50 @@ class ContaminationCheckTest {
   }
 
   @Test
+  void leakInCompactOrDisguisedTextIsStillFound() {
+    var ps = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+    var zeroWidth = Character.toString(0x200B);
+    var lineSeparator = Character.toString(0x2028);
+    var missed = new ArrayList<String>();
+    for (var testCase : FROZEN) {
+      var q = testCase.question();
+      var forms =
+          Map.of(
+              "json", "{\"q\":\"" + q + "\",\"a\":\"ok\"}",
+              "csv", "id1," + q + ",ok",
+              "prefix", "Q:" + q,
+              "zero-width", q.replace(" ", " " + zeroWidth),
+              "separator", q.replace(" ", lineSeparator),
+              "next-line", q.replace(" ", Character.toString(0x85)));
+      for (var form : forms.entrySet()) {
+        var leaky = List.of(target(Kind.PROMPT, "p", form.getValue()));
+        if (ContaminationCheck.run(List.of(testCase), Map.of(), leaky, MODEL, ps) != 1) {
+          missed.add(form.getKey() + " " + testCase.id());
+        }
+      }
+    }
+    assertEquals(List.of(), missed);
+  }
+
+  @Test
+  void tieWithRegressionCaseDoesNotHideFrozenLeak() {
+    var frozen = caseWith("zz-1", "Can I return the broken lamp for a refund without receipt", "x");
+    var twin = caseWith("aa-1", frozen.question(), "x");
+    var paraphrase =
+        List.of(
+            target(
+                Kind.PROMPT,
+                "p",
+                "Without the receipt, refund for broken lamp: can I return?"));
+    var ps = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+    assertEquals(1, ContaminationCheck.run(List.of(frozen), Map.of(), paraphrase, MODEL, ps));
+    assertEquals(
+        1,
+        ContaminationCheck.run(
+            List.of(frozen), Map.of("regression", List.of(twin)), paraphrase, MODEL, ps));
+  }
+
+  @Test
   void printedNamesAreFlattenedAndCapped() {
     var out = new ByteArrayOutputStream();
     var ps = new PrintStream(out, true, StandardCharsets.UTF_8);

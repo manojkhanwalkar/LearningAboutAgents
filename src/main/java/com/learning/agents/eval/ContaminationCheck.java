@@ -156,7 +156,9 @@ public final class ContaminationCheck {
   private static final int EXCERPT_NAME = 60;
   private static final Pattern CANARY_SHAPE = Pattern.compile("CANARY-[0-9a-f]{16}");
   private static final Pattern ID_SHAPE = Pattern.compile("[\\p{L}\\p{N}_-]+");
-  private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+  private static final double TIE_MARGIN = 1e-6;
+  private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}\\x85]+");
+  private static final Pattern FORMAT = Pattern.compile("\\p{Cf}");
   private static final Pattern PUNCTUATION = Pattern.compile("[\\p{P}\\p{S}]");
   private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
 
@@ -413,12 +415,14 @@ public final class ContaminationCheck {
   }
 
   /**
-   * Lower-cases (root locale), applies NFKC, strips punctuation and symbols, collapses whitespace
-   * and returns the words. Linear in the text length.
+   * Lower-cases (root locale), applies NFKC, removes format characters such as the zero-width
+   * space, turns punctuation and symbols into spaces, so that compact JSON or CSV does not glue
+   * words together, and returns the words between Unicode white space and separators. Linear in the
+   * text length.
    */
   static List<String> words(String text) {
     var folded = Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
-    var stripped = PUNCTUATION.matcher(folded).replaceAll("");
+    var stripped = PUNCTUATION.matcher(FORMAT.matcher(folded).replaceAll("")).replaceAll(" ");
     var words = new ArrayList<String>();
     WHITESPACE.splitAsStream(stripped.strip()).filter(w -> !w.isEmpty()).forEach(words::add);
     return words;
@@ -604,22 +608,22 @@ public final class ContaminationCheck {
         int length = Math.min(PASSAGE_WORDS, words.size() - start);
         var vector = unit(embed(model, join(words, start, length)));
         count++;
-        int bestAt = -1;
+        var scores = new double[caseVectors.size()];
         double bestScore = -1;
-        for (int i = 0; i < caseVectors.size(); i++) {
-          double score = (dot(vector, caseVectors.get(i)) + 1) / 2;
-          if (score > bestScore) {
-            bestScore = score;
-            bestAt = i;
-          }
+        for (int i = 0; i < scores.length; i++) {
+          scores[i] = (dot(vector, caseVectors.get(i)) + 1) / 2;
+          bestScore = Math.max(bestScore, scores[i]);
         }
-        if (bestAt >= 0 && bestScore >= threshold) {
-          var id = caseIds.get(bestAt);
-          final double finalScore = bestScore;
-          final int size = length;
+        // Every case that ties with the best: a regression twin must not hide a frozen case.
+        for (int i = 0; i < scores.length; i++) {
+          if (scores[i] < threshold || scores[i] < bestScore - TIE_MARGIN) {
+            continue;
+          }
+          var id = caseIds.get(i);
           best.merge(
               id,
-              new Hit(Detector.EMBEDDING, target.kind(), target.name(), id, size, finalScore, ""),
+              new Hit(
+                  Detector.EMBEDDING, target.kind(), target.name(), id, length, scores[i], ""),
               (old, now) -> now.score() > old.score() ? now : old);
         }
         if (start + PASSAGE_WORDS >= words.size()) {
