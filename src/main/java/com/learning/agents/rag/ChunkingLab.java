@@ -350,9 +350,13 @@ public class ChunkingLab {
 
   /**
    * Answers {@code question} from {@code chunks} already retrieved, with chapter 12's grounded
-   * prompt ({@link RagAgent#prompt}), one {@code <doc>} per distinct context.
+   * prompt ({@link RagAgent#prompt}), one {@code <doc>} per distinct context. With no chunks it
+   * returns {@link RagAgent#NO_ANSWER} without a model call.
    */
   static String answer(Function<String, String> llm, String question, List<Chunk> chunks) {
+    if (chunks.isEmpty()) {
+      return RagAgent.NO_ANSWER;
+    }
     var hits =
         chunks.stream()
             .map(c -> new KeywordRetriever.Doc(c.docId(), c.context()))

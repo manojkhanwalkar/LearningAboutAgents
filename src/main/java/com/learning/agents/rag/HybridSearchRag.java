@@ -146,19 +146,10 @@ public class HybridSearchRag {
     return new Rankings(byKeyword, byVector, RankFusion.rrf(List.of(byKeyword, byVector), RRF_K));
   }
 
-  /**
-   * The share of {@code relevant} ids found in the first {@code k} of {@code ranking}; 1 when
-   * nothing is relevant.
-   */
-  static double recallAt(int k, List<String> ranking, Set<String> relevant) {
-    long found = ranking.stream().limit(k).filter(relevant::contains).count();
-    return relevant.isEmpty() ? 1.0 : found / (double) relevant.size();
-  }
-
   /** Mean recall@{@link #TOP} of {@code method} over {@code queries}. */
   static double meanRecall(List<Labelled> queries, Function<String, List<String>> method) {
     return queries.stream()
-        .mapToDouble(q -> recallAt(TOP, method.apply(q.query()), q.relevant()))
+        .mapToDouble(q -> RetrievalMetrics.recallAt(TOP, method.apply(q.query()), q.relevant()))
         .average()
         .orElse(0);
   }

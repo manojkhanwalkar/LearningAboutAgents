@@ -23,10 +23,10 @@ class HybridSearchRagTest {
 
   @Test
   void recallCountsRelevantIdsInTheTopK() {
-    assertEquals(1.0, HybridSearchRag.recallAt(3, List.of("x", "a", "y"), Set.of("a")));
-    assertEquals(0.0, HybridSearchRag.recallAt(1, List.of("x", "a"), Set.of("a")));
-    assertEquals(0.5, HybridSearchRag.recallAt(3, List.of("a"), Set.of("a", "b")));
-    assertEquals(1.0, HybridSearchRag.recallAt(3, List.of(), Set.of()));
+    assertEquals(1.0, RetrievalMetrics.recallAt(3, List.of("x", "a", "y"), Set.of("a")));
+    assertEquals(0.0, RetrievalMetrics.recallAt(1, List.of("x", "a"), Set.of("a")));
+    assertEquals(0.5, RetrievalMetrics.recallAt(3, List.of("a"), Set.of("a", "b")));
+    assertEquals(1.0, RetrievalMetrics.recallAt(3, List.of(), Set.of()));
   }
 
   @Test
@@ -38,9 +38,9 @@ class HybridSearchRagTest {
 
     assertTrue(hybrid > keyword && hybrid > vector, keyword + " " + vector + " " + hybrid);
     for (var q : queries) {
-      double h = HybridSearchRag.recallAt(3, RAG.hybridRanking(q.query()), q.relevant());
-      assertTrue(h >= HybridSearchRag.recallAt(3, RAG.keywordRanking(q.query()), q.relevant()));
-      assertTrue(h >= HybridSearchRag.recallAt(3, RAG.vectorRanking(q.query()), q.relevant()));
+      double h = RetrievalMetrics.recallAt(3, RAG.hybridRanking(q.query()), q.relevant());
+      assertTrue(h >= RetrievalMetrics.recallAt(3, RAG.keywordRanking(q.query()), q.relevant()));
+      assertTrue(h >= RetrievalMetrics.recallAt(3, RAG.vectorRanking(q.query()), q.relevant()));
     }
   }
 
@@ -48,11 +48,11 @@ class HybridSearchRagTest {
   void labelledQueriesAreWhatTheySayTheyAre() {
     for (var q : HybridSearchRag.QUERIES) {
       boolean byKeyword =
-          1.0 == HybridSearchRag.recallAt(3, RAG.keywordRanking(q.query()), q.relevant());
+          1.0 == RetrievalMetrics.recallAt(3, RAG.keywordRanking(q.query()), q.relevant());
       boolean byVector =
-          1.0 == HybridSearchRag.recallAt(3, RAG.vectorRanking(q.query()), q.relevant());
+          1.0 == RetrievalMetrics.recallAt(3, RAG.vectorRanking(q.query()), q.relevant());
       boolean byHybrid =
-          1.0 == HybridSearchRag.recallAt(3, RAG.hybridRanking(q.query()), q.relevant());
+          1.0 == RetrievalMetrics.recallAt(3, RAG.hybridRanking(q.query()), q.relevant());
       boolean asLabelled =
           switch (q.foundBy()) {
             case KEYWORD_ONLY -> byKeyword && !byVector;
@@ -171,5 +171,14 @@ class HybridSearchRagTest {
       nb += b[i] * b[i];
     }
     return dot / Math.sqrt(na * nb);
+  }
+
+  @Test
+  void anIdRankedTwiceCountsOnce() {
+    var queries =
+        List.of(
+            new HybridSearchRag.Labelled("q", Set.of("a", "b"), HybridSearchRag.FoundBy.BOTH));
+
+    assertEquals(1.0, HybridSearchRag.meanRecall(queries, q -> List.of("a", "a", "b")));
   }
 }
