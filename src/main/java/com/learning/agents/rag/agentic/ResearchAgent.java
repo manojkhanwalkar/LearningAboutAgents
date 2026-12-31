@@ -147,6 +147,8 @@ public class ResearchAgent {
    * @param invalidCitations citations removed because the id is in no note
    * @param phases calls and tokens per phase: plan, research, gap_check, write
    * @param trace a readable account of the run
+   * @param interrupted true if the caller was interrupted: no further model call was started and
+   *     {@code report} is usually empty
    */
   record Run(
       String question,
@@ -160,7 +162,8 @@ public class ResearchAgent {
       int uncitedClaims,
       int invalidCitations,
       List<Phase> phases,
-      List<String> trace) {}
+      List<String> trace,
+      boolean interrupted) {}
 
   private record Worker(String question, List<Note> notes, Map<String, Hit> seen, boolean failed) {}
 
@@ -326,7 +329,10 @@ public class ResearchAgent {
 
   // ---- the run
 
-  /** Runs the whole pipeline for {@code question}. */
+  /**
+   * Runs the whole pipeline for {@code question}. If the calling thread is interrupted, the run ends
+   * with what was gathered and the interrupt flag stays set.
+   */
   Run research(String question) {
     var trace = new ArrayList<String>();
     var plan = new ObservedLlm(llm, Integer.MAX_VALUE);
@@ -334,8 +340,11 @@ public class ResearchAgent {
     var check = new ObservedLlm(llm, Integer.MAX_VALUE);
     var write = new ObservedLlm(llm, Integer.MAX_VALUE);
 
-    var asked = new ArrayList<>(parseQuestions(plan.apply(planPrompt(question)), question));
-    trace.add("plan: " + asked.size() + " sub-questions");
+    var asked = new ArrayList<String>();
+    if (!Thread.currentThread().isInterrupted()) {
+      asked.addAll(parseQuestions(plan.apply(planPrompt(question)), question));
+      trace.add("plan: " + asked.size() + " sub-questions");
+    }
     var notes = new ArrayList<Note>();
     var evidence = new LinkedHashMap<String, Hit>();
     var contradictions = new LinkedHashMap<String, Contradiction>();
@@ -346,7 +355,7 @@ public class ResearchAgent {
     int rounds = 0;
     int firstOfRound = 0;
     var gaps = List.<String>of();
-    while (true) {
+    while (!Thread.currentThread().isInterrupted()) {
       var batch = List.copyOf(asked.subList(firstOfRound, asked.size()));
       var results = researchAll(batch, firstOfRound, work, registry);
       for (Worker w : results) {
@@ -363,6 +372,9 @@ public class ResearchAgent {
               results.stream().mapToInt(w -> w.notes().size()).sum(),
               results.stream().filter(Worker::failed).count()));
 
+      if (Thread.currentThread().isInterrupted()) {
+        break;
+      }
       String verdict = check.apply(gapPrompt(asked, notes, evidence));
       for (Contradiction c : parseContradictions(verdict, notes)) {
         if (contradictions.size() < MAX_CONTRADICTIONS) {
@@ -372,7 +384,7 @@ public class ResearchAgent {
       gaps = parseGaps(verdict, asked);
       trace.add(
           "gap_check: " + gaps.size() + " gaps, " + contradictions.size() + " contradictions");
-      if (gaps.isEmpty() || rounds >= MAX_ROUNDS) {
+      if (gaps.isEmpty() || rounds >= MAX_ROUNDS || Thread.currentThread().isInterrupted()) {
         break;
       }
       rounds++;
@@ -380,16 +392,23 @@ public class ResearchAgent {
       asked.addAll(gaps);
     }
 
-    String raw = write.apply(writePrompt(question, notes, evidence, contradictions.values()));
-    var checked = checkReport(raw, notes, evidence, List.copyOf(contradictions.values()));
-    trace.add(
-        "write: "
-            + checked.claims()
-            + " claims kept, "
-            + checked.uncited()
-            + " uncited dropped, "
-            + checked.invalid()
-            + " invalid citations removed");
+    var checked = new Checked("", 0, 0, 0);
+    if (!Thread.currentThread().isInterrupted()) {
+      String raw = write.apply(writePrompt(question, notes, evidence, contradictions.values()));
+      checked = checkReport(raw, notes, evidence, List.copyOf(contradictions.values()));
+      trace.add(
+          "write: "
+              + checked.claims()
+              + " claims kept, "
+              + checked.uncited()
+              + " uncited dropped, "
+              + checked.invalid()
+              + " invalid citations removed");
+    }
+    boolean interrupted = Thread.currentThread().isInterrupted();
+    if (interrupted) {
+      trace.add("interrupted");
+    }
     return new Run(
         question,
         List.copyOf(asked),
@@ -406,7 +425,8 @@ public class ResearchAgent {
             phase("research", work),
             phase("gap_check", check),
             phase("write", write)),
-        List.copyOf(trace));
+        List.copyOf(trace),
+        interrupted);
   }
 
   private static Phase phase(String name, ObservedLlm observed) {
@@ -967,6 +987,9 @@ public class ResearchAgent {
     Run run = agent.research(question);
 
     System.out.println("Question: " + question);
+    if (run.interrupted()) {
+      System.out.println("Interrupted: the run ended early");
+    }
     System.out.println("Sub-questions:");
     for (int i = 0; i < run.subQuestions().size(); i++) {
       System.out.println("  " + (i + 1) + ". " + run.subQuestions().get(i));

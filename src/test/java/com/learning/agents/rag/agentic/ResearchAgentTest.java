@@ -649,4 +649,54 @@ class ResearchAgentTest {
     assertEquals(List.of("p-refunds"), notes.getFirst().ids());
     assertEquals("claim", notes.getFirst().text());
   }
+
+  @Test
+  void anInterruptStopsTheRunWithNoFurtherModelCalls() {
+    var caller = Thread.currentThread();
+    var interruptedAt = new AtomicInteger(-1);
+    var calls = new AtomicInteger();
+    Function<String, String> llm =
+        p -> {
+          int n = calls.incrementAndGet();
+          if (isWorker(p) && interruptedAt.compareAndSet(-1, n)) {
+            caller.interrupt();
+          }
+          return PLACEHOLDER.apply(p);
+        };
+
+    Run run;
+    boolean stillSet;
+    try {
+      run = agent(llm).research("q");
+    } finally {
+      stillSet = Thread.interrupted();
+    }
+
+    assertTrue(stillSet);
+    assertTrue(run.interrupted());
+    assertEquals("", run.report());
+    assertEquals("interrupted", run.trace().getLast());
+    assertEquals(0, run.followUpRounds());
+    assertEquals(0, run.phases().get(2).calls() + run.phases().get(3).calls());
+  }
+
+  @Test
+  void anInterruptedCallerMakesNoModelCall() {
+    var calls = new AtomicInteger();
+    Thread.currentThread().interrupt();
+    Run run;
+    try {
+      run =
+          agent(p -> {
+                calls.incrementAndGet();
+                return PLACEHOLDER.apply(p);
+              })
+              .research("q");
+    } finally {
+      Thread.interrupted();
+    }
+
+    assertEquals(0, calls.get());
+    assertTrue(run.interrupted());
+  }
 }

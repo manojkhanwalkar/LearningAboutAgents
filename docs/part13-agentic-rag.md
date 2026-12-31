@@ -426,6 +426,8 @@ flowchart TD
   Futures are read in submission order, so notes always follow sub-question order, whichever worker finishes first.
   The step is decided by the first line that starts with `NOTES:` or `ACTION:` (any case, after Markdown), not by
   the word anywhere in the reply.
+- **An interrupt ends the run.** If the calling thread is interrupted, no further model call starts: the run returns
+  the notes it has, a trace line `interrupted` and `interrupted=true`, and the interrupt flag stays set.
 - **No shared mutable state.** Each worker has its own result map and note list; the agent merges them on one thread.
   The sources are read-only after they are built, and `ops.ObservedLlm` is already thread-safe (it reserves tokens
   under a lock), so a phase's workers share one. The one shared map is the run's id registry, a `ConcurrentHashMap`.
