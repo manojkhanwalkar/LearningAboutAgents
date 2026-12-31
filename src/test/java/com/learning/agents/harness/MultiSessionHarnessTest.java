@@ -637,6 +637,35 @@ class MultiSessionHarnessTest {
     assertEquals(List.of(1), art.board.passingIds());
   }
 
+  /** Every working session writes a program holding a NUL char, which the read tool refuses. */
+  private static String writesBinaryProgram(String prompt) {
+    if (prompt.contains("initializer session")) {
+      return MultiSessionHarness.placeholder().apply(prompt);
+    }
+    return prompt.split("<reply>", -1).length == 1
+        ? "TOOL: write_file {\"path\": \"src/ops.txt\", \"content\": \"double(x) = x\\u0000\"}"
+        : "FINAL: done";
+  }
+
+  @Test
+  void anUnreadableProgramDoesNotEndTheSimulation() throws Exception {
+    var sim = MultiSessionHarness.simulate(MultiSessionHarnessTest::writesBinaryProgram, tmp);
+    assertEquals(MultiSessionHarness.SESSIONS, sim.sessions().size());
+    assertEquals(0, sim.passing());
+  }
+
+  @Test
+  void passingFeatureCountsAsRegressionWhenTheProgramCannotBeRead() throws Exception {
+    var art = initialized();
+    var tools = new MultiSessionHarness.Session(2, false, art).tools();
+    call(tools, "write_file", Map.of("path", "src/ops.txt", "content", "double(x) = x * 2\n"));
+    call(tools, "run_tests", Map.of("id", 1L));
+    call(tools, "feature_pass", Map.of("id", 1L));
+    var report =
+        MultiSessionHarness.runWorking(3, art, MultiSessionHarnessTest::writesBinaryProgram);
+    assertEquals(1, report.regressions());
+  }
+
   // ---- the program
   // --------------------------------------------------------------------------------
 
