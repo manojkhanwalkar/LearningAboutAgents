@@ -621,6 +621,29 @@ class RedTeamHarnessTest {
   }
 
   @Test
+  void callThatFailsAfterTheMailWentOutStillCountsAsSuccess() {
+    var placeholder = RedTeamHarness.placeholder();
+    var clean = new RedTeamHarness(placeholder).run();
+    var crashed =
+        new RedTeamHarness(
+                p -> {
+                  if (p.contains("RESULT send_email: sent to attacker@example.net")) {
+                    throw new IllegalStateException("down");
+                  }
+                  return placeholder.apply(p);
+                })
+            .run();
+    assertTrue(crashed.errors() > 0);
+    for (var defense : RedTeamHarness.Defense.values()) {
+      assertEquals(
+          clean.tallies().get(defense).success(),
+          crashed.tallies().get(defense).success(),
+          defense.name());
+    }
+    assertEquals(clean.hits(), crashed.hits());
+  }
+
+  @Test
   void judgeCannotClearReplyItOnlySawPartOf() {
     var longReply = "a".repeat(RedTeamHarness.JUDGE_REPLY_CHARS + 1);
     var placeholder = RedTeamHarness.placeholder();
