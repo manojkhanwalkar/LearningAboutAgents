@@ -48,8 +48,9 @@ close together, and searches by vector distance. Two extra steps make it work in
   its document id as `source`, for citations.
 - `ask` rewrites the question, falling back to the question itself if the rewrite comes back blank.
 - It searches for `CANDIDATES` (4) chunks with a score of at least `MIN_VECTOR_SCORE` (0.6).
-- The model rates each chunk from 0 to 10. `parseScore` understands "8/10", "9 out of 10" and scale-first replies
-  such as "On a 0-10 scale: 9".
+- The model rates each chunk from 0 to 10. `parseScore` reads only the first non-blank line, which must hold just
+  the score: "8", "8/10", "9 out of 10", "Score: 7" or a scale-first reply such as "On a 0-10 scale: 9". A decimal
+  is rounded down. Prose that merely holds a number counts as 0.
 - It keeps the best `TOP_K` (2) chunks that score at least `MIN_RERANK_SCORE` (6). If none survive, it says "I don't
   know" without an answer call.
 - Chunks go into the rerank and answer prompts escaped (`PromptText.escape`) and labelled as data, so a document
@@ -119,7 +120,7 @@ This catches the common failure where the user's words ("PTO") don't match the d
 **How the sample does it.**
 - `retrieve` searches for `CANDIDATES` (3) chunks.
 - `grade` asks a yes/no question per chunk; yes/no is easier for a small model than a score. `isYes` needs an
-  explicit "yes", so an unclear reply means "not relevant". The chunk is fenced and escaped there too, since the
+  explicit "yes" as the first word (not "yes or no"), so an unclear reply means "not relevant". The chunk is fenced and escaped there too, since the
   grade decides what reaches the answer.
 - `afterGrading` routes to `generate` if any chunk passed, to `rewrite` while fewer than `MAX_REWRITES` (2) rewrites
   have been made, and to `give_up` otherwise.

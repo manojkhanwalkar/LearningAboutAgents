@@ -14,6 +14,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.bsc.langgraph4j.CompiledGraph;
 import org.bsc.langgraph4j.GraphInput;
@@ -38,6 +39,10 @@ import org.bsc.langgraph4j.StateGraph;
 public class CorrectiveRagGraph {
 
   static final int MAX_REWRITES = 2;
+
+  /** A leading "yes" that is a word of its own and not half of "yes or no" or "yes/no". */
+  private static final Pattern YES =
+      Pattern.compile("yes(?![a-z])(?!\\s*(?:/|or\\b)\\s*no\\b)");
   static final int CANDIDATES = 3;
   static final double MIN_VECTOR_SCORE = 0.55;
   static final String NO_ANSWER =
@@ -82,7 +87,8 @@ public class CorrectiveRagGraph {
                                   Document: <doc>%s</doc>\
                                   """
                                       .formatted(
-                                          state.question(), PromptText.escape(chunk.text())))))
+                                          PromptText.escape(state.question()),
+                                          PromptText.escape(chunk.text())))))
                       .toList();
               return Map.of(
                   CorrectiveRagState.RELEVANT,
@@ -104,7 +110,9 @@ public class CorrectiveRagGraph {
                           using plainer or more formal words a policy document might use. Reply with the query only.
                           Question: %s\
                           """
-                              .formatted(state.query(), state.question()))
+                              .formatted(
+                                  PromptText.escape(state.query()),
+                                  PromptText.escape(state.question())))
                       .strip();
               if (query.isBlank()) {
                 query = state.question(); // never search with a blank query
@@ -124,7 +132,8 @@ public class CorrectiveRagGraph {
                   state.relevant().stream()
                       .map(c ->
                           "<doc source=\"%s\">%s</doc>"
-                              .formatted(c.source(), PromptText.escape(c.text())))
+                              .formatted(
+                                  RagAgent.escapeId(c.source()), PromptText.escape(c.text())))
                       .collect(Collectors.joining("\n"));
               String answer =
                   llm.apply(
@@ -134,7 +143,7 @@ public class CorrectiveRagGraph {
                       %s
                       Question: %s\
                       """
-                          .formatted(context, state.question()));
+                          .formatted(context, PromptText.escape(state.question())));
               return Map.of(
                   CorrectiveRagState.ANSWER,
                   answer.strip(),
@@ -173,11 +182,13 @@ public class CorrectiveRagGraph {
   }
 
   /**
-   * True if the grader's reply starts with "yes"; anything else, including an unclear reply, means
-   * not relevant.
+   * True if the first word of the grader's reply is "yes" and no "or no" or "/no" follows it;
+   * anything else, including an unclear reply, means not relevant.
    */
   static boolean isYes(String reply) {
-    return reply.strip().toLowerCase(Locale.ROOT).replaceAll("^[^a-z]+", "").startsWith("yes");
+    String words =
+        reply.toLowerCase(Locale.ROOT).replaceAll("[*_`]", "").replaceAll("^[^a-z]+", "");
+    return YES.matcher(words).lookingAt();
   }
 
   /**

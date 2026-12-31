@@ -47,9 +47,18 @@ public class EmbeddingRagAgent {
   static final int MIN_RERANK_SCORE = 6;
   static final String NO_ANSWER = "I don't know: none of the documents cover that.";
 
-  private static final Pattern NUMBER = Pattern.compile("\\d{1,3}");
-  private static final Pattern OUT_OF_TEN =
-      Pattern.compile("(\\d{1,3})\\s*(?:/|out of)\\s*10\\b", Pattern.CASE_INSENSITIVE);
+  /**
+   * A whole score line: an optional "Score:", "Rating:" or scale-first lead-in, a number from 0 to
+   * 10, then an optional "/10" or "out of 10" and punctuation.
+   */
+  private static final Pattern SCORE_LINE =
+      Pattern.compile(
+          "(?:(?:score|rating)\\s*[:=]?\\s*"
+              + "|(?:on a (?:scale of )?0\\s*(?:\\p{Pd}|to)\\s*10(?: scale)?|out of 10)\\s*[,:]?\\s*"
+              + "(?:i(?:'d| would) (?:say|give it|rate it)(?: an?)?\\s*)?)?"
+              + "(10(?:\\.0+)?|\\d(?:\\.\\d+)?)"
+              + "(?:\\s*(?:/|out of)\\s*10)?[.!]*",
+          Pattern.CASE_INSENSITIVE);
 
   /** A chunk with the relevance score (0-10) the LLM gave it. */
   record Ranked(Chunk chunk, int score) {}
@@ -82,7 +91,7 @@ public class EmbeddingRagAgent {
                 Rewrite the question as a short search query of key terms. Reply with the query only.
                 Question: %s\
                 """
-                    .formatted(question))
+                    .formatted(PromptText.escape(question)))
             .strip();
     if (query.isBlank()) {
       query =
@@ -104,7 +113,9 @@ public class EmbeddingRagAgent {
         kept.stream()
             .map(r ->
                 "<doc source=\"%s\">%s</doc>"
-                    .formatted(r.chunk().source(), PromptText.escape(r.chunk().text())))
+                    .formatted(
+                        RagAgent.escapeId(r.chunk().source()),
+                        PromptText.escape(r.chunk().text())))
             .collect(Collectors.joining("\n"));
     String answer =
         llm.apply(
@@ -115,7 +126,7 @@ public class EmbeddingRagAgent {
             %s
             Question: %s\
             """
-                .formatted(NO_ANSWER, context, question));
+                .formatted(NO_ANSWER, context, PromptText.escape(question)));
     return new Answer(answer.strip(), query, kept);
   }
 
@@ -133,26 +144,23 @@ public class EmbeddingRagAgent {
             Question: %s
             Passage: <doc>%s</doc>\
             """
-                .formatted(question, PromptText.escape(chunk.text())));
+                .formatted(PromptText.escape(question), PromptText.escape(chunk.text())));
     return parseScore(reply).orElse(0);
   }
 
   /**
-   * Reads the score from a reply. "8/10" and "8 out of 10" give 8; otherwise the <em>last</em>
-   * number wins, because models put the scale first ("On a 0-10 scale: 9", "Out of 10, I'd say 2").
-   * Capped at 10.
+   * Reads the score from the first non-blank line of a reply, which must hold nothing but the score:
+   * "8", "8/10", "9 out of 10", "Score: 7" or a scale-first reply such as "On a 0-10 scale: 9".
+   * Markdown emphasis is ignored and a decimal is rounded down. Anything else, such as prose that
+   * merely holds a number, is empty, so it cannot keep a chunk.
    */
   static Optional<Integer> parseScore(String reply) {
-    var outOfTen = OUT_OF_TEN.matcher(reply);
-    if (outOfTen.find()) {
-      return Optional.of(Math.min(10, Integer.parseInt(outOfTen.group(1))));
-    }
-    var numbers = NUMBER.matcher(reply);
-    Integer last = null;
-    while (numbers.find()) {
-      last = Integer.parseInt(numbers.group());
-    }
-    return Optional.ofNullable(last).map(n -> Math.min(10, n));
+    String line =
+        reply.lines().filter(l -> !l.isBlank()).findFirst().orElse("").replaceAll("[*_`]", "");
+    var score = SCORE_LINE.matcher(line.strip());
+    return score.matches()
+        ? Optional.of((int) Double.parseDouble(score.group(1)))
+        : Optional.empty();
   }
 
   private static Map<String, String> handbook() {

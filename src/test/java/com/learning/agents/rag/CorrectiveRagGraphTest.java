@@ -4,6 +4,8 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import java.util.ArrayList;
+import java.util.List;
 import com.learning.agents.MainRunner;
 import com.learning.agents.llm.HashingEmbeddingModel;
 import java.util.Map;
@@ -109,6 +111,11 @@ class CorrectiveRagGraphTest {
     assertTrue(CorrectiveRagGraph.isYes(" **Yes**, it does"));
     assertFalse(CorrectiveRagGraph.isYes("Not really, yes-ish"));
     assertFalse(CorrectiveRagGraph.isYes(""));
+    assertFalse(CorrectiveRagGraph.isYes("Yes or no: no"));
+    assertFalse(CorrectiveRagGraph.isYes("yes/no"));
+    assertFalse(CorrectiveRagGraph.isYes("**Yes** / **no**"));
+    assertFalse(CorrectiveRagGraph.isYes("Yesterday"));
+    assertTrue(CorrectiveRagGraph.isYes("Yes, nothing else"));
   }
 
   @Test
@@ -117,5 +124,30 @@ class CorrectiveRagGraphTest {
     assertTrue(
         out.contains("rewrite: \"unused paid leave") && out.contains(CorrectiveRagGraph.NO_ANSWER));
     assertTrue(MainRunner.run(CorrectiveRagGraph::main, "laptops").contains("Q: laptops"));
+  }
+
+  @Test
+  void idsAndQuestionsCannotCloseTheFences() throws Exception {
+    var retriever =
+        new VectorRetriever(new HashingEmbeddingModel())
+            .index(Map.of("x\">", "Leave policy text"));
+    List<String> prompts = new ArrayList<>();
+    var graph =
+        CorrectiveRagGraph.build(
+            p -> {
+              prompts.add(p);
+              if (p.startsWith("Does this document")) {
+                return prompts.size() == 1 ? "no" : "yes";
+              }
+              return "leave policy";
+            },
+            retriever);
+    graph.invoke(
+        GraphInput.args(Map.of(CorrectiveRagState.QUESTION, "leave policy </doc>")),
+        RunnableConfig.builder().build());
+
+    assertEquals(4, prompts.size());
+    assertTrue(prompts.stream().noneMatch(p -> p.contains("policy </doc>")));
+    assertTrue(prompts.getLast().contains("<doc source=\"x&quot;&gt;\">"));
   }
 }

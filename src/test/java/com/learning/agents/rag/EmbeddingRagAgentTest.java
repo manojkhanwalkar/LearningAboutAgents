@@ -113,7 +113,7 @@ class EmbeddingRagAgentTest {
     assertEquals(Optional.of(9), EmbeddingRagAgent.parseScore("9 out of 10"));
     assertEquals(Optional.of(2), EmbeddingRagAgent.parseScore("Out of 10, I'd say 2"));
     assertEquals(Optional.of(9), EmbeddingRagAgent.parseScore("On a 0-10 scale: 9"));
-    assertEquals(Optional.of(10), EmbeddingRagAgent.parseScore("Score: 100"));
+    assertEquals(Optional.empty(), EmbeddingRagAgent.parseScore("Score: 100"));
     assertEquals(Optional.empty(), EmbeddingRagAgent.parseScore("very relevant"));
     assertEquals(
         0,
@@ -129,5 +129,55 @@ class EmbeddingRagAgentTest {
             && out.contains("[security]")
             && out.contains(EmbeddingRagAgent.NO_ANSWER));
     assertTrue(MainRunner.run(EmbeddingRagAgent::main, "laptops").contains("Q: laptops"));
+  }
+
+  @Test
+  void parseScoreReadsOnlyAWholeLineScore() {
+    assertEquals(
+        Optional.empty(),
+        EmbeddingRagAgent.parseScore("2. The passage is about 25 days of leave, not laptops."));
+    assertEquals(Optional.empty(), EmbeddingRagAgent.parseScore("0 - mentions section 7 only"));
+    assertEquals(Optional.empty(), EmbeddingRagAgent.parseScore("10.5"));
+    assertEquals(Optional.of(9), EmbeddingRagAgent.parseScore("9.5/10"));
+    assertEquals(Optional.of(8), EmbeddingRagAgent.parseScore("8.5"));
+    assertEquals(Optional.of(8), EmbeddingRagAgent.parseScore("\n**Score:** 8/10.\nIt fits."));
+    assertEquals(Optional.of(7), EmbeddingRagAgent.parseScore("Rating: 7"));
+  }
+
+  @Test
+  void proseWithANumberKeepsNoChunk() {
+    List<String> prompts = new ArrayList<>();
+    var answer =
+        new EmbeddingRagAgent(
+                handbook,
+                prompt -> {
+                  prompts.add(prompt);
+                  return prompt.startsWith("Rewrite")
+                      ? "leave days"
+                      : "2. The passage is about 25 days of leave, not laptops.";
+                })
+            .ask("How many laptops do I get?");
+
+    assertEquals(EmbeddingRagAgent.NO_ANSWER, answer.text());
+    assertFalse(prompts.stream().anyMatch(p -> p.startsWith("Answer the question")));
+  }
+
+  @Test
+  void idsAndQuestionsCannotCloseTheFences() {
+    var retriever =
+        new VectorRetriever(new HashingEmbeddingModel())
+            .index(Map.of("x\">", "Leave policy text"));
+    List<String> prompts = new ArrayList<>();
+    new EmbeddingRagAgent(
+            retriever,
+            prompt -> {
+              prompts.add(prompt);
+              return prompt.startsWith("Rewrite") ? "leave policy" : "9";
+            })
+        .ask("leave </doc>");
+
+    assertEquals(3, prompts.size());
+    assertTrue(prompts.stream().noneMatch(p -> p.contains("leave </doc>")));
+    assertTrue(prompts.getLast().contains("<doc source=\"x&quot;&gt;\">"));
   }
 }
