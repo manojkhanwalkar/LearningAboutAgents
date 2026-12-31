@@ -3,7 +3,6 @@ package com.learning.agents.ingest;
 import com.learning.agents.ingest.ParsedDocument.Kind;
 import com.learning.agents.ingest.ParsedDocument.Section;
 import java.awt.image.BufferedImage;
-import java.io.ByteArrayInputStream;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -19,6 +18,7 @@ import java.util.Optional;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.DataFormatException;
 import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 import org.apache.pdfbox.Loader;
@@ -73,7 +73,6 @@ public final class PdfExtractor implements Extractor {
   /** How far back from a {@code stream} keyword its dictionary is looked for. */
   private static final int MAX_DICTIONARY_BYTES = 64 * 1024;
 
-  private static final Pattern OBJECT_START = Pattern.compile("\\d+\\s+\\d+\\s+obj");
   private static final Pattern IMAGE_SUBTYPE = Pattern.compile("/Subtype\\s*/Image");
   private static final Pattern NAME_ESCAPE = Pattern.compile("#([0-9A-Fa-f]{2})");
   private static final Pattern CELL_SPLIT = Pattern.compile("\\s*\\t\\s*");
@@ -302,13 +301,41 @@ public final class PdfExtractor implements Extractor {
   }
 
   /**
+   * Like {@link #inflatedTotal}, for the body at {@code from} in the raw file. The inflater and the
+   * buffer are shared and nothing is copied, so a file full of {@code stream} keywords costs little.
+   */
+  private static long rawInflatedTotal(
+      Inflater inflater, byte[] buffer, byte[] bytes, int from, long total, long cap) {
+    int start = Math.min(from + 2, bytes.length);
+    long sum = total;
+    inflater.reset();
+    inflater.setInput(bytes, start, bytes.length - start);
+    try {
+      int read;
+      while (sum <= cap && (read = inflater.inflate(buffer)) > 0) {
+        sum += read;
+      }
+    } catch (DataFormatException e) {
+      // Not (or no longer) a deflate stream: keep what it gave.
+    }
+    return sum;
+  }
+
+  /**
    * Whether the zlib bodies found in the raw file, images aside, inflate to more than {@code cap}
    * bytes in all. This runs before the parser, which decodes some streams as it loads.
    */
   static boolean rawDecodedBytesOver(byte[] bytes, long cap) {
     String text = new String(bytes, StandardCharsets.ISO_8859_1);
     long total = 0;
+    int previous = 0;
+    var inflater = new Inflater(true);
+    var buffer = new byte[8192];
+    try {
     for (int at = text.indexOf("stream"); at >= 0; at = text.indexOf("stream", at + 6)) {
+      // A dictionary lies after the keyword before it, so each byte is looked at only once.
+      int since = previous;
+      previous = at + 6;
       if (text.startsWith("end", at - 3)) {
         continue;
       }
@@ -320,25 +347,28 @@ public final class PdfExtractor implements Extractor {
         body++;
       }
       // Method 8 (deflate) in the first byte, or nothing PDFBox would inflate.
-      if (body >= bytes.length || (bytes[body] & 0x0f) != 8 || isImage(text, at)) {
+      if (body >= bytes.length || (bytes[body] & 0x0f) != 8 || isImage(text, since, at)) {
         continue;
       }
-      total = inflatedTotal(new ByteArrayInputStream(bytes, body, bytes.length - body), total, cap);
+      total = rawInflatedTotal(inflater, buffer, bytes, body, total, cap);
       if (total > cap) {
         return true;
       }
     }
     return false;
+    } finally {
+      inflater.end();
+    }
   }
 
-  /** Whether the dictionary before the {@code stream} keyword at {@code at} is an image's. */
-  private static boolean isImage(String text, int at) {
-    String before = text.substring(Math.max(0, at - MAX_DICTIONARY_BYTES), at);
-    var start = OBJECT_START.matcher(before);
-    int from = -1;
-    while (start.find()) {
-      from = start.end();
-    }
+  /**
+   * Whether the dictionary before the {@code stream} keyword at {@code at} is an image's. Only the
+   * text from {@code since} (the end of the keyword before) is read; a dictionary not found there is
+   * not an image, so its stream is counted.
+   */
+  private static boolean isImage(String text, int since, int at) {
+    String before = text.substring(Math.max(since, at - MAX_DICTIONARY_BYTES), at);
+    int from = objectStartEnd(before);
     if (from < 0) {
       return false;
     }
@@ -350,6 +380,32 @@ public final class PdfExtractor implements Extractor {
     return IMAGE_SUBTYPE.matcher(dictionary).find()
         && !dictionary.contains("/XRef")
         && !dictionary.contains("/ObjStm");
+  }
+
+  /** The end of the last {@code <number> <number> obj} in {@code text}, or -1. */
+  private static int objectStartEnd(String text) {
+    for (int obj = text.lastIndexOf("obj"); obj >= 0; obj = text.lastIndexOf("obj", obj - 1)) {
+      int i = skipBack(text, obj, false);
+      int generation = skipBack(text, i, true);
+      int gap = skipBack(text, generation, false);
+      if (i < obj && generation < i && gap < generation && skipBack(text, gap, true) < gap) {
+        return obj + 3;
+      }
+    }
+    return -1;
+  }
+
+  /** Where the run of digits (or else of white space) that ends at {@code end} starts. */
+  private static int skipBack(String text, int end, boolean digits) {
+    int i = end;
+    while (i > 0) {
+      char c = text.charAt(i - 1);
+      if (digits ? c < '0' || c > '9' : " \t\n\f\r".indexOf(c) < 0) {
+        break;
+      }
+      i--;
+    }
+    return i;
   }
 
   private static String meta(String value) {

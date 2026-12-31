@@ -4,6 +4,7 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.ingest.ParsedDocument.Section;
@@ -14,6 +15,7 @@ import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
 import java.util.zip.DeflaterOutputStream;
@@ -392,6 +394,19 @@ class PdfExtractorTest {
     write(file, "\nendstream\nendobj\nstartxref\n" + xref + "\n%%EOF\n");
     String issue = firstIssue(file.toByteArray());
     assertTrue(issue.startsWith("refused: streams decode"), issue);
+  }
+
+  @Test
+  void hostileKeywordsAreScannedInLinearTime() {
+    byte[] digits =
+        ("1".repeat(100_000) + "stream\nx".repeat(1_000)).getBytes(StandardCharsets.ISO_8859_1);
+    byte[] keywords = "stream\nx".repeat(250_000).getBytes(StandardCharsets.ISO_8859_1);
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(8),
+        () -> assertFalse(PdfExtractor.rawDecodedBytesOver(digits, 1 << 20)));
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(8),
+        () -> assertFalse(PdfExtractor.rawDecodedBytesOver(keywords, 1 << 20)));
   }
 
   private static void write(ByteArrayOutputStream out, String text) {
