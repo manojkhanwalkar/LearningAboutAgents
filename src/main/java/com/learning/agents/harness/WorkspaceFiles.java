@@ -297,7 +297,8 @@ final class WorkspaceFiles {
 
   /**
    * Lists the regular files at or under {@code start}, sorted, never following links. At most
-   * {@value #MAX_FILES} files and {@value #MAX_DEPTH} levels are visited.
+   * {@value #MAX_FILES} files and {@value #MAX_DEPTH} levels are visited; {@link Listing#complete()}
+   * is false when that cut the walk short.
    */
   Listing files(Path start) throws ToolFailure {
     if (Files.isRegularFile(start, LinkOption.NOFOLLOW_LINKS)) {

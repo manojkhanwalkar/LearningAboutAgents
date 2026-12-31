@@ -735,7 +735,7 @@ public final class TraceDebugger {
     TOOL_ERROR,
     /** A call repeated an earlier call's tool and arguments. */
     REPEATED_CALL,
-    /** The tools that ran stopped matching the golden list. */
+    /** The tools that ran stopped matching the golden list, or the run stopped before its end. */
     OFF_GOLDEN
   }
 

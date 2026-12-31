@@ -92,6 +92,7 @@ public final class PermissionModes {
 
   private static final int CALL_CHARS = 48;
   private static final int ASK_CHARS = 200;
+  /** The most chars of a text that {@code clean} reads. */
   static final int CLEAN_INPUT_CHARS = 1_000;
   private static final Duration TIMEOUT = Duration.ofSeconds(5);
   private static final String PERMISSION_HOOK = "permissions";
