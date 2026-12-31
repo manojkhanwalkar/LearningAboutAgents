@@ -658,7 +658,8 @@ public final class ConversationEval {
    * @param baselineMean the baseline's mean over those pairs, NaN when there are none
    * @param candidateMean the candidate's mean
    * @param meanDifference the mean of candidate minus baseline
-   * @param interval the persona-level bootstrap interval of the mean difference, NaN ends when no pairs
+   * @param interval the persona-level bootstrap interval of the mean difference, NaN ends when no
+   *     pairs
    */
   public record Difference(
       String name,
@@ -703,10 +704,10 @@ public final class ConversationEval {
    * Compares a candidate with a baseline: runs are paired by persona and seed, pairs where either
    * run is invalid are dropped (and counted), and each metric gets a bootstrap interval of the mean
    * of candidate minus baseline that resamples personas ({@code Stats.clusterBootstrap} over the
-   * paired differences): the seeds of one persona are repeated runs, not independent cases. Goal completion and
-   * "clean" (no turn-level finding) are 0/1 per pair; turns to resolution covers the pairs where
-   * both runs resolved, questions asked every kept pair. With no pairs for a metric its interval is
-   * NaN and prints as {@code n/a}.
+   * paired differences): the seeds of one persona are repeated runs, not independent cases. Goal
+   * completion and "clean" (no turn-level finding) are 0/1 per pair; turns to resolution covers the
+   * pairs where both runs resolved, questions asked every kept pair. With no pairs for a metric its
+   * interval is NaN and prints as {@code n/a}.
    *
    * @param resamples bootstrap resamples (at most {@code Stats.MAX_RESAMPLES})
    * @param confidence the interval's confidence, for example 0.95

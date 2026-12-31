@@ -685,10 +685,10 @@ public final class EvalProgram {
         paired(
             d,
             "judged good replies (kappa " + Stats.number(calibration.kappa(), 2) + ")",
-        "87",
-        Stats.rate(currentGood, diffs.size()),
-        Stats.rate(candidateGood, diffs.size()),
-        diffs.stream().mapToDouble(Double::doubleValue).toArray());
+            "87",
+            Stats.rate(currentGood, diffs.size()),
+            Stats.rate(candidateGood, diffs.size()),
+            diffs.stream().mapToDouble(Double::doubleValue).toArray());
     if (interval.high() < 0) {
       d.reasons.add(
           "judged good replies: the candidate is worse, the whole interval "

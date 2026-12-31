@@ -167,8 +167,9 @@ public final class CiEvalGate {
    *   <li>{@code release}: FULL.
    *   <li>a path under a {@code prompts/}, {@code tools/}, {@code skills/}, {@code corpus/} or
    *       {@code eval/} folder (skills and corpus are what the contamination check scans, {@code
-   *       eval} holds the gate's baseline and test sets, and the smoke tier reads neither), or a config version file (a {@code <64 hex>.json} file in a {@code config/}
-   *       or {@code configs/} folder, the layout of {@code service.ConfigRegistry}): REGRESSION.
+   *       eval} holds the gate's baseline and test sets, and the smoke tier reads neither), or a
+   *       config version file (a {@code <64 hex>.json} file in a {@code config/} or {@code
+   *       configs/} folder, the layout of {@code service.ConfigRegistry}): REGRESSION.
    *   <li>a path under {@code docs/} or a top-level {@code .md} file: documentation only.
    *   <li>any other path: SMOKE.
    * </ol>
@@ -199,8 +200,7 @@ public final class CiEvalGate {
     if (CONTROL.matcher(path).find() || path.indexOf('"') >= 0) {
       throw new IllegalArgumentException("a changed path has a control character or a quote");
     }
-    if (path.codePoints()
-        .anyMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c))) {
+    if (path.codePoints().anyMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c))) {
       // Two paths in one would hide the second one's folder.
       throw new IllegalArgumentException("a changed path has a space; separate paths with commas");
     }
@@ -1336,8 +1336,7 @@ public final class CiEvalGate {
         Path.of("src/main/resources/corpus"));
   }
 
-  static int mainRun(
-      String[] args, PrintStream out, Candidate current, Path skills, Path corpus) {
+  static int mainRun(String[] args, PrintStream out, Candidate current, Path skills, Path corpus) {
     String changed = null;
     String tierName = null;
     boolean release = false;

@@ -148,7 +148,7 @@ public final class JudgeCalibration {
     for (Item item : items) {
       verdicts.add(judge.judge(item.c(), item.output()));
     }
-    int invalid = (int) verdicts.stream().filter(v -> !v.valid()).count();
+    final int invalid = (int) verdicts.stream().filter(v -> !v.valid()).count();
     ConfusionMatrix confusion = confusion(items, verdicts, truth, null);
     var byCase = new LinkedHashMap<String, List<Integer>>();
     for (int i = 0; i < items.size(); i++) {
@@ -248,7 +248,8 @@ public final class JudgeCalibration {
    * Applies the verdict rule: recall of score 0 at or above {@link #RECALL_ZERO_MIN} makes a judge
    * "usable to catch score-0 answers", and kappa below {@link #KAPPA_MIN} means "not to tell 1 from
    * 2". Every number is printed with its sample size, and an undefined one says n/a. A judge with
-   * {@linkplain Result#tooManyInvalid too many invalid replies} gets "not usable" and neither claim.
+   * {@linkplain Result#tooManyInvalid too many invalid replies} gets "not usable" and neither
+   * claim.
    */
   static String verdictLine(Result r) {
     if (r.tooManyInvalid()) {

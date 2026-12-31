@@ -846,8 +846,7 @@ public final class AnnotationWorkflow {
   }
 
   /** Returns the screens of the disputes: the answer and the scores given, without names. */
-  static List<AnnotationConsole.Screen> rulingScreens(
-      List<Dispute> disputes, List<LabCase> cases) {
+  static List<AnnotationConsole.Screen> rulingScreens(List<Dispute> disputes, List<LabCase> cases) {
     var screens = screens(disputes.stream().map(Dispute::item).toList(), cases);
     var result = new ArrayList<AnnotationConsole.Screen>();
     for (int i = 0; i < screens.size(); i++) {
