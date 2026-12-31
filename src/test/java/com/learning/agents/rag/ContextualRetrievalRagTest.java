@@ -336,4 +336,17 @@ class ContextualRetrievalRagTest {
     assertTrue(out.contains("contextual  top 3 [beacon-pricing#r1"), out);
     assertTrue(out.contains("Question: " + ContextualRetrievalRag.DEFAULT_QUESTION), out);
   }
+
+  @Test
+  void aCacheFileThatIsNotUtf8IsIgnored(@TempDir Path dir) throws IOException {
+    Path file = dir.resolve("cache.tsv");
+    Files.write(file, new byte[] {'a', '\t', (byte) 0xff, (byte) 0xfe, '\n'});
+
+    var cache = new ContextCache(file);
+
+    assertEquals(0, cache.size());
+    cache.put("k", "v");
+    cache.save();
+    assertEquals("v", new ContextCache(file).get("k"));
+  }
 }

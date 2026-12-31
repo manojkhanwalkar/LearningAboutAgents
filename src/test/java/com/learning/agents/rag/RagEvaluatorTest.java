@@ -485,4 +485,56 @@ class RagEvaluatorTest {
     assertFalse(counting.isGrounded("q", new RagResult(longSentence, chunks, List.of())));
     assertTrue(calls.isEmpty(), "capped answers are refused without a judge call");
   }
+
+  @Test
+  void aFailingCaseLosesOnlyItself() throws Exception {
+    var evaluator =
+        new RagEvaluator(
+            p -> {
+              if (p.contains("boom")) {
+                throw new IllegalStateException("judge down");
+              }
+              return "SCORE: 2\nREASON: ok";
+            });
+    var result = new RagResult("Yes it is so [a].", List.of(chunk("a")), List.of("a"));
+    var cases = List.of(new Case("fine", List.of("a")), new Case("boom", List.of("a")));
+
+    var report = evaluator.evaluate("p", fixed(result), cases);
+
+    assertEquals(2, report.cases().size());
+    assertEquals("IllegalStateException", report.cases().get(1).failure());
+    assertNull(report.cases().getFirst().failure());
+    assertEquals(1.0, report.meanRecall());
+    assertEquals(1.0, report.mean(RagEvaluator.CaseReport::groundedness));
+    assertEquals(1, report.answered());
+    assertEquals(1, report.scored());
+    var bytes = new java.io.ByteArrayOutputStream();
+    var old = System.out;
+    System.setOut(new java.io.PrintStream(bytes, true, "UTF-8"));
+    try {
+      RagEvaluator.print(report);
+    } finally {
+      System.setOut(old);
+    }
+    String out = bytes.toString("UTF-8");
+    assertTrue(out.contains("FAILED (IllegalStateException)"), out);
+    assertTrue(out.contains("scored 1 of 2 cases"), out);
+  }
+
+  @Test
+  void anInterruptedEvaluationIsNotSwallowed() {
+    var evaluator = new RagEvaluator(p -> "SCORE: 2");
+    Function<String, RagResult> interrupted =
+        q -> {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException("cancelled");
+        };
+    try {
+      org.junit.jupiter.api.Assertions.assertThrows(
+          IllegalStateException.class,
+          () -> evaluator.evaluate("p", interrupted, List.of(new Case("q", List.of()))));
+    } finally {
+      Thread.interrupted();
+    }
+  }
 }

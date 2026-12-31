@@ -186,4 +186,16 @@ class MultiHopRagGraphTest {
     assertTrue(out.contains("Hop 2: search \"who leads Atlas\""));
     assertTrue(out.contains("Answer: Dana Ruiz manages the Atlas team"));
   }
+
+  @Test
+  void aDecoratedDoneStopsButAQuestionStartingWithDoneContinues() {
+    var oneHop = List.of(new Hop("first", List.of(), "f"));
+
+    for (String reply : List.of("NEXT: DONE.", "NEXT: DONE (the facts answer it)", "NEXT: done!")) {
+      assertEquals("done", MultiHopRagGraph.decide(reply, oneHop).reason(), reply);
+    }
+    assertEquals(
+        Optional.of("done deals of 2025"),
+        MultiHopRagGraph.decide("NEXT: done deals of 2025", oneHop).next());
+  }
 }

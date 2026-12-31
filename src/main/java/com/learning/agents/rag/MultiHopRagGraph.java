@@ -18,6 +18,7 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import java.util.stream.Collectors;
 import org.bsc.langgraph4j.CompiledGraph;
 import org.bsc.langgraph4j.GraphInput;
@@ -39,6 +40,10 @@ import org.bsc.langgraph4j.state.Channel;
  * </pre>
  */
 public class MultiHopRagGraph {
+
+  /** {@code DONE} alone or with punctuation or a note in brackets, as models write it. */
+  private static final Pattern DONE_VALUE =
+      Pattern.compile("done\\b\\W*(\\(.*\\))?\\W*", Pattern.CASE_INSENSITIVE);
 
   static final int MAX_HOPS = 3;
   static final int HITS = 3;
@@ -190,7 +195,7 @@ public class MultiHopRagGraph {
     Optional<String> next =
         Replies.lineAfter(reply, "NEXT:")
             .map(String::strip)
-            .filter(q -> !q.equalsIgnoreCase("DONE"));
+            .filter(q -> !DONE_VALUE.matcher(q).matches());
     if (next.isEmpty()) {
       return new Decision(Optional.empty(), "done");
     }

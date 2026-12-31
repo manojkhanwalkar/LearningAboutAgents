@@ -727,4 +727,16 @@ class WorkQueueSwarmTest {
     assertTrue(out.contains("T-07 was processed again"));
     assertTrue(out.contains("stopped COMPLETE"));
   }
+
+  @Test
+  void aNullReplyFailsTheTicketInsteadOfKillingTheWorker() {
+    var report =
+        swarm(prompt -> idOf(prompt).equals("T-01") ? null : OK, new Clock())
+            .run(List.of(ticket("T-01"), ticket("T-02")), true);
+
+    assertEquals(Stop.COMPLETE, report.stop());
+    assertEquals("T-01", report.deadLetters().getFirst().ticketId());
+    assertEquals("bad reply", report.deadLetters().getFirst().reason());
+    assertEquals(1, report.processed());
+  }
 }

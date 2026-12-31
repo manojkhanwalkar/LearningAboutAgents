@@ -95,7 +95,8 @@ public class RagEvaluator {
   /**
    * One question's scores. Retrieval fields are null when the question has no labelled documents
    * (there is nothing to measure against); triad and citation fields are null when the pipeline
-   * refused (there was no answer to judge).
+   * refused (there was no answer to judge). A case whose pipeline or judge threw has the exception's
+   * class name in {@code failure} and no scores.
    */
   public record CaseReport(
       String question,
@@ -109,7 +110,14 @@ public class RagEvaluator {
       Double answerRelevance,
       Double citationPrecision,
       int judgeCalls,
-      int unreadable) {}
+      int unreadable,
+      String failure) {
+
+    private static CaseReport failed(String question, String failure) {
+      return new CaseReport(
+          question, List.of(), null, null, false, null, null, List.of(), null, null, 0, 0, failure);
+    }
+  }
 
   /** One pipeline's report: every question, and the means. */
   public record Report(String name, List<CaseReport> cases) {
@@ -125,7 +133,12 @@ public class RagEvaluator {
 
     /** Cases the pipeline answered rather than refused. */
     public long answered() {
-      return cases.stream().filter(c -> !c.refused()).count();
+      return cases.stream().filter(c -> !c.refused() && c.failure() == null).count();
+    }
+
+    /** Cases that did not fail: the sample size behind the means. */
+    public long scored() {
+      return cases.stream().filter(c -> c.failure() == null).count();
     }
 
     /** Mean of a score over the answered questions, or null when there were none. */
@@ -346,11 +359,22 @@ public class RagEvaluator {
         PromptText.escape(PromptText.truncate(answer, MAX_CONTEXT_CHARS)));
   }
 
-  /** Evaluates {@code pipeline} on every case. */
+  /**
+   * Evaluates {@code pipeline} on every case. A case whose pipeline or judge throws is reported as
+   * failed and left out of the means, unless the thread is interrupted, when the exception is
+   * rethrown.
+   */
   public Report evaluate(String name, Function<String, RagResult> pipeline, List<Case> cases) {
     var reports = new ArrayList<CaseReport>();
     for (Case c : cases) {
-      reports.add(evaluateCase(pipeline.apply(c.question()), c));
+      try {
+        reports.add(evaluateCase(pipeline.apply(c.question()), c));
+      } catch (RuntimeException e) {
+        if (Thread.currentThread().isInterrupted()) {
+          throw e;
+        }
+        reports.add(CaseReport.failed(c.question(), e.getClass().getSimpleName()));
+      }
     }
     return new Report(name, reports);
   }
@@ -363,7 +387,7 @@ public class RagEvaluator {
     Double rr = labelled ? RetrievalMetrics.reciprocalRank(retrieved, c.relevant()) : null;
     if (refused(result.answer())) {
       return new CaseReport(
-          c.question(), retrieved, recall, rr, true, null, null, List.of(), null, null, 0, 0);
+          c.question(), retrieved, recall, rr, true, null, null, List.of(), null, null, 0, 0, null);
     }
 
     int calls = 0;
@@ -412,7 +436,8 @@ public class RagEvaluator {
         answerRelevance.score() / 2.0,
         citationPrecision(result.cited(), result.chunks()),
         calls,
-        unreadable);
+        unreadable,
+        null);
   }
 
   // ---- the sample: chapter 12 and chapter 15 pipelines on the same four questions
@@ -496,6 +521,10 @@ public class RagEvaluator {
   public static void print(Report r) {
     System.out.println("== " + r.name() + " ==");
     for (CaseReport c : r.cases()) {
+      if (c.failure() != null) {
+        System.out.println(c.question() + "\n  FAILED (" + c.failure() + ")");
+        continue;
+      }
       System.out.printf(
           Locale.ROOT,
           "%s%n  retrieved %s  recall@%d %s  rr %s%n",
@@ -519,6 +548,9 @@ public class RagEvaluator {
       for (String s : c.unsupported()) {
         System.out.println("  UNSUPPORTED: " + s);
       }
+    }
+    if (r.scored() < r.cases().size()) {
+      System.out.println("scored " + r.scored() + " of " + r.cases().size() + " cases");
     }
     System.out.println();
   }
