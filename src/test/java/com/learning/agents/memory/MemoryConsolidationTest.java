@@ -117,7 +117,8 @@ class MemoryConsolidationTest {
     for (String message : List.of("Forget it.", "Forget me", "Forget that.", "Forget the user")) {
       assertEquals(0, m.forget(MemoryConsolidation.forgetPhrase(message).orElseThrow()), message);
     }
-    assertEquals(0, m.forget("ital"), "part of a word is not a match");
+    assertEquals(0, m.forget("ital"), "the start of a word is not a match");
+    assertEquals(0, m.forget("taly"), "the end of a word is not a match");
     assertEquals(4, m.facts().size());
     assertEquals(1, m.forget("born  in Italy"));
   }
