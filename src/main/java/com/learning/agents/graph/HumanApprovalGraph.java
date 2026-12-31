@@ -6,6 +6,7 @@ import static org.bsc.langgraph4j.action.AsyncEdgeAction.edge_async;
 import static org.bsc.langgraph4j.action.AsyncNodeAction.node_async;
 
 import com.learning.agents.llm.LlmProvider;
+import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import java.io.BufferedReader;
@@ -14,6 +15,7 @@ import java.io.InputStreamReader;
 import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
 import java.util.UUID;
 import java.util.function.Function;
@@ -42,8 +44,8 @@ import org.bsc.langgraph4j.checkpoint.MemorySaver;
  *                                     └─ rejected → cancel ──→ END
  * </pre>
  *
- * <p>A reply that is not one {@code ACTION:} line goes from {@code propose} straight to the end,
- * without asking anyone.
+ * <p>A reply without exactly one {@code ACTION:} line (read with {@code
+ * llm.Replies}) goes from {@code propose} straight to the end, without asking anyone.
  */
 public class HumanApprovalGraph {
 
@@ -52,7 +54,7 @@ public class HumanApprovalGraph {
   /** The longest proposal a person is asked about; a longer one is rejected, never shown cut. */
   static final int MAX_PROPOSAL_CHARS = 500;
 
-  /** The result of a run whose proposal was not one {@code ACTION:} line. */
+  /** The result of a run whose reply did not hold one {@code ACTION:} line. */
   static final String NO_PROPOSAL = "No valid proposal: the reply was not one ACTION: line";
 
   /**
@@ -89,7 +91,7 @@ public class HumanApprovalGraph {
             node_async(state ->
                 Map.of(ApprovalState.RESULT, "Cancelled by reviewer: " + state.proposal())))
         .addEdge(START, "propose")
-        // A reply that is not one ACTION: line ends the run without asking anyone.
+        // A reply without one ACTION: line ends the run without asking anyone.
         .addConditionalEdges(
             "propose",
             edge_async(state -> state.result().isPresent() ? "invalid" : "review"),
@@ -107,14 +109,17 @@ public class HumanApprovalGraph {
                 .build());
   }
 
+  /**
+   * The one {@code ACTION:} line of the reply, normalised, is the proposal: the person sees exactly
+   * what runs, and the text around it is dropped. No such line, two of them or a blank one is not a
+   * proposal.
+   */
   private static Map<String, Object> proposal(String reply) {
-    var lines = reply.lines().filter(line -> !line.isBlank()).toList();
-    boolean valid =
-        lines.size() == 1
-            && lines.getFirst().startsWith("ACTION:")
-            && !lines.getFirst().substring("ACTION:".length()).isBlank();
-    return valid
-        ? Map.of(ApprovalState.PROPOSAL, reply)
+    var lines = reply.lines().filter(line -> Replies.startsWith(line, "ACTION:")).toList();
+    Optional<String> action =
+        lines.size() == 1 ? Replies.lineAfter(lines.getFirst(), "ACTION:") : Optional.empty();
+    return action.isPresent()
+        ? Map.of(ApprovalState.PROPOSAL, "ACTION: " + action.get())
         : Map.of(ApprovalState.PROPOSAL, reply, ApprovalState.RESULT, NO_PROPOSAL);
   }
 

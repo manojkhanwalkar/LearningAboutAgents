@@ -126,6 +126,32 @@ class HumanApprovalGraphTest {
     }
   }
 
+  @Test
+  void decoratedActionLineReachesTheReviewerNormalised() throws Exception {
+    for (String reply :
+        new String[] {
+          "**ACTION:** restart staging",
+          "Action: restart staging",
+          "Sure, here is my proposal:\nACTION: restart staging",
+          "```\nACTION: restart staging\n```"
+        }) {
+      var seen = new StringBuilder();
+
+      ApprovalState result =
+          HumanApprovalGraph.run(
+              prompt -> reply,
+              "fix",
+              proposal -> {
+                seen.append(proposal);
+                return true;
+              });
+
+      assertEquals("ACTION: restart staging", seen.toString(), reply);
+      assertEquals(
+          "Executed (simulated): restart staging", result.result().orElseThrow(), reply);
+    }
+  }
+
   private static String printed(String proposal, boolean expected) {
     var original = System.out;
     var buffer = new ByteArrayOutputStream();
