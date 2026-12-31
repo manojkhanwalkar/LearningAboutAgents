@@ -2,6 +2,7 @@ package com.learning.agents.harness;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.harness.SteeringHarness.Session;
@@ -141,6 +142,26 @@ class SteeringHarnessTest {
         full.handler().run(java.util.Map.of("query", "x"), token).text());
     assertEquals(SteeringHarness.SEARCH_STEPS, steps[0]);
     assertTrue(search.spec().signature().startsWith("search_logs("));
+  }
+
+  @Test
+  void runThatFinishesBeforeTheInterruptIsNotContinuedAndItsAnswerIsPrintedSafely() {
+    String hostile =
+        "FINAL: a" + Character.toString(0x1B) + "b" + Character.toString(0x202E) + "c";
+    Session s = SteeringHarness.run(p -> hostile, e -> {}, 1);
+    assertNull(s.second());
+
+    var original = System.out;
+    var buffer = new ByteArrayOutputStream();
+    System.setOut(new PrintStream(buffer, true, StandardCharsets.UTF_8));
+    try {
+      SteeringHarness.report(s);
+    } finally {
+      System.setOut(original);
+    }
+    String out = buffer.toString(StandardCharsets.UTF_8);
+    assertTrue(out.contains("before the interrupt; nothing to continue"), out);
+    assertTrue(out.contains("answer: a?b?c"), out);
   }
 
   @Test
