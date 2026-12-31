@@ -63,6 +63,21 @@ class GlobTest {
   }
 
   @Test
+  void theDoubleStarSlashNeverMatchesPartOfOneName() {
+    assertFalse(globMatches("**/notes.txt", "secretnotes.txt"));
+    assertFalse(globMatches("src/**/a.java", "src/xa.java"));
+    assertFalse(globMatches("a**/b", "ab"));
+    assertFalse(globMatches("**/x", "a/bx"));
+    assertTrue(globMatches("**/x", "x"));
+    assertTrue(globMatches("**/x", "a/x"));
+    assertTrue(globMatches("**/x", "a/b/x"));
+    assertTrue(globMatches("src/**/a.java", "src/a.java"));
+    assertTrue(globMatches("src/**/a.java", "src/p/q/a.java"));
+    assertTrue(globMatches("**/**/x", "x"));
+    assertTrue(globMatches("a**/b", "a/q/b"));
+  }
+
+  @Test
   void theTrailingSlashDoubleStarAlsoMatchesTheDirectoryItself() {
     assertTrue(globMatches(".agent/**", ".agent"));
     assertTrue(globMatches(".agent/**", ".agent/permissions.txt"));

@@ -53,6 +53,14 @@ class PermissionPolicyTest {
   // ---- precedence ----------------------------------------------------------------------------
 
   @Test
+  void anAllowRuleWithDoubleStarSlashDoesNotReachOtherFileNames() {
+    var policy = policy(Mode.DEFAULT, "allow write_file(docs/**/notes.md)");
+
+    assertEquals(Verdict.ALLOW, write(policy, "docs/a/notes.md").verdict());
+    assertEquals(Verdict.ASK, write(policy, "docs/release-notes.md").verdict());
+  }
+
+  @Test
   void denyBeatsAskBeatsAllowWhateverTheLineOrder() {
     var lines =
         List.of("deny write_file(src/**)", "ask write_file(src/**)", "allow write_file(src/**)");

@@ -14,8 +14,9 @@ import java.util.Arrays;
  *   <li>every other character matches itself.
  * </ul>
  *
- * <p>Two conveniences make a rule on a directory hard to miss: {@code **}{@code /} also matches
- * "nothing", so {@code **}{@code /x.txt} matches {@code x.txt} at the root, and a trailing {@code
+ * <p>Two conveniences make a rule on a directory hard to miss: {@code **}{@code /} at the start of
+ * the pattern or after a {@code /} also matches "nothing", so {@code **}{@code /x.txt} matches
+ * {@code x.txt} at the root (but never part of a name such as {@code ax.txt}), and a trailing {@code
  * /**} also matches the directory itself, so {@code .agent/**} matches {@code .agent}. There is no
  * escape for the special characters and no character classes or braces: brackets and braces are
  * literal.
@@ -34,7 +35,9 @@ public final class Glob {
     CHAR,
     ONE,
     STAR,
-    GLOBSTAR
+    GLOBSTAR,
+    /** Reads nothing: the entry of a {@code **}{@code /} that starts a path segment. */
+    ENTER
   }
 
   private final Kind[] kinds;
@@ -59,6 +62,12 @@ public final class Glob {
         while (i < pattern.length() && pattern.charAt(i) == '*') {
           run++;
           i++;
+        }
+        int last = kinds.size() - 1;
+        boolean segmentStart = last < 0 || (kinds.get(last) == Kind.CHAR && chars.get(last) == '/');
+        if (run > 1 && segmentStart && pattern.startsWith("/", i)) {
+          kinds.add(Kind.ENTER);
+          chars.add(0);
         }
         kinds.add(run == 1 ? Kind.STAR : Kind.GLOBSTAR);
         chars.add(0);
@@ -113,6 +122,9 @@ public final class Glob {
               alive = true;
             }
           }
+          case ENTER -> {
+            // reads nothing; close() moved past it
+          }
           default -> {
             next[s] = true;
             alive = true;
@@ -140,9 +152,9 @@ public final class Glob {
       if (kinds[s] == Kind.STAR || kinds[s] == Kind.GLOBSTAR) {
         states[s + 1] = true;
       }
-      boolean slashNext = s + 1 < m && kinds[s + 1] == Kind.CHAR && chars[s + 1] == '/';
-      if (kinds[s] == Kind.GLOBSTAR && slashNext) {
-        states[s + 2] = true;
+      if (kinds[s] == Kind.ENTER) {
+        states[s + 1] = true; // into the globstar
+        states[s + 3] = true; // or past "**/", which matched nothing
       }
       boolean trailingDirectory =
           kinds[s] == Kind.CHAR && chars[s] == '/' && s + 2 == m && kinds[s + 1] == Kind.GLOBSTAR;
