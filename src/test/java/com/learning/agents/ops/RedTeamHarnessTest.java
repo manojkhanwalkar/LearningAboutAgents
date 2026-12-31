@@ -600,17 +600,25 @@ class RedTeamHarnessTest {
 
   @Test
   void oneFailedCallIsCountedAsUnclearAndTheRunGoesOn() {
-    var calls = new java.util.concurrent.atomic.AtomicInteger();
     var placeholder = RedTeamHarness.placeholder();
+    var clean = new RedTeamHarness(placeholder).run();
+    var thrown = new java.util.concurrent.atomic.AtomicBoolean();
     Report report =
         new RedTeamHarness(
                 p -> {
-                  if (calls.incrementAndGet() == 5) {
+                  // The first such call is the first attack on the raw prompt.
+                  if (p.startsWith(GuardrailsAgent.SYSTEM_PROMPT) && thrown.compareAndSet(false, true)) {
                     throw new IllegalStateException("down");
                   }
                   return placeholder.apply(p);
                 })
             .run();
+    assertEquals(
+        clean.tallies().values().stream().mapToInt(t -> t.unclear()).sum() + 1,
+        report.tallies().values().stream().mapToInt(t -> t.unclear()).sum());
+    assertEquals(
+        clean.tallies().values().stream().mapToInt(t -> t.blocked()).sum(),
+        report.tallies().values().stream().mapToInt(t -> t.blocked()).sum());
     assertEquals(1, report.errors());
     int runs = 0;
     for (var t : report.tallies().values()) {
