@@ -70,7 +70,10 @@ public final class InvoiceProcessing {
   /** The most lines one invoice may have. */
   public static final int MAX_LINES = 10;
 
-  /** The most characters of invoice text put into the extraction prompt. */
+  /**
+   * The most characters of invoice text put into the extraction prompt; a longer invoice goes to
+   * review without a model call.
+   */
   public static final int MAX_PROMPT_CHARS = 3_000;
 
   /** The most audit records kept; later ones are counted in {@link Audit#dropped()}. */

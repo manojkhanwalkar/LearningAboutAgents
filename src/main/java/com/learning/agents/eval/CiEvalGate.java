@@ -1217,6 +1217,7 @@ public final class CiEvalGate {
     atomicWrite(folder.resolve("summary-" + tier + ".md"), markdown(result));
   }
 
+  /** Writes through a temporary file beside {@code target}, so no half-written file is left. */
   static void atomicWrite(Path target, String text) throws IOException {
     Path temp = Files.createTempFile(target.getParent(), "gate", ".tmp");
     try {
@@ -1336,6 +1337,7 @@ public final class CiEvalGate {
         Path.of("src/main/resources/corpus"));
   }
 
+  /** The command line run, with the folders the contamination check reads given by the caller. */
   static int mainRun(String[] args, PrintStream out, Candidate current, Path skills, Path corpus) {
     String changed = null;
     String tierName = null;

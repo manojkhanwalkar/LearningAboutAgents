@@ -16,7 +16,9 @@ import java.util.regex.Pattern;
  *
  * <p>The case text and the output are untrusted: each is flattened to one line (control characters
  * and line separators become spaces), cut to a cap, escaped with {@link PromptText#escape} and
- * placed inside a tag, and the prompt says that tagged text is data to grade. The reply is
+ * placed inside a tag, and the prompt says that tagged text is data to grade. An output longer than
+ * {@code OUTPUT_CAP} after flattening is not cut: {@link #judge} returns an invalid verdict without
+ * calling the model. The reply is
  * untrusted too and is parsed strictly: a {@code SCORE:} line that is not exactly {@code 0}, {@code
  * 1} or {@code 2} ({@code 3}, {@code 1.5}, {@code 2/2}, {@code two}), two {@code SCORE:} lines that
  * disagree, a missing {@code SCORE:} or {@code REASON:} line, or a call that throws gives an

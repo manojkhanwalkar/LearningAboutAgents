@@ -363,7 +363,8 @@ public final class NondeterminismLab {
   /**
    * Prepares the first {@value #CASES} lab cases for repeated runs.
    *
-   * @throws IllegalArgumentException if the dataset has fewer cases
+   * @throws IllegalArgumentException if the dataset has fewer cases, or one of them has no fact to
+   *     check a reply for
    */
   public static List<RunCase> cases(LabDataset dataset) {
     return cases(dataset.cases());
