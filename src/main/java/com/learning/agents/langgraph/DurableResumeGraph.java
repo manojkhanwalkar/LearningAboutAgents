@@ -10,6 +10,7 @@ import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.ops.ObservedLlm;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -144,7 +145,7 @@ public class DurableResumeGraph {
   }
 
   /**
-   * Appends {@code text} to {@code output} once per {@code key}: a line already starting with the
+   * Appends {@code text} to {@code output} once per {@code key}: a complete line starting with the
    * key means an earlier attempt published, so this one doesn't write again. Line breaks in {@code
    * text} become spaces, so the record stays on one line and can't fake another key's marker.
    *
@@ -156,8 +157,7 @@ public class DurableResumeGraph {
     try {
       Files.createDirectories(output.toAbsolutePath().getParent());
       if (Files.exists(output)
-          && Files.readAllLines(output, StandardCharsets.UTF_8).stream()
-              .anyMatch(line -> line.startsWith(marker))) {
+          && completeLines(output).lines().anyMatch(line -> line.startsWith(marker))) {
         return "already published (" + key + ")";
       }
       Files.writeString(
@@ -170,6 +170,24 @@ public class DurableResumeGraph {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /**
+   * The file's text up to its last line break. Anything after it was cut off by a crash in the
+   * middle of a write, so it is removed from the file and published again.
+   */
+  private static String completeLines(Path output) throws IOException {
+    byte[] bytes = Files.readAllBytes(output);
+    int end = bytes.length;
+    while (end > 0 && bytes[end - 1] != '\n') {
+      end--;
+    }
+    if (end < bytes.length) {
+      try (var channel = FileChannel.open(output, StandardOpenOption.WRITE)) {
+        channel.truncate(end);
+      }
+    }
+    return new String(bytes, 0, end, StandardCharsets.UTF_8);
   }
 
   static String extractPrompt(PipelineState state) {
