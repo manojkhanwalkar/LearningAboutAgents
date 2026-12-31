@@ -361,8 +361,10 @@ wrote neither side is less attached to either.
 - `pro` and `con` alternate. Each sees the whole transcript so far (escaped, since it is model output) and makes one
   new point plus a rebuttal. `con`
   advances `ROUND`, and after `ROUNDS` (2) rounds the graph goes to `judge`.
-- The judge must write a `WINNER: PRO` or `WINNER: CON` line, followed by a reason. Anything else is recorded as
-  `UNDECIDED` rather than guessed.
+- Each argument is put on one line and cut at `MAX_ARGUMENT_CHARS` (600), and the transcript is fenced in
+  `<debate>` as data, so one side cannot write lines that pass for the other side's turns.
+- The judge must write a `WINNER: PRO` or `WINNER: CON` line, followed by a reason. Anything else, including a line
+  that names both sides or a second `WINNER:` line, is recorded as `UNDECIDED` rather than guessed.
 
 ```
 START → pro → con ─┬─ rounds left → pro
