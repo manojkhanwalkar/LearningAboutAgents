@@ -276,7 +276,8 @@ database would have refused it too, because the reader can't write.
   Novak (who spent 2,400 in 2024) tops the list. No error will warn you. Showing users the SQL behind an answer,
   and testing common questions against known results, are the defenses.
 - *Limits protect the database too.* A model can write a cross join of every table. The timeout and the row cap
-  bound what one query costs, and the character cap bounds what it adds to the prompt.
+  bound what one query costs, and the character cap bounds what it adds to the prompt. An embedded database like
+  this H2 one shares the program's memory, so a query that builds huge values inside it can still exhaust it.
 
 **What to look for.**
 - Query 1 ends `ERROR: <result>Column "O.TOTAL" not found</result>`.

@@ -193,4 +193,21 @@ class SqlAgentTest {
       assertTrue(result.attempts().getFirst().outcome().contains("\n10\n"));
     }
   }
+
+  @Test
+  void hugeValuesAreNotWrittenOutBeforeTheResultIsCut() throws Exception {
+    try (var agent = new SqlAgent(p -> "")) {
+      String decimal =
+          agent.runAsReader("SELECT CAST('1E2000000' AS DECFLOAT) AS x FROM customers");
+
+      assertTrue(decimal.startsWith("ROWS:"), decimal);
+      assertTrue(decimal.contains("1E+2000000"), decimal);
+      assertTrue(decimal.length() < 300, "scientific notation, not two million digits");
+
+      String wide = agent.runAsReader("SELECT REPEAT('x', 100000) AS a, 'tail' AS b");
+
+      assertTrue(wide.endsWith("... (truncated)\n</result>"), "a cut cell is marked");
+      assertTrue(wide.length() < SqlAgent.MAX_RESULT_CHARS + 100);
+    }
+  }
 }
