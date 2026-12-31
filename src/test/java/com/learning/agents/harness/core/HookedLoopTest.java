@@ -912,6 +912,26 @@ class HookedLoopTest {
     assertEquals(List.of(), ran);
   }
 
+  @Test
+  void theSecretInJsonArgumentsNeverReachesTheNextPrompt() {
+    var model = new Model("TOOL: echo {\"password\": \"hunter2hunter2hunter2\"}", "FINAL: ok");
+
+    run(model, List.of(), echo());
+
+    assertFalse(model.prompts.get(1).contains("hunter2"), model.prompts.get(1));
+  }
+
+  @Test
+  void theKeyAcrossTheTaskCutLeavesNoFragment() {
+    var model = new Model("FINAL: ok");
+    String key = "AKIAABCDEFGHIJKLMNOP";
+    String task = "x".repeat(HookedLoop.MAX_TASK_CHARS - key.length()) + " " + key;
+
+    new HookedLoop(model, ToolRegistry.of(List.of(echo())), List.of(), e -> {}).run(task);
+
+    assertFalse(model.prompts.get(0).contains("AKIA"));
+  }
+
   private static void assertNoLineBreak(String text) {
     for (int i = 0; i < text.length(); i++) {
       char c = text.charAt(i);

@@ -272,7 +272,7 @@ public final class HookedLoop {
 
   /** Runs one task to a stop. A model call that throws propagates; the caller owns retries. */
   public Result run(String task) {
-    var run = new Run(PromptText.truncate(task, MAX_TASK_CHARS));
+    var run = new Run(task);
     try {
       return run.execute();
     } finally {
@@ -331,8 +331,11 @@ public final class HookedLoop {
     private final String task;
 
     Run(String task) {
-      this.task = task;
-      history.add(new Message(Role.USER, SecretPatterns.redact(task)));
+      this.task = PromptText.truncate(task, MAX_TASK_CHARS);
+      // redact first: a cut through a key would leave a fragment no rule matches
+      history.add(
+          new Message(
+              Role.USER, PromptText.truncate(SecretPatterns.redact(task), MAX_TASK_CHARS)));
     }
 
     Result execute() {
