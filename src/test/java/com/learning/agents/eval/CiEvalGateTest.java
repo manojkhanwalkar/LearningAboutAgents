@@ -169,7 +169,10 @@ class CiEvalGateTest {
           "./",
           "x".repeat(CiEvalGate.MAX_PATH_CHARS + 1),
           "..\\x",
-          "\"prompts/\\303\\251.txt\""
+          "\"prompts/\\303\\251.txt\"",
+          "docs/a.md prompts/x.txt",
+          " prompts/x.txt",
+          "a.txt" + Character.toString(0xA0) + "prompts/x.txt"
         }) {
       assertThrows(
           IllegalArgumentException.class,
@@ -965,6 +968,14 @@ class CiEvalGateTest {
       assertTrue(runMain(2, "--tier=", changed, "--release=false").contains("Bad input"), changed);
     }
     assertTrue(runMain(0, "--tier=", "--changed=", "--release=true").contains("tier full"));
+  }
+
+  @Test
+  void pathsSeparatedBySpacesAreBadInputNotPass() {
+    for (String changed :
+        new String[] {"--changed=docs/a.md prompts/x.txt", "--changed=a, prompts/x.txt"}) {
+      assertTrue(runMain(2, "--tier=", changed, "--release=false").contains("Bad input"), changed);
+    }
   }
 
   @Test

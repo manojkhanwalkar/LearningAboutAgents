@@ -158,7 +158,8 @@ public final class CiEvalGate {
    * normalised: backslashes become slashes, a leading {@code ./} and doubled slashes are dropped,
    * case is kept as given (so {@code Prompts/x} is not {@code prompts/x}). A path with a {@code ..}
    * segment, a control character, a leading slash, or more than {@value #MAX_PATH_CHARS} characters
-   * is refused, and so is one with a double quote: git quotes a name it had to escape, and the
+   * is refused, and so is one with white space (paths are separated by commas, and two joined by a
+   * space would be read as one) or a double quote: git quotes a name it had to escape, and the
    * quoted form would hide its folder. The highest tier any path asks for wins:
    *
    * <ol>
@@ -196,6 +197,11 @@ public final class CiEvalGate {
     }
     if (CONTROL.matcher(path).find() || path.indexOf('"') >= 0) {
       throw new IllegalArgumentException("a changed path has a control character or a quote");
+    }
+    if (path.codePoints()
+        .anyMatch(c -> Character.isWhitespace(c) || Character.isSpaceChar(c))) {
+      // Two paths in one would hide the second one's folder.
+      throw new IllegalArgumentException("a changed path has a space; separate paths with commas");
     }
     String p = path.replace('\\', '/');
     while (p.startsWith("./")) {

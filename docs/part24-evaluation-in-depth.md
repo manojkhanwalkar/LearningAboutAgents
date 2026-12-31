@@ -1342,7 +1342,7 @@ or policy failure, and a test case that leaked into the system (chapter 125). Re
 **How the sample does it.** `selectTier` is a pure function of the changed paths: a release is `FULL`; a file under a
 `prompts/`, `tools/`, `skills/` or `corpus/` folder, or a config version file (`config/<64 hex>.json`, chapter 112), is
 `REGRESSION`; other files are `SMOKE`; only documentation is `NONE`. Skills and corpus are there because a test case can
-leak into them, and smoke does not run the contamination check. A path with `..`, a leading slash, a control character or
+leak into them, and smoke does not run the contamination check. A path with `..`, a leading slash, a control character, white space (separate paths with commas) or
 a double quote (git quotes names it had to escape) is refused. On the command line an empty list of changes is bad input
 (exit 2), because a `git diff` that failed also prints nothing.
 - *Smoke* replays ten regression cases from the committed cassette (`eval/smoke-cassette.json`, chapter 42): no model, a
