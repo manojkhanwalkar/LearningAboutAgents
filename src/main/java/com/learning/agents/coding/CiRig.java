@@ -69,7 +69,9 @@ final class CiRig implements AutoCloseable {
     host = new CodeHostService(authority, clock, bare);
     host.protectBranch(CodingSeed.MAIN);
     host.setCiJob(new CiPipeline(ciRunner, flaky));
-    client = new CodeHostClient(host.baseUri(), () -> token, Duration.ofSeconds(5));
+    // The fake host runs the CI job (a real JShell) inside the call: 5 s was too short on a busy
+    // machine, and the sample then reported "the host did not answer".
+    client = new CodeHostClient(host.baseUri(), () -> token, Duration.ofSeconds(60));
     try (var human =
         GitRepo.cloneFrom(
             bare,

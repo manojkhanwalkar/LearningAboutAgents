@@ -239,7 +239,7 @@ Data inventory (store, retention, kind, stands for)
   cassettes        30 days        derived  RecordReplayLlm (example 10)
   pii-vault        90 days        derived  PiiVault (example 83)
 
-Access request: 1726 bytes written to export-alice.json
+Access request: 1924 bytes written to export-alice.json
 Legal hold placed on review-items/review-1
 
 Deletion for alice: 9 records deleted
