@@ -111,6 +111,10 @@ public final class RemoteAgentServer implements AutoCloseable {
 
   private void card(HttpExchange exchange) throws IOException {
     try (exchange) {
+      if (!isExactPath(exchange)) {
+        send(exchange, 404, "{}");
+        return;
+      }
       if (!exchange.getRequestMethod().equals("GET")) {
         exchange.getResponseHeaders().set("Allow", "GET");
         send(exchange, 405, "{}");
@@ -120,11 +124,31 @@ public final class RemoteAgentServer implements AutoCloseable {
     }
   }
 
+  /** The JDK matches a context by prefix, so {@code /a2aXYZ} reaches the {@code /a2a} handler. */
+  private static boolean isExactPath(HttpExchange exchange) {
+    return exchange.getRequestURI().getPath().equals(exchange.getHttpContext().getPath());
+  }
+
+  /** True only for this server's own origin, under either loopback name. */
+  private boolean isOwnOrigin(String origin) {
+    int port = server.getAddress().getPort();
+    return origin.equals("http://127.0.0.1:" + port) || origin.equals("http://localhost:" + port);
+  }
+
   /**
-   * Serves {@code POST /a2a}: 405 for other verbs, 413 for an oversized body, else 200 JSON-RPC.
+   * Serves {@code POST /a2a}: 404 for another path, 403 for a foreign {@code Origin}, 405 for an oversized body, else 200 JSON-RPC.
    */
   private void rpc(HttpExchange exchange) throws IOException {
     try (exchange) {
+      if (!isExactPath(exchange)) {
+        send(exchange, 404, "{}");
+        return;
+      }
+      String origin = exchange.getRequestHeaders().getFirst("Origin");
+      if (origin != null && !isOwnOrigin(origin)) {
+        send(exchange, 403, "{}"); // a browser page from another site
+        return;
+      }
       if (!exchange.getRequestMethod().equals("POST")) {
         exchange.getResponseHeaders().set("Allow", "POST");
         send(exchange, 405, "{}");
@@ -168,6 +192,9 @@ public final class RemoteAgentServer implements AutoCloseable {
             .map(p -> p.path("text").asText(""))
             .collect(Collectors.joining("\n"))
             .strip();
+    if (text.isEmpty()) {
+      return error(id, INVALID_PARAMS, "Invalid parameters");
+    }
     String reply;
     try {
       reply = llm.apply(text);

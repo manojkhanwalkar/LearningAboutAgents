@@ -138,7 +138,8 @@ public final class A2aClient implements AutoCloseable {
    *
    * @throws SecurityException if the card's endpoint is not on the allow-list; nothing is sent
    * @throws A2aException if the agent answers with a JSON-RPC error
-   * @throws IOException on a network error, a timeout, a non-200 status or an oversized response
+   * @throws IOException on a network error, a timeout, a non-200 status, an oversized response or one
+   *     with no message (a task result, say)
    */
   public String send(AgentCard card, String text) throws IOException, InterruptedException {
     return send(card.rpcUrl(), "SendMessage", text);
@@ -164,13 +165,16 @@ public final class A2aClient implements AutoCloseable {
             .POST(HttpRequest.BodyPublishers.ofString(JSON.writeValueAsString(body)))
             .build();
     JsonNode response = JSON.readTree(call(request));
-    if (response.has("error")) {
+    if (response.hasNonNull("error")) {
       throw new A2aException(
           response.path("error").path("code").asInt(),
           response.path("error").path("message").asText());
     }
-    return StreamSupport.stream(
-            response.path("result").path("message").path("parts").spliterator(), false)
+    JsonNode parts = response.path("result").path("message").path("parts");
+    if (!parts.isArray() || parts.isEmpty()) {
+      throw new IOException("The agent's response has no message");
+    }
+    return StreamSupport.stream(parts.spliterator(), false)
         .map(p -> p.path("text").asText(""))
         .collect(Collectors.joining("\n"));
   }

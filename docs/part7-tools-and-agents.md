@@ -426,7 +426,8 @@ connects an agent to functions, A2A connects an agent to another agent that has 
   `role: "ROLE_USER"` and `parts` such as `{"text": "Convert 500 EUR to JPY"}`. The reply is
   `result.message` with `role: "ROLE_AGENT"`, written by the currency agent's own model. Unknown methods get
   `-32601 Method not found`; bad JSON, a bad request and missing parameters get `-32700`, `-32600` and `-32602`.
-  Bodies over 64 KB are rejected, and requests run on a pool of 4 threads.
+  Bodies over 64 KB are rejected, and requests run on a pool of 4 threads. A request from another web page
+  (a foreign `Origin`) gets 403, another path gets 404, and a message with no text is `-32602`.
 - `A2aClient` fetches the card and calls `SendMessage` with an `A2A-Version: 1.0` header. It contacts only origins
   on its allow-list (origins compare without case and with default ports filled in), and that check covers the
   endpoint the card *points to*, not only the card's own address. It
