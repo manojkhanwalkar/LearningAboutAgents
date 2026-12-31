@@ -103,6 +103,26 @@ class MemoryConsolidationTest {
   }
 
   @Test
+  void anEverydayForgetItRemovesNothing() {
+    var m =
+        memory(
+            reply(
+                lines(
+                    "CANDIDATE: stated|durable|home|-|The user lives in a big city.",
+                    "CANDIDATE: stated|durable|job|-|The user works with Java.",
+                    "CANDIDATE: stated|durable|born|-|The user was born in Italy.",
+                    "CANDIDATE: stated|durable|town|-|The user's hometown is Rome.")));
+    m.consolidate(List.of("hi"));
+
+    for (String message : List.of("Forget it.", "Forget me", "Forget that.", "Forget the user")) {
+      assertEquals(0, m.forget(MemoryConsolidation.forgetPhrase(message).orElseThrow()), message);
+    }
+    assertEquals(0, m.forget("ital"), "part of a word is not a match");
+    assertEquals(4, m.facts().size());
+    assertEquals(1, m.forget("born  in Italy"));
+  }
+
+  @Test
   void changedFactReplacesOldOneAndKeepsHistory() {
     var texts =
         new ArrayList<>(

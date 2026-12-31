@@ -18,6 +18,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Objects;
 import java.util.Set;
+import java.util.regex.Pattern;
 
 /**
  * Long-term memory as a small JSON file of facts that outlives the process, plus embedding search
@@ -39,6 +40,14 @@ public final class FactStore {
    * written by this store.
    */
   static final long MAX_FILE_BYTES = 1024 * 1024;
+
+  private static final Pattern WORD_BREAK = Pattern.compile("[^\\p{L}\\p{N}]+");
+
+  /** Words that name nothing on their own, so "forget" followed only by them removes nothing. */
+  private static final Set<String> FILLER =
+      Set.of(
+          "it", "this", "that", "these", "those", "them", "me", "my", "i", "a", "an", "the", "user",
+          "all", "about");
 
   private static final ObjectMapper JSON = new ObjectMapper();
 
@@ -121,8 +130,9 @@ public final class FactStore {
   }
 
   /**
-   * Removes every fact containing {@code phrase} (case-insensitive) and saves. A blank phrase
-   * removes nothing, so a bad caller can never wipe the whole memory by accident.
+   * Removes every fact that {@linkplain #mentions mentions} {@code phrase} (whole words, any case)
+   * and saves. A blank phrase, or one of only words such as "it" or "me", removes nothing, so
+   * "Forget it." can never wipe the memory by accident.
    *
    * @return how many facts were removed
    */
@@ -130,14 +140,34 @@ public final class FactStore {
     if (phrase == null || phrase.isBlank()) {
       return 0;
     }
-    String needle = phrase.strip().toLowerCase(Locale.ROOT);
     int before = entries.size();
-    entries.removeIf(e -> e.text().toLowerCase(Locale.ROOT).contains(needle));
+    entries.removeIf(e -> mentions(e.text(), phrase));
     int removed = before - entries.size();
     if (removed > 0) {
       save();
     }
     return removed;
+  }
+
+  /**
+   * Whether {@code text} holds {@code phrase} as whole words: no letter or digit right before or
+   * after it, ignoring case and treating any white space as one space. A phrase with no word that
+   * names something ("it", "that", "me", "the user") is in no text.
+   */
+  static boolean mentions(String text, String phrase) {
+    String needle = normalize(phrase).toLowerCase(Locale.ROOT);
+    if (WORD_BREAK.splitAsStream(needle).allMatch(w -> w.isEmpty() || FILLER.contains(w))) {
+      return false;
+    }
+    String hay = normalize(text).toLowerCase(Locale.ROOT);
+    for (int at = hay.indexOf(needle); at >= 0; at = hay.indexOf(needle, at + 1)) {
+      int end = at + needle.length();
+      if ((at == 0 || !Character.isLetterOrDigit(hay.codePointBefore(at)))
+          && (end == hay.length() || !Character.isLetterOrDigit(hay.codePointAt(end)))) {
+        return true;
+      }
+    }
+    return false;
   }
 
   /** A recalled fact and its cosine similarity to the query. */

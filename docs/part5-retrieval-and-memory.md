@@ -354,7 +354,8 @@ facts that relate to the new message. This is how assistants "remember you".
 - a message that looks like it holds a secret stores **nothing**. The check covers a credential keyword, a card
   number that passes the Luhn check (its groups split by spaces, dots or dashes, with or without an expiry or CVV
   after it), and an API-key prefix (`AKIA`, `sk-`, `ghp_`);
-- the user can erase facts with "forget <phrase>", which runs without a model call;
+- the user can erase facts with "forget <phrase>", which runs without a model call. The phrase must match whole words, and a phrase
+  of only words such as "it" or "me" removes nothing, so "Forget it." deletes nothing;
 - the demo keeps its file in a private temp directory, and `AGENT_MEMORY_FILE` keeps memory between runs.
 
 **The flow, step by step.**
@@ -431,7 +432,8 @@ exact fact).
   4. A candidate in the same slot as a stored fact, with different text, replaces it. The new fact reads
      "... (previously: ...)" and the change is also kept in a bounded history list (`REPLACED`).
   5. Anything else is added (`ADDED`).
-- `forget(phrase)` removes every fact containing the phrase, then every fact recorded as derived from a removed
+- `forget(phrase)` removes every fact that holds the phrase as whole words (never one of only words such as "it"
+  or "me"), then every fact recorded as derived from a removed
   fact (repeatedly), and history entries that mention the phrase or a removed fact. When the phrase matches only
   a fact's "previously" note, the note goes and the fact stays: forgetting the old job keeps the new one (facts
   derived from the old job followed it to the new one when it was replaced, so they stay too).

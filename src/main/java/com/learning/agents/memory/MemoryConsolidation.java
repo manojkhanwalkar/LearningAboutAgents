@@ -42,7 +42,7 @@ import java.util.stream.Collectors;
  * </ol>
  *
  * <p>Every candidate gets a {@link Decision}, so nothing is dropped silently. {@link #forget}
- * removes the matching facts and every fact recorded as derived from one of them, and the history
+ * removes the facts that hold the phrase as whole words and every fact recorded as derived from one of them, and the history
  * entries that mention the phrase or a removed fact; a match only in a "previously" note removes
  * just the note. The next session reads only the facts whose similarity to its first message
  * reaches {@link #MIN_RELEVANCE}, with the score and shared words as the reason.
@@ -173,10 +173,11 @@ public final class MemoryConsolidation {
   }
 
   /**
-   * Removes every fact containing {@code phrase} (case-insensitive), then every fact recorded as
+   * Removes every fact that holds {@code phrase} as whole words (any case), then every fact recorded as
    * derived from a removed fact, repeatedly, and the history entries that mention the phrase or a
    * removed fact. A fact whose current text does not match but whose "previously" note does loses
-   * only the note: forgetting an old job keeps the new one. A blank phrase removes nothing.
+   * only the note: forgetting an old job keeps the new one. A blank phrase, or one of only words such as "it" or "me",
+   * removes nothing.
    *
    * @return how many facts were removed
    */
@@ -184,12 +185,13 @@ public final class MemoryConsolidation {
     if (phrase == null || phrase.isBlank()) {
       return 0;
     }
-    String needle = lower(phrase.strip());
     // A fact whose own text does not match but whose "previously" note does keeps its current
     // text: only the note (the old value) is forgotten.
     for (String fact : store.all()) {
       String base = stripNote(fact);
-      if (!base.equals(fact) && !lower(base).contains(needle) && lower(fact).contains(needle)) {
+      if (!base.equals(fact)
+          && !FactStore.mentions(base, phrase)
+          && FactStore.mentions(fact, phrase)) {
         dropNote(fact, base);
       }
     }
@@ -221,7 +223,7 @@ public final class MemoryConsolidation {
       }
     }
     history.removeIf(
-        entry -> lower(entry).contains(needle) || gone.stream().anyMatch(lower(entry)::contains));
+        entry -> FactStore.mentions(entry, phrase) || gone.stream().anyMatch(lower(entry)::contains));
     syncMeta();
     saveMeta();
     return removed;
