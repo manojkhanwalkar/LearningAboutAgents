@@ -28,6 +28,18 @@ flowchart LR
 
 Every box has a sample; the numbers are chapter numbers.
 
+## Study stages
+
+Another way through the part: five stages, each ending in a question to answer before you go on.
+
+| Stage | Read | The question to end with |
+|---|---|---|
+| 1. Trusting the measurement | 129, 119, 120 | How well does your judge agree with people, and which biases did you test? |
+| 2. Deciding what to test | 123, 124, 125 | Which slices have too few cases, and how do you know no test case leaked into the system? |
+| 3. Conversations | 121, 122 | Is a failure the agent's fault or the simulator's, and how would you tell? |
+| 4. Numbers you can act on | 126, 127, 130 | How many cases do you need to trust a 3-point gain, and why compare on the same cases? |
+| 5. Making it routine | 128, 131 | What blocks a merge, what blocks a release, and who may change the baseline? |
+
 ---
 
 ## 119. Calibrating a judge against people — `eval.JudgeCalibration`

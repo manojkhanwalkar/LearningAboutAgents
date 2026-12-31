@@ -2,7 +2,7 @@
 
 [Guide home](README.md) · Next: [core ideas](core-ideas.md)
 
-Read this page once before the chapters. It explains the conventions every sample follows, so that each chapter can
+Read this page once before the chapters. It explains the conventions the samples share, so that each chapter can
 focus on its one new idea.
 
 ## What an "agent" means here, and how the samples run
@@ -12,15 +12,18 @@ check its own work. An *agent* is ordinary code wrapped around that function. Th
 prompt, what to do with the reply, and whether to call the model again. Every sample is a different answer to those
 three questions.
 
-**The LLM is just a `Function<String, String>`.** Apart from chapters 1–4, every sample takes its model as a plain
-function, prompt in and reply out, and its `main` gets that function through `LlmProvider`. This has two benefits:
+**The LLM is usually just a `Function<String, String>`.** After chapters 1–4, a sample that needs a model takes it as
+a plain function (prompt in, reply out) or, where it needs more, such as token streaming or images, a small interface
+of its own, and `main` mostly gets it through `LlmProvider`. A few samples need no model at all (for example 116 and
+126). This has two benefits:
 
-- *Tests and placeholders.* A lambda can stand in for the model, so every sample has unit tests and runs without a
-  server. Each sample ships a `placeholder()`: usually a `ScriptedLlm` with canned replies keyed to its own prompts.
+- *Tests and placeholders.* A lambda can stand in for the model, so these samples are tested and run without a
+  server. Each ships a scripted stand-in, usually a `placeholder()` returning a `ScriptedLlm` with canned replies keyed
+  to its own prompts.
   `SelfConsistencyAgent` uses a plain function instead, because its replies must vary between calls.
 - *Swapping models is configuration.* `LlmProvider.resolve(placeholder())` returns the placeholder unless
   `LLM_BACKEND=ollama` is set. In that case it returns a real Ollama model, picked by `OLLAMA_BASE_URL` and
-  `OLLAMA_MODEL`. None of these samples need native tool calling, so small open models such as Gemma work.
+  `OLLAMA_MODEL`. Most use plain-text prompts, so small open models such as Gemma work.
 
 ```bash
 ./mvnw exec:java -Dexec.mainClass=com.learning.agents.graph.RouterGraph            # placeholder
@@ -28,7 +31,7 @@ LLM_BACKEND=ollama OLLAMA_BASE_URL=http://<box>:11434 OLLAMA_MODEL=gemma3 \
   ./mvnw exec:java -Dexec.mainClass=com.learning.agents.graph.RouterGraph          # real model
 ```
 
-The placeholder replies only match the default prompts, so try your own prompts (`-Dexec.args="..."`) with a real
+Placeholder replies are keyed to the default prompts, so try your own prompts (`-Dexec.args="..."`) with a real
 model.
 
 **Chapters 1–4 are the exception** ([Part 1](part1-foundations.md)). These original samples call Ollama directly from `main` and have no placeholder,
@@ -41,7 +44,7 @@ that is `HashingEmbeddingModel`, which hashes words into a 512-number vector, so
 similar. With `LLM_BACKEND=ollama` it is `OLLAMA_EMBEDDING_MODEL` (default `nomic-embed-text`), which also links
 words with similar meanings.
 
-**Graphs in five lines.** The `graph/` samples use [LangGraph4j](https://github.com/langgraph4j/langgraph4j):
+**Graphs in five lines.** The `graph/` samples (and several others) use [LangGraph4j](https://github.com/langgraph4j/langgraph4j):
 
 - **State**: a typed map shared by all steps. Each sample has its own `XxxState extends AgentState` with key constants
   and accessors. A key is either *overwritten* by each update or *appended to* (a "channel", such as
@@ -119,10 +122,10 @@ Each sample is one self-contained class you can read top to bottom:
 |---|---|
 | Class Javadoc, often with an ASCII diagram | What the sample teaches, in 1–3 sentences |
 | `static final` limits (`MAX_STEPS`, `TOP_K`, ...) | Every bound in one place, named |
-| The constructor or `build(llm, ...)` | Takes the model as a `Function<String, String>`, so tests can pass a fake |
+| The constructor or `build(llm, ...)` | Takes the model (usually a `Function<String, String>`), so tests can pass a fake |
 | `run(...)` / `ask(...)` / the graph's nodes | The agent loop itself |
 | Package-private helpers (`parse`, `route`, `check`) | Small decisions, tested on their own |
-| `static ScriptedLlm placeholder()` | Canned replies keyed to the default prompt, so the sample runs without a model |
+| `static ScriptedLlm placeholder()` (or a scripted stand-in) | Canned replies keyed to the default prompt, so the sample runs without a model |
 | `main(String[] args)` | Joins `args` into a prompt (or uses a default), resolves the model, prints what happened |
 
 Each sample's tests live in the mirrored package under `src/test/java` (all but chapters 1 and 2, which only call

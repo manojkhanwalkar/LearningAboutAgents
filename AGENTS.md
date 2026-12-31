@@ -249,5 +249,5 @@ Measure, do not relay: `scripts/pr-facts.sh <pr> <pr worktree>` gives changed li
 
 1. `./mvnw test` passes.
 2. New examples are listed in `README.md` and get a chapter in the matching `docs/part*.md` file and the chapter
-   map in `docs/README.md`.
+   map in `docs/README.md` and the number-order list in `docs/agent-concepts.md`.
 3. Never commit secrets, `target/`, or IDE workspace files (see `.gitignore`).

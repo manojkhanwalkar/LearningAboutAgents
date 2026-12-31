@@ -18,6 +18,7 @@ flowchart LR
     G --> A["answer from the results,<br/>with citations"]
     A -->|"the answer needs<br/>another fact (40)"| RW
     M[("long-term memory<br/>(17)")] --> A
+    C["consolidate it<br/>after a session (92)"] --> M
 ```
 
 | Chapter | The weak spot it fixes |
@@ -27,8 +28,9 @@ flowchart LR
 | 39. Hybrid search | Embeddings blur exact terms such as error codes |
 | 40. Multi-hop RAG | One search can't find a fact that depends on another fact |
 | 17. Long-term memory | The agent forgets the user between sessions |
+| 92. Memory consolidation | Stored facts repeat, go out of date or should never have been kept |
 
-**Read in this order: 12 (Part 2) → 15 → 16 → 39 → 40 → 17.** Keep two questions in mind throughout: did the right
+**Read in this order: 12 (Part 2) → 15 → 16 → 39 → 40 → 17 → 92.** Keep two questions in mind throughout: did the right
 document reach the prompt (*recall*), and did the model stay within it (*grounding*)?
 
 ---

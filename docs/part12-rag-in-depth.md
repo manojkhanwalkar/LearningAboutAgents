@@ -37,7 +37,7 @@ The placeholder embedding model is `llm.ConceptEmbeddingModel` with this corpus'
 "stolen" and "lost") plus hashed word dimensions, so both paraphrases and exact terms match without Ollama. With
 `LLM_BACKEND=ollama`, the chapters use `OLLAMA_EMBEDDING_MODEL` instead.
 
-**Read in this order: 47 → 53 → 48 → 49 → 50 → 51 → 52.** Chapter 53 comes second so you can measure every technique after it. (Its number is last because it was written last.)
+**Read in this order: 47 → 53 → 48 → 49 → 50 → 51 → 52.** Chapter 53 comes second so you can measure every technique after it. (Its number is the highest in this part because it was written after the others.)
 
 ---
 

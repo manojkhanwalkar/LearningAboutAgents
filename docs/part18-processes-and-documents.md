@@ -1,12 +1,18 @@
 # Part 18: Processes and documents
 
-[Guide home](README.md) · Previous: [Part 17, Connecting to real systems](part17-real-systems.md)
+[Guide home](README.md) · Previous: [Part 17, Connecting to real systems](part17-real-systems.md) · Next: [Part 19, People in the loop](part19-people-in-the-loop.md)
 
 Real processes run for days, wait on people and other systems, and change things that must be put back if a later step
 fails. The chapters in this part read in order. Chapter 99 decides which steps get an LLM at all; chapter 100 undoes
 work safely across systems. Chapter 101 turns real files into clean text for an index, and chapter 102 keeps the index
 built from them true to its source. The samples in chapters 99 and 100 run against the fake services of
 [Part 17](part17-real-systems.md#the-fake-services); chapters 101 and 102 build their own input files.
+
+```mermaid
+flowchart LR
+    W["99 hybrid workflow<br/>which steps get a model"] --> S["100 sagas<br/>undo across systems"]
+    I["101 ingesting documents<br/>files to clean text"] --> X["102 keeping an index fresh"]
+```
 
 ---
 
@@ -535,3 +541,5 @@ Chapter 102:
 
 Chapters 99 to 102 together:
 - Which steps should never be an LLM call, and how do you undo a step in another system?
+
+**Next:** [Part 19, People in the loop](part19-people-in-the-loop.md): handing work to people and learning from what they decide.

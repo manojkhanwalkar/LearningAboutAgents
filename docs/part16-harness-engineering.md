@@ -1,11 +1,12 @@
 # Part 16: Harness engineering
 
-[Guide home](README.md) · Previous: [Part 15, Further topics](part15-further-topics.md)
+[Guide home](README.md) · Previous: [Part 15, Further topics](part15-further-topics.md) · Next: [Part 17, Connecting to real systems](part17-real-systems.md)
 
 A model alone answers one prompt. What turns it into an agent is the code around it: the loop, the prompt it builds
 each turn, the tools it offers, what it does with their results, and the rules that hold when the model misbehaves.
 That code is the **harness**. The chapters in this part read in order, and each adds one part to the loop that chapter
-73 builds. This file holds the chapters written so far; the rest follow as their samples are added.
+73 builds. The sample runs are scripted: they show the wiring, not how real models
+behave.
 
 ## What a harness is
 
@@ -16,8 +17,18 @@ prompt, and the cycle repeats until a stop condition. Around the cycle sit thing
 traces). Chapter 73 builds the cycle itself: parse, check, run and stop. Chapter 74 builds the box that decides what goes
 into the prompt and in what order. Chapter 75 designs the tools the loop calls, and chapter 76 shapes what they return
 before it reaches the prompt. Chapter 77 handles what goes wrong at every step: a handler for each kind of failure,
-retries only where they are safe, and a circuit breaker for a tool that keeps failing. Later chapters of this part add
-the other boxes one at a time, and this section will point to each when it exists.
+retries only where they are safe, and a circuit breaker for a tool that keeps failing. The rest of the part adds
+the other boxes: hooks and permissions (78, 79), a sandbox (80), steering and a todo list (81, 82), verification (83),
+work across sessions, subagents and specs (84 to 86), and ways to measure all of it (87 to 90).
+
+```mermaid
+flowchart TD
+    L["73 the loop"] --> B["74-77 each turn<br/>prompt, tools, results, errors"]
+    B --> C["78-80 limits<br/>hooks, permissions, sandbox"]
+    C --> S["81-83 long runs<br/>steering, todos, verification"]
+    S --> M["84-86 bigger jobs<br/>sessions, subagents, specs"]
+    M --> E["87-90 measuring<br/>environments, benchmark, debugger, self-improvement"]
+```
 
 ---
 
@@ -107,7 +118,7 @@ loop stops. It is the core that the rest of Part 16 extends (`harness.core`).
   (only the 5 named files, each at most 20 KB; closing it deletes the directory, never following a link), and
   `WorkspaceTests.run` loads the sources and the test file into JShell and reads the `PASS`/`FAIL` lines. The original
   has a bug in `countWords`: 11 tests, **9 pass and 2 fail**; with the bug fixed all 11 pass. This sample's `main` does
-  not use the workspace; it is there for the coding-agent samples planned later in this part. **JShell is not a security sandbox**: it runs snippets in a second JVM
+  not use the workspace; it is there for later samples in this part (chapters 75, 76, 85 and 86, for example). **JShell is not a security sandbox**: it runs snippets in a second JVM
   with the same file, network and process access as yours. Run it only on code you would run anyway. The time limit and
   output cap stop an endless loop and a flood of output, and nothing else.
 
@@ -186,7 +197,7 @@ Run 2: the same call, spelled three ways
 - *A budget bounds cost, a turn cap bounds calls.* `MAX_TURNS` limits the number of model calls; `ObservedLlm` limits
   their size. Neither replaces the other, and `NO_PROGRESS` catches the loop that stays within both.
 - *Tiers are recorded, not enforced.* A `Tool` has a tier (`READ`, `WRITE`, `EXECUTE`), but this loop does not look at
-  it. A later sample in this part is planned to enforce it.
+  it. The permission modes of chapter 79 use it.
 - *What the loop does not do.* It does not sandbox a handler (a handler has the power of this JVM), it puts no time
   limit on one (a handler that never returns hangs the run), and it does not retry a failed model call: an exception
   from the model other than the budget refusal propagates to the caller, who owns retries.
@@ -401,8 +412,8 @@ Prices are illustrative constants and the cache is a model, not a measurement of
 
 **Going deeper.**
 - *Precedence is advice to a model.* Order, fences and demotion make the intended ranking clear and keep text from
-  forging structure. Nothing makes a model comply. For rules that must hold, put them in code (chapters 78 to 81 are
-  planned to do so): a tool the harness will not run cannot be talked into running.
+  forging structure. Nothing makes a model comply. For rules that must hold, put them in code (chapters 78 to 80 do
+  so): a tool the harness will not run cannot be talked into running.
 - *Stable first, volatile last.* The order that is good for caching is also easy to reason about: what never changes,
   then what changes by session, then what changes by turn. Anything that changes each turn (a clock, a random id, a
   count of tokens used) belongs in the last layer or not in the prompt.
@@ -3905,5 +3916,7 @@ Chapter 90:
 - How does a rejected edit get undone, and what does the log keep about it?
 - Why does the optimizer see failure lines for training tasks only?
 
-Chapters 73 to 77 together:
+Chapters 73 to 90 together:
 - With the same model, which harness choices change the outcome, and how would you show it?
+
+**Next:** [Part 17, Connecting to real systems](part17-real-systems.md): tools that call other people's services.

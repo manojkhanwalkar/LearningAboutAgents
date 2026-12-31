@@ -1,9 +1,34 @@
 # Part 15 — Further topics
 
-[Guide home](README.md) · Previous: [Part 14, Swarms](part14-swarms.md)
+[Guide home](README.md) · Previous: [Part 14, Swarms](part14-swarms.md) · Next: [Part 16, Harness engineering](part16-harness-engineering.md)
 
 The chapters in this part are independent: each one takes a single idea, builds a small sample around it and says what
-the idea does not give you. Read them in any order.
+the idea does not give you. Read them in any order. The runs are scripted, so their numbers show how each
+measurement works, not what a real model does.
+
+The chapters grouped by what they extend (no arrows: none depends on another):
+
+```mermaid
+flowchart TB
+    subgraph calls["Outputs, tools and search"]
+        a["63 constrained decoding"]
+        b["64 parallel tool planning"]
+        c["65 tree search over actions"]
+    end
+    subgraph learn["Learning from experience"]
+        d["66 episodic and procedural memory"]
+        e["67 prompt optimization"]
+        f["71 distillation"]
+    end
+    subgraph trust["Safety and confidence"]
+        g["68 red teaming"]
+        h["69 uncertainty and abstention"]
+    end
+    subgraph more["Other agents and events"]
+        i["70 negotiation"]
+        j["72 event-driven agents"]
+    end
+```
 
 ---
 
@@ -1598,3 +1623,5 @@ Chapter 72:
 - Why are throttled events not remembered in the dedup window?
 - Why do the seven counters add up to received, and where does the timer set after the day ends appear?
 - Why does run 1 use no checkpoint files, and what does that change about what it shows?
+
+**Next:** [Part 16, Harness engineering](part16-harness-engineering.md): the code around a model, built from scratch.

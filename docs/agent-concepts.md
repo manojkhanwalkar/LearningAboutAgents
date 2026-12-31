@@ -2,7 +2,8 @@
 
 The guide has been split into themed parts. Start at the **[guide home](README.md)**.
 
-Every chapter kept its number. If you followed a link to a chapter here, find it in this map:
+Every chapter kept its number. This page lists all of them in number order (the [guide home](README.md#chapter-map)
+lists them by part). If you followed a link to a chapter here, find it in this map:
 
 | # | Chapter | Class | Part |
 |---|---|---|---|

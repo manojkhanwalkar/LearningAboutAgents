@@ -1,6 +1,6 @@
 # Part 20: Capstones
 
-[Guide home](README.md) · Previous: [Part 19, People in the loop](part19-people-in-the-loop.md)
+[Guide home](README.md) · Previous: [Part 19, People in the loop](part19-people-in-the-loop.md) · Next: [Part 21, Beyond APIs: browsers and code](part21-browsers-and-code.md)
 
 The earlier parts each teach one idea on its own. A capstone is where the ideas meet: one workflow that a business
 could run, built from chapters you have already read, with the seams between them on show: who decides what, which
@@ -521,3 +521,5 @@ calendar; and send the summary through a mail tool that needs its own approval.
 - For each capstone, name the earlier chapter behind every step.
 - In each capstone, which decision is made by code even though the model could make it, and what would go wrong if
   the model made it?
+
+**Next:** [Part 21, Beyond APIs: browsers and code](part21-browsers-and-code.md): agents that work where there is no API.

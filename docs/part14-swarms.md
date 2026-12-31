@@ -26,9 +26,19 @@ flowchart LR
     G["guards: 10 rounds, call cap"] -.-> C
 ```
 
-**Read in this order: 58, 59, 60, 61, 62. Part 14 is complete with chapter 62.** Chapter 58 is the first swarm and defines the words used
+**Read in this order: 58, 59, 60, 61, 62.** Chapter 58 is the first swarm and defines the words used
 later: the board, the bid and the controller. Chapter 59 turns the bid into a price and lets a failed task be offered again. Chapter 60 drops bidding altogether: identical workers pull from one queue, and the chapter is about what keeps that safe. Chapter 27 (Part 7) is the handoff version of the same idea, and chapter
 31 (Part 10) explains token budgets, which chapter 58 replaces with a plain call cap. Chapter 61 asks what happens when agents see each other's answers: a crowd can be wiser than one agent, until it herds. Chapter 62 closes the part with what goes wrong in any of them: ping-pong, cycles, tasks nobody owns and runaway cost, each triggered on purpose and stopped by a small, reusable guard.
+
+How the chapters relate:
+
+```mermaid
+flowchart LR
+    B["58 blackboard<br/>the best bid writes"] --> C["59 contract net<br/>bids carry a price"]
+    C --> W["60 work queue<br/>no bids, identical workers"]
+    W --> D["61 Delphi<br/>agents see each other's answers"]
+    D --> G["62 guards<br/>how a swarm fails, and what stops it"]
+```
 
 ---
 
@@ -784,3 +794,5 @@ Chapter 62:
 - Why does the cycle guard miss the runaway scenario, and which guard catches it?
 - Why are the unguarded runs still capped, and why is `INTERRUPTED` not reported as a guard?
 - When ping-pong and cycle would fire on the same turn, which is reported, and how do you change that?
+
+**Next:** [Part 15, Further topics](part15-further-topics.md): ten independent chapters that each take one idea further.
