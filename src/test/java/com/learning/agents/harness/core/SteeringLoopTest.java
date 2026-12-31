@@ -1200,8 +1200,7 @@ class SteeringLoopTest {
     }
 
     assertThrows(IllegalStateException.class, () -> l.continueRun(stopped, "do this", full));
-    assertThrows(
-        IllegalArgumentException.class, () -> l.continueRun(stopped, " ", new Steering()));
+    assertThrows(IllegalArgumentException.class, () -> l.continueRun(stopped, " ", new Steering()));
   }
 
   @Test
@@ -1313,8 +1312,7 @@ class SteeringLoopTest {
     assertEquals(1, r.outcomes().get(SteeringLoop.Outcome.INVALID_REPLY));
     assertEquals("ok", r.answer());
     assertTrue(
-        r.transcript().stream()
-            .anyMatch(e -> e.text().length() == SteeringLoop.MAX_REPLY_CHARS),
+        r.transcript().stream().anyMatch(e -> e.text().length() == SteeringLoop.MAX_REPLY_CHARS),
         "the long reply is kept cut");
     assertFalse(prompts.get(1).contains("[cut:"));
   }

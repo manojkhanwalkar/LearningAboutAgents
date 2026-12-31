@@ -52,7 +52,8 @@ import java.util.function.Function;
  * <p><b>Privacy and threads.</b> The loop never logs prompts, replies, arguments, results or item
  * text; the turn log holds names, numbers and enum values. The thread's interrupt flag is read at
  * the start of each turn and before a workspace tool runs, on the caller's thread: if set the tool
- * is not run, the run stops with {@link StopReason#INTERRUPTED} and the flag stays set. An instance keeps no state between runs.
+ * is not run, the run stops with {@link StopReason#INTERRUPTED} and the flag stays set. An instance
+ * keeps no state between runs.
  */
 public final class TodoLoop {
 

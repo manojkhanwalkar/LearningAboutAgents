@@ -324,8 +324,7 @@ class ShapedToolsTest {
     String dir = many.toRealPath().toString();
 
     for (var registry : List.of(raw, shaped)) {
-      assertTrue(
-          call(registry, "list_files", "dir", dir).endsWith(WorkspaceFiles.INCOMPLETE));
+      assertTrue(call(registry, "list_files", "dir", dir).endsWith(WorkspaceFiles.INCOMPLETE));
     }
   }
 }

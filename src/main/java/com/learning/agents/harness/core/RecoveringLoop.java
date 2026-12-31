@@ -73,9 +73,9 @@ import java.util.regex.Pattern;
  * a handler (a handler that never returns hangs the run), and does not enforce {@link Tool.Tier}.
  * The thread's interrupt flag is read on the caller's thread at the start of each turn, before a
  * tool runs (an interrupted thread runs none) and before a timed-out tool is run again; if set the
- * run stops with {@link Stop#INTERRUPTED} and the flag stays set. The model call is the caller's; this class is
- * the one retry layer for tool failures, so wrap the model without retries of its own. An instance
- * keeps no state between runs.
+ * run stops with {@link Stop#INTERRUPTED} and the flag stays set. The model call is the caller's;
+ * this class is the one retry layer for tool failures, so wrap the model without retries of its
+ * own. An instance keeps no state between runs.
  */
 public final class RecoveringLoop {
 
@@ -375,8 +375,7 @@ public final class RecoveringLoop {
       }
       modelCalls++;
       String raw = reply == null ? "" : reply;
-      history.add(
-          new Message(Role.ASSISTANT, PromptText.truncate(raw, AgentLoop.MAX_REPLY_CHARS)));
+      history.add(new Message(Role.ASSISTANT, PromptText.truncate(raw, AgentLoop.MAX_REPLY_CHARS)));
       if (isEmptyReply(raw)) {
         return handleEmpty();
       }

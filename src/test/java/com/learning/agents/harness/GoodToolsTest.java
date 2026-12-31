@@ -74,7 +74,8 @@ class GoodToolsTest {
         String out = call("read_file", "path", root + "/" + name, "offset", (long) offset);
         seen += (int) out.lines().filter(l -> l.endsWith(line)).count();
         assertFalse(out.contains("[output cut"), out);
-        var footer = java.util.regex.Pattern.compile("call again with offset=(\\d+)]$").matcher(out);
+        var footer =
+            java.util.regex.Pattern.compile("call again with offset=(\\d+)]$").matcher(out);
         offset = footer.find() ? Integer.parseInt(footer.group(1)) : 0;
       }
       assertEquals(120, seen, "path length " + length);

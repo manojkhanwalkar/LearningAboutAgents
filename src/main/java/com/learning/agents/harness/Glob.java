@@ -16,10 +16,10 @@ import java.util.Arrays;
  *
  * <p>Two conveniences make a rule on a directory hard to miss: {@code **}{@code /} at the start of
  * the pattern or after a {@code /} also matches "nothing", so {@code **}{@code /x.txt} matches
- * {@code x.txt} at the root (but never part of a name such as {@code ax.txt}), and a trailing {@code
- * /**} also matches the directory itself, so {@code .agent/**} matches {@code .agent}. There is no
- * escape for the special characters and no character classes or braces: brackets and braces are
- * literal.
+ * {@code x.txt} at the root (but never part of a name such as {@code ax.txt}), and a trailing
+ * {@code /**} also matches the directory itself, so {@code .agent/**} matches {@code .agent}. There
+ * is no escape for the special characters and no character classes or braces: brackets and braces
+ * are literal.
  *
  * <p><b>Cost.</b> The matcher simulates the pattern as a set of states and reads the text once, so
  * a match costs {@code O(text length x pattern length)} with no backtracking, whatever the pattern.

@@ -328,8 +328,7 @@ class AgentLoopTest {
 
   @Test
   void anOverLongReplyRunsNoToolAndIsNotAnAnswer() {
-    var result =
-        run(new Script(ambiguousLong("TOOL: count {\"n\": 1}"), "FINAL: ok"), "task");
+    var result = run(new Script(ambiguousLong("TOOL: count {\"n\": 1}"), "FINAL: ok"), "task");
 
     assertEquals(0, result.toolRuns());
     assertEquals(1, result.outcomes().get(Outcome.INVALID_REPLY));

@@ -201,14 +201,14 @@ final class ShapedTools {
                 limits.tailLines()));
     try {
       return finish(
-          pages.page(
-              tokens,
-              "list_files",
-              dir.toString(),
-              "files",
-              items,
-              token,
-              (int) Math.max(1, Math.min(size, ResultShaper.MAX_PAGE_ITEMS))))
+              pages.page(
+                  tokens,
+                  "list_files",
+                  dir.toString(),
+                  "files",
+                  items,
+                  token,
+                  (int) Math.max(1, Math.min(size, ResultShaper.MAX_PAGE_ITEMS))))
           + note;
     } catch (PageException e) {
       throw new ToolFailure(e.getMessage());

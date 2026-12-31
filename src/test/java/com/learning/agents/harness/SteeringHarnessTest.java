@@ -146,8 +146,7 @@ class SteeringHarnessTest {
 
   @Test
   void runThatFinishesBeforeTheInterruptIsNotContinuedAndItsAnswerIsPrintedSafely() {
-    String hostile =
-        "FINAL: a" + Character.toString(0x1B) + "b" + Character.toString(0x202E) + "c";
+    String hostile = "FINAL: a" + Character.toString(0x1B) + "b" + Character.toString(0x202E) + "c";
     Session s = SteeringHarness.run(p -> hostile, e -> {}, 1);
     assertNull(s.second());
 

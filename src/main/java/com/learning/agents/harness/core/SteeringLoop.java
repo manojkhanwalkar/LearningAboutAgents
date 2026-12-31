@@ -35,7 +35,8 @@ import java.util.function.LongSupplier;
  * one daemon thread that belongs to the run and is shut down ({@code shutdownNow}) when the run
  * ends, however it ends. A tool that runs past {@link Config#toolTimeout()} is told so through its
  * {@link CancelToken} and interrupted; for a tool that is not {@link Tool.Tier#READ} the model is
- * told the outcome is unknown. The pool is then replaced, so a tool that ignores both cannot hold up the later tools of the run (it leaks its thread, at most one per turn).
+ * told the outcome is unknown. The pool is then replaced, so a tool that ignores both cannot hold
+ * up the later tools of the run (it leaks its thread, at most one per turn).
  *
  * <p><b>Between turns.</b> Every turn starts the same way: stop if the run was interrupted; pause
  * if a pause was asked for; stop if the turn budget ({@value #MAX_TURNS}) is used; then count the

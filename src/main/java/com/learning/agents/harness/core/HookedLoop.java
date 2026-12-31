@@ -338,8 +338,7 @@ public final class HookedLoop {
       this.task = PromptText.truncate(task, MAX_TASK_CHARS);
       // redact first: a cut through a key would leave a fragment no rule matches
       history.add(
-          new Message(
-              Role.USER, PromptText.truncate(SecretPatterns.redact(task), MAX_TASK_CHARS)));
+          new Message(Role.USER, PromptText.truncate(SecretPatterns.redact(task), MAX_TASK_CHARS)));
     }
 
     Result execute() {
@@ -516,8 +515,7 @@ public final class HookedLoop {
       String raw = reply == null ? "" : reply;
       history.add(
           new Message(
-              Role.ASSISTANT,
-              PromptText.truncate(SecretPatterns.redact(raw), MAX_REPLY_CHARS)));
+              Role.ASSISTANT, PromptText.truncate(SecretPatterns.redact(raw), MAX_REPLY_CHARS)));
       return switch (ReplyParser.parseWhole(raw, MAX_REPLY_CHARS)) {
         case ReplyParser.Final f -> finish(f.answer());
         case ReplyParser.Invalid i -> {

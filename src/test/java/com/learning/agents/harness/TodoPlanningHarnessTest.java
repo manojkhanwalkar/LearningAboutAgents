@@ -245,8 +245,7 @@ class TodoPlanningHarnessTest {
 
   @Test
   void theModelAnswerIsPrintedWithoutControlCharacters() {
-    String hostile =
-        "FINAL: a" + Character.toString(0x1B) + "b" + Character.toString(0x202E) + "c";
+    String hostile = "FINAL: a" + Character.toString(0x1B) + "b" + Character.toString(0x202E) + "c";
     var outcome = TodoPlanningHarness.run(p -> hostile, true, 3, 3);
 
     assertEquals("  model said: a?b?c", TodoPlanningHarness.modelSaid(outcome));

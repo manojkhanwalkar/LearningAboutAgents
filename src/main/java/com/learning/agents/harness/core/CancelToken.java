@@ -10,10 +10,10 @@ import java.util.concurrent.TimeUnit;
  * returns {@link SteerTool.ToolOutput#cancelled}. A tool that never checks is abandoned after a
  * hard deadline (see {@link SteeringLoop}).
  *
- * <p>The token reads the state of the run's {@link Steering} and its own call's time-out, never the interrupt flag of the
- * thread that happens to call it: tools run on a pool thread, and that thread's flag says nothing
- * about the person's request or about the caller. The caller thread's flag is read through the
- * thread object the run recorded.
+ * <p>The token reads the state of the run's {@link Steering} and its own call's time-out, never the
+ * interrupt flag of the thread that happens to call it: tools run on a pool thread, and that
+ * thread's flag says nothing about the person's request or about the caller. The caller thread's
+ * flag is read through the thread object the run recorded.
  */
 public final class CancelToken {
 
@@ -38,9 +38,9 @@ public final class CancelToken {
   }
 
   /**
-   * Waits up to {@code millis} to be cancelled and returns whether that happened. Returns at once when
-   * already cancelled. If the waiting thread is itself interrupted, its flag is set again and the
-   * method returns the current answer.
+   * Waits up to {@code millis} to be cancelled and returns whether that happened. Returns at once
+   * when already cancelled. If the waiting thread is itself interrupted, its flag is set again and
+   * the method returns the current answer.
    */
   public boolean awaitCancelled(long millis) {
     if (isCancelled()) {

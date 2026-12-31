@@ -163,8 +163,7 @@ final class GoodTools {
         }
       }
     }
-    String why =
-        skipped == 0 ? "" : ": over 20000 bytes or not UTF-8 text, so not searched";
+    String why = skipped == 0 ? "" : ": over 20000 bytes or not UTF-8 text, so not searched";
     String where =
         "under " + start + " (" + searched + " files searched, " + skipped + " skipped" + why + ")";
     if (!listing.complete()) {
@@ -262,8 +261,7 @@ final class GoodTools {
   }
 
   private static String footer(int more, int offset) {
-    return String.format(
-        Locale.ROOT, "[%d more lines; call again with offset=%d]", more, offset);
+    return String.format(Locale.ROOT, "[%d more lines; call again with offset=%d]", more, offset);
   }
 
   private String replace(Map<String, Object> args) throws Exception {

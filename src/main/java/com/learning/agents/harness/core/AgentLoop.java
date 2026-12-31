@@ -37,16 +37,16 @@ import java.util.function.LongSupplier;
  * arguments ({@link Tool#canonical}) have already been seen {@value #REPEAT_LIMIT} times in the
  * run, in a row or not, is <em>not run</em> the third time and stops with {@link
  * StopReason#NO_PROGRESS}, so a tool never runs more than twice with the same arguments. The
- * thread's interrupt flag is read at the start of each turn and again before a tool runs: if set the
- * tool is not run, the run stops with {@link StopReason#INTERRUPTED} and the flag stays set.
+ * thread's interrupt flag is read at the start of each turn and again before a tool runs: if set
+ * the tool is not run, the run stops with {@link StopReason#INTERRUPTED} and the flag stays set.
  *
  * <p><b>Untrusted text.</b> Replies and tool results are data. A reply over {@value
  * #MAX_REPLY_CHARS} chars is rejected unparsed. In the transcript replies and results are cut to
- * {@value #MAX_REPLY_CHARS} and {@value #MAX_RESULT_CHARS} chars, escaped with {@link PromptText#escape}
- * and shown to the model inside {@code <reply>} and {@code <result>} tags. That keeps such text
- * from closing its tag. A {@code TOOL:} or {@code FINAL:} line inside a result is still a line of
- * the prompt; it never acts because only the model's reply is parsed. None of this makes a model
- * ignore instructions inside a result.
+ * {@value #MAX_REPLY_CHARS} and {@value #MAX_RESULT_CHARS} chars, escaped with {@link
+ * PromptText#escape} and shown to the model inside {@code <reply>} and {@code <result>} tags. That
+ * keeps such text from closing its tag. A {@code TOOL:} or {@code FINAL:} line inside a result is
+ * still a line of the prompt; it never acts because only the model's reply is parsed. None of this
+ * makes a model ignore instructions inside a result.
  *
  * <p><b>Privacy.</b> Events and the counters hold names and sizes only. The loop never logs
  * prompts, replies, arguments or results.

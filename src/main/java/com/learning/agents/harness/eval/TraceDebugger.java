@@ -439,9 +439,9 @@ public final class TraceDebugger {
   }
 
   /**
-   * The copy of a reply a trace keeps. One the loop refused as too long stays over the loop's limit,
-   * so a replay refuses it too. The mark is a surrogate pair: the loop's cut for the transcript then
-   * gives the same text in the replay as in the recording.
+   * The copy of a reply a trace keeps. One the loop refused as too long stays over the loop's
+   * limit, so a replay refuses it too. The mark is a surrogate pair: the loop's cut for the
+   * transcript then gives the same text in the replay as in the recording.
    */
   private static String recordedReply(String reply) {
     String cut = PromptText.truncate(reply, AgentLoop.MAX_REPLY_CHARS);
