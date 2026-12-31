@@ -57,15 +57,27 @@ public class GuardrailsAgent {
       Pattern.compile("(?<![\\p{L}\\p{N}_.+-])[\\p{L}\\p{N}_.+-]++@[\\w-]+(\\.[\\w-]+)+");
 
   /**
-   * A candidate phone number; only candidates with {@link #MIN_PHONE_DIGITS}+ digits are redacted,
-   * so dates are kept.
+   * A candidate phone number; only candidates with {@link #MIN_PHONE_DIGITS}+ digits are redacted.
+   * Dots join groups only after a leading {@code +}, in the {@code 555.010.9999} form, or with at
+   * least three dots ({@code 01.42.68.53.00}), so lists of prices or versions are not candidates.
+   * The repeat of the dotted form is bounded, because Java recurses once per repeat.
    */
   private static final Pattern PHONE =
-      Pattern.compile("\\+?\\(?\\d[\\d\\t\\p{Zs}.()\\p{Pd}]{7,}\\d");
+      Pattern.compile(
+          "\\+\\d[\\d\\t\\p{Zs}.()\\p{Pd}]{7,}\\d"
+              + "|(?<![\\d.])(?:\\d{3}\\.\\d{3}\\.\\d{4}|\\d{1,4}(?:\\.\\d{2,4}){3,30})"
+              + "|\\(?\\d[\\d\\t\\p{Zs}()\\p{Pd}]{7,}\\d");
 
-  /** ISO-like dates and IPv4 addresses, whose digits don't count toward a phone number's. */
+  /**
+   * A whole date or IPv4 address, whose digits don't count toward a phone number's. A date-shaped
+   * or address-shaped part of a longer number is not one.
+   */
   private static final Pattern NOT_PHONE =
-      Pattern.compile("\\d{4}[-.]\\d{2}[-.]\\d{2}|\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b");
+      Pattern.compile(
+          "(?<![\\d.\\p{Pd}])"
+              + "(?:\\d{4}[.\\p{Pd}](?:0[1-9]|1[0-2])[.\\p{Pd}](?:0[1-9]|[12]\\d|3[01])"
+              + "|(?:\\d{1,3}\\.){3}\\d{1,3})"
+              + "(?![\\d.\\p{Pd}]| ?\\d)");
 
   private static final Pattern SPACING = Pattern.compile("[\\s\\p{Z}\\p{Cc}]+");
 

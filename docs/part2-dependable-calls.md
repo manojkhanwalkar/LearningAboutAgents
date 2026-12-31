@@ -95,7 +95,8 @@ a call. *Output* guardrails inspect the reply before the user sees it.
   is still caught.
 - **Fencing:** user text goes inside `<user>` tags, labelled as data, with `<`, `>` and `&` escaped, so `</user >`
   cannot close the tag.
-- **Output checks:** email addresses and phone numbers (9 or more digits, so dates survive) are redacted. A reply
+- **Output checks:** email addresses and phone numbers (9 or more digits, not counting a whole date or IPv4 address) are redacted. Dots separate the groups
+  only after a leading `+`, as in `555.010.9999`, or with three dots or more, so lists of prices and versions survive. A reply
   containing the system prompt's marker is blocked.
 
 **The flow, step by step.**

@@ -153,4 +153,48 @@ class GuardrailsAgentTest {
 
     assertFalse(GuardrailsAgent.checkInput(split).isEmpty());
   }
+
+  @Test
+  void phonesAreRedactedAndOrdinaryNumberListsAreKept() {
+    for (String phone :
+        new String[] {
+          "0044-20-79-460958",
+          "0800-12-34-567",
+          "+49 1234-56-78 90 12",
+          "01.42.68.53.00",
+          "+33.1.42.68.53.00",
+          "+1.555.010.9999",
+          "555.010.9999",
+          "+1 555.010.9999",
+          "(020) 7946-0958"
+        }) {
+      assertEquals(
+          "call [phone redacted]", GuardrailsAgent.checkOutput("call " + phone).reply(), phone);
+    }
+    for (String kept :
+        new String[] {
+          "12.50 13.75 14.25",
+          "1.2.3 4.5.6 7.8.9",
+          "30.12.2026 - 05.01.2027",
+          "1234.50 - 1000.25",
+          "1.1 1.2 1.3 1.4 1.5",
+          "48.858370 2.294481",
+          "2026-12-30",
+          "2026-12-30 - 2026-12-31",
+          "host 10.0.0.1",
+          "host 192.168.100.200",
+          "Best before 2025-03-14."
+        }) {
+      assertEquals(kept, GuardrailsAgent.checkOutput(kept).reply(), kept);
+    }
+  }
+
+  @Test
+  void longNumberRunsAreCheckedInLinearTime() {
+    for (String unit : new String[] {"1", "1.", "1 ", "11.", "+1.", "(", "2026-12-30."}) {
+      String text = unit.repeat(100_000 / unit.length());
+      assertTimeoutPreemptively(
+          Duration.ofSeconds(5), () -> GuardrailsAgent.checkOutput(text), unit);
+    }
+  }
 }
