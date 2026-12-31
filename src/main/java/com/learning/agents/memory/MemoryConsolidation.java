@@ -21,7 +21,9 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Memory that is maintained, not just appended to. After a session a background pass makes one
@@ -61,6 +63,9 @@ public final class MemoryConsolidation {
   static final int MAX_SLOT_CHARS = 30;
   static final long MAX_META_BYTES = 1024 * 1024;
 
+  private static final Pattern NUMBER = Pattern.compile("\\d+(?:[.,]\\d+)*");
+  private static final Pattern NEGATION =
+      Pattern.compile("\\b(?:no longer|no|not|never|cannot|stopped|quit)\\b|n't\\b");
   private static final String CANDIDATE_LABEL = "CANDIDATE:";
   private static final String NOTE = " (previously: ";
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -389,7 +394,9 @@ public final class MemoryConsolidation {
   }
 
   /**
-   * The stored fact {@code text} duplicates, if any. A stored fact with a "previously" note is
+   * The stored fact {@code text} duplicates, if any. Similarity is highest for exactly the changes
+   * that matter, so two texts with different numbers or negation words are never duplicates; such a
+   * candidate goes on to the slot rule. A stored fact with a "previously" note is
    * compared by its current text alone, so a candidate that repeats the old value (a return to an
    * earlier job) is not mistaken for the fact that replaced it.
    */
@@ -398,6 +405,9 @@ public final class MemoryConsolidation {
     Embedding query = null;
     for (FactStore.Match match : matches) {
       String base = stripNote(match.text());
+      if (contradicts(text, base)) {
+        continue;
+      }
       if (base.equals(match.text())) {
         return Optional.of(match);
       }
@@ -411,6 +421,19 @@ public final class MemoryConsolidation {
       }
     }
     return Optional.empty();
+  }
+
+  private static boolean contradicts(String a, String b) {
+    return !found(NUMBER, a).equals(found(NUMBER, b))
+        || !found(NEGATION, a).equals(found(NEGATION, b));
+  }
+
+  private static Set<String> found(Pattern pattern, String text) {
+    return pattern
+        .matcher(lower(text).replace('\u2019', '\''))
+        .results()
+        .map(MatchResult::group)
+        .collect(Collectors.toSet());
   }
 
   /** Replaces {@code fact} with {@code base} (its text without the note), keeping its metadata. */

@@ -79,6 +79,30 @@ class MemoryConsolidationTest {
   }
 
   @Test
+  void aNegationOrANewNumberIsNeverMergedAway() {
+    for (String[] pair :
+        new String[][] {
+          {"follows a vegetarian diet.", "no longer follows a vegetarian diet."},
+          {"has 2 children.", "has 3 children."},
+          {"is allergic to peanuts.", "is not allergic to peanuts."},
+          {"drinks coffee.", "doesn\u2019t drink coffee."}
+        }) {
+      var texts =
+          new ArrayList<>(
+              List.of(
+                  "CANDIDATE: stated|durable|x|-|The user " + pair[0],
+                  "CANDIDATE: stated|durable|x|-|The user " + pair[1]));
+      dir.resolve("facts.json").toFile().delete();
+      dir.resolve("facts.json.meta").toFile().delete();
+      var m = memory(prompt -> texts.removeFirst());
+      m.consolidate(List.of("a"));
+
+      assertEquals(Outcome.REPLACED, only(m.consolidate(List.of("b"))), pair[1]);
+      assertTrue(m.facts().getFirst().startsWith("The user " + pair[1]), pair[1]);
+    }
+  }
+
+  @Test
   void changedFactReplacesOldOneAndKeepsHistory() {
     var texts =
         new ArrayList<>(
