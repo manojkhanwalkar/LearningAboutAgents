@@ -155,6 +155,23 @@ class HookedLoopTest {
   }
 
   @Test
+  void theTraceNamesAnArgumentThatHookRemoved() {
+    var tool =
+        new Tool(
+            "wipe",
+            "Wipes",
+            List.of(new Tool.Param("dry_run", Tool.Type.BOOLEAN, false)),
+            Tool.Tier.WRITE,
+            args -> "ok");
+    var hook = before("remover", Policy.FAIL_CLOSED, e -> new Modify(Map.of()));
+
+    var r = run(new Model("TOOL: wipe {\"dry_run\": true}", "FINAL: ok"), List.of(hook), tool);
+
+    var entry = r.trace().stream().filter(e -> e.verdict() == Verdict.MODIFY).findFirst().get();
+    assertEquals("removed dry_run", entry.detail());
+  }
+
+  @Test
   void modifyCannotChangeTheToolOrAddArguments() throws Exception {
     var model = new Model(call("echo", "text", "hi"), "FINAL: ok");
     var bad = new HashMap<String, Object>();

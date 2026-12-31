@@ -116,7 +116,7 @@ public final class ErrorRecoveryHarness {
         List.of(text("id")),
         Tool.Tier.READ,
         args -> "report body",
-        false);
+        true);
   }
 
   // ---- the scripts ---------------------------------------------------------------------------

@@ -665,7 +665,15 @@ public final class HookedLoop {
           changed.add(e.getKey() + sizes);
         }
       }
-      return changed.isEmpty() ? "no change" : "changed " + String.join(", ", changed);
+      var parts = new ArrayList<String>();
+      if (!changed.isEmpty()) {
+        parts.add("changed " + String.join(", ", changed));
+      }
+      var removed = before.keySet().stream().filter(k -> !after.containsKey(k)).toList();
+      if (!removed.isEmpty()) {
+        parts.add("removed " + String.join(", ", removed));
+      }
+      return parts.isEmpty() ? "no change" : String.join("; ", parts);
     }
 
     private void reject(Step step, String why) {
