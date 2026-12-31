@@ -4,10 +4,10 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
-import java.util.ArrayList;
-import java.util.List;
 import com.learning.agents.MainRunner;
 import com.learning.agents.llm.HashingEmbeddingModel;
+import java.util.ArrayList;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.bsc.langgraph4j.GraphInput;
@@ -129,8 +129,7 @@ class CorrectiveRagGraphTest {
   @Test
   void idsAndQuestionsCannotCloseTheFences() throws Exception {
     var retriever =
-        new VectorRetriever(new HashingEmbeddingModel())
-            .index(Map.of("x\">", "Leave policy text"));
+        new VectorRetriever(new HashingEmbeddingModel()).index(Map.of("x\">", "Leave policy text"));
     List<String> prompts = new ArrayList<>();
     var graph =
         CorrectiveRagGraph.build(

@@ -132,7 +132,7 @@ class EmbeddingRagAgentTest {
   }
 
   @Test
-  void parseScoreReadsOnlyAWholeLineScore() {
+  void parseScoreReadsOnlyWholeLineScores() {
     assertEquals(
         Optional.empty(),
         EmbeddingRagAgent.parseScore("2. The passage is about 25 days of leave, not laptops."));
@@ -145,7 +145,7 @@ class EmbeddingRagAgentTest {
   }
 
   @Test
-  void proseWithANumberKeepsNoChunk() {
+  void proseWithNumbersKeepsNoChunk() {
     List<String> prompts = new ArrayList<>();
     var answer =
         new EmbeddingRagAgent(
@@ -165,8 +165,7 @@ class EmbeddingRagAgentTest {
   @Test
   void idsAndQuestionsCannotCloseTheFences() {
     var retriever =
-        new VectorRetriever(new HashingEmbeddingModel())
-            .index(Map.of("x\">", "Leave policy text"));
+        new VectorRetriever(new HashingEmbeddingModel()).index(Map.of("x\">", "Leave policy text"));
     List<String> prompts = new ArrayList<>();
     new EmbeddingRagAgent(
             retriever,

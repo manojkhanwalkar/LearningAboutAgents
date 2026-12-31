@@ -338,7 +338,7 @@ class ContextualRetrievalRagTest {
   }
 
   @Test
-  void aCacheFileThatIsNotUtf8IsIgnored(@TempDir Path dir) throws IOException {
+  void cacheFileThatIsNotUtf8IsIgnored(@TempDir Path dir) throws IOException {
     Path file = dir.resolve("cache.tsv");
     Files.write(file, new byte[] {'a', '\t', (byte) 0xff, (byte) 0xfe, '\n'});
 

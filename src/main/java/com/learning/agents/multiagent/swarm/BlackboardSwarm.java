@@ -605,8 +605,10 @@ public final class BlackboardSwarm {
 
   /** Triages the bug report in {@code args} (or a default one) and prints the run. */
   public static void main(String[] args) {
-    var swarm = new BlackboardSwarm(
-            LlmProvider.resolve(placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
+    var swarm =
+        new BlackboardSwarm(
+            LlmProvider.resolve(
+                placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
             MAX_ROUNDS,
             DEFAULT_MAX_LLM_CALLS,
             timeoutFor(System.getenv(LlmProvider.ENV)));

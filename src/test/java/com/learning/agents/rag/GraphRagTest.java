@@ -415,7 +415,9 @@ class GraphRagTest {
 
     for (var q : questions) {
       assertEquals(
-          1.0, RetrievalMetrics.recallAt(100, PLACEHOLDER.ask(q.question()).cited(), q.relevant()), q.question());
+          1.0,
+          RetrievalMetrics.recallAt(100, PLACEHOLDER.ask(q.question()).cited(), q.relevant()),
+          q.question());
     }
     for (var q : questions.subList(0, 2)) {
       var v = PLACEHOLDER.askVector(q.question());
@@ -454,7 +456,7 @@ class GraphRagTest {
   }
 
   @Test
-  void aGlobalQuestionOverAnEmptyGraphCallsNoModel() {
+  void globalQuestionOverAnEmptyGraphCallsNoModel() {
     var calls = new java.util.concurrent.atomic.AtomicInteger();
     var rag =
         rag(p -> {

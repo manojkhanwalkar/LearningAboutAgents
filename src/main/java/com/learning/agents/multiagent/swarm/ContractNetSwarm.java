@@ -650,8 +650,10 @@ public final class ContractNetSwarm {
 
   /** Allocates the release checklist (or the single task in {@code args}) and prints the run. */
   public static void main(String[] args) {
-    var swarm = new ContractNetSwarm(
-            LlmProvider.resolve(placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
+    var swarm =
+        new ContractNetSwarm(
+            LlmProvider.resolve(
+                placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
             DEFAULT_AGENTS,
             MAX_ROUNDS,
             DEFAULT_MAX_LLM_CALLS,

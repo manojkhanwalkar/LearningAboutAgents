@@ -145,7 +145,7 @@ class MultiAgentTest {
   }
 
   @Test
-  void aDebaterCannotForgeTheOtherSidesTurn() throws Exception {
+  void debaterCannotForgeTheOtherSidesTurn() throws Exception {
     var judge = new ArrayList<String>();
     DebateGraph.run(
         DebateGraph.build(p -> {
@@ -166,7 +166,7 @@ class MultiAgentTest {
   }
 
   @Test
-  void aLongArgumentIsCut() throws Exception {
+  void longArgumentIsCut() throws Exception {
     DebateState result =
         DebateGraph.run(
             DebateGraph.build(p -> p.contains("impartial") ? "WINNER: PRO" : "z".repeat(5_000)),
@@ -176,7 +176,7 @@ class MultiAgentTest {
   }
 
   @Test
-  void aVerdictNamingBothSidesOrTwiceIsUndecided() throws Exception {
+  void verdictNamingBothSidesOrTwiceIsUndecided() throws Exception {
     for (String verdict :
         List.of(
             "WINNER: PRO or CON? It is a tie.",
@@ -193,8 +193,8 @@ class MultiAgentTest {
     assertEquals(
         Optional.of("PRO"),
         DebateGraph.run(
-                DebateGraph.build(p ->
-                    p.contains("impartial") ? "WINNER: PRO. And CON was weak." : "x"),
+                DebateGraph.build(
+                    p -> p.contains("impartial") ? "WINNER: PRO. And CON was weak." : "x"),
                 "m")
             .winner());
   }

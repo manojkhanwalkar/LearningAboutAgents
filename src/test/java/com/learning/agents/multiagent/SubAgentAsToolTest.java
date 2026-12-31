@@ -359,7 +359,7 @@ class SubAgentAsToolTest {
   }
 
   @Test
-  void aChildActionIsRunBeforeItsInventedReport() throws Exception {
+  void childActionIsRunBeforeItsInventedReport() throws Exception {
     var result =
         agent(prompt ->
                 prompt.contains("RESULT search")
@@ -373,7 +373,7 @@ class SubAgentAsToolTest {
   }
 
   @Test
-  void aDelegationIsRunBeforeAnInventedFinalAnswer() throws Exception {
+  void delegationIsRunBeforeAnInventedFinalAnswer() throws Exception {
     var result =
         agent(prompt ->
                 isChild(prompt)

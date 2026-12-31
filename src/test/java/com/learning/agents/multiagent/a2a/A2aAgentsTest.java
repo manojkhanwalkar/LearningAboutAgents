@@ -297,7 +297,7 @@ class A2aAgentsTest {
   }
 
   @Test
-  void aDelegationIsRunBeforeAnInventedFinalAnswer() throws Exception {
+  void delegationIsRunBeforeAnInventedFinalAnswer() throws Exception {
     var prompts = new ArrayList<String>();
     try (var server = RemoteAgentServer.start(RemoteAgentServer.placeholder())) {
       var agent =
@@ -349,7 +349,7 @@ class A2aAgentsTest {
   }
 
   @Test
-  void aResponseWithoutAMessageIsAnError() {
+  void responseWithoutMessageIsAnError() {
     for (String body :
         List.of(
             "",
@@ -361,7 +361,7 @@ class A2aAgentsTest {
   }
 
   @Test
-  void aNullErrorFieldIsNotAnError() throws Exception {
+  void nullErrorFieldIsNotAnError() throws Exception {
     assertEquals(
         "hi",
         replyFrom("{\"error\":null,\"result\":{\"message\":{\"parts\":[{\"text\":\"hi\"}]}}}"));
@@ -385,11 +385,10 @@ class A2aAgentsTest {
   void foreignOriginsAndOtherPathsNeverReachTheModel() throws Exception {
     var calls = new ArrayList<String>();
     try (var server =
-            RemoteAgentServer.start(
-                text -> {
-                  calls.add(text);
-                  return "ok";
-                });
+            RemoteAgentServer.start(text -> {
+              calls.add(text);
+              return "ok";
+            });
         var http = HttpClient.newHttpClient()) {
       String base = server.baseUrl();
 
@@ -402,14 +401,13 @@ class A2aAgentsTest {
   }
 
   @Test
-  void aMessageWithNoTextIsInvalidAndNeverReachesTheModel() throws Exception {
+  void messageWithNoTextIsInvalidAndNeverReachesTheModel() throws Exception {
     var calls = new ArrayList<String>();
     try (var server =
-        RemoteAgentServer.start(
-            text -> {
-              calls.add(text);
-              return "ok";
-            })) {
+        RemoteAgentServer.start(text -> {
+          calls.add(text);
+          return "ok";
+        })) {
       String response =
           server.handle(
               ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"SendMessage\",\"params\":"

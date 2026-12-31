@@ -636,8 +636,10 @@ public final class DelphiSwarm {
 
   /** Runs every built-in question twice (independent, then with a planted agent) and prints it. */
   public static void main(String[] args) {
-    var swarm = new DelphiSwarm(
-            LlmProvider.resolve(placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
+    var swarm =
+        new DelphiSwarm(
+            LlmProvider.resolve(
+                placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
             MAX_ROUNDS,
             DEFAULT_MAX_LLM_CALLS,
             timeoutFor(System.getenv(LlmProvider.ENV)));

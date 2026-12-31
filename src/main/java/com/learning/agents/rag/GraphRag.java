@@ -384,9 +384,7 @@ public class GraphRag {
       hits.add(new KeywordRetriever.Hit(new KeywordRetriever.Doc(id, summary(group)), 0));
     }
     String reply =
-        hits.isEmpty()
-            ? RagAgent.NO_ANSWER
-            : llm.apply(RagAgent.prompt(question, hits)).strip();
+        hits.isEmpty() ? RagAgent.NO_ANSWER : llm.apply(RagAgent.prompt(question, hits)).strip();
     return new GraphAnswer(question, true, Set.of(), ids, 0, reply);
   }
 
@@ -600,13 +598,19 @@ public class GraphRag {
           g.cited(),
           q.relevant().isEmpty()
               ? ""
-              : String.format(Locale.ROOT, " (recall %.2f)", RetrievalMetrics.recallAt(g.cited().size(), g.cited(), q.relevant())),
+              : String.format(
+                  Locale.ROOT,
+                  " (recall %.2f)",
+                  RetrievalMetrics.recallAt(g.cited().size(), g.cited(), q.relevant())),
           g.reply(),
           VECTOR_CHUNKS,
           v.docs(),
           q.relevant().isEmpty()
               ? ""
-              : String.format(Locale.ROOT, " (recall %.2f)", RetrievalMetrics.recallAt(v.docs().size(), v.docs(), q.relevant())),
+              : String.format(
+                  Locale.ROOT,
+                  " (recall %.2f)",
+                  RetrievalMetrics.recallAt(v.docs().size(), v.docs(), q.relevant())),
           v.reply());
     }
     if (args.length == 0) {

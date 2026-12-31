@@ -325,7 +325,7 @@ class FilteredRagTest {
   }
 
   @Test
-  void aUserWhoMayReadNothingGetsNoAnswerWithoutACall() {
+  void userWhoMayReadNothingGetsNoAnswerWithoutModelCalls() {
     var calls = new java.util.concurrent.atomic.AtomicInteger();
     var rag =
         rag(p -> {

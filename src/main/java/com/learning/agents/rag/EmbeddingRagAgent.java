@@ -53,11 +53,9 @@ public class EmbeddingRagAgent {
    */
   private static final Pattern SCORE_LINE =
       Pattern.compile(
-          "(?:(?:score|rating)\\s*[:=]?\\s*"
-              + "|(?:on a (?:scale of )?0\\s*(?:\\p{Pd}|to)\\s*10(?: scale)?|out of 10)\\s*[,:]?\\s*"
-              + "(?:i(?:'d| would) (?:say|give it|rate it)(?: an?)?\\s*)?)?"
-              + "(10(?:\\.0+)?|\\d(?:\\.\\d+)?)"
-              + "(?:\\s*(?:/|out of)\\s*10)?[.!]*",
+          "(?:(?:score|rating)\\s*[:=]?\\s*|(?:on a (?:scale of )?0\\s*(?:\\p{Pd}|to)\\s*10(?:"
+              + " scale)?|out of 10)\\s*[,:]?\\s*(?:i(?:'d| would) (?:say|give it|rate it)(?:"
+              + " an?)?\\s*)?)?(10(?:\\.0+)?|\\d(?:\\.\\d+)?)(?:\\s*(?:/|out of)\\s*10)?[.!]*",
           Pattern.CASE_INSENSITIVE);
 
   /** A chunk with the relevance score (0-10) the LLM gave it. */
@@ -114,8 +112,7 @@ public class EmbeddingRagAgent {
             .map(r ->
                 "<doc source=\"%s\">%s</doc>"
                     .formatted(
-                        RagAgent.escapeId(r.chunk().source()),
-                        PromptText.escape(r.chunk().text())))
+                        RagAgent.escapeId(r.chunk().source()), PromptText.escape(r.chunk().text())))
             .collect(Collectors.joining("\n"));
     String answer =
         llm.apply(
@@ -149,10 +146,10 @@ public class EmbeddingRagAgent {
   }
 
   /**
-   * Reads the score from the first non-blank line of a reply, which must hold nothing but the score:
-   * "8", "8/10", "9 out of 10", "Score: 7" or a scale-first reply such as "On a 0-10 scale: 9".
-   * Markdown emphasis is ignored and a decimal is rounded down. Anything else, such as prose that
-   * merely holds a number, is empty, so it cannot keep a chunk.
+   * Reads the score from the first non-blank line of a reply, which must hold nothing but the
+   * score: "8", "8/10", "9 out of 10", "Score: 7" or a scale-first reply such as "On a 0-10 scale:
+   * 9". Markdown emphasis is ignored and a decimal is rounded down. Anything else, such as prose
+   * that merely holds a number, is empty, so it cannot keep a chunk.
    */
   static Optional<Integer> parseScore(String reply) {
     String line =

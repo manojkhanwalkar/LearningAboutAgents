@@ -95,8 +95,8 @@ public class RagEvaluator {
   /**
    * One question's scores. Retrieval fields are null when the question has no labelled documents
    * (there is nothing to measure against); triad and citation fields are null when the pipeline
-   * refused (there was no answer to judge). A case whose pipeline or judge threw has the exception's
-   * class name in {@code failure} and no scores.
+   * refused (there was no answer to judge). A case whose pipeline or judge threw has the
+   * exception's class name in {@code failure} and no scores.
    */
   public record CaseReport(
       String question,
@@ -183,9 +183,9 @@ public class RagEvaluator {
   /**
    * Keeps only citations of {@code allowedIds}. Every {@code [...]} group is split on commas,
    * semicolons and white space, so a list such as {@code [a, b]} is checked id by id; a group with
-   * no allowed id is removed. The filler word {@code doc} is dropped without being counted.
-   * Unlike {@link #citations}, which is strict and so fails closed when scoring, this is for
-   * cleaning a model's text.
+   * no allowed id is removed. The filler word {@code doc} is dropped without being counted. Unlike
+   * {@link #citations}, which is strict and so fails closed when scoring, this is for cleaning a
+   * model's text.
    */
   public static Filtered keepCitations(String text, Set<String> allowedIds) {
     var out = new StringBuilder();

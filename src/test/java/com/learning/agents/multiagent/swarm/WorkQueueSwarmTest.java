@@ -729,7 +729,7 @@ class WorkQueueSwarmTest {
   }
 
   @Test
-  void aNullReplyFailsTheTicketInsteadOfKillingTheWorker() {
+  void nullReplyFailsTheTicketInsteadOfKillingTheWorker() {
     var report =
         swarm(prompt -> idOf(prompt).equals("T-01") ? null : OK, new Clock())
             .run(List.of(ticket("T-01"), ticket("T-02")), true);

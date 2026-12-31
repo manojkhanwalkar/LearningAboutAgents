@@ -455,8 +455,7 @@ class RetrievalToolAgentTest {
     for (String group :
         List.of("[p-leave, p-fake]", "[p-leave; p-remote]", "[doc p-remote]", "[p-remote]")) {
       Run run =
-          agent(new Script("ACTION: read_doc(p-leave)", "FINAL: 25 days " + group + "."))
-              .ask("q");
+          agent(new Script("ACTION: read_doc(p-leave)", "FINAL: 25 days " + group + ".")).ask("q");
 
       assertFalse(run.answer().contains("p-fake"), run.answer());
       assertFalse(run.answer().contains("p-remote"), run.answer());

@@ -110,8 +110,7 @@ public class SubAgentAsTool {
     for (int step = 1; step <= MAX_PARENT_STEPS; step++) {
       String reply = parent.apply(parentPrompt(task, context));
       // The first label decides: a FINAL: written after a delegation was never based on a report.
-      String labelled =
-          Replies.fromFirstLabel(reply, "FINAL:", "DELEGATE:", "DELEGATE_ALL:");
+      String labelled = Replies.fromFirstLabel(reply, "FINAL:", "DELEGATE:", "DELEGATE_ALL:");
       Optional<String> answer =
           Replies.startsWith(labelled, "FINAL:")
               ? Replies.after(labelled, "FINAL:")
@@ -236,7 +235,8 @@ public class SubAgentAsTool {
             task, cap(report.get()), true, child.calls(), child.usedTokens(), toolChars);
       }
       var action =
-          Replies.lineAfter(labelled, "ACTION:").map(a -> SEARCH.matcher(a.replace("`", "").strip()));
+          Replies.lineAfter(labelled, "ACTION:")
+              .map(a -> SEARCH.matcher(a.replace("`", "").strip()));
       if (action.isPresent() && action.get().matches()) {
         String query = action.get().group(1).strip().replace("\"", "");
         var hits = retriever.search(query, SEARCH_HITS);

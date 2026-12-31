@@ -487,15 +487,14 @@ class RagEvaluatorTest {
   }
 
   @Test
-  void aFailingCaseLosesOnlyItself() throws Exception {
+  void failingCaseLosesOnlyItself() throws Exception {
     var evaluator =
-        new RagEvaluator(
-            p -> {
-              if (p.contains("boom")) {
-                throw new IllegalStateException("judge down");
-              }
-              return "SCORE: 2\nREASON: ok";
-            });
+        new RagEvaluator(p -> {
+          if (p.contains("boom")) {
+            throw new IllegalStateException("judge down");
+          }
+          return "SCORE: 2\nREASON: ok";
+        });
     var result = new RagResult("Yes it is so [a].", List.of(chunk("a")), List.of("a"));
     var cases = List.of(new Case("fine", List.of("a")), new Case("boom", List.of("a")));
 
@@ -510,13 +509,13 @@ class RagEvaluatorTest {
     assertEquals(1, report.scored());
     var bytes = new java.io.ByteArrayOutputStream();
     var old = System.out;
-    System.setOut(new java.io.PrintStream(bytes, true, "UTF-8"));
+    System.setOut(new java.io.PrintStream(bytes, true, java.nio.charset.StandardCharsets.UTF_8));
     try {
       RagEvaluator.print(report);
     } finally {
       System.setOut(old);
     }
-    String out = bytes.toString("UTF-8");
+    String out = bytes.toString(java.nio.charset.StandardCharsets.UTF_8);
     assertTrue(out.contains("FAILED (IllegalStateException)"), out);
     assertTrue(out.contains("scored 1 of 2 cases"), out);
   }

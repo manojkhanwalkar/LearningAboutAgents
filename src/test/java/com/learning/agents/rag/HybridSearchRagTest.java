@@ -176,8 +176,7 @@ class HybridSearchRagTest {
   @Test
   void anIdRankedTwiceCountsOnce() {
     var queries =
-        List.of(
-            new HybridSearchRag.Labelled("q", Set.of("a", "b"), HybridSearchRag.FoundBy.BOTH));
+        List.of(new HybridSearchRag.Labelled("q", Set.of("a", "b"), HybridSearchRag.FoundBy.BOTH));
 
     assertEquals(1.0, HybridSearchRag.meanRecall(queries, q -> List.of("a", "a", "b")));
   }

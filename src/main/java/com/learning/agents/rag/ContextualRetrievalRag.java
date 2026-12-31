@@ -120,8 +120,8 @@ public class ContextualRetrievalRag {
     /**
      * A cache stored in {@code file}, one {@code hash<TAB>context} line per entry, least recently
      * used first; a missing file is an empty cache, and so is one over {@link #MAX_CACHE_BYTES} or
-     * one that is not valid UTF-8.
-     * Lines without a key, or with a context over {@link #MAX_CONTEXT_CHARS}, are skipped.
+     * one that is not valid UTF-8. Lines without a key, or with a context over {@link
+     * #MAX_CONTEXT_CHARS}, are skipped.
      *
      * @throws UncheckedIOException if the file exists but can't be read
      */

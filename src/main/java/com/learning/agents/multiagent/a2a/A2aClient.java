@@ -138,8 +138,8 @@ public final class A2aClient implements AutoCloseable {
    *
    * @throws SecurityException if the card's endpoint is not on the allow-list; nothing is sent
    * @throws A2aException if the agent answers with a JSON-RPC error
-   * @throws IOException on a network error, a timeout, a non-200 status, an oversized response or one
-   *     with no message (a task result, say)
+   * @throws IOException on a network error, a timeout, a non-200 status, an oversized response or
+   *     one with no message (a task result, say)
    */
   public String send(AgentCard card, String text) throws IOException, InterruptedException {
     return send(card.rpcUrl(), "SendMessage", text);

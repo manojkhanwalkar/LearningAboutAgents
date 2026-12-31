@@ -645,7 +645,9 @@ class ResearchAgentTest {
 
     var notes =
         ResearchAgent.parseNotes(
-            "NOTES:\n- claim [p-refunds, p-fake]", 1, Map.of("p-refunds", EVIDENCE.get("p-refunds")));
+            "NOTES:\n- claim [p-refunds, p-fake]",
+            1,
+            Map.of("p-refunds", EVIDENCE.get("p-refunds")));
     assertEquals(List.of("p-refunds"), notes.getFirst().ids());
     assertEquals("claim", notes.getFirst().text());
   }
@@ -687,10 +689,11 @@ class ResearchAgentTest {
     Run run;
     try {
       run =
-          agent(p -> {
-                calls.incrementAndGet();
-                return PLACEHOLDER.apply(p);
-              })
+          agent(
+                  p -> {
+                    calls.incrementAndGet();
+                    return PLACEHOLDER.apply(p);
+                  })
               .research("q");
     } finally {
       Thread.interrupted();

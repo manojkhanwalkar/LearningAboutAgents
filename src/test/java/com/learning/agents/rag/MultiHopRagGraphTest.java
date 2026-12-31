@@ -188,7 +188,7 @@ class MultiHopRagGraphTest {
   }
 
   @Test
-  void aDecoratedDoneStopsButAQuestionStartingWithDoneContinues() {
+  void decoratedDoneStopsButQuestionStartingWithDoneContinues() {
     var oneHop = List.of(new Hop("first", List.of(), "f"));
 
     for (String reply : List.of("NEXT: DONE.", "NEXT: DONE (the facts answer it)", "NEXT: done!")) {

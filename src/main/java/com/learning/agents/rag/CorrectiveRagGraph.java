@@ -41,8 +41,8 @@ public class CorrectiveRagGraph {
   static final int MAX_REWRITES = 2;
 
   /** A leading "yes" that is a word of its own and not half of "yes or no" or "yes/no". */
-  private static final Pattern YES =
-      Pattern.compile("yes(?![a-z])(?!\\s*(?:/|or\\b)\\s*no\\b)");
+  private static final Pattern YES = Pattern.compile("yes(?![a-z])(?!\\s*(?:/|or\\b)\\s*no\\b)");
+
   static final int CANDIDATES = 3;
   static final double MIN_VECTOR_SCORE = 0.55;
   static final String NO_ANSWER =

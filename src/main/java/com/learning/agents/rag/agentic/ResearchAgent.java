@@ -182,10 +182,14 @@ public class ResearchAgent {
     this.workerTimeout = workerTimeout;
   }
 
-  /** {@link #DEFAULT_WORKER_TIMEOUT}, or for Ollama time for every call of a round, one at a time. */
+  /**
+   * {@link #DEFAULT_WORKER_TIMEOUT}, or for Ollama time for every call of a round, one at a time.
+   */
   static Duration timeoutFor(String backend) {
     return LlmProvider.timeoutFor(
-        backend, DEFAULT_WORKER_TIMEOUT, OllamaConfig.CHAT_TIMEOUT.multipliedBy(MAX_SUB_QUESTIONS * MAX_WORKER_STEPS));
+        backend,
+        DEFAULT_WORKER_TIMEOUT,
+        OllamaConfig.CHAT_TIMEOUT.multipliedBy(MAX_SUB_QUESTIONS * MAX_WORKER_STEPS));
   }
 
   // ---- sources
@@ -337,8 +341,8 @@ public class ResearchAgent {
   // ---- the run
 
   /**
-   * Runs the whole pipeline for {@code question}. If the calling thread is interrupted, the run ends
-   * with what was gathered and the interrupt flag stays set.
+   * Runs the whole pipeline for {@code question}. If the calling thread is interrupted, the run
+   * ends with what was gathered and the interrupt flag stays set.
    */
   Run research(String question) {
     var trace = new ArrayList<String>();
@@ -987,7 +991,8 @@ public class ResearchAgent {
   public static void main(String[] args) {
     var agent =
         new ResearchAgent(
-            LlmProvider.resolve(placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
+            LlmProvider.resolve(
+                placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
             defaultSources(Corpus.load(), LlmProvider.resolveEmbeddings(Corpus.embeddingModel())),
             timeoutFor(System.getenv(LlmProvider.ENV)));
     String question = args.length > 0 ? String.join(" ", args) : DEFAULT_QUESTION;
