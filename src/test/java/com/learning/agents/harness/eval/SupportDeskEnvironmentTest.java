@@ -222,6 +222,18 @@ class SupportDeskEnvironmentTest {
   }
 
   @Test
+  void customerNumberPastTheIntRangeIsNotWrappedOntoAnotherCustomer() {
+    try (var env = new SupportDeskEnvironment()) {
+      env.reset(7);
+      long wrapped = (1L << 32) + env.currentScenario().target();
+
+      assertEquals(
+          "no charges for that customer",
+          env.step(new Action("list_charges", Map.of("customer", wrapped))).observation().text());
+    }
+  }
+
+  @Test
   void episodeLeavesNothingBehindForTheNextOne() {
     try (var env = new SupportDeskEnvironment()) {
       final var first = env.reset(8);

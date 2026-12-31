@@ -205,12 +205,11 @@ public interface AgentEnvironment extends AutoCloseable {
    * @param llm the model, scripted or real
    */
   static Episode run(AgentEnvironment env, long seed, Function<String, String> llm) {
-    try {
+    // Try-with-resources: a close that also fails is attached to the first error, not in its place.
+    try (env) {
       Reset start = env.reset(seed);
       var result = new AgentLoop(llm, env.tools(), e -> {}).run(start.task());
       return new Episode(env.name(), seed, start.task(), env.grade(), result, env.steps());
-    } finally {
-      env.close();
     }
   }
 

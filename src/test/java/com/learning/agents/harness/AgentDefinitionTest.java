@@ -302,6 +302,20 @@ class AgentDefinitionTest {
   }
 
   @Test
+  void definitionBuiltInCodeCannotHaveBlankOrOverLongPrompt() {
+    var tools = List.of("read_file");
+    for (String prompt : List.of(" ", "p".repeat(AgentDefinition.MAX_PROMPT_CHARS + 1))) {
+      var e =
+          assertThrows(
+              AgentDefinition.DefinitionException.class,
+              () -> new AgentDefinition("a", "d", tools, 3, "default", prompt));
+      assertEquals(AgentDefinition.Problem.BAD_PROMPT, e.problem());
+    }
+    new AgentDefinition(
+        "a", "d", tools, 3, "default", "p".repeat(AgentDefinition.MAX_PROMPT_CHARS));
+  }
+
+  @Test
   void theRecordKeepsTheParsedInvariants() {
     var tools = List.of("read_file");
     for (String bad : List.of("Reviewer", "reviewer ", "a\"b", "")) {

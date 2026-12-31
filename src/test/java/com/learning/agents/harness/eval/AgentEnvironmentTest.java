@@ -9,6 +9,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.MainRunner;
 import com.learning.agents.harness.core.StopReason;
+import com.learning.agents.harness.core.Tool;
 import com.learning.agents.harness.eval.AgentEnvironment.Action;
 import com.learning.agents.harness.eval.AgentEnvironment.CheckResult;
 import com.learning.agents.harness.eval.AgentEnvironment.Grade;
@@ -201,6 +202,55 @@ class AgentEnvironmentTest {
                   throw new IllegalStateException("model down");
                 }));
     assertNull(env.root());
+  }
+
+  /** An environment whose release fails. */
+  private static final class LeakyEnvironment extends BaseEnvironment {
+    @Override
+    public String name() {
+      return "leaky";
+    }
+
+    @Override
+    protected AgentEnvironment.Reset start(long seed) {
+      return new AgentEnvironment.Reset("task", new AgentEnvironment.Observation("go"));
+    }
+
+    @Override
+    protected String apply(Action action) {
+      return "";
+    }
+
+    @Override
+    protected AgentEnvironment.Grade gradeEnd() {
+      return new AgentEnvironment.Grade(List.of());
+    }
+
+    @Override
+    protected void release() {
+      throw new IllegalStateException("release failed");
+    }
+
+    @Override
+    protected List<ToolDef> toolDefs() {
+      return List.of(new ToolDef("noop", "Does nothing", List.of(), Tool.Tier.READ));
+    }
+  }
+
+  @Test
+  void failingCloseDoesNotHideTheModelsError() {
+    var error =
+        assertThrows(
+            IllegalStateException.class,
+            () ->
+                AgentEnvironment.run(
+                    new LeakyEnvironment(),
+                    1,
+                    p -> {
+                      throw new IllegalStateException("model down");
+                    }));
+    assertEquals("model down", error.getMessage());
+    assertEquals("release failed", error.getSuppressed()[0].getMessage());
   }
 
   @Test

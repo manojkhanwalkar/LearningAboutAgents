@@ -2,6 +2,7 @@ package com.learning.agents.harness;
 
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.UncheckedIOException;
 import java.nio.ByteBuffer;
 import java.nio.charset.CharacterCodingException;
 import java.nio.charset.CodingErrorAction;
@@ -173,7 +174,8 @@ public record AgentDefinition(
    * Checks what {@link #parse} guarantees, so a definition built in code cannot skip it: a folded
    * name of {@code [a-z0-9-]{1,32}} (the orchestrator matches the verdict agent and writes the name
    * into the lead's prompt as it is), one to eight different tools (copied), a {@code maxTurns}
-   * from 1 to {@value #HARD_MAX_TURNS}, and no missing text. The model allow-list is a {@link
+   * from 1 to {@value #HARD_MAX_TURNS}, no missing text and a prompt that is not blank and has at
+   * most {@value #MAX_PROMPT_CHARS} chars. The model allow-list is a {@link
    * #parse} argument and is checked there.
    *
    * @throws DefinitionException on any problem
@@ -193,6 +195,10 @@ public record AgentDefinition(
     }
     if (maxTurns < 1 || maxTurns > HARD_MAX_TURNS) {
       throw new DefinitionException(Problem.BAD_MAX_TURNS);
+    }
+    // A longer prompt would push the subagent's task past the loop's cut.
+    if (prompt.isBlank() || prompt.length() > MAX_PROMPT_CHARS) {
+      throw new DefinitionException(Problem.BAD_PROMPT);
     }
     tools = List.copyOf(tools);
   }
@@ -376,7 +382,7 @@ public record AgentDefinition(
               .sorted()
               .limit(MAX_AGENTS + 1L)
               .toList();
-    } catch (IOException e) {
+    } catch (IOException | UncheckedIOException e) {
       throw new DefinitionException(Problem.UNREADABLE);
     }
     var texts = new ArrayList<String>();
