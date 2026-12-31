@@ -251,9 +251,20 @@ public class CodeExecutionAgent {
     var history = new ArrayList<String>();
     for (int step = 0; step <= MAX_ATTEMPTS; step++) {
       String reply = llm.apply(prompt(task, history));
-      // Whichever label comes first decides: an ANSWER: written after a CODE: block is invented.
+      // The first label decides (but see below): an ANSWER: written after a CODE: block is invented.
       String next = Replies.fromFirstLabel(reply, "CODE:", "ANSWER:");
       if (Replies.startsWith(next, "ANSWER:")) {
+        Optional<String> answer = Replies.after(next, "ANSWER:");
+        if (answer.isPresent()) {
+          return new Result(answer.get(), true, List.copyOf(attempts));
+        }
+      }
+      Optional<String> code =
+          Replies.after(next, "CODE:")
+              .map(block -> Replies.upToLabel(block, "ROWS:", "OUTPUT:", "ANSWER:"))
+              .map(CodeExecutionAgent::unfence);
+      // Code already run, restated with its answer, is not an invented answer.
+      if (code.isPresent() && attempts.stream().anyMatch(a -> a.code().equals(code.get()))) {
         Optional<String> answer = Replies.after(next, "ANSWER:");
         if (answer.isPresent()) {
           return new Result(answer.get(), true, List.copyOf(attempts));
@@ -262,10 +273,6 @@ public class CodeExecutionAgent {
       if (attempts.size() == MAX_ATTEMPTS) {
         break;
       }
-      Optional<String> code =
-          Replies.after(next, "CODE:")
-              .map(block -> Replies.upToLabel(block, "ROWS:", "OUTPUT:", "ANSWER:"))
-              .map(CodeExecutionAgent::unfence);
       if (code.isEmpty() || code.get().isBlank()) {
         history.add("ERROR: reply had no CODE: block or ANSWER: line; try again");
         continue;

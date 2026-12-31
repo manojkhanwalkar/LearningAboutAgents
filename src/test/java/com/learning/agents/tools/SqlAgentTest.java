@@ -210,4 +210,19 @@ class SqlAgentTest {
       assertTrue(wide.length() < SqlAgent.MAX_RESULT_CHARS + 100);
     }
   }
+
+  @Test
+  void restatedQueryWithItsAnswerIsNotRunAgain() throws Exception {
+    var calls = new AtomicInteger();
+    String sql = "SQL: SELECT COUNT(*) FROM customers";
+    String restated = "I ran this query:\n" + sql + "\nANSWER: There are 8 customers.";
+    try (var agent = new SqlAgent(p -> calls.getAndIncrement() == 0 ? sql : restated)) {
+      var result = agent.run("How many customers?");
+
+      assertTrue(result.finished());
+      assertEquals("There are 8 customers.", result.answer());
+      assertEquals(1, result.attempts().size());
+      assertEquals(2, calls.get());
+    }
+  }
 }

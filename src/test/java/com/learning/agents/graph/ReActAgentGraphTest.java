@@ -191,4 +191,32 @@ class ReActAgentGraphTest {
     assertTrue(ReActTools.lookup(" ").startsWith("No fact found"));
     assertEquals("0.00001000", ReActTools.calculate("1 / 100000"));
   }
+
+  @Test
+  void actionMentionedInAThoughtDoesNotHideTheFinalAnswer() {
+    var step =
+        ReActAgentGraph.parse(
+            "Thought: The result of Action: lookup[Eiffel Tower] was 330 metres, so I am done.\n"
+                + "Final Answer: 330 metres");
+
+    assertEquals("330 metres", ((ReActAgentGraph.Step.FinalAnswer) step).answer());
+    var sameLine = ReActAgentGraph.parse("Thought: go. Action: lookup[Moon]\nFinal Answer: 1");
+    assertEquals("lookup", ((ReActAgentGraph.Step.Action) sameLine).tool());
+  }
+
+  @Test
+  void restatedActionWithItsFinalAnswerIsNotRunAgain() throws Exception {
+    ReActState result =
+        ReActAgentGraph.build(prompt ->
+                prompt.contains("Observation:")
+                    ? "I ran it:\nAction: lookup[Eiffel Tower]\nFinal Answer: 330 metres"
+                    : "Action: lookup[Eiffel Tower]")
+            .invoke(
+                GraphInput.args(Map.of(ReActState.QUESTION, "How tall?")),
+                RunnableConfig.builder().build())
+            .orElseThrow();
+
+    assertEquals("330 metres", result.answer().orElseThrow());
+    assertEquals(2, result.steps());
+  }
 }

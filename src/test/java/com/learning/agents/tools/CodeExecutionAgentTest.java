@@ -268,4 +268,23 @@ class CodeExecutionAgentTest {
     assertEquals(List.of("6 * 7", "1 + 1"), ran);
     assertEquals("42", result.answer());
   }
+
+  @Test
+  void restatedCodeWithItsAnswerIsNotRunAgain() throws Exception {
+    var ran = new ArrayList<String>();
+    var replies =
+        new ArrayList<>(List.of("CODE:\n6 * 7", "I ran this:\nCODE:\n6 * 7\nANSWER: 42"));
+    var agent =
+        new CodeExecutionAgent(
+            p -> replies.removeFirst(),
+            code -> {
+              ran.add(code);
+              return new RunResult("42", List.of(), false);
+            });
+
+    var result = agent.run("multiply");
+
+    assertEquals(List.of("6 * 7"), ran);
+    assertEquals("42", result.answer());
+  }
 }

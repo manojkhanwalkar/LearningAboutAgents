@@ -98,9 +98,20 @@ public class SqlAgent implements AutoCloseable {
     var attempts = new ArrayList<Attempt>();
     for (int step = 0; step <= MAX_ATTEMPTS; step++) {
       String reply = llm.apply(prompt(schema, question, history));
-      // Whichever label comes first decides: an ANSWER: written after a query is invented.
+      // The first label decides (but see below): an ANSWER: written after a query is invented.
       String next = Replies.fromFirstLabel(reply, "SQL:", "ANSWER:");
       if (Replies.startsWith(next, "ANSWER:")) {
+        Optional<String> answer = Replies.after(next, "ANSWER:");
+        if (answer.isPresent()) {
+          return new Result(answer.get(), true, attempts);
+        }
+      }
+      Optional<String> sql =
+          Replies.after(next, "SQL:")
+              .map(block -> Replies.upToLabel(block, "ROWS:", "OUTPUT:", "ANSWER:"))
+              .map(SqlAgent::unfence);
+      // A query already run, restated with its answer, is not an invented answer.
+      if (sql.isPresent() && attempts.stream().anyMatch(a -> a.sql().equals(sql.get()))) {
         Optional<String> answer = Replies.after(next, "ANSWER:");
         if (answer.isPresent()) {
           return new Result(answer.get(), true, attempts);
@@ -109,10 +120,6 @@ public class SqlAgent implements AutoCloseable {
       if (attempts.size() == MAX_ATTEMPTS) {
         break;
       }
-      Optional<String> sql =
-          Replies.after(next, "SQL:")
-              .map(block -> Replies.upToLabel(block, "ROWS:", "OUTPUT:", "ANSWER:"))
-              .map(SqlAgent::unfence);
       if (sql.isEmpty()) {
         history.add("ERROR: reply had no SQL: or ANSWER: line; try again");
         continue;
