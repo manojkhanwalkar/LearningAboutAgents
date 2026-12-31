@@ -289,6 +289,7 @@ public final class EvalProgram {
             + " cases, spread "
             + Stats.number(spread, 3)
             + ").");
+    d.notes.add("Cost and latency are reported only: no rule holds on them.");
     d.notes.add(
         "The set pass rates count runs; the gate's slices count cases that pass at least half of"
             + " their runs.");
@@ -681,13 +682,20 @@ public final class EvalProgram {
     if (diffs.isEmpty()) {
       return;
     }
-    paired(
-        d,
-        "judged good replies (kappa " + Stats.number(calibration.kappa(), 2) + ")",
+    var interval =
+        paired(
+            d,
+            "judged good replies (kappa " + Stats.number(calibration.kappa(), 2) + ")",
         "87",
         Stats.rate(currentGood, diffs.size()),
         Stats.rate(candidateGood, diffs.size()),
         diffs.stream().mapToDouble(Double::doubleValue).toArray());
+    if (interval.high() < 0) {
+      d.reasons.add(
+          "judged good replies: the candidate is worse, the whole interval "
+              + interval.format()
+              + " is below 0");
+    }
   }
 
   private static void pairwise(Inputs in, Draft d) {

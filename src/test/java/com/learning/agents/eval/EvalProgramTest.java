@@ -377,6 +377,27 @@ class EvalProgramTest {
   }
 
   @Test
+  void judgedRepliesClearlyWorseHold() {
+    var calls = new AtomicInteger();
+    // 60 calibration calls, then current and candidate in turn for each case.
+    var d =
+        EvalProgram.evaluate(
+            with(
+                base.candidate(),
+                base.contamination(),
+                base.synthetic(),
+                p -> {
+                  int call = calls.incrementAndGet();
+                  return call > 60 && call % 2 == 0
+                      ? "SCORE: 0\nCONFIDENCE: high\nREASON: wrong"
+                      : base.scoreJudge().apply(p);
+                },
+                base.pairJudge(),
+                base.simulator()));
+    assertTrue(holds(d, "judged good replies: the candidate is worse"), d.reasons().toString());
+  }
+
+  @Test
   void collapseOutsideTheRegressionSetHolds() {
     var c = base.current();
     var regression = TestSetDesign.regressionSet().ids();

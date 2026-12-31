@@ -1724,7 +1724,8 @@ candidate is better on every set and is still held: it lost four of ten cases in
 - The score judge's kappa was measured on `v1` replies, not on the replies it compares; the pairwise kappa (0.46) is only
   moderate, and both orders remove position bias but not a preference for longer replies. The candidate's replies are
   about three times longer (the cost row), so read the quality rows with that in mind.
-- Cost is reply characters and latency is a supplied number; a real program would record tokens and measured time.
+- Cost is reply characters and latency is a supplied number; a real program would record tokens and measured time. Both
+  are reported and never hold a release. The judged-replies row holds when its whole interval is below zero.
 - One simulated conversation pair in 24 is invalid and left out (up to 5% is allowed and reported).
 - A slice with fewer than 10 cases is not compared (5 of 20 here); the report says how many were.
 - The floor of one half catches a dead model, not a mediocre one, and it does not check that the current version ran well.
