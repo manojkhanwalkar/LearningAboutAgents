@@ -15,6 +15,7 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
@@ -156,13 +157,18 @@ public class DurableResumeGraph {
     String marker = "[" + key + "] ";
     try {
       Files.createDirectories(output.toAbsolutePath().getParent());
-      if (Files.exists(output)
-          && completeLines(output).lines().anyMatch(line -> line.startsWith(marker))) {
-        return "already published (" + key + ")";
+      String record = marker + text.replaceAll("\\R", " ");
+      String lineBreak = "";
+      if (Files.exists(output)) {
+        String content = completeLines(output, marker, record);
+        if (content.lines().anyMatch(line -> line.startsWith(marker))) {
+          return "already published (" + key + ")";
+        }
+        lineBreak = content.isEmpty() || content.endsWith("\n") ? "" : "\n";
       }
       Files.writeString(
           output,
-          marker + text.replaceAll("\\R", " ") + "\n",
+          lineBreak + record + "\n",
           StandardCharsets.UTF_8,
           StandardOpenOption.CREATE,
           StandardOpenOption.APPEND);
@@ -173,19 +179,29 @@ public class DurableResumeGraph {
   }
 
   /**
-   * The file's text up to its last line break. Anything after it was cut off by a crash in the
-   * middle of a write, so it is removed from the file and published again.
+   * The file's text, after removing a last line that has no line break and is a piece of {@code
+   * record}: a crash cut it off, so it is published again. Any other unfinished line was written by
+   * someone else and stays.
    */
-  private static String completeLines(Path output) throws IOException {
+  private static String completeLines(Path output, String marker, String record) throws IOException {
     byte[] bytes = Files.readAllBytes(output);
     int end = bytes.length;
     while (end > 0 && bytes[end - 1] != '\n') {
       end--;
     }
-    if (end < bytes.length) {
-      try (var channel = FileChannel.open(output, StandardOpenOption.WRITE)) {
-        channel.truncate(end);
-      }
+    // Compared as bytes: the cut may fall inside a character.
+    byte[] tail = Arrays.copyOfRange(bytes, end, bytes.length);
+    byte[] ours = record.getBytes(StandardCharsets.UTF_8);
+    byte[] start = marker.getBytes(StandardCharsets.UTF_8);
+    boolean cut =
+        tail.length > 0
+            && (Arrays.equals(tail, 0, tail.length, ours, 0, Math.min(tail.length, ours.length))
+                || Arrays.equals(tail, 0, Math.min(tail.length, start.length), start, 0, start.length));
+    if (!cut) {
+      return new String(bytes, StandardCharsets.UTF_8);
+    }
+    try (var channel = FileChannel.open(output, StandardOpenOption.WRITE)) {
+      channel.truncate(end);
     }
     return new String(bytes, 0, end, StandardCharsets.UTF_8);
   }
