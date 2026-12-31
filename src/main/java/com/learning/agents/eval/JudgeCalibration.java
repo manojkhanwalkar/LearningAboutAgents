@@ -8,6 +8,8 @@ import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -93,6 +95,7 @@ public final class JudgeCalibration {
    *
    * @param name the judge's name
    * @param items how many outputs were judged
+   * @param cases how many different cases they belong to, the unit the bootstrap resamples
    * @param invalid how many replies were invalid
    * @param confusion rows adjudicated label, columns judge, valid verdicts only
    * @param kappa Cohen's kappa against the adjudicated label (NaN when undefined)
@@ -103,6 +106,7 @@ public final class JudgeCalibration {
   record Result(
       String name,
       int items,
+      int cases,
       int invalid,
       ConfusionMatrix confusion,
       double kappa,
@@ -140,21 +144,34 @@ public final class JudgeCalibration {
    * against (the adjudicated one, or one annotator's for the ceiling).
    */
   static Result evaluate(Judge judge, List<Item> items, ToIntFunction<Item> truth) {
-    int versions = LabDataset.VERSIONS.size();
     var verdicts = new ArrayList<Verdict>();
     for (Item item : items) {
       verdicts.add(judge.judge(item.c(), item.output()));
     }
     int invalid = (int) verdicts.stream().filter(v -> !v.valid()).count();
     ConfusionMatrix confusion = confusion(items, verdicts, truth, null);
-    int cases = items.size() / versions;
+    var byCase = new LinkedHashMap<String, List<Integer>>();
+    for (int i = 0; i < items.size(); i++) {
+      byCase.computeIfAbsent(items.get(i).c().id(), id -> new ArrayList<>()).add(i);
+    }
+    var groups = List.copyOf(byCase.values());
     Bootstrap interval =
         Stats.bootstrap(
-            cases,
+            groups.size(),
             RESAMPLES,
             CONFIDENCE_LEVEL,
             SEED,
-            drawn -> Stats.cohensKappa(confusion(items, verdicts, truth, drawn)));
+            drawn ->
+                Stats.cohensKappa(
+                    confusion(
+                        items,
+                        verdicts,
+                        truth,
+                        Arrays.stream(drawn)
+                            .boxed()
+                            .flatMap(n -> groups.get(n).stream())
+                            .mapToInt(Integer::intValue)
+                            .toArray())));
     var counts = new int[BUCKET_ORDER.size()][2];
     var wrong = new ArrayList<Disagreement>();
     for (int i = 0; i < items.size(); i++) {
@@ -184,6 +201,7 @@ public final class JudgeCalibration {
     return new Result(
         judge.name(),
         items.size(),
+        groups.size(),
         invalid,
         confusion,
         Stats.cohensKappa(confusion),
@@ -193,23 +211,19 @@ public final class JudgeCalibration {
   }
 
   /**
-   * Builds the human-by-judge matrix of the valid verdicts. With {@code cases} the items of those
-   * cases (indices may repeat) are used; with null, all of them.
+   * Builds the human-by-judge matrix of the valid verdicts. With {@code drawn} the items at those
+   * indices (which may repeat) are used; with null, all of them.
    */
   private static ConfusionMatrix confusion(
-      List<Item> items, List<Verdict> verdicts, ToIntFunction<Item> reference, int[] cases) {
-    int versions = LabDataset.VERSIONS.size();
+      List<Item> items, List<Verdict> verdicts, ToIntFunction<Item> reference, int[] drawn) {
     var truth = new ArrayList<Integer>();
     var judged = new ArrayList<Integer>();
-    int count = cases == null ? items.size() / versions : cases.length;
+    int count = drawn == null ? items.size() : drawn.length;
     for (int n = 0; n < count; n++) {
-      int caseIndex = cases == null ? n : cases[n];
-      for (int v = 0; v < versions; v++) {
-        int i = caseIndex * versions + v;
-        if (verdicts.get(i).valid()) {
-          truth.add(reference.applyAsInt(items.get(i)));
-          judged.add(verdicts.get(i).score());
-        }
+      int i = drawn == null ? n : drawn[n];
+      if (verdicts.get(i).valid()) {
+        truth.add(reference.applyAsInt(items.get(i)));
+        judged.add(verdicts.get(i).score());
       }
     }
     return Stats.confusion(
@@ -345,7 +359,7 @@ public final class JudgeCalibration {
             "kappa %s, 95%% bootstrap %s (resampling %d cases, B=%d, %d valid resamples)%n",
             Stats.number(r.kappa()),
             r.kappaInterval().interval().format(),
-            r.items() / LabDataset.VERSIONS.size(),
+            r.cases(),
             r.kappaInterval().resamples(),
             r.kappaInterval().valid()));
     out.append("confusion (human \\ judge)   0    1    2\n");

@@ -139,6 +139,17 @@ class JudgeCalibrationTest {
   }
 
   @Test
+  void listNotInGroupsOfThreeKeepsEveryItemAndResamplesItsCases() {
+    Judge truth = new HumanLabelJudge(Annotator.ADJUDICATED);
+    Result five = JudgeCalibration.evaluate(truth, ITEMS.subList(0, 5));
+    assertEquals(5, five.confusion().total());
+    assertEquals(2, five.cases());
+    var v1 = ITEMS.stream().filter(i -> i.version().equals("v1")).toList();
+    assertEquals(60, JudgeCalibration.evaluate(truth, v1).cases());
+    assertEquals(60, JudgeCalibration.evaluate(truth, ITEMS).cases());
+  }
+
+  @Test
   void theHumanCeilingIsTheKappaBetweenTheAnnotators() {
     Result ceiling = JudgeCalibration.ceiling(ITEMS);
     int n = 180;
@@ -283,6 +294,7 @@ class JudgeCalibrationTest {
     return new Result(
         "synthetic",
         zeroHits + zeroMisses + 2,
+        1,
         0,
         new ConfusionMatrix(counts),
         kappa,
