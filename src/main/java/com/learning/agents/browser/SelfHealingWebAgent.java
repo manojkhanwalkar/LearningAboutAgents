@@ -466,6 +466,11 @@ public final class SelfHealingWebAgent {
     long polls = maxPolls();
     while (true) {
       try {
+        if (!run.origin.allows(run.driver.url())) {
+          // Click nothing there, not even a banner, and leave the page before anyone reads it.
+          run.driver.navigate(run.lastGood);
+          return Optional.empty();
+        }
         dismissBanner(run);
         Optional<PageElement> match =
             run.driver.elements().stream().filter(e -> matches(step, e)).findFirst();
