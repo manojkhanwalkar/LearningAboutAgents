@@ -41,6 +41,9 @@ import org.bsc.langgraph4j.checkpoint.MemorySaver;
  *   START → propose → ⏸ human_review ─┬─ approved → execute → END
  *                                     └─ rejected → cancel ──→ END
  * </pre>
+ *
+ * <p>A reply that is not one {@code ACTION:} line goes from {@code propose} straight to the end,
+ * without asking anyone.
  */
 public class HumanApprovalGraph {
 
@@ -49,11 +52,12 @@ public class HumanApprovalGraph {
   /** The longest proposal a person is asked about; a longer one is rejected, never shown cut. */
   static final int MAX_PROPOSAL_CHARS = 500;
 
+  /** The result of a run whose proposal was not one {@code ACTION:} line. */
   static final String NO_PROPOSAL = "No valid proposal: the reply was not one ACTION: line";
 
   /**
    * Builds the graph around a pluggable LLM. The returned graph pauses before {@value
-   * #REVIEW_NODE}.
+   * #REVIEW_NODE} when the reply is a valid proposal, and ends without pausing otherwise.
    *
    * @param llm maps a prompt to a model reply
    */
@@ -115,7 +119,8 @@ public class HumanApprovalGraph {
   }
 
   /**
-   * Runs the whole approval flow: start, pause, ask {@code reviewer}, record the answer, resume.
+   * Runs the whole approval flow: start, pause, ask {@code reviewer}, record the answer, resume. For
+   * an invalid proposal the reviewer is not asked.
    *
    * @param reviewer shown the proposal; returns {@code true} to approve
    * @return the final state
