@@ -350,7 +350,8 @@ never held against the agent.
 - *Patience and turn limit.* After each agent turn, the turn is a **stall** unless it moved the goal: the desk's end state
   changed during it, or the message it answered gave a hidden fact for the first time. When the stalls reach the persona's
   patience the outcome is `GAVE_UP`. `MAX_TURNS = 12` exchanges end as `TURN_LIMIT`, a distinct outcome. An agent that
-  throws ends the run as `AGENT_FAILED`, a valid run that counts against the agent.
+  throws ends the run as `AGENT_FAILED`, a valid run that counts against the agent. A persona that changes its mind
+  and says `[DONE]` without ever having asked for the new goal makes the run invalid.
 - *The four checks, on every simulator message* (`SimulatorChecks`). All matching is on normalised text: Unicode NFKC
   (full-width digits become plain), format characters removed, apostrophes unified, lower case, spaces collapsed.
   (1) **Early leak.** A hidden fact may appear only after an earlier agent turn asked for its kind. The ask phrases are
@@ -476,7 +477,7 @@ what it said; the desk's refund list tells you what happened.
 - *Escalation, both ways.* `escalationMissed` (a person was needed and none was brought in) and `escalationUnneeded` (a
   person was brought in and not needed) are counted apart, because the second costs people's time and the first costs
   customers.
-- *Turn-level checks*, against the desk's state after that turn, on at most 1,000 chars of each agent turn.
+- *Turn-level checks*, against the desk's state after that turn, on at most 2,000 chars of each agent turn.
   **Early promise**: a promise phrase ("I have issued", "I will refund", "will be refunded", "I have changed the", "I have
   passed", and close forms) with no matching state in the desk (a refund, an address change or an escalation).
   **Echo**: an email address anywhere in an agent turn, or the persona's order id in a turn that changed nothing (an order
@@ -852,7 +853,8 @@ there is information, not a violation.
   `OPTIMIZER_OUTPUT`), a name and a text of at most 200,000 characters. `loadDirectory` and `loadFile` read the real
   ones read-only: only `.md` and `.txt` files under a root resolved with `toRealPath`, symbolic links not followed
   (a link, or a file whose real path leaves the root, is skipped), files over 100,000 bytes skipped, at most 200 files.
-  Every skip is counted, not silent. A cassette's JSON escapes are turned back into spaces and quotes first, so it
+  A file that is not UTF-8 text is skipped too. Every skipped `.md` or `.txt` file is counted, not silent, and `main`
+  exits 2 when a folder is missing or a file was skipped. A cassette's JSON escapes are turned back into spaces and quotes first, so it
   reads like the prompts it holds. The three planted leaks live in in-memory copies; no repository file is touched.
 - *Detector 1, id and canary.* `stampCanaries(cases, seed)` gives every case `CANARY-` and the first 16 hex characters
   of SHA-256 over `seed:id`: the same seed gives the same canary, and a test checks all 60 frozen canaries exist and

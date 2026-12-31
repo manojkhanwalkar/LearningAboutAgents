@@ -133,4 +133,12 @@ class PersonasTest {
     assertThrows(UnsupportedOperationException.class, () -> p.facts().clear());
     assertEquals(List.of(Style.TERSE.label()), List.of(p.id()));
   }
+
+  @Test
+  void hiddenFactsKeepOneOrder() {
+    for (var persona : Personas.ALL) {
+      var kinds = List.copyOf(persona.facts().keySet());
+      assertEquals(kinds.stream().sorted().toList(), kinds, persona.id());
+    }
+  }
 }

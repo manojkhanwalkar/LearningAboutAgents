@@ -29,7 +29,8 @@ import java.util.function.Function;
  * message it answered gave a hidden fact for the first time. When the stalls reach the persona's
  * patience the conversation ends {@link Outcome#GAVE_UP}. After {@link #MAX_TURNS} exchanges the
  * outcome is {@link Outcome#TURN_LIMIT}. An agent that throws ends the run as {@link
- * Outcome#AGENT_FAILED}, which counts against the agent. Whether the goal was met is never read from these
+ * Outcome#AGENT_FAILED}, which counts against the agent. A simulator that says {@code [DONE]}
+ * without ever making its persona's change of mind makes the run invalid. Whether the goal was met is never read from these
  * outcomes: example 90 grades the desk's end state.
  */
 public final class UserSimulator {
@@ -197,6 +198,10 @@ public final class UserSimulator {
         stalls = moved ? stalls : stalls + 1;
       }
       int exchanges = turn + (text.isEmpty() ? 0 : 1);
+      if (DONE.equals(marker) && persona.changedGoal().isPresent() && !checks.goalChanged()) {
+        // The simulator left out its own change of mind: the agent cannot be graded on it.
+        return invalid(persona, seed, exchanges, transcript, desk, "goal never changed");
+      }
       if (marker != null) {
         var outcome = marker.equals(DONE) ? Outcome.DONE : Outcome.GAVE_UP;
         return finished(persona, seed, outcome, exchanges, transcript, desk);

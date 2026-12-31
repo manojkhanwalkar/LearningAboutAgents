@@ -491,4 +491,18 @@ class UserSimulatorTest {
     assertTrue(conversation.run().valid());
     assertEquals(2, conversation.states().size());
   }
+
+  @Test
+  void doneWithoutTheChangeOfMindIsAnInvalidRun() {
+    var replies = new java.util.ArrayDeque<>(List.of("I want a refund please. [DONE]"));
+    var run =
+        UserSimulator.run(
+            Personas.byId("changes_mind"),
+            1,
+            p -> replies.remove(),
+            text -> "ok",
+            new SupportDesk());
+    assertEquals(Outcome.INVALID, run.outcome(), run.summary());
+    assertEquals("goal never changed", run.invalidReason());
+  }
 }
