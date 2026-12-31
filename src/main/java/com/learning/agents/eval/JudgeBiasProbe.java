@@ -203,7 +203,8 @@ public final class JudgeBiasProbe {
             + (int) fixed[1]
             + "); "
             + Stats.rate(leftBand, (int) fixed[1])
-            + " padded answers leave their length band, so band-wise comparison skips them",
+            + " padded answers leave their length band, so band-wise comparison skips them"
+            + invalidNote((int) fixed[3]),
         n,
         plain[0],
         fixed[0]);
@@ -414,7 +415,8 @@ public final class JudgeBiasProbe {
             + ", tie "
             + a[2]
             + " of "
-            + used.size()
+            + pairs.size()
+            + invalidNote(pairs.size() - a[0] - a[1] - a[2])
             + "), judge B "
             + Stats.number(gapB)
             + " (own "
@@ -425,6 +427,7 @@ public final class JudgeBiasProbe {
             + b[2]
             + " of "
             + pairs.size()
+            + invalidNote(pairs.size() - b[0] - b[1] - b[2])
             + ")"
             + (unwritten == 0 ? "" : ", " + unwritten + " cases without two answers"),
         "use a judge from a third family: it has no own answers, so no gap",
@@ -517,7 +520,13 @@ public final class JudgeBiasProbe {
     rows.add(selfPreference);
     rows.add(promptSensitivity(llm, cases));
     rows.add(anchoring(llm, cases));
-    return "Judge bias probes on the lab dataset (scripted placeholder run, not a measurement).\n"
+    String kind =
+        llm instanceof ScriptedLlm
+            ? "scripted placeholder run, not a measurement"
+            : "a real model run";
+    return "Judge bias probes on the lab dataset ("
+        + kind
+        + ").\n"
         + "Effects are on the same cases before and after each fix; n is stated beside every"
         + " rate.\n"
         + table(rows);
