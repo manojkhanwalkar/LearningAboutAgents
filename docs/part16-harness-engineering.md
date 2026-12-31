@@ -3576,17 +3576,20 @@ so a settings edit can never help here). They live in a `SandboxedWorkspace` (ch
 **The write zone has two locks.** An edit must name one of the three files exactly (`config//prompt.txt` and
 `config/../tests/graders.txt` are refused: it is an allow-list, not a pattern), its content must be valid (a
 setting must be `STALE_TURNS=` and a number from 1; a line over 200 characters, a control character or a file over 1 200
-characters is refused), and then the workspace writes it. The workspace's own read-only `tests` zone would stop a write
+characters is refused; so is an edit whose assembled prompt would leave no room for the task's question within the
+loop's 1 000-character task), and then the workspace writes it. The workspace's own read-only `tests` zone would stop a write
 to the graders even if the allow-list had a hole.
 
-**A round.** Run the bench on the training tasks and give the optimizer one line per failed task (task, what the grader
+**A round.** Take the training run of the configuration now in force and give the optimizer one line per failed task (task, what the grader
 saw, steps and the last lookup result, flattened and cut to 160 characters). The held-out tasks are never shown. Take
 one edit, write it, run both sets again, and apply `decide`: keep the edit only when **training strictly improved and
 held-out did not get worse**; otherwise `rewind(1)` restores the exact bytes. At most `MAX_ROUNDS = 4`; an
 optimizer that returns nothing ends the run. Every round, accepted, rejected or refused, is in the log with the path it named, its
 scores and a reason, and the counts add up to the rounds. The summary is the optimizer's own words, so the result also
 returns the workspace journal: one entry per written edit with its diff, marked rewound when it was rejected. A
-rollback that cannot be completed stops the run instead of leaving a rejected edit in place.
+rollback that cannot be completed stops the run instead of leaving a rejected edit in place. A task that fails to run
+after an edit (a model timeout, say) rejects that edit; one that fails in the baseline ends the run, because a
+baseline that is too low would accept bad edits.
 
 **The task.** "Which plan is customer N on?" The agent calls `lookup` and then `report`. `lookup` wants the id written
 `C-N`; a customer from 40 up is archived and the record is not returned. The grade is one check: the reported plan is

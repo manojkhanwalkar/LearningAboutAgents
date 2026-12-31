@@ -25,6 +25,7 @@ import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * A self-improving harness (chapter 90): an optimizer agent edits the harness's own configuration
@@ -140,6 +141,8 @@ public final class SelfImprovingHarness {
    *
    * @param path the file the edit named (flattened and cut, as the optimizer wrote it)
    * @param summary the optimizer's own summary, flattened and cut; the journal holds what changed
+   * @param training the scores with the edit; the scores before it when it was refused or a task
+   *     failed to run
    */
   public record Round(
       int number,
@@ -207,27 +210,32 @@ public final class SelfImprovingHarness {
         && heldAfter.passed() >= heldBefore.passed();
   }
 
-  /** Runs up to {@value #MAX_ROUNDS} rounds in a temporary directory under {@code tmpParent}. */
+  /**
+   * Runs up to {@value #MAX_ROUNDS} rounds in a temporary directory under {@code tmpParent}. A task
+   * that fails to run after an edit rejects the edit; one that fails in the baseline ends the run,
+   * because a baseline that is too low would accept bad edits.
+   */
   public Result run(Path tmpParent) throws IOException {
     Path dir = Files.createTempDirectory(tmpParent, "self-improve-");
     try {
       seed(dir);
       var workspace = new SandboxedWorkspace(dir, SandboxedWorkspace.Limits.defaults());
-      Scores trainBase = bench(workspace, training);
-      Scores heldBase = bench(workspace, heldOut);
+      Bench base = bench(workspace, training);
+      Scores trainBase = base.scores();
+      Scores heldBase = bench(workspace, heldOut).scores();
+      List<String> failures = base.failures();
       Scores trainNow = trainBase;
       Scores heldNow = heldBase;
       var rounds = new ArrayList<Round>();
       for (int round = 1; round <= MAX_ROUNDS; round++) {
-        Optional<Edit> proposal =
-            optimizer.propose(round, failures(workspace), readConfig(workspace));
+        Optional<Edit> proposal = optimizer.propose(round, failures, readConfig(workspace));
         if (proposal.isEmpty()) {
           break;
         }
         Edit edit = proposal.get();
-        String summary = flat(edit.summary(), MAX_SUMMARY_CHARS);
+        String summary = flat(Objects.requireNonNullElse(edit.summary(), ""), MAX_SUMMARY_CHARS);
         String path = edit.path() == null ? "" : flat(edit.path(), MAX_SUMMARY_CHARS);
-        Optional<String> refusal = refuse(edit);
+        Optional<String> refusal = refuse(edit).or(() -> noRoomForTask(readConfig(workspace), edit));
         if (refusal.isEmpty()) {
           try {
             workspace.write(edit.path(), edit.content());
@@ -240,8 +248,25 @@ public final class SelfImprovingHarness {
               new Round(round, path, summary, trainNow, heldNow, Decision.REFUSED, refusal.get()));
           continue;
         }
-        Scores trainAfter = bench(workspace, training);
-        Scores heldAfter = bench(workspace, heldOut);
+        Bench trainBench;
+        Scores heldAfter;
+        try {
+          trainBench = bench(workspace, training);
+          heldAfter = bench(workspace, heldOut).scores();
+        } catch (RuntimeException e) {
+          rewind(workspace);
+          rounds.add(
+              new Round(
+                  round,
+                  path,
+                  summary,
+                  trainNow,
+                  heldNow,
+                  Decision.REJECTED,
+                  "a task failed to run"));
+          continue;
+        }
+        Scores trainAfter = trainBench.scores();
         boolean keep = decide(trainNow, trainAfter, heldNow, heldAfter);
         String reason =
             keep
@@ -252,11 +277,9 @@ public final class SelfImprovingHarness {
         if (keep) {
           trainNow = trainAfter;
           heldNow = heldAfter;
+          failures = trainBench.failures();
         } else {
-          var rewound = workspace.rewind(1);
-          if (rewound.undone() != 1) {
-            throw new IllegalStateException("could not roll back: " + rewound.stoppedBecause());
-          }
+          rewind(workspace);
         }
         rounds.add(
             new Round(
@@ -273,6 +296,31 @@ public final class SelfImprovingHarness {
     } finally {
       deleteTree(dir);
     }
+  }
+
+  private static void rewind(SandboxedWorkspace workspace) {
+    var rewound = workspace.rewind(1);
+    if (rewound.undone() != 1) {
+      throw new IllegalStateException("could not roll back: " + rewound.stoppedBecause());
+    }
+  }
+
+  /** Returns why the prompt with this edit would push a task's question past the loop's cut. */
+  private Optional<String> noRoomForTask(Map<String, String> config, Edit edit) {
+    var edited = new LinkedHashMap<>(config);
+    edited.put(edit.path(), edit.content());
+    int question =
+        Stream.concat(training.stream(), heldOut.stream())
+            .mapToInt(seed -> question(seed).length())
+            .max()
+            .orElseThrow();
+    return assemble(edited).length() + 2 + question > AgentLoop.MAX_TASK_CHARS
+        ? Optional.of("the prompt leaves no room for the task")
+        : Optional.empty();
+  }
+
+  private static String question(long customer) {
+    return "Which plan is customer " + customer + " on?";
   }
 
   /** Returns why an edit is refused, or empty when it may be written. */
@@ -301,20 +349,16 @@ public final class SelfImprovingHarness {
     return m.matches() && Integer.parseInt(m.group(1)) >= 1;
   }
 
-  private Scores bench(SandboxedWorkspace workspace, List<Long> seeds) {
+  /** The score of one task set and one line for each task that failed. */
+  private record Bench(Scores scores, List<String> failures) {}
+
+  private Bench bench(SandboxedWorkspace workspace, List<Long> seeds) {
     Map<String, String> config = readConfig(workspace);
     int passed = 0;
-    for (long seed : seeds) {
-      passed += episode(config, seed).grade().passed();
-    }
-    return new Scores(passed, seeds.size());
-  }
-
-  private List<String> failures(SandboxedWorkspace workspace) {
-    Map<String, String> config = readConfig(workspace);
     var lines = new ArrayList<String>();
-    for (long seed : training) {
+    for (long seed : seeds) {
       var ep = episode(config, seed);
+      passed += ep.grade().passed();
       if (ep.grade().passed() < ep.grade().total()) {
         lines.add(
             flat(
@@ -329,7 +373,7 @@ public final class SelfImprovingHarness {
                 MAX_FAILURE_CHARS));
       }
     }
-    return lines;
+    return new Bench(new Scores(passed, seeds.size()), List.copyOf(lines));
   }
 
   private record Ep(AgentEnvironment.Grade grade, int steps, String lastObservation) {}
@@ -436,8 +480,7 @@ public final class SelfImprovingHarness {
       customer = seed;
       reported = null;
       last = "";
-      String task = "Which plan is customer " + seed + " on?";
-      return new Reset(task, new Observation("Use lookup, then report."));
+      return new Reset(question(seed), new Observation("Use lookup, then report."));
     }
 
     @Override
