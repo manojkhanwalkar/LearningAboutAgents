@@ -299,7 +299,7 @@ class ProductionSamplesTest {
     for (int attempt = 1; attempt < 40; attempt++) {
       assertTrue(cascade.backoff(attempt).compareTo(ModelCascade.MAX_DELAY) <= 0);
     }
-    assertEquals(Optional.of(100), ModelCascade.confidence("confidence: 250"));
+    assertEquals(Optional.empty(), ModelCascade.confidence("confidence: 250"));
     assertEquals(Optional.of(95), ModelCascade.confidence("**ANSWER:** Paris\n**CONFIDENCE:** 95"));
     assertEquals(Optional.empty(), ModelCascade.confidence("CONFIDENCE: high"));
     assertTrue(ModelCascade.THREAD_SAFE_RANDOM.nextLong(10) < 10);
@@ -594,5 +594,26 @@ class ProductionSamplesTest {
     assertFalse(report.results().get(1).codePass());
     assertTrue(report.results().get(1).judge().isEmpty());
     assertTrue(report.results().get(0).judge().isEmpty());
+  }
+
+  @Test
+  void judgeReplyNamingBothVerdictsIsUnread() {
+    var example = EvalHarness.GOLDEN.get(0);
+    assertTrue(
+        new EvalHarness(p -> "PASS/FAIL: FAIL, wrong fact").judge(example, "x").isEmpty());
+    assertEquals(
+        Optional.of(true), new EvalHarness(p -> "PASS: same fact").judge(example, "x"));
+    assertEquals(Optional.of(false), new EvalHarness(p -> "FAIL - wrong").judge(example, "x"));
+  }
+
+  @Test
+  void confidenceOutOfRangeOrBlankReplyDoesNotCount() throws Exception {
+    assertEquals(Optional.empty(), ModelCascade.confidence("CONFIDENCE: 1000"));
+    assertEquals(Optional.empty(), ModelCascade.confidence("CONFIDENCE: 101"));
+    assertEquals(Optional.empty(), ModelCascade.confidence("CONFIDENCE: 0.95"));
+    assertEquals(Optional.of(85), ModelCascade.confidence("CONFIDENCE: 85%"));
+    var result =
+        cascade(p -> "no idea", p -> " ", p -> "Paris", new ArrayList<>()).ask("q");
+    assertEquals("fallback", result.answeredBy());
   }
 }

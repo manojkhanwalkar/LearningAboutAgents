@@ -236,7 +236,8 @@ exception as an ERROR, which is expected.
 
 **How the sample does it.**
 - The small model must reply `ANSWER: ...` plus `CONFIDENCE: 0-100`. Below `MIN_CONFIDENCE` (70), or if the reply is
-  unreadable, the cascade escalates.
+  unreadable (a confidence above 100 or a fraction is), the cascade escalates. A blank reply from a model counts as a
+  failure, so the next one is asked.
 - `callWithRetry` runs each call on its own virtual thread with a deadline (`CALL_TIMEOUT`, 60 s). At the deadline it
   interrupts the call and **stops waiting**. A call that ignores the interrupt keeps running in the background, but the
   caller is never held. Note the trap this avoids: closing an executor in try-with-resources waits for a cancelled task

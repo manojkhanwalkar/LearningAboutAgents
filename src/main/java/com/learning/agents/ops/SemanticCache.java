@@ -110,6 +110,9 @@ public final class SemanticCache implements Function<String, String> {
     }
     String answer =
         llm.apply(question); // outside the lock: a slow model call must not block other lookups
+    if (answer == null || answer.isBlank()) {
+      return new Lookup(answer, false, Optional.empty(), 0); // one empty reply must not stick
+    }
     synchronized (this) {
       // The TTL starts when the answer exists, not when the lookup began.
       entries.put(question, new Entry(question, q, answer, clock.instant()));
