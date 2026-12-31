@@ -17,6 +17,7 @@ import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.function.Function;
+import com.learning.agents.MainRunner;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
 
@@ -470,5 +471,13 @@ class MemoryConsolidationTest {
     assertFalse(store.remove("other"));
     assertTrue(store.remove("the user LIKES tea."));
     assertTrue(store.all().isEmpty());
+  }
+
+  @Test
+  void mainDoesNotPrintARejectedSecret() throws Exception {
+    String output = MainRunner.run(MemoryConsolidation::main);
+
+    assertTrue(output.contains("REJECTED_SECRET    (hidden)"), output);
+    assertFalse(output.contains("4111"), output);
   }
 }

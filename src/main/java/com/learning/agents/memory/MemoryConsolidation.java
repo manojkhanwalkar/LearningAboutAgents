@@ -14,7 +14,6 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -314,21 +313,12 @@ public final class MemoryConsolidation {
   }
 
   /**
-   * True if the text looks like a secret, card number or ID number. The text is first folded to
-   * ASCII (NFKC, then every Unicode decimal digit to its ASCII digit), so full-width or other
-   * scripts' digits cannot slip past the patterns.
+   * True if the text looks like a secret, card number or ID number, once {@linkplain
+   * LongTermMemoryAgent#fold folded}.
    */
   static boolean isPrivate(String text) {
-    String folded = asciiDigits(Normalizer.normalize(text, Normalizer.Form.NFKC));
+    String folded = LongTermMemoryAgent.fold(text);
     return LongTermMemoryAgent.containsSecret(folded) || ID_NUMBER.matcher(folded).find();
-  }
-
-  private static String asciiDigits(String text) {
-    var out = new StringBuilder(text.length());
-    text.codePoints()
-        .forEach(
-            cp -> out.appendCodePoint(Character.isDigit(cp) ? '0' + Character.digit(cp, 10) : cp));
-    return out.toString();
   }
 
   private Decision apply(Candidate c) {
@@ -588,7 +578,11 @@ public final class MemoryConsolidation {
       System.out.println("Background pass:");
       for (var d : memory.consolidate(candidates)) {
         System.out.printf(
-            Locale.ROOT, "  %-18s %s (%s)%n", d.outcome(), d.candidate().text(), d.reason());
+            Locale.ROOT,
+            "  %-18s %s (%s)%n",
+            d.outcome(),
+            d.outcome() == Outcome.REJECTED_SECRET ? "(hidden)" : d.candidate().text(),
+            d.reason());
       }
     }
     System.out.println("Stored facts: " + memory.facts());

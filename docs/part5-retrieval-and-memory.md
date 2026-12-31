@@ -352,7 +352,8 @@ facts that relate to the new message. This is how assistants "remember you".
 (OWASP ASI06). So:
 - facts are extracted from the **user's** message only, never from the model's reply;
 - a message that looks like it holds a secret stores **nothing**. The check covers a credential keyword, a card
-  number that passes the Luhn check, and an API-key prefix (`AKIA`, `sk-`, `ghp_`);
+  number that passes the Luhn check (its groups split by spaces, dots or dashes, with or without an expiry or CVV
+  after it), and an API-key prefix (`AKIA`, `sk-`, `ghp_`);
 - the user can erase facts with "forget <phrase>", which runs without a model call;
 - the demo keeps its file in a private temp directory, and `AGENT_MEMORY_FILE` keeps memory between runs.
 
@@ -422,7 +423,7 @@ exact fact).
   2. A privacy filter rejects secrets, card numbers (Luhn) and ID numbers (US social-security numbers, dashed,
      spaced or plain, and passport-like codes) by pattern (`REJECTED_SECRET`), before anything is written. It
      checks the fact, the "derived from" phrase and the slot, after folding full-width and other scripts' digits
-     to ASCII; slots keep only letters.
+     to ASCII; slots keep only letters. `main` prints a rejected secret as `(hidden)`.
   3. A candidate whose embedding similarity to a stored fact is at least 0.8 is a duplicate and is merged: nothing
      is added (`MERGED`). A fact with a "previously" note is compared by its current text alone, so going back to
      an old job is a change, not a duplicate of the note.
@@ -467,7 +468,7 @@ Background pass:
   ADDED              The user owns waterproof boots. (derived from: The user enjoys hiking on weekends.)
   ADDED              The user follows a vegetarian diet. (new fact)
   REJECTED_INFERRED  The user is a morning person. (the user did not say it)
-  REJECTED_SECRET    The user's card is 4111 1111 1111 1111. (matches the privacy filter)
+  REJECTED_SECRET    (hidden) (matches the privacy filter)
   REJECTED_TRANSIENT The user is hungry right now. (not lasting)
 Stored facts: [The user works as a teacher., The user enjoys hiking on weekends., The user owns waterproof boots., The user follows a vegetarian diet.]
 History: []

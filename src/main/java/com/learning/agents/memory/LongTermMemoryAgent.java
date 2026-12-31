@@ -6,6 +6,7 @@ import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
@@ -50,10 +51,14 @@ public class LongTermMemoryAgent {
   private static final Pattern KEY_LIKE =
       Pattern.compile("\\bAKIA[0-9A-Z]{16}\\b|\\bsk-[A-Za-z0-9_-]{16,}|\\bghp_[A-Za-z0-9]{20,}");
 
-  /**
-   * A run of 13 to 19 digits, optionally split by spaces or dashes, as card numbers are written.
-   */
-  private static final Pattern DIGIT_RUN = Pattern.compile("(?<!\\d)\\d(?:[ -]?\\d){12,18}(?!\\d)");
+  private static final Pattern DIGIT_GROUP = Pattern.compile("\\d+");
+
+  /** What may stand between two digit groups of one card number: spaces, dots or dashes. */
+  private static final Pattern GROUP_GAP = Pattern.compile("[\\s\\p{Z}.\\p{Pd}]{1,3}");
+
+  private static final int MIN_CARD_DIGITS = 13;
+  private static final int MAX_CARD_DIGITS = 19;
+  private static final Pattern FORMAT_CHARS = Pattern.compile("\\p{Cf}");
 
   private static final Pattern FORGET =
       Pattern.compile("(?i)^\\s*forget\\s+(?:that\\s+)?(.+?)[.!]?\\s*$");
@@ -145,20 +150,65 @@ public class LongTermMemoryAgent {
   }
 
   /**
-   * True if the text has a credential keyword, an API-key-shaped value, or a digit run that passes
-   * the Luhn check.
+   * True if the text has a credential keyword, an API-key-shaped value, or a card number: a run of
+   * whole digit groups, 13 to 19 digits in all, that passes the Luhn check. Groups may be split by
+   * spaces, dots or dashes, so an expiry date or CVV written after the number does not hide it. The
+   * text is {@linkplain #fold folded} first.
    */
   public static boolean containsSecret(String text) {
-    if (SENSITIVE.matcher(text).find() || KEY_LIKE.matcher(text).find()) {
+    String folded = fold(text);
+    if (SENSITIVE.matcher(folded).find() || KEY_LIKE.matcher(folded).find()) {
       return true;
     }
-    var digits = DIGIT_RUN.matcher(text);
+    var digits = DIGIT_GROUP.matcher(folded);
+    var gap = GROUP_GAP.matcher(folded);
+    var groups = new ArrayList<String>();
+    int end = 0;
     while (digits.find()) {
-      if (passesLuhn(digits.group().replaceAll("[ -]", ""))) {
+      if (!groups.isEmpty() && !gap.region(end, digits.start()).matches()) {
+        groups.clear();
+      }
+      end = digits.end();
+      groups.add(digits.group());
+      if (groups.size() > MAX_CARD_DIGITS) {
+        groups.removeFirst();
+      }
+      if (endsCardNumber(groups)) {
         return true;
       }
     }
     return false;
+  }
+
+  /** Whether a run of the last whole groups has a card number's length and checksum. */
+  private static boolean endsCardNumber(List<String> groups) {
+    var number = new StringBuilder();
+    for (int i = groups.size() - 1; i >= 0; i--) {
+      number.insert(0, groups.get(i));
+      if (number.length() > MAX_CARD_DIGITS) {
+        return false;
+      }
+      if (number.length() >= MIN_CARD_DIGITS && passesLuhn(number.toString())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * NFKC, every Unicode decimal digit as its ASCII digit, and no invisible format characters, so
+   * full-width or other scripts' characters cannot slip past the patterns.
+   */
+  static String fold(String text) {
+    String normal = Normalizer.normalize(text, Normalizer.Form.NFKC);
+    var out = new StringBuilder(normal.length());
+    FORMAT_CHARS
+        .matcher(normal)
+        .replaceAll("")
+        .codePoints()
+        .forEach(
+            cp -> out.appendCodePoint(Character.isDigit(cp) ? '0' + Character.digit(cp, 10) : cp));
+    return out.toString();
   }
 
   /**

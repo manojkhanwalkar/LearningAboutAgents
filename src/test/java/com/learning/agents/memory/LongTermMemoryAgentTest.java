@@ -238,4 +238,33 @@ class LongTermMemoryAgentTest {
     assertTrue(out.contains("Saved facts: [The user follows a vegetarian diet.]"));
     assertTrue(out.contains("mushroom risotto"));
   }
+
+  @Test
+  void aCardNumberIsFoundBesideOtherDigitsAndInAnySpelling() {
+    String dash = Character.toString(0x2011);
+    String noBreak = Character.toString(0xA0);
+    String wideFour = Character.toString(0xFF14);
+    String zeroWidth = Character.toString(0x200B);
+    for (String text :
+        List.of(
+            "My visa is 4111 1111 1111 1111 12/27",
+            "My visa is 4111 1111 1111 1111 123",
+            "4111.1111.1111.1111",
+            "4111  1111  1111  1111",
+            String.join(dash, "4111", "1111", "1111", "1111"),
+            String.join(noBreak, "4111", "1111", "1111", "1111"),
+            wideFour + "111 1111 1111 1111",
+            "4111" + zeroWidth + "111111111111")) {
+      var store = new FactStore(dir.resolve("m.json"), embeddings);
+      var agent =
+          new LongTermMemoryAgent(
+              p -> p.startsWith("List lasting facts") ? "FACT: The user wrote " + text : "ok",
+              store);
+
+      agent.chat(text);
+
+      assertTrue(LongTermMemoryAgent.containsSecret(text), text);
+      assertTrue(store.all().isEmpty(), text);
+    }
+  }
 }
