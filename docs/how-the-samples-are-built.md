@@ -2,7 +2,7 @@
 
 [Guide home](README.md) · Next: [core ideas](core-ideas.md)
 
-Read this page once before the chapters. It explains the conventions every sample follows, so that each chapter can
+Read this page once before the chapters. It explains the conventions the samples share, so that each chapter can
 focus on its one new idea.
 
 ## What an "agent" means here, and how the samples run
@@ -122,7 +122,7 @@ Each sample is one self-contained class you can read top to bottom:
 |---|---|
 | Class Javadoc, often with an ASCII diagram | What the sample teaches, in 1–3 sentences |
 | `static final` limits (`MAX_STEPS`, `TOP_K`, ...) | Every bound in one place, named |
-| The constructor or `build(llm, ...)` | Takes the model as a `Function<String, String>`, so tests can pass a fake |
+| The constructor or `build(llm, ...)` | Takes the model (usually a `Function<String, String>`), so tests can pass a fake |
 | `run(...)` / `ask(...)` / the graph's nodes | The agent loop itself |
 | Package-private helpers (`parse`, `route`, `check`) | Small decisions, tested on their own |
 | `static ScriptedLlm placeholder()` (or a scripted stand-in) | Canned replies keyed to the default prompt, so the sample runs without a model |

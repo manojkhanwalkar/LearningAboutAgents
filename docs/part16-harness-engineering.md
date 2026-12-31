@@ -117,7 +117,7 @@ loop stops. It is the core that the rest of Part 16 extends (`harness.core`).
   (only the 5 named files, each at most 20 KB; closing it deletes the directory, never following a link), and
   `WorkspaceTests.run` loads the sources and the test file into JShell and reads the `PASS`/`FAIL` lines. The original
   has a bug in `countWords`: 11 tests, **9 pass and 2 fail**; with the bug fixed all 11 pass. This sample's `main` does
-  not use the workspace; it is there for the coding-agent samples planned later in this part. **JShell is not a security sandbox**: it runs snippets in a second JVM
+  not use the workspace; it is there for later samples in this part (chapters 75, 76, 85 and 86, for example). **JShell is not a security sandbox**: it runs snippets in a second JVM
   with the same file, network and process access as yours. Run it only on code you would run anyway. The time limit and
   output cap stop an endless loop and a flood of output, and nothing else.
 
@@ -196,7 +196,7 @@ Run 2: the same call, spelled three ways
 - *A budget bounds cost, a turn cap bounds calls.* `MAX_TURNS` limits the number of model calls; `ObservedLlm` limits
   their size. Neither replaces the other, and `NO_PROGRESS` catches the loop that stays within both.
 - *Tiers are recorded, not enforced.* A `Tool` has a tier (`READ`, `WRITE`, `EXECUTE`), but this loop does not look at
-  it. A later sample in this part is planned to enforce it.
+  it. The permission modes of chapter 79 use it.
 - *What the loop does not do.* It does not sandbox a handler (a handler has the power of this JVM), it puts no time
   limit on one (a handler that never returns hangs the run), and it does not retry a failed model call: an exception
   from the model other than the budget refusal propagates to the caller, who owns retries.
@@ -411,8 +411,8 @@ Prices are illustrative constants and the cache is a model, not a measurement of
 
 **Going deeper.**
 - *Precedence is advice to a model.* Order, fences and demotion make the intended ranking clear and keep text from
-  forging structure. Nothing makes a model comply. For rules that must hold, put them in code (chapters 78 to 81 are
-  planned to do so): a tool the harness will not run cannot be talked into running.
+  forging structure. Nothing makes a model comply. For rules that must hold, put them in code (chapters 78 to 80 do
+  so): a tool the harness will not run cannot be talked into running.
 - *Stable first, volatile last.* The order that is good for caching is also easy to reason about: what never changes,
   then what changes by session, then what changes by turn. Anything that changes each turn (a clock, a random id, a
   count of tokens used) belongs in the last layer or not in the prompt.
@@ -3903,7 +3903,7 @@ Chapter 90:
 - How does a rejected edit get undone, and what does the log keep about it?
 - Why does the optimizer see failure lines for training tasks only?
 
-Chapters 73 to 77 together:
+Chapters 73 to 90 together:
 - With the same model, which harness choices change the outcome, and how would you show it?
 
 **Next:** [Part 17, Connecting to real systems](part17-real-systems.md): tools that call other people's services.

@@ -79,7 +79,7 @@ Each part opens with a diagram or short overview of its chapters and ends with "
 | [23. Privacy and local models](part23-privacy-and-local-models.md) | Personal data, retention and deletion, context limits and model portability. |
 | [24. Evaluation in depth](part24-evaluation-in-depth.md) | Whether your scores can be trusted: judges, test sets, statistics, CI gate, release decision. |
 
-## How a chapter is laid out
+## How each chapter is laid out
 
 Most chapters use these headings. Later chapters often add, rename or drop one.
 
