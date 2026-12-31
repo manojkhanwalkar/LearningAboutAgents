@@ -1051,4 +1051,30 @@ class EventDrivenAgentTest {
     assertTrue(out.contains("resumed: final state equals run 2: true; effects equal: true;"), out);
     assertFalse(out.contains("NOT BALANCED"));
   }
+
+  @Test
+  void aFailedModelCallCostsOneEventNotTheRun() throws Exception {
+    var source = List.of(now("a", 1), now("bad", 2), now("c", 3));
+    var sink = new EffectSink();
+
+    var w =
+        EventDrivenAgent.start(
+            env(
+                prompt -> {
+                  if (prompt.contains("text of bad")) {
+                    throw new IllegalStateException("read timeout");
+                  }
+                  return "ACTION: reply";
+                },
+                source,
+                Limits.DEFAULT,
+                sink,
+                () -> false),
+            null);
+
+    assertEquals(2, sink.applied().size());
+    assertEquals(1, w.count(EventDrivenAgent.INVALID));
+    assertEquals(1, w.count(EventDrivenAgent.MODEL_FAILED));
+    assertTrue(EventDrivenAgent.balanced(w));
+  }
 }

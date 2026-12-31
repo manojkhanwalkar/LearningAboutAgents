@@ -18,6 +18,8 @@ import java.util.Optional;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Episodic and procedural memory. {@link LongTermMemoryAgent} remembers facts about a user; this
@@ -47,6 +49,8 @@ import java.util.regex.Pattern;
  * tickets beyond it are not routed and count as wrong. Not thread-safe: one instance, one thread.
  */
 public class EpisodicMemoryAgent {
+
+  private static final Logger log = LoggerFactory.getLogger(EpisodicMemoryAgent.class);
 
   static final String FILE_ENV = "AGENT_EPISODES_FILE";
   static final String DEFAULT_FILE = "target/episodes.json";
@@ -185,9 +189,19 @@ public class EpisodicMemoryAgent {
                 .map(id -> id + ": " + rule.text()));
   }
 
+  /** A failed call counts as an unreadable reply, so one ticket cannot lose the session. */
   private String call(String prompt) {
     llmCalls++;
-    String reply = llm.apply(prompt);
+    String reply;
+    try {
+      reply = llm.apply(prompt);
+    } catch (RuntimeException e) {
+      if (Thread.currentThread().isInterrupted()) {
+        throw e;
+      }
+      log.warn("Model call failed: {}", e.getClass().getSimpleName());
+      return "";
+    }
     return reply == null ? "" : PromptText.truncate(reply, MAX_REPLY_CHARS);
   }
 

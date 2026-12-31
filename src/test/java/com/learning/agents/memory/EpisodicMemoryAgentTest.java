@@ -352,4 +352,23 @@ class EpisodicMemoryAgentTest {
     assertTrue(out.contains("RETIRED"));
     assertTrue(out.contains("File: target/episodes.json"));
   }
+
+  @Test
+  void aTicketWhoseModelCallFailsDoesNotLoseTheSession() {
+    var agent =
+        new EpisodicMemoryAgent(
+            prompt -> {
+              throw new IllegalStateException("timeout");
+            },
+            new EpisodeStore(dir.resolve("failing.json"), new HashingEmbeddingModel()));
+    var tickets =
+        List.of(
+            new EpisodicMemoryAgent.Ticket("T1", "bug", 0, "it crashes"),
+            new EpisodicMemoryAgent.Ticket("T2", "access", 0, "no login"));
+
+    var result = agent.runSession("s", tickets);
+
+    assertEquals(2, result.outcomes().size());
+    assertEquals(2, agent.unreadable());
+  }
 }
