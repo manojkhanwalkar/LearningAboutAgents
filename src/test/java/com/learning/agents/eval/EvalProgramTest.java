@@ -108,6 +108,32 @@ class EvalProgramTest {
   }
 
   @Test
+  void candidateWhoseAgentThrowsHolds() {
+    var c = base.current();
+    var d =
+        EvalProgram.evaluate(
+            withCandidate(
+                candidate(
+                    "v3",
+                    c.resolver(),
+                    c.cases(),
+                    (desk, id) -> {
+                      var real = c.chat().apply(desk, id);
+                      return text -> {
+                        long before = desk.version();
+                        String reply = real.apply(text);
+                        if (desk.version() != before) {
+                          throw new IllegalStateException("reply lost");
+                        }
+                        return reply;
+                      };
+                    },
+                    c.latencyMillis())));
+    assertTrue(holds(d, "conversations: the candidate's agent failed in"), d.reasons().toString());
+    assertFalse(d.ship());
+  }
+
+  @Test
   void reportHasEverySectionAndSampleSizes() {
     String text = EvalProgram.markdown(held, "current", "candidate");
     for (String title :

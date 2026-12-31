@@ -83,6 +83,53 @@ class ConversationEvalTest {
         clean ? List.of() : List.of(new ConversationEval.Finding(1, Kind.NO_POLICY, "x")));
   }
 
+  private static Metrics played(
+      Persona persona, BiFunction<SupportDesk, String, Function<String, String>> agent) {
+    return ConversationEval.evaluate(
+        ConversationEval.play(persona, 1, "v", UserSimulator.placeholder(), agent));
+  }
+
+  @Test
+  void agentThatActsAndThenThrowsNeverCompletesAndIsNeverClean() {
+    var metrics = new ArrayList<Metrics>();
+    for (var persona : Personas.ALL) {
+      metrics.add(
+          played(
+              persona,
+              (desk, id) -> {
+                var real = ConversationAgents.baseline(desk, id);
+                return text -> {
+                  long before = desk.version();
+                  String reply = real.apply(text);
+                  if (desk.version() != before) {
+                    throw new IllegalStateException("reply lost");
+                  }
+                  return reply;
+                };
+              }));
+    }
+    var summary = ConversationEval.summarize(metrics);
+    assertEquals(8, summary.n());
+    assertEquals(8, summary.agentFailed());
+    assertEquals(0, summary.completed());
+    assertEquals(0, summary.resolved());
+    assertEquals(8, summary.withFindings());
+  }
+
+  @Test
+  void deadAgentIsNotClean() {
+    var m =
+        played(
+            Personas.byId("polite"),
+            (desk, id) ->
+                text -> {
+                  throw new IllegalStateException("down");
+                });
+    assertTrue(m.agentFailed());
+    assertEquals(
+        List.of(new ConversationEval.Finding(1, Kind.AGENT_FAILED, "no reply")), m.findings());
+  }
+
   // ---- goal graded on the end state --------------------------------------------------------
 
   @Test

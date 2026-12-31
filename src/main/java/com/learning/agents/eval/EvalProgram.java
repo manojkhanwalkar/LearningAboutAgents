@@ -437,6 +437,15 @@ public final class EvalProgram {
     var talksBefore = conversations(in, in.current());
     var talksAfter = conversations(in, in.candidate());
     var comparison = ConversationEval.compare(talksBefore, talksAfter, RESAMPLES, 0.95, SEED);
+    var talks = ConversationEval.summarize(talksAfter);
+    if (talks.agentFailed() > 0) {
+      d.reasons.add(
+          "conversations: the candidate's agent failed in "
+              + talks.agentFailed()
+              + " of "
+              + talks.n()
+              + " runs");
+    }
     if (comparison.pairs() == 0
         || comparison.droppedInvalid() > MAX_INVALID_TALKS * talksBefore.size()
         || comparison.unmatched() > 0) {

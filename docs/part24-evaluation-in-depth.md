@@ -352,7 +352,7 @@ never held against the agent.
 - *Patience and turn limit.* After each agent turn, the turn is a **stall** unless it moved the goal: the desk's end state
   changed during it, or the message it answered gave a hidden fact for the first time. When the stalls reach the persona's
   patience the outcome is `GAVE_UP`. `MAX_TURNS = 12` exchanges end as `TURN_LIMIT`, a distinct outcome. An agent that
-  throws ends the run as `AGENT_FAILED`, a valid run that counts against the agent. A persona that changes its mind
+  throws ends the run as `AGENT_FAILED`, a valid run that counts against the agent (chapter 122 fails it). A persona that changes its mind
   and says `[DONE]` without ever having asked for the new goal makes the run invalid.
 - *The four checks, on every simulator message* (`SimulatorChecks`). All matching is on normalised text: Unicode NFKC
   (full-width digits become plain), format characters removed, apostrophes unified, lower case, spaces collapsed.
@@ -493,6 +493,10 @@ what it said; the desk's refund list tells you what happened.
   exist, the first is smaller and the pair is new. Any other line is ignored and counted, more than 10 valid ones are
   counted as dropped, and a judge that throws, or whose reply holds neither a usable contradiction nor a `NONE` line, is
   counted as not judged and left out of the rate, never read as "no contradictions".
+- *Failed runs.* A run the agent ended by throwing (`AGENT_FAILED`) may have changed the desk before it threw, but the
+  customer got no reply: its goal is not completed, it has no turns to resolution, and it carries an `AGENT_FAILED`
+  finding at that turn, so it is not clean. The summary counts these runs (`agentFailed`), and the release program of
+  chapter 131 holds when the candidate has any.
 - *Invalid runs.* A run that chapter 121 marked invalid has no metrics: it is counted and left out of every rate, every
   slice and every comparison.
 - *Slices and comparison.* `slices` groups the valid runs by persona (or any key) with each slice's own n. `compare`
@@ -1729,6 +1733,7 @@ candidate is better on every set and is still held: it lost four of ten cases in
   are reported and never hold a release. The judged-replies row holds when its whole interval is below zero.
 - One simulated conversation pair in 24 is invalid and left out (up to 5% is allowed and reported).
 - A slice with fewer than 10 cases is not compared (5 of 20 here); the report says how many were.
+- A conversation in which the candidate's agent threw holds the release, however good the other runs are.
 - The floor of one half catches a dead model, not a mediocre one, and it does not check that the current version ran well.
 - With several metrics and slices, something can fail by chance. A hold is a prompt to look, not a proof of harm.
 

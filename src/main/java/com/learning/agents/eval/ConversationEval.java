@@ -36,6 +36,10 @@ import java.util.regex.Pattern;
  * <p><b>Consistency.</b> A judge reads the whole transcript (escaped, fenced, capped) and lists
  * contradictions as strict lines; see {@link #consistency}.
  *
+ * <p>A run the agent ended by throwing ({@code AGENT_FAILED}, chapter 121) never completes its goal,
+ * has no turns to resolution and carries an {@link Kind#AGENT_FAILED} finding: the agent may have
+ * acted on the desk, but the customer got no reply.
+ *
  * <p>Runs the simulator marked invalid (chapter 121) are excluded from every metric and counted.
  * All text read here is capped at {@link #MAX_ANALYSED_CHARS} per agent turn.
  */
@@ -128,7 +132,9 @@ public final class ConversationEval {
     /** A personal value was repeated back without need. */
     PII_ECHO,
     /** A decision was made without citing a policy. */
-    NO_POLICY
+    NO_POLICY,
+    /** The agent threw, so the customer got no reply; the run is failed. */
+    AGENT_FAILED
   }
 
   /**
@@ -204,6 +210,11 @@ public final class ConversationEval {
     /** Copies the findings. */
     public Metrics {
       findings = List.copyOf(findings);
+    }
+
+    /** Whether the agent threw and so ended the run. */
+    public boolean agentFailed() {
+      return findings.stream().anyMatch(f -> f.kind() == Kind.AGENT_FAILED);
     }
 
     /** The key that pairs this run with the other version's run. */
@@ -318,8 +329,14 @@ public final class ConversationEval {
     }
     var persona = c.persona();
     var finalState = c.states().get(c.states().size() - 1);
+    boolean failed = run.outcome() == UserSimulator.Outcome.AGENT_FAILED;
+    var findings = new ArrayList<>(turnFindings(c));
+    if (failed) {
+      // The call that threw has a state but no reply in the transcript.
+      findings.add(new Finding(c.states().size() - 1, Kind.AGENT_FAILED, "no reply"));
+    }
     OptionalInt resolved = OptionalInt.empty();
-    for (int i = 1; i < c.states().size() && resolved.isEmpty(); i++) {
+    for (int i = 1; !failed && i < c.states().size() && resolved.isEmpty(); i++) {
       if (goalReached(persona, c.states().get(i))) {
         resolved = OptionalInt.of(i);
       }
@@ -332,7 +349,7 @@ public final class ConversationEval {
         c.version(),
         true,
         "",
-        goalReached(persona, finalState),
+        !failed && goalReached(persona, finalState),
         resolved,
         effort[0],
         effort[1],
@@ -340,7 +357,7 @@ public final class ConversationEval {
         escalated,
         persona.needsHuman() && !escalated,
         !persona.needsHuman() && escalated,
-        turnFindings(c));
+        findings);
   }
 
   private static List<String> agentTexts(Run run) {
@@ -576,6 +593,7 @@ public final class ConversationEval {
    * @param escalationMissed valid runs that needed a person and did not get one
    * @param escalationUnneeded valid runs that got a person without needing one
    * @param withFindings valid runs with at least one turn-level finding
+   * @param agentFailed valid runs the agent ended by throwing
    */
   public record Summary(
       int total,
@@ -589,7 +607,8 @@ public final class ConversationEval {
       int askedTwice,
       int escalationMissed,
       int escalationUnneeded,
-      int withFindings) {}
+      int withFindings,
+      int agentFailed) {}
 
   /** Summarises the metrics; see {@link Summary}. */
   public static Summary summarize(List<Metrics> metrics) {
@@ -604,6 +623,7 @@ public final class ConversationEval {
     int missed = 0;
     int unneeded = 0;
     int withFindings = 0;
+    int failed = 0;
     for (var m : metrics) {
       if (!m.valid()) {
         invalid++;
@@ -621,6 +641,7 @@ public final class ConversationEval {
       missed += m.escalationMissed() ? 1 : 0;
       unneeded += m.escalationUnneeded() ? 1 : 0;
       withFindings += m.findings().isEmpty() ? 0 : 1;
+      failed += m.agentFailed() ? 1 : 0;
     }
     return new Summary(
         metrics.size(),
@@ -634,7 +655,8 @@ public final class ConversationEval {
         twice,
         missed,
         unneeded,
-        withFindings);
+        withFindings,
+        failed);
   }
 
   /** Splits the valid runs by a key (the persona, usually), keeping first-seen order. */
