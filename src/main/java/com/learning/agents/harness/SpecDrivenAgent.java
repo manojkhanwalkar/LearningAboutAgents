@@ -106,6 +106,7 @@ public final class SpecDrivenAgent {
 
   /** The longest human notes kept. */
   public static final int MAX_NOTES_CHARS = 300;
+  private static final int FENCE_CHARS = 600;
 
   /** The most tasks in a plan. */
   public static final int MAX_TASKS = 8;
@@ -787,15 +788,28 @@ public final class SpecDrivenAgent {
 
   // ---- text helpers --------------------------------------------------------------------------
 
-  /** Puts untrusted text in a tag: flattened, escaped and capped. */
+  /**
+   * Puts untrusted text in a tag: flattened, escaped and capped at {@value #FENCE_CHARS} chars, with
+   * a {@code [cut]} marker when something was left out.
+   */
   static String fence(String tag, String text) {
-    return "<"
-        + tag
-        + ">\n"
-        + PromptText.escape(PermissionModes.clean(text, 600))
-        + "\n</"
-        + tag
-        + ">";
+    String clean = PermissionModes.clean(text, FENCE_CHARS + 1);
+    if (clean.length() > FENCE_CHARS || text.length() > PermissionModes.CLEAN_INPUT_CHARS) {
+      clean = PromptText.truncate(clean, FENCE_CHARS) + " [cut]";
+    }
+    return tagged(tag, clean);
+  }
+
+  /**
+   * The approved spec in its tag, whole and one criterion per line: {@link #specText} has already
+   * cleaned and bounded every part, so it is only escaped here.
+   */
+  private static String specFence(List<Criterion> criteria) {
+    return tagged("spec", specText(criteria));
+  }
+
+  private static String tagged(String tag, String text) {
+    return "<" + tag + ">\n" + PromptText.escape(text) + "\n</" + tag + ">";
   }
 
   /** The spec as clean text, one criterion per line. */
@@ -951,7 +965,7 @@ public final class SpecDrivenAgent {
             "\n",
             "PHASE: plan",
             "Write a short plan (one paragraph) that meets every criterion of the approved spec.",
-            fence("spec", specText(state.criteria())));
+            specFence(state.criteria()));
     String plan = PermissionModes.clean(llm.apply(prompt), MAX_PLAN_CHARS);
     return Map.of(
         SpecState.PLAN, plan, SpecState.EVENTS, List.of("plan: " + plan.length() + " chars"));
@@ -963,7 +977,7 @@ public final class SpecDrivenAgent {
             "\n",
             "PHASE: tasks",
             "Split the plan into tasks, one per line: T1: title | COVERS: 1,2 (criterion numbers).",
-            fence("spec", specText(state.criteria())),
+            specFence(state.criteria()),
             fence("plan", state.plan()));
     ParsedTasks parsed = parseTasks(llm.apply(prompt), state.criteria().size());
     if (parsed instanceof AcceptedTasks ok) {

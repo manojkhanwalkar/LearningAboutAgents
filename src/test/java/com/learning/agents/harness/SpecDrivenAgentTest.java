@@ -524,6 +524,44 @@ class SpecDrivenAgentTest {
   }
 
   @Test
+  void everyApprovedCriterionReachesThePlanAndTasksPrompts() throws Exception {
+    var spec = new StringBuilder();
+    for (int i = 1; i <= 8; i++) {
+      spec.append(i + ". criterion-" + i + " " + "x".repeat(150) + " CHECK: test gcd\n");
+    }
+    var seen = new ArrayList<String>();
+    Result r =
+        go(
+            p -> {
+              if (p.startsWith("PHASE: specify")) {
+                return spec.toString();
+              }
+              if (p.startsWith("PHASE: plan") || p.startsWith("PHASE: tasks")) {
+                seen.add(p);
+              }
+              return p.startsWith("PHASE: tasks") ? "T1: x | COVERS: 1,2,3,4,5,6,7,8" : "ok";
+            },
+            s -> new Decision(true, ""),
+            ALL_PASS,
+            p -> "");
+    assertEquals(Outcome.DONE, r.outcome());
+    assertEquals(2, seen.size());
+    for (String prompt : seen) {
+      assertTrue(prompt.contains("\n8. criterion-8 "), prompt);
+    }
+  }
+
+  @Test
+  void fencedTextThatIsCutSaysSo() {
+    assertEquals(
+        "<t>\n" + "y".repeat(600) + "\n</t>", SpecDrivenAgent.fence("t", "y".repeat(600)));
+    assertEquals(
+        "<t>\n" + "y".repeat(600) + " [cut]\n</t>",
+        SpecDrivenAgent.fence("t", "y".repeat(601)));
+    assertTrue(SpecDrivenAgent.fence("t", "a" + " ".repeat(2000) + "b").contains(" [cut]"));
+  }
+
+  @Test
   void humanThatReturnsNothingIsRejection() throws Exception {
     Result r = goDefault(spec -> null);
     assertEquals(Outcome.REJECTED, r.outcome());

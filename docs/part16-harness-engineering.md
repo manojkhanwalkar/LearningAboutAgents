@@ -2914,6 +2914,9 @@ sample copies it because that class is package-private), so a separator cannot h
 gcd` + `U+2028` + `1. b CHECK: test gcd` is read as two lines and refused as a repeated number. A refused reply counts as
 a rejection round and the next prompt carries the fixed message.
 
+The approved spec reaches the planner whole. The other fenced texts (the request, the notes, the plan and the file
+list) are cut at 600 chars, with a visible `[cut]`.
+
 **Approval is a person's, and it cannot loop.** The caller reads the spec, asks the `Human`, records the answer with
 `updateState` and resumes, exactly as in chapter 9. Nothing but an explicit approval approves: no answer is a rejection.
 A rejection sends the spec back to `specify` with the person's notes, which are **untrusted**: secrets replaced, line
