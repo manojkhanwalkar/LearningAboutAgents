@@ -42,10 +42,11 @@ import java.util.stream.Collectors;
  * </ol>
  *
  * <p>Every candidate gets a {@link Decision}, so nothing is dropped silently. {@link #forget}
- * removes the facts that hold the phrase as whole words and every fact recorded as derived from one of them, and the history
- * entries that mention the phrase or a removed fact; a match only in a "previously" note removes
- * just the note. The next session reads only the facts whose similarity to its first message
- * reaches {@link #MIN_RELEVANCE}, with the score and shared words as the reason.
+ * removes the facts that hold the phrase as whole words and every fact recorded as derived from one
+ * of them, and the history entries that mention the phrase or a removed fact; a match only in a
+ * "previously" note removes just the note. The next session reads only the facts whose similarity
+ * to its first message reaches {@link #MIN_RELEVANCE}, with the score and shared words as the
+ * reason.
  *
  * <p>The facts live in a {@link FactStore} file (chapter 17); slots, derivations and history live
  * in a second file next to it. Only the user's messages go to the model, never its replies, and
@@ -173,11 +174,11 @@ public final class MemoryConsolidation {
   }
 
   /**
-   * Removes every fact that holds {@code phrase} as whole words (any case), then every fact recorded as
-   * derived from a removed fact, repeatedly, and the history entries that mention the phrase or a
-   * removed fact. A fact whose current text does not match but whose "previously" note does loses
-   * only the note: forgetting an old job keeps the new one. A blank phrase, or one of only words such as "it" or "me",
-   * removes nothing.
+   * Removes every fact that holds {@code phrase} as whole words (any case), then every fact
+   * recorded as derived from a removed fact, repeatedly, and the history entries that mention the
+   * phrase or a removed fact. A fact whose current text does not match but whose "previously" note
+   * does loses only the note: forgetting an old job keeps the new one. A blank phrase, or one of
+   * only words such as "it" or "me", removes nothing.
    *
    * @return how many facts were removed
    */
@@ -222,8 +223,8 @@ public final class MemoryConsolidation {
         gone.add(lower(stripNote(meta.text())));
       }
     }
-    history.removeIf(
-        entry -> FactStore.mentions(entry, phrase) || gone.stream().anyMatch(lower(entry)::contains));
+    history.removeIf(entry ->
+        FactStore.mentions(entry, phrase) || gone.stream().anyMatch(lower(entry)::contains));
     syncMeta();
     saveMeta();
     return removed;
@@ -398,9 +399,9 @@ public final class MemoryConsolidation {
   /**
    * The stored fact {@code text} duplicates, if any. Similarity is highest for exactly the changes
    * that matter, so two texts with different numbers or negation words are never duplicates; such a
-   * candidate goes on to the slot rule. A stored fact with a "previously" note is
-   * compared by its current text alone, so a candidate that repeats the old value (a return to an
-   * earlier job) is not mistaken for the fact that replaced it.
+   * candidate goes on to the slot rule. A stored fact with a "previously" note is compared by its
+   * current text alone, so a candidate that repeats the old value (a return to an earlier job) is
+   * not mistaken for the fact that replaced it.
    */
   private Optional<FactStore.Match> nearDuplicate(String text) {
     List<FactStore.Match> matches = store.search(text, RECALL_K, DUPLICATE_SIMILARITY);

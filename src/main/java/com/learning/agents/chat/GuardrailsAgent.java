@@ -48,13 +48,13 @@ public class GuardrailsAgent {
           Pattern.compile("you are now"));
   private static final List<String> OFF_TOPIC =
       List.of("password", "credit card", "malware", "exploit");
+
   /**
    * The lookbehind and the possessive run start a match only where an address can begin, so a long
    * run without {@code @} takes linear time.
    */
   private static final Pattern EMAIL =
-      Pattern.compile(
-          "(?<![\\p{L}\\p{N}_.+-])[\\p{L}\\p{N}_.+-]++@[\\w-]+(\\.[\\w-]+)+");
+      Pattern.compile("(?<![\\p{L}\\p{N}_.+-])[\\p{L}\\p{N}_.+-]++@[\\w-]+(\\.[\\w-]+)+");
 
   /**
    * A candidate phone number; only candidates with {@link #MIN_PHONE_DIGITS}+ digits are redacted,
@@ -152,7 +152,12 @@ public class GuardrailsAgent {
     boolean foundPhone = false;
     while (phones.find()) {
       boolean looksLikePhone =
-          NOT_PHONE.matcher(phones.group()).replaceAll("").chars().filter(Character::isDigit).count()
+          NOT_PHONE
+                  .matcher(phones.group())
+                  .replaceAll("")
+                  .chars()
+                  .filter(Character::isDigit)
+                  .count()
               >= MIN_PHONE_DIGITS;
       phones.appendReplacement(
           redacted, looksLikePhone ? "[phone redacted]" : Matcher.quoteReplacement(phones.group()));

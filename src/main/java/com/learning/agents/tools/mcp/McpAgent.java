@@ -36,8 +36,8 @@ import java.util.stream.Collectors;
  * <p>An MCP server is third-party code, so its output is untrusted (OWASP MCP risks: tool
  * poisoning, rug pulls, injected results). So the agent <b>pins</b> each tool it allows: it shows
  * the model <em>its own</em> trusted description and parameter names, never the server's, and
- * records a warning if the server's ever differ (a server that changes a tool after you approved it). Only
- * pinned tools can be called; results are escaped, fenced as data and cut to {@link
+ * records a warning if the server's ever differ (a server that changes a tool after you approved
+ * it). Only pinned tools can be called; results are escaped, fenced as data and cut to {@link
  * #MAX_RESULT_CHARS}; and the loop stops after {@link #MAX_CALLS} calls.
  *
  * <pre>

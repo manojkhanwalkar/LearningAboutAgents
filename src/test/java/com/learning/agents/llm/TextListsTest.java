@@ -13,13 +13,7 @@ class TextListsTest {
 
     assertEquals(
         List.of(
-            "3.5 GB of RAM",
-            "-5 degrees",
-            "**Step one**",
-            "1.5x faster",
-            "item",
-            "Second",
-            "a"),
+            "3.5 GB of RAM", "-5 degrees", "**Step one**", "1.5x faster", "item", "Second", "a"),
         TextLists.items(text, 10));
   }
 }

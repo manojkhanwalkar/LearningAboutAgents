@@ -210,7 +210,8 @@ public class EventDrivenAgent {
    * What the model's reply came to.
    *
    * @param status {@code ok}, {@code refused} (a well-formed action outside the allowlist), {@code
-   *     invalid} (not exactly one well-formed label line, or the model call failed), {@code throttled}
+   *     invalid} (not exactly one well-formed label line, or the model call failed), {@code
+   *     throttled}
    * @param name the action name, "" unless ok or refused
    * @param minutes the timer length, 0 unless the action is {@code set_timer}
    */

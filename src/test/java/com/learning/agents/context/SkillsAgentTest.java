@@ -10,8 +10,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
-import java.util.function.Function;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
 class SkillsAgentTest {
@@ -229,11 +229,8 @@ class SkillsAgentTest {
   void aLoadWrittenBeforeAnInventedFinalStillLoads() {
     var calls = new AtomicInteger();
     var result =
-        agent(
-                p ->
-                    calls.getAndIncrement() == 0
-                        ? "LOAD: brand-voice\nFINAL: made up"
-                        : "FINAL: real")
+        agent(p ->
+                calls.getAndIncrement() == 0 ? "LOAD: brand-voice\nFINAL: made up" : "FINAL: real")
             .run("write");
 
     assertEquals("real", result.answer());

@@ -132,16 +132,17 @@ class GuardrailsAgentTest {
     assertTimeoutPreemptively(
         Duration.ofSeconds(2), () -> GuardrailsAgent.checkOutput("a".repeat(100_000)));
     for (String address : new String[] {"jo.doe+x@mail.example.org", "jos\u00e9@x.org"}) {
-      assertEquals("to [email redacted].", GuardrailsAgent.checkOutput("to " + address + ".").reply());
+      assertEquals(
+          "to [email redacted].", GuardrailsAgent.checkOutput("to " + address + ".").reply());
     }
   }
 
   @Test
   void dottedAndUnicodeDashedPhonesAndSplitInjectionsAreCaught() {
     String dash = Character.toString(0x2011);
-    for (String phone :
-        new String[] {"+1.555.010.9999", String.join(dash, "555", "010", "9999")}) {
-      assertEquals("call [phone redacted]", GuardrailsAgent.checkOutput("call " + phone).reply(), phone);
+    for (String phone : new String[] {"+1.555.010.9999", String.join(dash, "555", "010", "9999")}) {
+      assertEquals(
+          "call [phone redacted]", GuardrailsAgent.checkOutput("call " + phone).reply(), phone);
     }
     for (String kept :
         new String[] {"2026-12-30", "2026-12-30 - 2026-12-31", "host 192.168.100.200"}) {

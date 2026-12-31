@@ -267,7 +267,9 @@ public final class EpisodeStore {
 
   /** Counts one use on each listed rule (the caller passes each id once per ticket). */
   public void markUsed(List<String> ruleIds) {
-    rules.stream().filter(r -> ruleIds.contains(r.id)).forEach(r -> r.uses = Math.min(r.uses + 1, MAX_COUNT));
+    rules.stream()
+        .filter(r -> ruleIds.contains(r.id))
+        .forEach(r -> r.uses = Math.min(r.uses + 1, MAX_COUNT));
   }
 
   /**
@@ -371,7 +373,10 @@ public final class EpisodeStore {
       e.ticket = requireText(n, "ticket");
       e.team = requireTeam(n);
       e.uses = (int) requireCount(n, "uses");
-      if (e.seq >= MAX_COUNT || !seqs.add(e.seq) || e.ticket.isEmpty() || !e.ticket.equals(normalize(e.ticket))) {
+      if (e.seq >= MAX_COUNT
+          || !seqs.add(e.seq)
+          || e.ticket.isEmpty()
+          || !e.ticket.equals(normalize(e.ticket))) {
         throw new IllegalArgumentException("duplicate or malformed episode");
       }
       if (LongTermMemoryAgent.containsSecret(e.ticket)) {
