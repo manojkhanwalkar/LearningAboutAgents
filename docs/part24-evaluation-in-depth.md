@@ -1455,7 +1455,8 @@ labeller. Five known-answer checks (answers on which both annotators and the adj
 five cases kept out of the pool) are shuffled into every queue and look like any other answer.
 
 **The console tool** (`AnnotationConsole`) takes a `Reader`, a `Writer` and a `Clock`, so tests need no terminal. It
-prints question, context and answer with escape sequences and control characters removed and the length capped, takes a
+prints question, context and answer with escape sequences and control characters removed and the length capped (a
+marker says when a sequence was removed, and an unterminated one does not hide the text after it), takes a
 score or a skip with a reason, an optional note, and the time taken, and saves after each answer. The file
 (`target/annotation/labels.json`) is written through a temporary file and an atomic move. A corrupted, oversized or
 foreign file (other texts, guidelines version or seed) is refused and left as it is, and one writer at a time is assumed.
