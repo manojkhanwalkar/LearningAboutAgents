@@ -134,6 +134,9 @@ public final class LlmJudge implements Judge {
 
   @Override
   public Verdict judge(LabCase c, String output) {
+    if (PromptText.flatten(output).strip().length() > OUTPUT_CAP) {
+      return Verdict.invalid("the answer is over the cap");
+    }
     String reply;
     try {
       reply = llm.apply(prompt(style, c, output));
@@ -179,20 +182,15 @@ public final class LlmJudge implements Judge {
     if (reply == null) {
       return Verdict.invalid("the judge returned nothing");
     }
-    String capped = PromptText.truncate(reply, REPLY_CAP);
-    if (capped.length() < reply.length() && reply.charAt(capped.length()) != '\n') {
-      // The cap may fall inside a line: "SCORE: 12" cut to "SCORE: 1" would become a valid 1.
-      // Drop the cut line, so only whole lines are read.
-      capped = capped.substring(0, Math.max(0, capped.lastIndexOf('\n')));
-    }
+    String capped = Replies.wholeLines(reply, REPLY_CAP);
     List<String> scores = new ArrayList<>();
     String reason = null;
     Confidence confidence = Confidence.UNKNOWN;
     boolean sawConfidence = false;
     for (String line : (Iterable<String>) capped.lines()::iterator) {
-      var score = Replies.lineAfter(line, "SCORE:");
-      if (score.isPresent()) {
-        scores.add(score.get().strip());
+      if (Replies.startsWith(line, "SCORE:")) {
+        // A label with nothing after it is kept as an unreadable score, not skipped.
+        scores.add(Replies.lineAfter(line, "SCORE:").orElse("").strip());
         continue;
       }
       var why = Replies.lineAfter(line, "REASON:");

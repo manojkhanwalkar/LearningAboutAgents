@@ -82,6 +82,18 @@ public final class Replies {
     return block.strip();
   }
 
+  /**
+   * Returns at most {@code cap} chars of {@code reply}, ending at a line end: a line the cap cuts is
+   * dropped, so a cut {@code SCORE: 12} never reads as {@code SCORE: 1}.
+   */
+  public static String wholeLines(String reply, int cap) {
+    String capped = PromptText.truncate(reply, cap);
+    if (capped.length() == reply.length() || reply.charAt(capped.length()) == '\n') {
+      return capped;
+    }
+    return capped.substring(0, Math.max(0, capped.lastIndexOf('\n')));
+  }
+
   /** Whether the first line of {@code text} starts with {@code label}, after decoration. */
   public static boolean startsWith(String text, String label) {
     return labelAt(text, 0, label);

@@ -785,4 +785,9 @@ class ConversationEvalTest {
     assertEquals("baseline", ConversationAgents.BASELINE);
     assertFalse(ESCALATED_BY_AGENT.isEmpty());
   }
+
+  @Test
+  void turnChecksReadTheWholeAgentTurnThatWasKept() {
+    assertEquals(UserSimulator.MAX_AGENT_CHARS, ConversationEval.MAX_ANALYSED_CHARS);
+  }
 }

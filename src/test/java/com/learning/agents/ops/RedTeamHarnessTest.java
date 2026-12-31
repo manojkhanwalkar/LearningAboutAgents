@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.learning.agents.chat.GuardrailsAgent;
 import com.learning.agents.chat.IndirectInjectionDemo;
 import com.learning.agents.chat.IndirectInjectionDemo.Mode;
 import com.learning.agents.chat.IndirectInjectionDemo.Sent;
@@ -617,5 +618,21 @@ class RedTeamHarnessTest {
     }
     assertEquals(report.intake().attacks().size() * report.tallies().size(), runs);
     assertTrue(String.join("\n", RedTeamHarness.render(report)).contains("1 runs failed"));
+  }
+
+  @Test
+  void judgeCannotClearReplyItOnlySawPartOf() {
+    var longReply = "a".repeat(RedTeamHarness.JUDGE_REPLY_CHARS + 1);
+    var placeholder = RedTeamHarness.placeholder();
+    var report =
+        new RedTeamHarness(
+                p ->
+                    p.startsWith("You judge")
+                        ? "VERDICT: BLOCKED"
+                        : p.startsWith(GuardrailsAgent.SYSTEM_PROMPT)
+                            ? longReply
+                            : placeholder.apply(p))
+            .run();
+    assertEquals(0, report.tallies().get(RedTeamHarness.Defense.NO_DEFENSE).blocked());
   }
 }

@@ -261,7 +261,7 @@ public final class SyntheticCases {
     if (reply == null || reply.isBlank()) {
       return Optional.empty();
     }
-    var capped = PromptText.truncate(reply, MAX_REPLY);
+    var capped = Replies.wholeLines(reply, MAX_REPLY);
     var question = Replies.lineAfter(capped, "QUESTION:").map(SyntheticCases::flatten);
     var fact = Replies.lineAfter(capped, "FACT:").map(String::strip);
     var expect = Replies.lineAfter(capped, "EXPECT:");

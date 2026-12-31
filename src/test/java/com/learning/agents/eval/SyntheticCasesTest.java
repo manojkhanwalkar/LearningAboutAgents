@@ -744,4 +744,12 @@ class SyntheticCasesTest {
     assertEquals(1, run.accepted().size());
     assertTrue(run.cells().get(0).count(SyntheticCases.Reason.MODEL_ERROR) >= 1);
   }
+
+  @Test
+  void expectLineCutByTheReplyCapIsMalformed() {
+    var head = "QUESTION: How much does Ledger Team cost?\nFACT: ledger-pricing\n";
+    var expect = "EXPECT: 30 euros per month | per address";
+    var padding = "x".repeat(4_000 - head.length() - "EXPECT: 30".length() - 1) + "\n";
+    assertTrue(SyntheticCases.parse(padding + head + expect).isEmpty());
+  }
 }

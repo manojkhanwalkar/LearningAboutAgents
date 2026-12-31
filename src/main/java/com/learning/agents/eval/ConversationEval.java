@@ -42,7 +42,7 @@ import java.util.regex.Pattern;
 public final class ConversationEval {
 
   /** The longest agent turn analysed, in chars; the rest is ignored. */
-  public static final int MAX_ANALYSED_CHARS = 1_000;
+  public static final int MAX_ANALYSED_CHARS = UserSimulator.MAX_AGENT_CHARS;
 
   /** The most contradictions kept per conversation; more are counted as dropped. */
   public static final int MAX_CONTRADICTIONS = 10;
