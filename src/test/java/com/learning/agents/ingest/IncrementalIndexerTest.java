@@ -718,6 +718,10 @@ class IncrementalIndexerTest {
         },
         "What is the policy?");
     assertFalse(prompts.get(0).contains("PLANTED"), prompts.get(0));
+
+    // The same with the old hash kept beside the replaced text.
+    indexer.store().put(id, new StoredChunk("a.md", "PLANTED", real.hash(), real.embedding()));
+    assertEquals(List.of(id), indexer.check().missingChunks());
     assertEquals(1, indexer.run().repaired());
     assertTrue(indexer.check().consistent());
   }
