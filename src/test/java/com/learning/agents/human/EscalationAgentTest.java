@@ -219,7 +219,9 @@ class EscalationAgentTest {
     for (int i = 0; i < EscalationAgent.MAX_TURNS; i++) {
       assertEquals(Kind.CONTINUE, agent.handle("t1", new Turn("hi", "", false, 0)).kind());
     }
-    assertEscalates(agent.handle("t1", new Turn("hi", "", false, 0)), Trigger.TURN_LIMIT);
+    var last = agent.handle("t1", new Turn("the newest message", "", false, 0));
+    assertEscalates(last, Trigger.TURN_LIMIT);
+    assertEquals("the newest message", last.handoff().messages().getLast());
   }
 
   @Test

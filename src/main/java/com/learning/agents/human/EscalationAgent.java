@@ -290,6 +290,11 @@ public final class EscalationAgent {
           c.escalation.handoff());
     }
     if (c.seen.size() >= MAX_TURNS) {
+      // The message that hit the limit goes to the person too.
+      String last = turn.text() == null ? "" : turn.text();
+      c.seen.add(
+          new Seen(
+              excerpt(flatten(PromptText.truncate(last, MAX_SCANNED), MAX_SCANNED)), "none"));
       return escalate(c, Trigger.TURN_LIMIT, "the conversation reached " + MAX_TURNS + " turns");
     }
     String raw = turn.text() == null ? "" : turn.text();
