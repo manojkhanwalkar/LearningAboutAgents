@@ -6,6 +6,7 @@ import static org.bsc.langgraph4j.action.AsyncEdgeAction.edge_async;
 import static org.bsc.langgraph4j.action.AsyncNodeAction.node_async;
 
 import com.learning.agents.llm.LlmProvider;
+import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -45,6 +46,11 @@ public class HumanApprovalGraph {
 
   static final String REVIEW_NODE = "human_review";
 
+  /** The longest proposal a person is asked about; a longer one is rejected, never shown cut. */
+  static final int MAX_PROPOSAL_CHARS = 500;
+
+  static final String NO_PROPOSAL = "No valid proposal: the reply was not one ACTION: line";
+
   /**
    * Builds the graph around a pluggable LLM. The returned graph pauses before {@value
    * #REVIEW_NODE}.
@@ -57,8 +63,7 @@ public class HumanApprovalGraph {
         .addNode(
             "propose",
             node_async(state ->
-                Map.of(
-                    ApprovalState.PROPOSAL,
+                proposal(
                     llm.apply(
                             """
                             You are an operations agent. Propose exactly one concrete action that fulfils the request.
@@ -80,7 +85,11 @@ public class HumanApprovalGraph {
             node_async(state ->
                 Map.of(ApprovalState.RESULT, "Cancelled by reviewer: " + state.proposal())))
         .addEdge(START, "propose")
-        .addEdge("propose", REVIEW_NODE)
+        // A reply that is not one ACTION: line ends the run without asking anyone.
+        .addConditionalEdges(
+            "propose",
+            edge_async(state -> state.result().isPresent() ? "invalid" : "review"),
+            Map.of("invalid", END, "review", REVIEW_NODE))
         .addConditionalEdges(
             REVIEW_NODE,
             edge_async(state -> state.approved() ? "execute" : "cancel"),
@@ -92,6 +101,17 @@ public class HumanApprovalGraph {
                 .checkpointSaver(new MemorySaver())
                 .interruptBefore(REVIEW_NODE)
                 .build());
+  }
+
+  private static Map<String, Object> proposal(String reply) {
+    var lines = reply.lines().filter(line -> !line.isBlank()).toList();
+    boolean valid =
+        lines.size() == 1
+            && lines.getFirst().startsWith("ACTION:")
+            && !lines.getFirst().substring("ACTION:".length()).isBlank();
+    return valid
+        ? Map.of(ApprovalState.PROPOSAL, reply)
+        : Map.of(ApprovalState.PROPOSAL, reply, ApprovalState.RESULT, NO_PROPOSAL);
   }
 
   /**
@@ -108,6 +128,9 @@ public class HumanApprovalGraph {
 
     ApprovalState paused =
         graph.invoke(GraphInput.args(Map.of(ApprovalState.REQUEST, request)), config).orElseThrow();
+    if (paused.result().isPresent()) {
+      return paused;
+    }
     boolean approved = reviewer.test(paused.proposal());
 
     var resumeConfig = graph.updateState(config, Map.of(ApprovalState.APPROVED, approved));
@@ -117,14 +140,21 @@ public class HumanApprovalGraph {
   /**
    * Asks on the console; anything other than {@code y}/{@code yes}, including end of input, is a
    * rejection. Each test prints the proposal to {@code System.out} and reads one line from {@code
-   * in}; an {@link IOException} is a rejection.
+   * in}; an {@link IOException} is a rejection. The proposal is printed with control and format
+   * characters replaced, so it cannot redraw the line; one longer than {@link #MAX_PROPOSAL_CHARS}
+   * is rejected without asking.
    *
    * @param in where the answers are read from, one line per proposal
    * @return a predicate that is true only when the person typed {@code y} or {@code yes}
    */
   public static Predicate<String> consoleReviewer(BufferedReader in) {
     return proposal -> {
-      System.out.println("The agent wants to: " + proposal);
+      if (proposal.length() > MAX_PROPOSAL_CHARS) {
+        System.out.println("Rejected: the proposal is too long to show in full");
+        return false;
+      }
+      System.out.println(
+          "The agent wants to: " + PromptText.printable(proposal, MAX_PROPOSAL_CHARS));
       System.out.print("Approve? [y/N] ");
       System.out.flush();
       try {
@@ -162,6 +192,7 @@ public class HumanApprovalGraph {
 
     ApprovalState result = run(LlmProvider.resolve(placeholder()), request, consoleReviewer(in));
 
-    System.out.println(result.result().orElse("(no result)"));
+    System.out.println(
+        PromptText.printable(result.result().orElse("(no result)"), 2 * MAX_PROPOSAL_CHARS));
   }
 }

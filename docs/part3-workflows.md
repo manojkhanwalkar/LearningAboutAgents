@@ -279,6 +279,10 @@ START → propose → ⏸ human_review ─┬─ approved → execute → END
                                   └─ rejected → cancel ──→ END
 ```
 
+A person can only approve what they can see. A reply that is not exactly one `ACTION:` line ends the run with "No
+valid proposal" and nobody is asked. The console prints the proposal with control and format characters replaced,
+so it cannot erase or redraw the line, and rejects one over `MAX_PROPOSAL_CHARS` (500) instead of showing it cut.
+
 **The flow, step by step.**
 For "The staging site is slow, fix it":
 
