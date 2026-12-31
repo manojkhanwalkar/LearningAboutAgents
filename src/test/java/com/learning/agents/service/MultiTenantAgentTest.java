@@ -14,8 +14,13 @@ import com.learning.agents.service.MultiTenantAgent.Status;
 import com.learning.agents.service.MultiTenantAgent.TenantConfig;
 import com.learning.agents.service.MultiTenantAgent.ToolException;
 import com.learning.agents.service.TenantContext.MissingTenantException;
+import com.sun.net.httpserver.HttpServer;
 import java.io.ByteArrayOutputStream;
+import java.io.IOException;
 import java.io.PrintStream;
+import java.net.InetAddress;
+import java.net.InetSocketAddress;
+import java.net.URI;
 import java.nio.charset.StandardCharsets;
 import java.time.Clock;
 import java.time.Duration;
@@ -301,6 +306,7 @@ class MultiTenantAgentTest {
           assertEquals(100, quota.used());
           assertFalse(quota.reserve(1));
           assertFalse(quota.reserve(-1));
+          assertFalse(quota.reserve(Long.MAX_VALUE), "no overflow");
           quota.refund(quota.today(), 30);
           assertEquals(70, quota.used());
           quota.refund(quota.today().minusDays(1), 30);
@@ -418,6 +424,42 @@ class MultiTenantAgentTest {
         "customer service unavailable",
         assertThrows(ToolException.class, () -> agent.useTool("acme", "customer_lookup", "1"))
             .getMessage());
+  }
+
+  @Test
+  void customerServiceReplyThatCannotBeUsedIsToolError() throws IOException {
+    var body = new AtomicReference<String>();
+    var server = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    server.createContext(
+        "/",
+        exchange -> {
+          byte[] reply = body.get().getBytes(StandardCharsets.UTF_8);
+          exchange.sendResponseHeaders(200, reply.length);
+          try (var out = exchange.getResponseBody()) {
+            out.write(reply);
+          }
+        });
+    server.start();
+    try {
+      var agent =
+          new MultiTenantAgent(
+              this::recordingLlm,
+              true,
+              clock,
+              SecretStore.environment(Map.of("crm-acme", "t")),
+              new HttpJson(Duration.ofSeconds(5)),
+              URI.create("http://127.0.0.1:" + server.getAddress().getPort()));
+      agent.registerTenant("acme", config(100, 5));
+      for (String unusable : List.of("<html>", "{}", "{\"name\":\"a\",\"plan\":1}")) {
+        body.set(unusable);
+        var e =
+            assertThrows(
+                ToolException.class, () -> agent.useTool("acme", "customer_lookup", "1"));
+        assertEquals("customer service sent an unusable reply", e.getMessage(), unusable);
+      }
+    } finally {
+      server.stop(0);
+    }
   }
 
   @Test

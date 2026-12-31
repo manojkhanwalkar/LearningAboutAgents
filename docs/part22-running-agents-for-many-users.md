@@ -245,7 +245,10 @@ tiny              5      219  $0.000438     0     0      2
 - *Limits.* Tenants and their keys live in memory (at most 50). Token counts are an estimate (four characters a token),
   not the model's own count. Documents are ranked by shared words, which is crude. The model's own tool loop is not
   included: `useTool` runs one call. A shared cache is kept as an option only to show the leak. Rate limits and quotas
-  are per process, so several servers need a shared store.
+  are per process, so several servers need a shared store. Memory and the answer cache are per tenant, not per end user:
+  one employee's question can be put in a colleague's prompt or answered from the colleague's cache entry, and memories
+  have no expiry or delete. Where users of one tenant must not see each other's questions, key memory and cache by tenant
+  and user, and give memories a delete.
 
 **What to look for.** Globex receiving Acme's 30 days in step 1 and its own 90 in step 2; "no document" in step 3;
 the rejected counts in the usage table matching the refusals above it.
