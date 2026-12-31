@@ -447,6 +447,20 @@ class SagaWorkflowTest {
   }
 
   @Test
+  void rerunRefusedForReusedKeyNeedsAttention() {
+    var crashes = new AtomicInteger();
+    var first = crashAfter(steps().get(1).run(), crashes);
+    assertThrows(
+        IllegalStateException.class, saga(withCharge(first), SagaWorkflow.placeholder(), -1)::run);
+    // The same key, sent with another body: the answer proves nothing about the first charge.
+    var other = SagaWorkflow.fulfilment(fakes, token, 1001, 8).get(1).run();
+    var result = saga(withCharge(other), SagaWorkflow.placeholder(), -1).run();
+    assertEquals(Status.NEEDS_ATTENTION, result.status());
+    assertTrue(
+        result.openItems().toString().contains("charge_card"), result.openItems().toString());
+  }
+
+  @Test
   void rateLimitedRerunNeverBooksWithAnotherCarrier() {
     var run = crashAfter(steps().get(2).run(), new AtomicInteger());
     assertThrows(

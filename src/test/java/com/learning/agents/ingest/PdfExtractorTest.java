@@ -365,6 +365,14 @@ class PdfExtractorTest {
 
   @Test
   void crossReferenceStreamBombIsRefusedBeforeParsing() throws IOException {
+    for (String claim : new String[] {"", " /Subtype /Image"}) {
+      String issue = firstIssue(crossReferenceBomb(claim));
+      assertTrue(issue.startsWith("refused: streams decode"), claim + issue);
+    }
+  }
+
+  /** A file whose cross-reference stream is a bomb; {@code claim} is added to its dictionary. */
+  private static byte[] crossReferenceBomb(String claim) throws IOException {
     var file = new ByteArrayOutputStream();
     write(file, "%PDF-1.7\n");
     int catalog = file.size();
@@ -387,13 +395,14 @@ class PdfExtractorTest {
     }
     write(
         file,
-        "3 0 obj\n<< /Type /XRef /Size 3 /W [1 4 2] /Root 1 0 R /Filter /FlateDecode /Length "
+        "3 0 obj\n<< /Type /XRef"
+            + claim
+            + " /Size 3 /W [1 4 2] /Root 1 0 R /Filter /FlateDecode /Length "
             + zipped.size()
             + " >>\nstream\n");
     zipped.writeTo(file);
     write(file, "\nendstream\nendobj\nstartxref\n" + xref + "\n%%EOF\n");
-    String issue = firstIssue(file.toByteArray());
-    assertTrue(issue.startsWith("refused: streams decode"), issue);
+    return file.toByteArray();
   }
 
   @Test
