@@ -47,8 +47,9 @@ import org.apache.pdfbox.text.TextPosition;
  * on the next page, and a page with an image but no text layer is flagged as needing OCR (read
  * through {@link Ocr} when an engine is present). A file whose streams decode to more than {@link
  * #MAX_DECODED_BYTES}, or use a filter chain that cannot be measured (anything but Flate, with or
- * without an ASCII layer before it), is refused, and a page is rendered for OCR only when an engine
- * is present and only within {@link #MAX_RENDER_PIXELS}.
+ * without an ASCII layer before it), is refused. One limit is known: a cross-reference or object
+ * stream behind several filters is decoded while the file loads, before it can be measured. A page
+ * is rendered for OCR only when an engine is present and only within {@link #MAX_RENDER_PIXELS}.
  */
 public final class PdfExtractor implements Extractor {
 
@@ -70,8 +71,12 @@ public final class PdfExtractor implements Extractor {
    */
   static final long MAX_DECODED_BYTES = 64L * 1024 * 1024;
 
-  /** How far back from a {@code stream} keyword its dictionary is looked for. */
-  private static final int MAX_DICTIONARY_BYTES = 64 * 1024;
+  /**
+   * How many times {@link #MAX_DECODED_BYTES} the streams that claim to be images may decode to.
+   * The claim is read from the raw file and can be faked, so it raises the limit but does not lift
+   * it.
+   */
+  private static final int IMAGE_FACTOR = 4;
 
   /** How often the raw scan may read the whole file, in all its streams together. */
   private static final int MAX_RAW_READS = 4;
@@ -326,15 +331,18 @@ public final class PdfExtractor implements Extractor {
   }
 
   /**
-   * Whether the zlib bodies found in the raw file, images aside, inflate to more than {@code cap}
-   * bytes in all. This runs before the parser, which decodes some streams as it loads. The header
-   * is not checked, because PDFBox ignores it too. An honest file has each body read about once, so
-   * a file whose bodies overlap until {@link #MAX_RAW_READS} times its size was read is refused as
-   * well: empty blocks give no output, and only this limit stops them.
+   * Whether the zlib bodies found in the raw file inflate to more than {@code cap} bytes in all, or
+   * those that claim to be images to more than {@link #IMAGE_FACTOR} times that. This runs before
+   * the parser, which decodes some streams as it loads. The header is not checked, because PDFBox
+   * ignores it too. An honest file has each body read about once, so a file whose bodies overlap
+   * until {@link #MAX_RAW_READS} times its size was read is refused as well: empty blocks give no
+   * output, and only this limit stops them.
    */
   static boolean rawDecodedBytesOver(byte[] bytes, long cap) {
     String text = new String(bytes, StandardCharsets.ISO_8859_1);
     long total = 0;
+    long images = 0;
+    long imageCap = IMAGE_FACTOR * cap;
     long inputLeft = (long) MAX_RAW_READS * bytes.length + (1 << 20);
     var inflater = new Inflater(true);
     var buffer = new byte[8192];
@@ -344,18 +352,26 @@ public final class PdfExtractor implements Extractor {
           continue;
         }
         int body = at + 6;
-        while (body < bytes.length && (bytes[body] == ' ' || bytes[body] == '\r')) {
+        // As PDFBox reads it: spaces, then CR, LF or both. More would be part of the body.
+        while (body < bytes.length && bytes[body] == ' ') {
+          body++;
+        }
+        if (body < bytes.length && bytes[body] == '\r') {
           body++;
         }
         if (body < bytes.length && bytes[body] == '\n') {
           body++;
         }
-        if (body >= bytes.length || isImage(text, at)) {
+        if (body >= bytes.length) {
           continue;
         }
-        total = rawInflatedTotal(inflater, buffer, bytes, body, total, cap);
+        if (isImage(text, at)) {
+          images = rawInflatedTotal(inflater, buffer, bytes, body, images, imageCap);
+        } else {
+          total = rawInflatedTotal(inflater, buffer, bytes, body, total, cap);
+        }
         inputLeft -= inflater.getBytesRead();
-        if (total > cap || inputLeft < 0) {
+        if (total > cap || images > imageCap || inputLeft < 0) {
           return true;
         }
       }
@@ -367,25 +383,26 @@ public final class PdfExtractor implements Extractor {
 
   /**
    * Whether the dictionary before the {@code stream} keyword at {@code at} is an image's. Only the
-   * text from {@code since} (the end of the keyword before) is read; a dictionary not found there
-   * is not an image, so its stream is counted.
+   * text since the keyword before is read, so the whole file is read once; a dictionary not found
+   * there is not an image's. A cross-reference or object stream, which the parser decodes, is never
+   * one.
    */
   private static boolean isImage(String text, int at) {
     int previous = text.lastIndexOf("stream", at - 1);
-    int since = previous < 0 ? 0 : previous + 6;
-    String before = text.substring(Math.max(since, at - MAX_DICTIONARY_BYTES), at);
-    int from = objectStartEnd(before);
-    if (from < 0) {
+    String raw = text.substring(previous < 0 ? 0 : previous + 6, at);
+    if (!raw.contains("obj")) {
       return false;
     }
-    String dictionary =
+    String before =
         NAME_ESCAPE
-            .matcher(before.substring(from))
+            .matcher(raw)
             .replaceAll(m ->
                 Matcher.quoteReplacement(Character.toString(Integer.parseInt(m.group(1), 16))));
-    return IMAGE_SUBTYPE.matcher(dictionary).find()
-        && !dictionary.contains("/XRef")
-        && !dictionary.contains("/ObjStm");
+    int from = objectStartEnd(before);
+    return from >= 0
+        && IMAGE_SUBTYPE.matcher(before).region(from, before.length()).find()
+        && !before.contains("/XRef")
+        && !before.contains("/ObjStm");
   }
 
   /** The end of the last {@code <number> <number> obj} in {@code text}, or -1. */

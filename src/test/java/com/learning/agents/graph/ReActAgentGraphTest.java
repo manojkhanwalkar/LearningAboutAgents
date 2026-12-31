@@ -238,7 +238,7 @@ class ReActAgentGraphTest {
     ReActState result =
         ask(p ->
             p.contains("Observation:")
-                ? first + "\nAction: calc[830/330]\nFinal Answer: 999"
+                ? first + "\nAction: calculate[828 / 330]\nFinal Answer: 999"
                 : first);
     assertEquals("Action: lookup[Eiffel Tower]", result.transcript().getFirst());
     assertTrue(
@@ -253,6 +253,17 @@ class ReActAgentGraphTest {
             p.contains("Observation:")
                 ? "Thought: my Action: lookup[Eiffel Tower] gave 330. Final Answer: 330 metres"
                 : "Action: lookup[Eiffel Tower]");
+    assertEquals("330 metres", result.answer().orElseThrow());
+    assertEquals(2, result.steps());
+  }
+
+  @Test
+  void rightGuessRepeatedAloneAfterTheObservationFinishes() throws Exception {
+    ReActState result =
+        ask(p ->
+            p.contains("Observation:")
+                ? "Final Answer: 330 metres"
+                : "Action: lookup[Eiffel Tower]\nFinal Answer: 330 metres");
     assertEquals("330 metres", result.answer().orElseThrow());
     assertEquals(2, result.steps());
   }

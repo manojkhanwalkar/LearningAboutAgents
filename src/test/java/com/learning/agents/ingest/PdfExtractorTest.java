@@ -440,6 +440,24 @@ class PdfExtractorTest {
   }
 
   @Test
+  void crossReferenceBombThatFakesItsStartOrAnImageIsRefused() throws Exception {
+    byte[] plain = crossReferenceBomb("");
+    String text = new String(plain, StandardCharsets.ISO_8859_1);
+    int body = text.indexOf("stream\n") + "stream\n".length();
+    byte[] spaces = plain.clone();
+    spaces[body - 1] = '\r';
+    spaces[body] = ' ';
+    spaces[body + 1] = ' ';
+    assertTrue(PdfExtractor.rawDecodedBytesOver(spaces, PdfExtractor.MAX_DECODED_BYTES));
+    byte[] claim = crossReferenceBomb(" /X (9 0 obj /Subtype /Image)");
+    assertTrue(PdfExtractor.rawDecodedBytesOver(claim, PdfExtractor.MAX_DECODED_BYTES));
+    // A keyword inside the string hides the type, so the claim is believed, up to the image limit.
+    byte[] hidden = crossReferenceBomb(" /X (stream 9 0 obj /Subtype /Image)");
+    assertFalse(PdfExtractor.rawDecodedBytesOver(hidden, PdfExtractor.MAX_DECODED_BYTES));
+    assertTrue(PdfExtractor.rawDecodedBytesOver(hidden, PdfExtractor.MAX_DECODED_BYTES / 8));
+  }
+
+  @Test
   void crossReferenceBombWithWrongHeaderIsRefused() throws Exception {
     byte[] bomb = crossReferenceBomb("");
     int body =

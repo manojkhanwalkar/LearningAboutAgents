@@ -196,13 +196,14 @@ public class ReActAgentGraph {
     String t = thought.find() ? thought.group(1).strip() : "";
     var answer = FINAL_ANSWER.matcher(reply);
     var action = ACTION.matcher(reply);
-    boolean answers = answer.find() && !past.invented.contains(answer.group(1).strip());
+    boolean answers = answer.find();
+    boolean late = answers && !past.invented.contains(answer.group(1).strip());
     while (action.find()) {
       if (answers && action.start() > answer.start()) {
         break;
       }
       var call = List.of(action.group(1).strip(), action.group(2).strip());
-      if (!answers || !past.ran.contains(call)) {
+      if (!late || !past.ran.contains(call)) {
         return new Step.Action(t, call.get(0), call.get(1));
       }
     }

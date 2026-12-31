@@ -67,7 +67,8 @@ the model sees and has to work with.
   (which is counted neither as a read nor as a denial, even at the read limit) and a reply with neither `ACTION:` nor `FINAL:` (which costs a step). A very long
   argument is cut at 200 characters.
 - **Citations are checked in code.** The final answer may cite only documents the agent actually read; a `[doc-id]`
-  citation of any other id is removed and counted (`droppedCitations`), also inside a list such as `[a, b]`.
+  citation of any other id is removed and counted (`droppedCitations`), also inside a list such as `[a, b]`
+  or at the start of a longer note such as `[source: a-1, section 2]`.
   Words in brackets that are not a citation, such as `[but not contractors]` or the text of a link, stay as they are.
   The model cannot cite a document it only saw in a snippet or made up. An answer that is blank after this check
   is not accepted and the loop goes on. Chapter 53's scorer still counts only the single `[doc-id]` form, and the

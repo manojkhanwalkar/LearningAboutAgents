@@ -81,6 +81,14 @@ public class RagEvaluator {
   private static final Set<String> CITATION_WORDS =
       Set.of("doc", "document", "id", "policy", "ref", "reference", "see", "source");
 
+  /** An id at the start of a group, alone or before a comma, with or without a citation word. */
+  private static final Pattern LEADING_ID =
+      Pattern.compile(
+          "\\s*(?:("
+              + String.join("|", CITATION_WORDS)
+              + ")(?::\\s*|\\s+))?([^\\s,;]++)\\s*(?:[,;].*)?",
+          Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
   /** Passes of {@link #keepCitations}: enough for the nesting models write, and a fixed cost. */
   private static final int MAX_CITATION_PASSES = 4;
 
@@ -238,7 +246,7 @@ public class RagEvaluator {
       boolean link = group.end() < text.length() && text.charAt(group.end()) == '(';
       boolean list = isIdList(group.group(1), ids, link);
       if (!list
-          && !citesInWords(group.group(1), ids, prefixes)
+          && !citesInWords(group.group(1), prefixes)
           && ids.stream().noneMatch(allowedIds::contains)) {
         group.appendReplacement(out, Matcher.quoteReplacement(group.group()));
         continue;
@@ -269,11 +277,12 @@ public class RagEvaluator {
         && LIST_MARK.splitAsStream(group).map(String::strip).noneMatch(p -> p.matches(".*\\s.*"));
   }
 
-  /** Whether the group cites an id among other words, as in {@code [source: p-1, section 2]}. */
-  private static boolean citesInWords(String group, List<String> ids, Set<String> prefixes) {
-    String first = group.strip().split("[\\s:]", 2)[0];
-    return isCitationWord(first) && ids.stream().anyMatch(RagEvaluator::isIdShaped)
-        || ids.stream().anyMatch(id -> prefixes.contains(prefix(id)));
+  /** Whether the group starts by citing an id, as in {@code [source: p-1, section 2]}. */
+  private static boolean citesInWords(String group, Set<String> prefixes) {
+    Matcher m = LEADING_ID.matcher(group);
+    return m.matches()
+        && isIdShaped(m.group(2))
+        && (m.group(1) != null || prefixes.contains(prefix(m.group(2))));
   }
 
   private static boolean isCitationWord(String token) {

@@ -304,7 +304,7 @@ the structure that gives it meaning (pages, headings, tables, thread order) and 
   A PDF is a compression format too: its streams are inflated in small chunks, once from the raw bytes before the
   parser runs (it decodes some streams while loading) and again before any page is read, and a file whose streams
   decode to more than 64 MB is refused, as is one with a filter chain that cannot be measured (only Flate, with or
-  without an ASCII layer before it, can). PDFBox's own decoder keeps the whole result in memory, so it cannot be the
+  without an ASCII layer before it, can). Streams that claim to be images may decode to four times that. PDFBox's own decoder keeps the whole result in memory, so it cannot be the
   one to measure. An extractor that still runs out of memory or stack refuses that one file, not the batch.
 - **One extractor per type** (`Extractor`, `ParsedDocument`). A PDF, an email, a Markdown file and an HTML page each have
   an extractor that returns sections (with page numbers), a table count, metadata (title, author, date) and issues.
