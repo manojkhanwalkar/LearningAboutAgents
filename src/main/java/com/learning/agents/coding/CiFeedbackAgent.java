@@ -508,7 +508,8 @@ public final class CiFeedbackAgent {
     }
     var before = run.tools.readWhole(path);
     if (before.text().equals(GitTools.TOO_LARGE)) {
-      run.client.reply(run.pull, id, "The file is too large for me to rewrite; a person should look.");
+      run.client.reply(
+          run.pull, id, "The file is too large for me to rewrite; a person should look.");
       run.timeline.add("agent, thread " + id + ": " + before.text() + "; left for a person");
       return "";
     }

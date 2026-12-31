@@ -244,8 +244,8 @@ public final class GitTools {
   public static final String TOO_LARGE = "refused: the file is too large to rewrite whole";
 
   /**
-   * Reads a file that will be written back whole. A file over {@value #MAX_READ_CHARS} characters is
-   * refused ({@link #TOO_LARGE}) instead of cut, so its unseen tail cannot be deleted.
+   * Reads a file that will be written back whole. A file over {@value #MAX_READ_CHARS} characters
+   * is refused ({@link #TOO_LARGE}) instead of cut, so its unseen tail cannot be deleted.
    */
   public Result readWhole(String path) {
     try {

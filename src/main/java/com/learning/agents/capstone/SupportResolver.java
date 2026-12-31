@@ -12,7 +12,6 @@ import com.learning.agents.human.ReviewQueue;
 import com.learning.agents.human.ReviewQueue.ReviewException;
 import com.learning.agents.human.ReviewQueue.ReviewItem;
 import com.learning.agents.human.ReviewQueue.Submission;
-import com.learning.agents.integrations.ResilientApiClient.ToolErrorException;
 import com.learning.agents.integrations.TriggeredAgent.SignatureVerifier;
 import com.learning.agents.llm.HashingEmbeddingModel;
 import com.learning.agents.llm.JsonSpec;
@@ -21,12 +20,12 @@ import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.rag.HybridSearchRag;
 import com.learning.agents.rag.KeywordRetriever.Doc;
-import java.text.Normalizer;
 import java.io.IOException;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -250,15 +249,7 @@ public final class SupportResolver {
       "(?:(?<!\\p{L})(?:eur|usd|euros?|dollars?)(?!\\p{L})|[\\x{20AC}$])";
   private static final Pattern PRICED =
       Pattern.compile(
-          "(?iu)("
-              + NUMBER
-              + ")[\\s-]*"
-              + CURRENCY
-              + "|"
-              + CURRENCY
-              + "[\\s-]*("
-              + NUMBER
-              + ")");
+          "(?iu)(" + NUMBER + ")[\\s-]*" + CURRENCY + "|" + CURRENCY + "[\\s-]*(" + NUMBER + ")");
   private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}+");
   private static final String FALLBACK_POLICY = "support-agent";
 

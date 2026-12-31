@@ -21,8 +21,8 @@ public final class PageText {
   }
 
   /**
-   * Like {@link #clean(String, int)}, with {@code scrubber} applied to the flattened text before the
-   * cut, so the cut cannot leave a part of a secret behind.
+   * Like {@link #clean(String, int)}, with {@code scrubber} applied to the flattened text before
+   * the cut, so the cut cannot leave a part of a secret behind.
    */
   static String clean(String text, int maxChars, UnaryOperator<String> scrubber) {
     return cut(scrubber.apply(flat(text)), maxChars);

@@ -633,8 +633,7 @@ class WebNavigatorAgentTest {
           }
           return e;
         };
-    var result =
-        agent(script(typeUser())).run("look", origin.base() + "/login");
+    var result = agent(script(typeUser())).run("look", origin.base() + "/login");
     assertEquals(WebNavigatorAgent.Status.DONE, result.status());
     assertEquals(2, result.history().size());
   }
@@ -672,7 +671,11 @@ class WebNavigatorAgentTest {
               script(p -> {
                 Matcher m = Pattern.compile("\\| \"([^\"]+)\"").matcher(p);
                 assertTrue(m.find(), p);
-                return "ACTION: select " + ref(p, "combobox \"Vendor\"") + " \"" + m.group(1) + "\"";
+                return "ACTION: select "
+                    + ref(p, "combobox \"Vendor\"")
+                    + " \""
+                    + m.group(1)
+                    + "\"";
               }),
               inner,
               origin,

@@ -58,8 +58,8 @@ import org.eclipse.jgit.util.FS;
  * runs), signing is off, and the clone's own configuration is the one JGit writes: no {@code
  * core.hooksPath}, no filter drivers. A tree that brings its own {@code .gitattributes} with a
  * {@code filter=} rule, a {@code .gitmodules} file or a symbolic link is refused when it is cloned,
- * before a remote branch is checked out and before a rebase checks out new upstream commits, because a filter driver is a command
- * the repository would choose.
+ * before a remote branch is checked out and before a rebase checks out new upstream commits,
+ * because a filter driver is a command the repository would choose.
  *
  * <p>Errors are {@link Failure}s whose messages say what happened without file system paths.
  */

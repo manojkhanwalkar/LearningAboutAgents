@@ -530,10 +530,7 @@ class GitRepoTest {
     try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
       Path other = tmp.resolve("other");
       try (var git =
-          Git.cloneRepository()
-              .setURI(f.bare.toString())
-              .setDirectory(other.toFile())
-              .call()) {
+          Git.cloneRepository().setURI(f.bare.toString()).setDirectory(other.toFile()).call()) {
         git.checkout().setCreateBranch(true).setName("evil").call();
         Files.createSymbolicLink(other.resolve("src/Link.java"), Path.of("/etc/passwd"));
         git.add().addFilepattern(".").call();
@@ -544,9 +541,9 @@ class GitRepoTest {
       var e = assertThrows(GitRepo.Failure.class, () -> f.repo.checkoutRemoteBranch("evil"));
       assertTrue(e.getMessage().contains("symbolic link"), e.getMessage());
       assertEquals("main", f.repo.branch());
-      assertFalse(Files.exists(f.work.resolve("src/Link.java"), java.nio.file.LinkOption.NOFOLLOW_LINKS));
-      var unknown =
-          assertThrows(GitRepo.Failure.class, () -> f.repo.checkoutRemoteBranch("nope"));
+      assertFalse(
+          Files.exists(f.work.resolve("src/Link.java"), java.nio.file.LinkOption.NOFOLLOW_LINKS));
+      var unknown = assertThrows(GitRepo.Failure.class, () -> f.repo.checkoutRemoteBranch("nope"));
       assertEquals("unknown remote branch", unknown.getMessage());
     }
   }
