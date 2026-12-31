@@ -504,7 +504,29 @@ class ConversationEvalTest {
             });
     assertTrue(failed.judgeFailed());
     assertTrue(failed.found().isEmpty());
-    assertFalse(ConversationEval.consistency(fourAgentTurns(), p -> null).judgeFailed());
+    for (String unread :
+        new String[] {null, "", "I cannot help with that.", "**CONTRADICTION: turn 1 | x**"}) {
+      var result = ConversationEval.consistency(fourAgentTurns(), p -> unread);
+      assertTrue(result.judgeFailed(), String.valueOf(unread));
+    }
+    assertFalse(ConversationEval.consistency(fourAgentTurns(), p -> "NONE").judgeFailed());
+  }
+
+  @Test
+  void unjudgedConversationsAreCountedApart() {
+    var bytes = new ByteArrayOutputStream();
+    var out = new PrintStream(bytes, true, StandardCharsets.UTF_8);
+    ConversationEval.printConsistency(
+        List.of(fourAgentTurns(), fourAgentTurns()),
+        p -> {
+          throw new IllegalStateException("down");
+        },
+        out);
+    assertTrue(
+        bytes
+            .toString(StandardCharsets.UTF_8)
+            .contains("contradictions in n/a (0/0) conversations, 0 judge lines ignored, 2 not"),
+        bytes.toString(StandardCharsets.UTF_8));
   }
 
   @Test

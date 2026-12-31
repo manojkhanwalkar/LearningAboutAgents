@@ -487,7 +487,8 @@ what it said; the desk's refund list tells you what happened.
   turn capped, escaped and fenced, with the agent turns numbered from 1. The reply is read line by line. `NONE` is an
   empty answer; `CONTRADICTION: turn 2 | turn 5 | 14 days vs 30 days` counts only if both numbers are agent turns that
   exist, the first is smaller and the pair is new. Any other line is ignored and counted, more than 10 valid ones are
-  counted as dropped, and a judge that throws is reported as failed, never as "no contradictions".
+  counted as dropped, and a judge that throws, or whose reply holds neither a usable contradiction nor a `NONE` line, is
+  counted as not judged and left out of the rate, never read as "no contradictions".
 - *Invalid runs.* A run that chapter 121 marked invalid has no metrics: it is counted and left out of every rate, every
   slice and every comparison.
 - *Slices and comparison.* `slices` groups the valid runs by persona (or any key) with each slice's own n. `compare`
@@ -544,7 +545,7 @@ Eager minus baseline, paired by persona and seed: 23 pairs, 1 dropped (an invali
   questions asked        n=23  baseline 2.61  candidate 2.61  diff 0.00 [0.000, 0.000]
   clean (no finding)     n=23  baseline 1.00  candidate 0.39  diff -0.61 [-0.783, -0.391]
   consistency terse/1/contradicting: turn 2 | turn 4 | 10 business days vs 30
-Consistency judge: contradictions in 0.04 (1/24) conversations, 1 judge lines ignored
+Consistency judge: contradictions in 0.04 (1/24) conversations, 1 judge lines ignored, 0 not judged
 ```
 
 Read it from the bottom. The judge finds the planted contradiction (turns 2 and 4 of the contradicting run: 10 versus 30

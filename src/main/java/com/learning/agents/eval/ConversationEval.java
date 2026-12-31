@@ -6,6 +6,7 @@ import com.learning.agents.eval.UserSimulator.Role;
 import com.learning.agents.eval.UserSimulator.Run;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
+import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -154,7 +155,7 @@ public final class ConversationEval {
    * @param found the accepted contradictions
    * @param ignored the reply lines ignored: malformed, out of range, not agent turns, duplicates
    * @param dropped valid ones left out because of {@link #MAX_CONTRADICTIONS}
-   * @param judgeFailed whether the judge threw, so nothing is known
+   * @param judgeFailed whether the judge threw or its reply could not be read, so nothing is known
    */
   public record Consistency(
       List<Contradiction> found, int ignored, int dropped, boolean judgeFailed) {
@@ -488,7 +489,8 @@ public final class ConversationEval {
    * CONTRADICTION: turn A | turn B | reason} counts only when {@code 1 <= A < B <=} the number of
    * agent turns (so both name agent turns that exist) and the pair is new. Any other line is
    * ignored and counted, and so is a line past {@link #MAX_CONTRADICTIONS} (as dropped). A judge
-   * that throws gives {@code judgeFailed}, never an empty "no contradiction".
+   * that throws, or whose reply holds neither a usable contradiction nor a {@code NONE} line, gives
+   * {@code judgeFailed}, never an empty "no contradiction".
    */
   public static Consistency consistency(Conversation c, Function<String, String> judge) {
     int agentTurns =
@@ -503,9 +505,14 @@ public final class ConversationEval {
     var pairs = new HashSet<String>();
     int ignored = 0;
     int dropped = 0;
+    boolean none = false;
     for (String raw : (reply == null ? "" : reply).lines().toList()) {
       String line = raw.strip();
-      if (line.isEmpty() || line.equals("NONE")) {
+      if (line.equals("NONE")) {
+        none = true;
+        continue;
+      }
+      if (line.isEmpty()) {
         continue;
       }
       var m = CONTRADICTION.matcher(line);
@@ -524,7 +531,7 @@ public final class ConversationEval {
         found.add(new Contradiction(a, b, PromptText.truncate(detail, MAX_DETAIL_CHARS)));
       }
     }
-    return new Consistency(found, ignored, dropped, false);
+    return new Consistency(found, ignored, dropped, found.isEmpty() && dropped == 0 && !none);
   }
 
   /** Builds the consistency judge's prompt for a conversation. */
@@ -930,20 +937,33 @@ public final class ConversationEval {
             cmp.droppedInvalid(),
             cmp.unmatched()));
     cmp.differences().forEach(d -> System.out.println("  " + d.format()));
-    var judge = LlmProvider.resolve(placeholder());
+    printConsistency(consistencyRuns, LlmProvider.resolve(placeholder()), System.out);
+  }
+
+  /**
+   * Asks the judge about every valid conversation and prints what it found. A conversation it could
+   * not judge is counted as such and left out of the rate.
+   */
+  static void printConsistency(
+      List<Conversation> conversations, Function<String, String> judge, PrintStream out) {
     int withContradiction = 0;
     int ignored = 0;
     int judged = 0;
-    for (var c : consistencyRuns) {
+    int notJudged = 0;
+    for (var c : conversations) {
       if (!c.run().valid()) {
         continue;
       }
-      judged++;
       var result = consistency(c, judge);
       ignored += result.ignored();
+      if (result.judgeFailed()) {
+        notJudged++;
+        continue;
+      }
+      judged++;
       withContradiction += result.found().isEmpty() ? 0 : 1;
       for (var found : result.found()) {
-        System.out.println(
+        out.println(
             String.format(
                 Locale.ROOT,
                 "  consistency %s/%d/%s: turn %d | turn %d | %s",
@@ -955,12 +975,14 @@ public final class ConversationEval {
                 found.detail()));
       }
     }
-    System.out.println(
+    out.println(
         String.format(
             Locale.ROOT,
-            "Consistency judge: contradictions in %s conversations, %d judge lines ignored",
+            "Consistency judge: contradictions in %s conversations, %d judge lines ignored, %d not"
+                + " judged",
             Stats.rate(withContradiction, judged),
-            ignored));
+            ignored,
+            notJudged));
   }
 
   private static String line(Metrics m) {
