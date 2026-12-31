@@ -62,7 +62,10 @@ public class OrchestratorWorkersGraph {
                           MAX_SUBTASKS,
                           state.task()));
               return Map.of(
-                  OrchestratorState.SUBTASKS, parsePlan(plan), OrchestratorState.NEXT_INDEX, 0);
+                  OrchestratorState.SUBTASKS,
+                  subtasks(plan, state.task()),
+                  OrchestratorState.NEXT_INDEX,
+                  0);
             }))
         .addNode(
             "worker",
@@ -118,6 +121,12 @@ public class OrchestratorWorkersGraph {
    */
   static List<String> parsePlan(String plan) {
     return TextLists.items(plan, MAX_SUBTASKS);
+  }
+
+  /** The plan's subtasks, or the task itself when the plan has no usable line. */
+  private static List<String> subtasks(String plan, String task) {
+    List<String> parsed = parsePlan(plan);
+    return parsed.isEmpty() ? List.of(task) : parsed;
   }
 
   static String numbered(List<String> subtasks, List<String> results) {

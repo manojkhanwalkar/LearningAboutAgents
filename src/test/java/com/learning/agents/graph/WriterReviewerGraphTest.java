@@ -6,6 +6,8 @@ import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.bsc.langgraph4j.GraphInput;
 import org.bsc.langgraph4j.RunnableConfig;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 import org.junit.jupiter.api.Test;
 
 /** Exercises the graph wiring with a fake LLM, so no Ollama server is needed. */
@@ -47,5 +49,19 @@ class WriterReviewerGraphTest {
     // writer, reviewer, writer, reviewer: the repeated feedback line is logged both times.
     assertEquals(2 * WriterReviewerGraph.MAX_REVISIONS, result.log().size());
     assertEquals("reviewer: Needs more detail.", result.log().getLast());
+  }
+
+  @Test
+  void onlyAPlainApprovalEndsTheLoop() {
+    for (String feedback : new String[] {"APPROVED", "APPROVED.", "**APPROVED**\nNice work"}) {
+      assertTrue(WriterReviewerGraph.isDone(reviewed(feedback)), feedback);
+    }
+    for (String feedback : new String[] {"Approved with changes: fix the date", "NOT APPROVED"}) {
+      assertFalse(WriterReviewerGraph.isDone(reviewed(feedback)), feedback);
+    }
+  }
+
+  private static WriterState reviewed(String feedback) {
+    return new WriterState(Map.of(WriterState.FEEDBACK, feedback));
   }
 }

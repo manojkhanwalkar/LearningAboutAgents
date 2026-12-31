@@ -185,4 +185,10 @@ class ReActAgentGraphTest {
     assertEquals("330 metres", result.answer().orElseThrow());
     assertEquals(2, result.steps());
   }
+
+  @Test
+  void aBlankLookupFindsNothingAndASmallQuotientIsNotZero() {
+    assertTrue(ReActTools.lookup(" ").startsWith("No fact found"));
+    assertEquals("0.00001000", ReActTools.calculate("1 / 100000"));
+  }
 }

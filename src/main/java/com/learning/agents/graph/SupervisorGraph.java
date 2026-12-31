@@ -138,9 +138,9 @@ public class SupervisorGraph {
   }
 
   /**
-   * Reads "NEXT: agent" from the supervisor's reply: the first known agent name after {@code
-   * NEXT:}, so "NEXT: the writer" and "**NEXT:** writer" both work. Empty if there is no {@code
-   * NEXT:} or no known agent.
+   * Reads "NEXT: agent" from the supervisor's reply: the first word after {@code NEXT:} (a "the"
+   * aside), so "NEXT: the writer" and "**NEXT:** writer" both work. Empty if there is no {@code
+   * NEXT:} or that word is no agent, so "NEXT: FINISH. The writer did well" finishes.
    */
   static Optional<String> parseNext(String reply) {
     String lower = reply.toLowerCase(Locale.ROOT);
@@ -150,8 +150,8 @@ public class SupervisorGraph {
     }
     var words = WORD.matcher(lower.substring(at + "next:".length()));
     while (words.find()) {
-      if (AGENT_NAMES.contains(words.group())) {
-        return Optional.of(words.group());
+      if (!"the".equals(words.group())) {
+        return Optional.of(words.group()).filter(AGENT_NAMES::contains);
       }
     }
     return Optional.empty();

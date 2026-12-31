@@ -7,9 +7,9 @@ import static org.bsc.langgraph4j.action.AsyncNodeAction.node_async;
 
 import com.learning.agents.OllamaConfig;
 import dev.langchain4j.model.chat.ChatModel;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import org.bsc.langgraph4j.CompiledGraph;
 import org.bsc.langgraph4j.GraphInput;
 import org.bsc.langgraph4j.GraphStateException;
@@ -31,6 +31,8 @@ public class WriterReviewerGraph {
 
   static final int MAX_REVISIONS = 2;
   static final String APPROVED = "APPROVED";
+
+  private static final Pattern DECORATION = Pattern.compile("[^\\p{L}\\p{N}\\s]+");
 
   /**
    * Builds the graph around two pluggable functions so it can be tested without an LLM.
@@ -80,12 +82,18 @@ public class WriterReviewerGraph {
         .compile();
   }
 
+  /**
+   * Whether the loop ends: the revision limit is reached, or the feedback's first line is exactly
+   * {@code APPROVED} once Markdown and punctuation are removed. "Approved with changes" is not.
+   */
   static boolean isDone(WriterState state) {
-    return state
-            .feedback()
-            .map(fb -> fb.toUpperCase(Locale.ROOT).startsWith(APPROVED))
-            .orElse(false)
+    return state.feedback().map(WriterReviewerGraph::approves).orElse(false)
         || state.revisions() >= MAX_REVISIONS;
+  }
+
+  private static boolean approves(String feedback) {
+    String first = feedback.strip().lines().findFirst().orElse("");
+    return DECORATION.matcher(first).replaceAll("").strip().equalsIgnoreCase(APPROVED);
   }
 
   /**

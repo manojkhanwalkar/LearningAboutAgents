@@ -65,20 +65,6 @@ class OrchestratorWorkersGraphTest {
   }
 
   @Test
-  void emptyPlanGoesStraightToSynthesis() throws Exception {
-    OrchestratorState result =
-        OrchestratorWorkersGraph.build(
-                prompt -> prompt.startsWith("You are an orchestrator") ? "\n\n" : "nothing to do")
-            .invoke(
-                GraphInput.args(Map.of(OrchestratorState.TASK, "t")),
-                RunnableConfig.builder().build())
-            .orElseThrow();
-
-    assertTrue(result.results().isEmpty());
-    assertEquals("nothing to do", result.report().orElseThrow());
-  }
-
-  @Test
   void parsePlanStripsListMarkers() {
     assertEquals(
         List.of("one", "two", "three", "four"),
@@ -92,5 +78,19 @@ class OrchestratorWorkersGraphTest {
   void mainPrintsPlanAndReport() throws Exception {
     String out = MainRunner.run(OrchestratorWorkersGraph::main);
     assertTrue(out.contains("1. List the costs") && out.contains("Report: "));
+  }
+
+  @Test
+  void aPlanWithNoUsableLineFallsBackToTheTaskItself() throws Exception {
+    OrchestratorState result =
+        OrchestratorWorkersGraph.build(prompt ->
+                prompt.startsWith("You are an orchestrator") ? "Here is the plan:" : "done")
+            .invoke(
+                GraphInput.args(Map.of(OrchestratorState.TASK, "compare")),
+                RunnableConfig.builder().build())
+            .orElseThrow();
+
+    assertEquals(List.of("compare"), result.subtasks());
+    assertEquals(1, result.results().size());
   }
 }
