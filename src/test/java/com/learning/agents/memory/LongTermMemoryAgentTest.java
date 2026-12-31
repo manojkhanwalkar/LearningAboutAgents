@@ -284,4 +284,12 @@ class LongTermMemoryAgentTest {
     assertEquals("hello", agent.chat("hi"));
     assertTrue(store.all().isEmpty());
   }
+
+  @Test
+  void dateRangeThatPassesLuhnIsNotCard() {
+    assertTrue(LongTermMemoryAgent.passesLuhn("2026030120260313"));
+    assertTrue(LongTermMemoryAgent.isStorable("The user is away 2026-03-01 - 2026-03-13."));
+    assertTrue(LongTermMemoryAgent.containsSecret("card 2026-0301-2026-0313"));
+    assertTrue(LongTermMemoryAgent.containsSecret("4111 1111 1111 1111 2027-05-01"));
+  }
 }

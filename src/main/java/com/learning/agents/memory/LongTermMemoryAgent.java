@@ -60,6 +60,15 @@ public class LongTermMemoryAgent {
   /** What may stand between two digit groups of one card number: spaces, dots or dashes. */
   private static final Pattern GROUP_GAP = Pattern.compile("[\\s\\p{Z}.\\p{Pd}]{1,3}");
 
+  /**
+   * A real ISO date that no digit group continues. It splits groups, so a date range that happens to
+   * pass the Luhn check is not a card.
+   */
+  private static final Pattern DATE =
+      Pattern.compile(
+          "(?<![\\d\\p{Pd}.])(?:19|20)\\d{2}\\p{Pd}(?:0[1-9]|1[0-2])\\p{Pd}(?:0[1-9]|[12]\\d|3[01])"
+              + "(?![\\p{Pd}.]?\\d)");
+
   private static final int MIN_CARD_DIGITS = 13;
   private static final int MAX_CARD_DIGITS = 19;
   private static final Pattern FORMAT_CHARS = Pattern.compile("\\p{Cf}");
@@ -163,16 +172,18 @@ public class LongTermMemoryAgent {
   /**
    * True if the text has a credential keyword, an API-key-shaped value, or a card number: a run of
    * whole digit groups, 13 to 19 digits in all, that passes the Luhn check. Groups may be split by
-   * spaces, dots or dashes, so an expiry date or CVV written after the number does not hide it. The
-   * text is {@linkplain #fold folded} first.
+   * spaces, dots or dashes, so an expiry date or CVV written after the number does not hide it. A
+   * real ISO date standing alone is not part of a number. The text is {@linkplain #fold folded}
+   * first.
    */
   public static boolean containsSecret(String text) {
     String folded = fold(text);
     if (SENSITIVE.matcher(folded).find() || KEY_LIKE.matcher(folded).find()) {
       return true;
     }
-    var digits = DIGIT_GROUP.matcher(folded);
-    var gap = GROUP_GAP.matcher(folded);
+    String undated = DATE.matcher(folded).replaceAll("|");
+    var digits = DIGIT_GROUP.matcher(undated);
+    var gap = GROUP_GAP.matcher(undated);
     var groups = new ArrayList<String>();
     int end = 0;
     while (digits.find()) {
