@@ -314,4 +314,18 @@ class ShapedToolsTest {
     Set<String> none = data.api().keySet();
     assertTrue(none.isEmpty());
   }
+
+  @Test
+  void listFilesSaysWhenTheWalkStoppedEarly() throws Exception {
+    Path many = Files.createDirectory(rootDir.resolve("many"));
+    for (int i = 0; i <= WorkspaceFiles.MAX_FILES; i++) {
+      Files.writeString(many.resolve("f" + i), "a");
+    }
+    String dir = many.toRealPath().toString();
+
+    for (var registry : List.of(raw, shaped)) {
+      assertTrue(
+          call(registry, "list_files", "dir", dir).endsWith(WorkspaceFiles.INCOMPLETE));
+    }
+  }
 }

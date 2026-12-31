@@ -227,17 +227,18 @@ class WorkspaceFilesTest {
     Files.createSymbolicLink(rootDir.resolve("sub/link"), outside);
     Files.createSymbolicLink(rootDir.resolve("filelink"), outside.resolve("secret.txt"));
 
-    var listed = files.files(files.root());
+    var listed = files.files(files.root()).files();
 
     assertEquals(List.of(files.root().resolve("a.txt"), files.root().resolve("sub/b.txt")), listed);
     assertEquals(
-        List.of(files.root().resolve("a.txt")), files.files(files.root().resolve("a.txt")));
+        List.of(files.root().resolve("a.txt")), files.files(files.root().resolve("a.txt")).files());
 
     Path many = Files.createDirectory(rootDir.resolve("many"));
     for (int i = 0; i < WorkspaceFiles.MAX_FILES + 10; i++) {
       Files.writeString(many.resolve("f" + i), "x");
     }
-    assertEquals(WorkspaceFiles.MAX_FILES, files.files(many).size());
+    assertEquals(WorkspaceFiles.MAX_FILES, files.files(many).files().size());
+    assertFalse(files.files(many).complete());
   }
 
   @Test
@@ -248,7 +249,8 @@ class WorkspaceFilesTest {
     }
     Files.writeString(dir.resolve("deep.txt"), "x");
 
-    assertFalse(files.files(files.root()).stream().anyMatch(p -> p.endsWith("deep.txt")));
+    assertFalse(files.files(files.root()).complete());
+    assertFalse(files.files(files.root()).files().stream().anyMatch(p -> p.endsWith("deep.txt")));
   }
 
   @Test

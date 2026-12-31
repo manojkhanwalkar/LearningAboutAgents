@@ -1,5 +1,6 @@
 package com.learning.agents.harness;
 
+import com.learning.agents.llm.PromptText;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.ByteBuffer;
@@ -89,6 +90,22 @@ final class WorkspaceFiles {
     EITHER
   }
 
+  /** What a tool appends when a walk did not reach everything. */
+  static final String INCOMPLETE =
+      "[incomplete: the walk stops at "
+          + MAX_FILES
+          + " files and "
+          + MAX_DEPTH
+          + " levels; use a narrower path]";
+
+  /**
+   * The files of a walk.
+   *
+   * @param files the regular files, sorted
+   * @param complete false when the file cap or the depth stopped the walk, so some were not listed
+   */
+  record Listing(List<Path> files, boolean complete) {}
+
   /** The text of a file, decoded strictly. */
   record Text(String text) {}
 
@@ -98,7 +115,7 @@ final class WorkspaceFiles {
    */
   static String echo(String text) {
     String clean = clean(text);
-    return clean.length() <= ECHO_CHARS ? clean : clean.substring(0, ECHO_CHARS) + "...";
+    return clean.length() <= ECHO_CHARS ? clean : PromptText.truncate(clean, ECHO_CHARS) + "...";
   }
 
   /** Replaces control characters and Unicode line separators with a space. */
@@ -256,8 +273,7 @@ final class WorkspaceFiles {
               ? "ERR 27"
               : "the file is over "
                   + MAX_FILE_BYTES
-                  + " bytes, more than this tool reads or edits. Use search_files to find the"
-                  + " part you need.");
+                  + " bytes, more than this tool reads, searches or edits.");
     }
     try {
       String text =
@@ -283,11 +299,12 @@ final class WorkspaceFiles {
    * Lists the regular files at or under {@code start}, sorted, never following links. At most
    * {@value #MAX_FILES} files and {@value #MAX_DEPTH} levels are visited.
    */
-  List<Path> files(Path start) throws ToolFailure {
+  Listing files(Path start) throws ToolFailure {
     if (Files.isRegularFile(start, LinkOption.NOFOLLOW_LINKS)) {
-      return List.of(start);
+      return new Listing(List.of(start), true);
     }
     var found = new ArrayList<Path>();
+    boolean[] complete = {true};
     try {
       Files.walkFileTree(
           start,
@@ -296,12 +313,16 @@ final class WorkspaceFiles {
           new SimpleFileVisitor<>() {
             @Override
             public FileVisitResult visitFile(Path file, BasicFileAttributes attrs) {
-              if (attrs.isRegularFile()) {
+              if (attrs.isDirectory()) { // a directory at the depth limit: not entered
+                complete[0] = false;
+              } else if (attrs.isRegularFile()) {
+                if (found.size() >= MAX_FILES) {
+                  complete[0] = false;
+                  return FileVisitResult.TERMINATE;
+                }
                 found.add(file);
               }
-              return found.size() >= MAX_FILES
-                  ? FileVisitResult.TERMINATE
-                  : FileVisitResult.CONTINUE;
+              return FileVisitResult.CONTINUE;
             }
 
             @Override
@@ -313,7 +334,7 @@ final class WorkspaceFiles {
       throw new ToolFailure("the directory could not be listed.");
     }
     Collections.sort(found);
-    return found;
+    return new Listing(found, complete[0]);
   }
 
   /**

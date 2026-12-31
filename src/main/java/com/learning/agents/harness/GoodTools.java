@@ -5,6 +5,7 @@ import com.learning.agents.harness.WorkspaceFiles.ToolFailure;
 import com.learning.agents.harness.core.Tool;
 import com.learning.agents.harness.core.Tool.Param;
 import com.learning.agents.harness.core.ToolRegistry;
+import com.learning.agents.llm.PromptText;
 import java.io.IOException;
 import java.nio.file.Path;
 import java.util.ArrayList;
@@ -114,12 +115,14 @@ final class GoodTools {
     if (text.length() <= MAX_OUTPUT_CHARS) {
       return text;
     }
-    return text.substring(0, MAX_OUTPUT_CHARS - HARD_CUT.length()) + HARD_CUT;
+    return PromptText.truncate(text, MAX_OUTPUT_CHARS - HARD_CUT.length()) + HARD_CUT;
   }
 
   private static String line(String text) {
     String clean = WorkspaceFiles.clean(text);
-    return clean.length() <= MAX_LINE_CHARS ? clean : clean.substring(0, MAX_LINE_CHARS) + CUT_MARK;
+    return clean.length() <= MAX_LINE_CHARS
+        ? clean
+        : PromptText.truncate(clean, MAX_LINE_CHARS) + CUT_MARK;
   }
 
   private String search(Map<String, Object> args) throws Exception {
@@ -141,7 +144,8 @@ final class GoodTools {
     int total = 0;
     int searched = 0;
     int skipped = 0;
-    for (Path file : files.files(start)) {
+    var listing = files.files(start);
+    for (Path file : listing.files()) {
       List<String> lines;
       try {
         lines = files.read(file, false).text().lines().toList();
@@ -159,7 +163,13 @@ final class GoodTools {
         }
       }
     }
-    String where = "under " + start + " (" + searched + " files searched, " + skipped + " skipped)";
+    String why =
+        skipped == 0 ? "" : ": over 20000 bytes or not UTF-8 text, so not searched";
+    String where =
+        "under " + start + " (" + searched + " files searched, " + skipped + " skipped" + why + ")";
+    if (!listing.complete()) {
+      where += " " + WorkspaceFiles.INCOMPLETE;
+    }
     if (total == 0) {
       return "0 matches for '"
           + WorkspaceFiles.echo(pattern)
@@ -228,32 +238,32 @@ final class GoodTools {
     var sb = new StringBuilder();
     int first = (int) offset;
     int next = first;
+    String reduced = limit > MAX_LINES ? " (limit reduced to " + MAX_LINES + ")" : "";
+    // the header and footer at their longest, so the body never pushes the footer past the cap
+    int room =
+        MAX_OUTPUT_CHARS
+            - header(file, lines.size(), lines.size(), lines.size(), reduced).length()
+            - footer(lines.size(), lines.size()).length();
     while (next <= lines.size() && next - first < wanted) {
       String text = next + ": " + line(lines.get(next - 1)) + "\n";
-      if (sb.length() + text.length() > MAX_OUTPUT_CHARS - FOOTER_RESERVE) {
+      if (sb.length() + text.length() > room) {
         break;
       }
       sb.append(text);
       next++;
     }
-    String header =
-        String.format(
-            Locale.ROOT,
-            "%s lines %d-%d of %d%s:\n",
-            file,
-            first,
-            next - 1,
-            lines.size(),
-            limit > MAX_LINES ? " (limit reduced to " + MAX_LINES + ")" : "");
-    String footer =
-        next <= lines.size()
-            ? String.format(
-                Locale.ROOT,
-                "[%d more lines; call again with offset=%d]",
-                lines.size() - next + 1,
-                next)
-            : "";
-    return (header + sb + footer).stripTrailing();
+    String footer = next <= lines.size() ? footer(lines.size() - next + 1, next) : "";
+    return (header(file, first, next - 1, lines.size(), reduced) + sb + footer).stripTrailing();
+  }
+
+  private static String header(Path file, int first, int last, int total, String reduced) {
+    return String.format(
+        Locale.ROOT, "%s lines %d-%d of %d%s:\n", file, first, last, total, reduced);
+  }
+
+  private static String footer(int more, int offset) {
+    return String.format(
+        Locale.ROOT, "[%d more lines; call again with offset=%d]", more, offset);
   }
 
   private String replace(Map<String, Object> args) throws Exception {
