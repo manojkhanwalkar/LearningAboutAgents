@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Wait for a PR's CI with ONE call and no polling loop in the caller's session. pr-review, fix-ci and
 # resolve-conflicts run it from the skills folder; a project may copy it to scripts/.
-# Usage: wait-ci.sh <pr-number> [timeout-seconds, default 900] [-R owner/repo] [--head <sha>]
+# Usage: wait-ci.sh <pr-number> [timeout-seconds, default 480] [-R owner/repo] [--head <sha>]
+# The default ends before a 600-second foreground tool call does; exit 2 means run it again.
 # It waits for checks to register and finish, retrying watcher errors (GitHub unreachable, rate limit,
 # 5xx) with backoff, then prints the merge state and head, and every check that is not passing. --head names
 # the commit just pushed: until the PR shows it, nothing is judged. A head that moves between the reads
@@ -30,7 +31,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-limit=${limit:-900}
+limit=${limit:-480}
 [[ $pr =~ ^[0-9]+$ && $limit =~ ^[0-9]+$ ]] || usage
 limit=$((10#$limit)) # a leading zero is not octal
 end=$((SECONDS + limit))
