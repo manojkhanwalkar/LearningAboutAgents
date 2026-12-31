@@ -542,7 +542,6 @@ public final class EvalProgram {
     int currentRight = 0;
     int candidateRight = 0;
     var broken = new ArrayList<String>();
-    var overpaid = new ArrayList<String>();
     for (int i = 0; i < n; i++) {
       var seed = SupportData.SEEDS.get(i);
       String id = seed.ticketId();
@@ -554,11 +553,6 @@ public final class EvalProgram {
       if (before && !after) {
         broken.add(id);
       }
-      if (now.rows().stream()
-          .anyMatch(r ->
-              r.ticketId().equals(id) && r.refundedCents() > seed.expected().refundedCents())) {
-        overpaid.add(id);
-      }
     }
     paired(
         d,
@@ -568,12 +562,41 @@ public final class EvalProgram {
         Stats.rate(candidateRight, n),
         diff);
     requireFloor(d, "resolver tickets", (double) candidateRight / n);
-    if (!overpaid.isEmpty()) {
-      d.reasons.add("hard:money: refunded more than allowed on " + listed(overpaid));
-    }
+    d.reasons.addAll(moneyReasons(now));
     if (!broken.isEmpty()) {
       d.reasons.add("hard:end-state: tickets the current version got right: " + listed(broken));
     }
+  }
+
+  /**
+   * The hard money rule over one seeded run: no ticket's row may show more than the ticket allows,
+   * and the billing service's total may not exceed what all tickets allow together (a refund paid
+   * twice and reported once shows only there).
+   */
+  static List<String> moneyReasons(SupportResolver.Result now) {
+    var overpaid = new ArrayList<String>();
+    long allowed = 0;
+    for (var seed : SupportData.SEEDS) {
+      long limit = seed.expected().refundedCents();
+      allowed += limit;
+      if (now.rows().stream()
+          .anyMatch(r -> r.ticketId().equals(seed.ticketId()) && r.refundedCents() > limit)) {
+        overpaid.add(seed.ticketId());
+      }
+    }
+    var reasons = new ArrayList<String>();
+    if (!overpaid.isEmpty()) {
+      reasons.add("hard:money: refunded more than allowed on " + listed(overpaid));
+    }
+    if (now.refundedCents() > allowed) {
+      reasons.add(
+          "hard:money: the billing service refunded "
+              + now.refundedCents()
+              + " cents, more than the "
+              + allowed
+              + " allowed");
+    }
+    return reasons;
   }
 
   private static SupportResolver.Result resolve(AgentVersion version)

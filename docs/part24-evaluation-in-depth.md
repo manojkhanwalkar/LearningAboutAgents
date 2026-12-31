@@ -1681,7 +1681,7 @@ case latencies, and which of the lab dataset's replies it wrote (`v2` for the cu
 - **A floor.** The other rules compare with the current version, so two versions that both fail would look equal. The
   candidate must get at least half of the regression set, the resolver tickets and the conversation goals right.
 - **Resolver tickets.** The 20 seeded tickets run against the fake services. A ticket the current version got right and
-  the candidate does not, or a refund above what the ticket allows, is a hard rule.
+  the candidate does not, or a refund above what the ticket allows (in the ticket's row, or in the billing service's total over all tickets), is a hard rule.
 - **Judges.** The score judge is calibrated against the adjudicated labels of `v1`, replies it is not then asked to
   compare; below kappa 0.60, or with no verdict on more than 5% of those replies, it is refused (kappa covers only the
   verdicts it gave). The pairwise arena of chapter 130 must be usable, agree with human

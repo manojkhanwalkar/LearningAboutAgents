@@ -15,6 +15,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.io.OutputStream;
 import java.util.List;
 import java.util.Set;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -338,11 +339,11 @@ class EvalProgramTest {
   void resolverOverpayingAndWrongEndStatesAreHardRules() {
     var c = base.current();
     var placeholder = SupportResolver.placeholder();
-    // T-219 asks for more than is left on its order; a smaller amount gets paid.
+    // T-216 asks for USD on an EUR order; a reply that says EUR gets paid.
     Function<String, String> more =
         p ->
-            p.startsWith("TASK=EXTRACT [T-219]")
-                ? placeholder.apply(p).replace("\"amount_cents\":1500", "\"amount_cents\":500")
+            p.startsWith("TASK=EXTRACT [T-216]")
+                ? placeholder.apply(p).replace("\"USD\"", "\"EUR\"")
                 : placeholder.apply(p);
     var over =
         EvalProgram.evaluate(
@@ -352,6 +353,27 @@ class EvalProgramTest {
         EvalProgram.evaluate(
             withCandidate(candidate("v3", p -> "?", c.cases(), c.chat(), c.latencyMillis())));
     assertTrue(holds(lost, "hard:end-state"), lost.reasons().toString());
+  }
+
+  @Test
+  void billingTotalAboveTheAllowedSumIsHardMoneyReason(@TempDir Path work) throws Exception {
+    var sink = new PrintStream(OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8);
+    var right = SupportResolver.runSeeded(SupportResolver.placeholder(), work, sink);
+    assertEquals(List.of(), EvalProgram.moneyReasons(right));
+    // Every row is right, but the billing service paid one cent more than the rows say.
+    var twice =
+        new SupportResolver.Result(
+            right.rows(),
+            right.mismatches(),
+            right.receipts(),
+            right.refundsMade(),
+            right.refundedCents() + 1,
+            right.messagesSent(),
+            right.calls(),
+            right.trace());
+    var reasons = EvalProgram.moneyReasons(twice);
+    assertEquals(1, reasons.size(), reasons.toString());
+    assertTrue(reasons.get(0).startsWith("hard:money: the billing service"), reasons.get(0));
   }
 
   @Test
