@@ -56,7 +56,7 @@ never ends. The sample is a small server on the JDK's `HttpServer` that does the
 - **The stream** is server-sent events: lines `event: name` and `data: {...}`, then a blank line. The harness's
   `AgentEvent`s become `turn`, `tool_call`, `tool_result` (the size of the result, never its text), `rejected` and
   `stopped`. The final answer then arrives as `text` events of at most 24 characters, and a `done` event closes the
-  stream. The data is one line of JSON, and JSON escapes every line break, so model text with a newline in it cannot
+  stream, sent only after the history is saved and the session is free, so a client can send its next message at once. The data is one line of JSON, and JSON escapes every line break, so model text with a newline in it cannot
   begin a new field (a test sends exactly that). The loop returns its answer only when the run ends, so the chunks are
   a replay of a finished answer, not live tokens; chapter 24's `llm.StreamingLlm` is the way to get those.
 - **Keys.** Every `/sessions` call needs `X-Api-Key`. The valid keys are secrets in the `SecretStore` of chapter 96,
