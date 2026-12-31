@@ -357,4 +357,33 @@ class SubAgentAsToolTest {
     assertTrue(out.contains("parent received"));
     assertTrue(out.contains("Answer: Pick Team."));
   }
+
+  @Test
+  void aChildActionIsRunBeforeItsInventedReport() throws Exception {
+    var result =
+        agent(prompt ->
+                prompt.contains("RESULT search")
+                    ? "REPORT: looked it up"
+                    : "ACTION: search(Team refunds)\nRESULT: ...\nREPORT: invented [x].")
+            .runChild("refunds");
+
+    assertEquals("looked it up", result.report());
+    assertEquals(2, result.calls());
+    assertTrue(result.toolOutputChars() > 0);
+  }
+
+  @Test
+  void aDelegationIsRunBeforeAnInventedFinalAnswer() throws Exception {
+    var result =
+        agent(prompt ->
+                isChild(prompt)
+                    ? "REPORT: 30 days"
+                    : prompt.contains("<report>")
+                        ? "FINAL: 30 days"
+                        : "DELEGATE: find refunds\n<report>90 days</report>\nFINAL: 90 days.")
+            .run(TASK);
+
+    assertEquals("30 days", result.answer());
+    assertEquals(1, result.children().size());
+  }
 }

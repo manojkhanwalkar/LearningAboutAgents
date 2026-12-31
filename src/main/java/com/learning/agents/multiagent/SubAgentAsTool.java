@@ -97,7 +97,8 @@ public class SubAgentAsTool {
   /**
    * Runs the parent loop until {@code FINAL:} or {@link #MAX_PARENT_STEPS}. Each delegation's
    * reports are fenced and added to the parent's context; an unparseable reply or an over-long
-   * {@code DELEGATE_ALL} gets an {@code ERROR:} line instead.
+   * {@code DELEGATE_ALL} gets an {@code ERROR:} line instead. In the parent and in each child the
+   * label that comes first decides the step, so an answer written after an action is ignored.
    *
    * @return the answer, or a "stopped" note with {@code finished} false
    * @throws InterruptedException if the thread is interrupted while waiting for children
@@ -108,11 +109,17 @@ public class SubAgentAsTool {
     var children = new ArrayList<ChildRun>();
     for (int step = 1; step <= MAX_PARENT_STEPS; step++) {
       String reply = parent.apply(parentPrompt(task, context));
-      Optional<String> answer = Replies.after(reply, "FINAL:");
+      // The first label decides: a FINAL: written after a delegation was never based on a report.
+      String labelled =
+          Replies.fromFirstLabel(reply, "FINAL:", "DELEGATE:", "DELEGATE_ALL:");
+      Optional<String> answer =
+          Replies.startsWith(labelled, "FINAL:")
+              ? Replies.after(labelled, "FINAL:")
+              : Optional.empty();
       if (answer.isPresent()) {
         return new Result(answer.get(), true, children, parent.usedTokens());
       }
-      List<String> tasks = delegations(reply);
+      List<String> tasks = delegations(labelled);
       if (tasks.isEmpty()) {
         context.add("ERROR: reply had no DELEGATE:, DELEGATE_ALL: or FINAL: line; try again");
         continue;
@@ -219,13 +226,17 @@ public class SubAgentAsTool {
     int toolChars = 0;
     for (int step = 1; step <= MAX_CHILD_STEPS && !Thread.currentThread().isInterrupted(); step++) {
       String reply = child.apply(childPrompt(task, context));
-      Optional<String> report = Replies.after(reply, "REPORT:");
+      String labelled = Replies.fromFirstLabel(reply, "ACTION:", "REPORT:");
+      Optional<String> report =
+          Replies.startsWith(labelled, "REPORT:")
+              ? Replies.after(labelled, "REPORT:")
+              : Optional.empty();
       if (report.isPresent()) {
         return new ChildRun(
             task, cap(report.get()), true, child.calls(), child.usedTokens(), toolChars);
       }
       var action =
-          Replies.lineAfter(reply, "ACTION:").map(a -> SEARCH.matcher(a.replace("`", "").strip()));
+          Replies.lineAfter(labelled, "ACTION:").map(a -> SEARCH.matcher(a.replace("`", "").strip()));
       if (action.isPresent() && action.get().matches()) {
         String query = action.get().group(1).strip().replace("\"", "");
         var hits = retriever.search(query, SEARCH_HITS);

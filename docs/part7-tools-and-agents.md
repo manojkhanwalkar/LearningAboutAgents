@@ -432,7 +432,8 @@ connects an agent to functions, A2A connects an agent to another agent that has 
   never its content.
 - The main agent, asked to "Plan a 3-day trip to Tokyo with a budget of 500 euros in yen", reads the card's skills
   (fenced as untrusted), replies `DELEGATE: <message>` or `FINAL:`, and treats the remote reply as data, fenced in
-  `<remote_reply>`. The model sees at most 2,000 characters of the skill list and of each reply, so a verbose or
+  `<remote_reply>`. The first of those two labels in a reply decides the step, so a
+  `FINAL:` written after `DELEGATE:` is ignored. The model sees at most 2,000 characters of the skill list and of each reply, so a verbose or
   hostile agent can't flood its context. `MAX_STEPS` is 4.
 - `main` starts the server, runs the main agent, prints each HTTP exchange and stops the server.
 

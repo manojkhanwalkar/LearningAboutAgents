@@ -192,6 +192,8 @@ enters the parent's context. The parent's prompt stays small, and independent ch
 - Each child gets a new prompt holding only its task (fenced), the tool `search(query)` over a small handbook (the
   `KeywordRetriever` from chapter 12) and its own steps. It replies `ACTION: search(...)` or `REPORT: ...`, for at most
   `MAX_CHILD_STEPS` (5) steps.
+- In both loops the first label in a reply decides the step: a model may write an action, invent its result and
+  "finish" in one reply, so the action is run and the invented answer is ignored.
 - A report is cut at `MAX_REPORT_CHARS` (600). A child that runs out of steps returns `INCOMPLETE:` with the document
   ids it found, and the parent sees that label. A child that throws, or isn't done within `CHILD_TIMEOUT`, also
   comes back `INCOMPLETE:`, so one failure doesn't lose the other reports. The parent stops waiting at the deadline

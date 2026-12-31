@@ -63,11 +63,16 @@ public class A2aAgents {
     int delegations = 0;
     for (int step = 1; step <= MAX_STEPS; step++) {
       String reply = llm.apply(prompt(task, card, history));
-      Optional<String> answer = Replies.after(reply, "FINAL:");
+      // The first label decides: a FINAL: written after DELEGATE: was never based on a reply.
+      String labelled = Replies.fromFirstLabel(reply, "FINAL:", "DELEGATE:");
+      Optional<String> answer =
+          Replies.startsWith(labelled, "FINAL:")
+              ? Replies.after(labelled, "FINAL:")
+              : Optional.empty();
       if (answer.isPresent()) {
         return new Result(answer.get(), true, delegations);
       }
-      Optional<String> delegate = Replies.lineAfter(reply, "DELEGATE:");
+      Optional<String> delegate = Replies.lineAfter(labelled, "DELEGATE:");
       if (delegate.isEmpty()) {
         history.add("ERROR: reply had no DELEGATE: or FINAL: line; try again");
         continue;

@@ -293,4 +293,25 @@ class A2aAgentsTest {
     assertTrue(out.contains("POST /a2a                           -> 200"));
     assertTrue(out.contains("Delegations: 1"));
   }
+
+  @Test
+  void aDelegationIsRunBeforeAnInventedFinalAnswer() throws Exception {
+    var prompts = new ArrayList<String>();
+    try (var server = RemoteAgentServer.start(RemoteAgentServer.placeholder())) {
+      var agent =
+          new A2aAgents(
+              p -> {
+                prompts.add(p);
+                return prompts.size() == 1
+                    ? "DELEGATE: Convert 500 EUR to JPY\nREPLY: ...\nFINAL: you have 1 JPY."
+                    : "FINAL: done";
+              },
+              clientFor(server, A2aAgents.TIMEOUT));
+
+      var result = agent.run("x", server.baseUrl());
+
+      assertEquals(1, result.delegations());
+      assertEquals("done", result.answer());
+    }
+  }
 }
