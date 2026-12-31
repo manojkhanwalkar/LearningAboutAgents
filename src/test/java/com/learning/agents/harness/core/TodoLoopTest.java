@@ -227,9 +227,6 @@ class TodoLoopTest {
             "TOOL: todo_write {\"items\": [{\"text\": \"a\", \"status\": \"done\", \"x\": 1}]}",
             "TOOL: todo_write {\"items\": [], \"more\": 1}",
             "TOOL: todo_write not json",
-            "TOOL: todo_write {\"items\": [{\"text\": \""
-                + "t".repeat(450)
-                + "\", \"status\": \"done\"}]}",
             "TOOL: todo_write {\"items\": ["
                 + "{\"text\": \"a\", \"status\": \"pending\"},".repeat(21)
                 + "{\"text\": \"a\", \"status\": \"pending\"}]}",
@@ -257,6 +254,19 @@ class TodoLoopTest {
       assertEquals(1, result.count(TurnOutcome.INVALID_ARGS), bad);
       assertTrue(result.list().isEmpty(), bad);
     }
+  }
+
+  @Test
+  void longItemTextIsAcceptedAndCut() {
+    String write =
+        "TOOL: todo_write {\"items\": [{\"text\": \""
+            + "a".repeat(401)
+            + "\", \"status\": \"pending\"}]}";
+
+    var result = run(new Script(write, FINAL), true, 3, 5);
+
+    assertEquals(1, result.count(TurnOutcome.TODO_CHANGED));
+    assertTrue(result.list().get(0).text().length() < 401);
   }
 
   @Test

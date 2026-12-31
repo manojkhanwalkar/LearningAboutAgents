@@ -74,8 +74,6 @@ public final class TodoLoop {
   /** A tool's result is cut to this many chars before the model sees it. */
   public static final int MAX_RESULT_CHARS = AgentLoop.MAX_RESULT_CHARS;
 
-  private static final int MAX_TODO_STRING = 400;
-
   private static final ObjectMapper MAPPER =
       new ObjectMapper(
               JsonFactory.builder()
@@ -83,7 +81,7 @@ public final class TodoLoop {
                   .streamReadConstraints(
                       StreamReadConstraints.builder()
                           .maxNestingDepth(4)
-                          .maxStringLength(MAX_TODO_STRING)
+                          .maxStringLength(MAX_TODO_ARGS_CHARS)
                           .build())
                   .build())
           .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
