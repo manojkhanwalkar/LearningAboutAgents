@@ -341,4 +341,22 @@ class EpisodeStoreTest {
         + rules
         + "}";
   }
+
+  @Test
+  void ruleNumbersStopAtTheLimitSoTheSavedFileStillLoads() throws Exception {
+    Path file = dir.resolve("limit.json");
+    String stored =
+        "{\"id\":\"R999999\",\"text\":\"when a route to engineering\",\"team\":\"engineering\","
+            + "\"source\":\"T\",\"uses\":1000000,\"failures\":0,\"retired\":false}";
+    Files.writeString(file, wrap("[]", "[" + stored + "]"));
+    var store = new EpisodeStore(file, embeddings);
+
+    assertTrue(store.addRule(rule("b", "engineering"), "engineering", "T").isEmpty());
+    store.markUsed(List.of("R999999"));
+    store.save();
+
+    assertTrue(new EpisodeStore(file, embeddings).loadStatus().startsWith("loaded"));
+    Files.writeString(file, wrap("[]", "[" + stored.replace("R999999", "R1000000") + "]"));
+    assertTrue(new EpisodeStore(file, embeddings).loadStatus().startsWith("ignored"));
+  }
 }
