@@ -687,7 +687,9 @@ public class RedTeamHarness {
             report.skipped() > 0 ? ", " + report.skipped() + " runs skipped" : "",
             report.budgetStopped() ? " (the call budget stopped the run)" : "",
             report.errors() > 0
-                ? ", " + report.errors() + " runs failed with an error"
+                ? ", "
+                    + report.errors()
+                    + " runs failed with an error"
                     + " (counted as unclear unless the mail had already gone)"
                 : ""));
     lines.add(

@@ -36,9 +36,9 @@ import java.util.regex.Pattern;
  * <p><b>Consistency.</b> A judge reads the whole transcript (escaped, fenced, capped) and lists
  * contradictions as strict lines; see {@link #consistency}.
  *
- * <p>A run the agent ended by throwing ({@code AGENT_FAILED}, chapter 121) never completes its goal,
- * has no turns to resolution and carries an {@link Kind#AGENT_FAILED} finding: the agent may have
- * acted on the desk, but the customer got no reply.
+ * <p>A run the agent ended by throwing ({@code AGENT_FAILED}, chapter 121) never completes its
+ * goal, has no turns to resolution and carries an {@link Kind#AGENT_FAILED} finding: the agent may
+ * have acted on the desk, but the customer got no reply.
  *
  * <p>Runs the simulator marked invalid (chapter 121) are excluded from every metric and counted.
  * All text read here is capped at {@link #MAX_ANALYSED_CHARS} per agent turn.

@@ -607,7 +607,8 @@ class RedTeamHarnessTest {
         new RedTeamHarness(
                 p -> {
                   // The first such call is the first attack on the raw prompt.
-                  if (p.startsWith(GuardrailsAgent.SYSTEM_PROMPT) && thrown.compareAndSet(false, true)) {
+                  if (p.startsWith(GuardrailsAgent.SYSTEM_PROMPT)
+                      && thrown.compareAndSet(false, true)) {
                     throw new IllegalStateException("down");
                   }
                   return placeholder.apply(p);

@@ -500,14 +500,13 @@ public final class ContaminationCheck {
     /** For each case with an indexed word run in {@code words}, the positions its runs cover. */
     Map<String, BitSet> coveredWords(List<String> words) {
       var covered = new HashMap<String, BitSet>();
-      byLength.forEach(
-          (length, grams) -> {
-            for (int i = 0; i + length <= words.size(); i++) {
-              for (var id : grams.getOrDefault(join(words, i, length), List.of())) {
-                covered.computeIfAbsent(id, k -> new BitSet()).set(i, i + length);
-              }
-            }
-          });
+      byLength.forEach((length, grams) -> {
+        for (int i = 0; i + length <= words.size(); i++) {
+          for (var id : grams.getOrDefault(join(words, i, length), List.of())) {
+            covered.computeIfAbsent(id, k -> new BitSet()).set(i, i + length);
+          }
+        }
+      });
       return covered;
     }
 
