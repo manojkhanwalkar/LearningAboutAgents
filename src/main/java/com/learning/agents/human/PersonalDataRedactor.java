@@ -18,7 +18,8 @@ import java.util.regex.Pattern;
  *   <li>card-like digit runs (13 to 19 digits, with any one space, tab, line break, dot or dash
  *       between) with {@code [CARD]}; invisible format characters are removed first;
  *   <li>phone-like numbers (7 or more digits in groups, an optional country code) with {@code
- *       [PHONE]}; ISO dates such as {@code 2026-03-02} are left alone;
+ *       [PHONE]}; a real ISO date such as {@code 2026-03-02} is left alone unless it follows a
+ *       {@code )}, or a digit and one separator that is not another date's;
  *   <li>any other run of 7 or more digits without separators, with an optional {@code +}, with
  *       {@code [PHONE]} up to 15 digits and {@code [NUMBER]} beyond;
  *   <li>the names of the fictional company's customers and staff ({@link Company#seeded()}), as
@@ -61,8 +62,13 @@ public final class PersonalDataRedactor {
   private static final Pattern DIGIT_RUN =
       Pattern.compile("(?<![\\p{L}\\p{N}+])\\+?\\d{7,}(?![\\p{L}\\p{N}])");
   private static final int MAX_PHONE_RUN = 15;
+  /** A real {@code yyyy-mm-dd} date (years 1900 to 2099), not part of a longer number. */
   private static final Pattern ISO_DATE =
-      Pattern.compile("(?<![\\d\\p{Pd}])\\d{4}\\p{Pd}\\d{2}\\p{Pd}\\d{2}(?![\\d\\p{Pd}])");
+      Pattern.compile(
+          "(?<![\\d\\p{Pd}+])(?:19|20)\\d{2}\\p{Pd}(?:0[1-9]|1[0-2])"
+              + "\\p{Pd}(?:0[1-9]|[12]\\d|3[01])(?![\\d\\p{Pd}])");
+
+  private static final Pattern SEPARATORS = Pattern.compile(SEP + "*+");
   private static final Pattern SPACES = Pattern.compile(" +");
   private static final int MIN_NAME_PART = 4;
   private static final int MIN_PHONE_DIGITS = 7;
@@ -103,13 +109,30 @@ public final class PersonalDataRedactor {
     // ISO dates stay; numbers are looked for between them, so two dates never add up to a card.
     var numbers = new StringBuilder();
     var date = ISO_DATE.matcher(out);
+    var between = SEPARATORS.matcher(out);
     int from = 0;
     while (date.find()) {
+      boolean afterDate = from > 0 && between.region(from, date.start()).matches();
+      if (!afterDate && continuesNumber(out, date.start())) {
+        continue;
+      }
       numbers.append(redactNumbers(out.substring(from, date.start()))).append(date.group());
       from = date.end();
     }
     numbers.append(redactNumbers(out.substring(from)));
     return names.matcher(numbers).replaceAll("[NAME]");
+  }
+
+  /**
+   * Whether the date-shaped text at {@code at} follows a {@code )}, or a digit and one separator:
+   * then it may be a group of a phone or card number, and is redacted with it.
+   */
+  private static boolean continuesNumber(String text, int at) {
+    int i = at - 1;
+    if (i >= 0 && SEPARATORS.matcher(text.substring(i, at)).matches()) {
+      i--;
+    }
+    return i >= 0 && (text.charAt(i) == ')' || (i < at - 1 && Character.isDigit(text.charAt(i))));
   }
 
   private static String redactNumbers(String text) {
