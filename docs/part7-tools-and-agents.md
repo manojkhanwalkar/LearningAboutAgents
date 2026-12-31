@@ -163,8 +163,8 @@ own tool for each task, and the feedback is real: a compiler error is exact in a
 **How the sample does it.**
 - The task: "What is the 40th Fibonacci number, and how many of the first 40 are even?"
 - The model replies `CODE:` followed by a fenced Java block, or `ANSWER:`. `MAX_ATTEMPTS` (4) caps the code runs.
-- The first label in a reply decides, so an answer written after new code is ignored. A reply that restates code already
-  run and then answers is accepted.
+- The first label in a reply decides, so an answer written after new code is ignored. A reply that restates code that
+  already ran without an error and then answers is accepted, but not with the answer written before the run.
 - `JshellRunner` uses the JDK's own `jdk.jshell` API, so no new dependency is needed. `JShell` runs snippets in a
   separate JVM by default. The code is split into complete snippets with
   `sourceCodeAnalysis().analyzeCompletion(...)`, and each is evaluated. The runner collects printed output
@@ -241,8 +241,8 @@ query can't change anything. A query check in code is a useful second layer, nev
   many wrong guesses.
 - The question: "Which 3 customers spent the most in 2025, and how much did each spend?" The model replies
   `SQL: <one query>` or `ANSWER:`, with at most `MAX_ATTEMPTS` (4) queries.
-- The first label in a reply decides, so an answer written after a new query is ignored. A reply that restates a query already
-  run and then answers is accepted.
+- The first label in a reply decides, so an answer written after a new query is ignored. A reply that restates a query that
+  already gave rows and then answers is accepted, but not with the answer written before the query ran.
 - Before running, code checks the query: after stripping comments, it must be one statement starting with `SELECT`
   or `WITH`. Anything else comes back as `REFUSED: <reason>`. The check reads quotes and comments left to right, as
   the database does, so `SELECT '--'; DELETE ...` can't hide its second statement inside what looks like a comment.

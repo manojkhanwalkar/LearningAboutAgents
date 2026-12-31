@@ -73,6 +73,9 @@ public final class PdfExtractor implements Extractor {
   /** How far back from a {@code stream} keyword its dictionary is looked for. */
   private static final int MAX_DICTIONARY_BYTES = 64 * 1024;
 
+  /** How often the raw scan may read the whole file, in all its streams together. */
+  private static final int MAX_RAW_READS = 4;
+
   private static final Pattern IMAGE_SUBTYPE = Pattern.compile("/Subtype\\s*/Image");
   private static final Pattern NAME_ESCAPE = Pattern.compile("#([0-9A-Fa-f]{2})");
   private static final Pattern CELL_SPLIT = Pattern.compile("\\s*\\t\\s*");
@@ -302,8 +305,8 @@ public final class PdfExtractor implements Extractor {
 
   /**
    * Like {@link #inflatedTotal}, for the body at {@code from} in the raw file. The inflater and the
-   * buffer are shared and nothing is copied, so a file full of {@code stream} keywords costs
-   * little.
+   * buffer are shared and nothing is copied. The caller reads {@link Inflater#getBytesRead} for the
+   * input it cost.
    */
   private static long rawInflatedTotal(
       Inflater inflater, byte[] buffer, byte[] bytes, int from, long total, long cap) {
@@ -324,11 +327,15 @@ public final class PdfExtractor implements Extractor {
 
   /**
    * Whether the zlib bodies found in the raw file, images aside, inflate to more than {@code cap}
-   * bytes in all. This runs before the parser, which decodes some streams as it loads.
+   * bytes in all. This runs before the parser, which decodes some streams as it loads. The header
+   * is not checked, because PDFBox ignores it too. An honest file has each body read about once, so
+   * a file whose bodies overlap until {@link #MAX_RAW_READS} times its size was read is refused as
+   * well: empty blocks give no output, and only this limit stops them.
    */
   static boolean rawDecodedBytesOver(byte[] bytes, long cap) {
     String text = new String(bytes, StandardCharsets.ISO_8859_1);
     long total = 0;
+    long inputLeft = (long) MAX_RAW_READS * bytes.length + (1 << 20);
     var inflater = new Inflater(true);
     var buffer = new byte[8192];
     try {
@@ -343,12 +350,12 @@ public final class PdfExtractor implements Extractor {
         if (body < bytes.length && bytes[body] == '\n') {
           body++;
         }
-        // Method 8 (deflate) in the first byte, or nothing PDFBox would inflate.
-        if (body >= bytes.length || (bytes[body] & 0x0f) != 8 || isImage(text, at)) {
+        if (body >= bytes.length || isImage(text, at)) {
           continue;
         }
         total = rawInflatedTotal(inflater, buffer, bytes, body, total, cap);
-        if (total > cap) {
+        inputLeft -= inflater.getBytesRead();
+        if (total > cap || inputLeft < 0) {
           return true;
         }
       }

@@ -13,6 +13,7 @@ final class TestDriver implements BrowserDriver {
   Function<String, String> urlHook = u -> u;
   Function<Long, Optional<DownloadedFile>> downloadHook;
   Runnable onType = () -> {};
+  Runnable onNavigate = () -> {};
   boolean ignoreNavigate;
   boolean throwOnType;
   boolean ignoreSelect;
@@ -68,6 +69,7 @@ final class TestDriver implements BrowserDriver {
 
   @Override
   public void navigate(String url) {
+    onNavigate.run();
     if (!ignoreNavigate) {
       inner.navigate(url);
     }

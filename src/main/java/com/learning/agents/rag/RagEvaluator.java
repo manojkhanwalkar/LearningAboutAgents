@@ -78,7 +78,8 @@ public class RagEvaluator {
       Pattern.compile("\\p{L}[\\p{L}.:/]*+[-_\\p{N}][\\p{L}\\p{N}._:/-]*+");
 
   /** Words models write before an id inside the brackets. */
-  private static final Set<String> CITATION_WORDS = Set.of("doc", "see", "source", "source:");
+  private static final Set<String> CITATION_WORDS =
+      Set.of("doc", "document", "id", "policy", "ref", "reference", "see", "source");
 
   /** Passes of {@link #keepCitations}: enough for the nesting models write, and a fixed cost. */
   private static final int MAX_CITATION_PASSES = 4;
@@ -194,13 +195,14 @@ public class RagEvaluator {
 
   /**
    * Keeps only citations of {@code allowedIds}. A {@code [...]} group is a citation when it holds
-   * an allowed id, one single token, a list of single tokens split by commas or semicolons, or only
-   * tokens shaped like ids ({@code p-leave}, {@code web1}). It is then checked id by id, and
-   * removed when no id is allowed. Any other group is the writer's own words, such as {@code [but
-   * not contractors]} or the text of a Markdown link, and stays as it is. The words {@code doc},
-   * {@code see} and {@code source} before an id are dropped without being counted. Unlike {@link
-   * #citations}, which is strict and so fails closed when scoring, this is for cleaning a model's
-   * text.
+   * an allowed id, one single token, a list of single tokens split by commas or semicolons, only
+   * tokens shaped like ids ({@code p-leave}, {@code web1}), an id-shaped token after a word such as
+   * {@code source} or {@code see}, or a token with the prefix of an allowed id ({@code p-}). It is
+   * then checked id by id, and removed when no id is allowed. Any other group is the writer's own
+   * words, such as {@code [but not contractors]} or the text of a Markdown link, and stays as it
+   * is. In a group with other words, only the id-shaped tokens are counted as removed. Unlike
+   * {@link #citations}, which is strict and so fails closed when scoring, this is for cleaning a
+   * model's text.
    */
   public static Filtered keepCitations(String text, Set<String> allowedIds) {
     var result = new Filtered(text, 0);
@@ -218,15 +220,26 @@ public class RagEvaluator {
   private static Filtered keepCitationsOnce(String text, Set<String> allowedIds) {
     var out = new StringBuilder();
     int removed = 0;
+    Set<String> prefixes =
+        allowedIds.stream()
+            .map(RagEvaluator::prefix)
+            .filter(p -> !p.isEmpty())
+            .collect(Collectors.toSet());
     Matcher group = GROUP.matcher(text);
     while (group.find()) {
+      List<String> tokens =
+          ID_SEPARATOR.splitAsStream(group.group(1)).filter(id -> !id.isEmpty()).toList();
       List<String> ids =
-          ID_SEPARATOR
-              .splitAsStream(group.group(1))
-              .filter(id -> !id.isEmpty() && !CITATION_WORDS.contains(id.toLowerCase(Locale.ROOT)))
-              .toList();
+          tokens.size() == 1
+              ? tokens
+              : tokens.stream()
+                  .filter(id -> allowedIds.contains(id) || !isCitationWord(id))
+                  .toList();
       boolean link = group.end() < text.length() && text.charAt(group.end()) == '(';
-      if (!isCitation(group.group(1), ids, link, allowedIds)) {
+      boolean list = isIdList(group.group(1), ids, link);
+      if (!list
+          && !citesInWords(group.group(1), ids, prefixes)
+          && ids.stream().noneMatch(allowedIds::contains)) {
         group.appendReplacement(out, Matcher.quoteReplacement(group.group()));
         continue;
       }
@@ -234,7 +247,7 @@ public class RagEvaluator {
       for (String id : ids) {
         if (allowedIds.contains(id)) {
           kept.append(kept.isEmpty() ? "[" : " [").append(id).append(']');
-        } else {
+        } else if (list || isIdShaped(id)) {
           removed++;
         }
       }
@@ -247,16 +260,34 @@ public class RagEvaluator {
     return new Filtered(out.toString(), removed);
   }
 
-  private static boolean isCitation(
-      String group, List<String> ids, boolean link, Set<String> allowedIds) {
-    if (ids.stream().anyMatch(allowedIds::contains)) {
-      return true;
-    }
-    if (!ids.isEmpty() && ids.stream().allMatch(id -> ID_SHAPE.matcher(id).matches())) {
+  /** Whether the group holds nothing but ids: all id-shaped, or single tokens in a list. */
+  private static boolean isIdList(String group, List<String> ids, boolean link) {
+    if (!ids.isEmpty() && ids.stream().allMatch(RagEvaluator::isIdShaped)) {
       return true;
     }
     return !link
         && LIST_MARK.splitAsStream(group).map(String::strip).noneMatch(p -> p.matches(".*\\s.*"));
+  }
+
+  /** Whether the group cites an id among other words, as in {@code [source: p-1, section 2]}. */
+  private static boolean citesInWords(String group, List<String> ids, Set<String> prefixes) {
+    String first = group.strip().split("[\\s:]", 2)[0];
+    return isCitationWord(first) && ids.stream().anyMatch(RagEvaluator::isIdShaped)
+        || ids.stream().anyMatch(id -> prefixes.contains(prefix(id)));
+  }
+
+  private static boolean isCitationWord(String token) {
+    String word = token.endsWith(":") ? token.substring(0, token.length() - 1) : token;
+    return CITATION_WORDS.contains(word.toLowerCase(Locale.ROOT));
+  }
+
+  private static boolean isIdShaped(String token) {
+    return ID_SHAPE.matcher(token).matches();
+  }
+
+  /** The part of an id up to its first hyphen, with it, or "" when there is none. */
+  private static String prefix(String id) {
+    return id.substring(0, id.indexOf('-') + 1);
   }
 
   private static boolean insideOpenBracket(String text, int start) {

@@ -225,6 +225,30 @@ class SelfHealingWebAgentTest {
   }
 
   @Test
+  void pageOffTheAllowedOriginIsLeftBeforeTheModelReadsAnyPage() throws Exception {
+    agent().recordOnV1(opener(), KEY);
+    var foreign = new AtomicBoolean();
+    var looks = new AtomicInteger();
+    tweak =
+        d -> {
+          // The page moves by itself on the second look and stays there until the agent leaves it.
+          d.urlHook =
+              u -> {
+                if (looks.incrementAndGet() == 2) {
+                  foreign.set(true);
+                }
+                return foreign.get() ? "http://evil.example/" : u;
+              };
+          d.elementsHook =
+              e -> foreign.get() ? List.of(PageElement.of("x", "button", "evil words")) : e;
+          d.onNavigate = () -> foreign.set(false);
+        };
+    agent().hybrid("moved", opener(), KEY);
+    assertFalse(prompts.isEmpty());
+    assertTrue(prompts.stream().noneMatch(p -> p.contains("evil words")), prompts.toString());
+  }
+
+  @Test
   void theCookieRuleRefusesNonEssentialCookiesAndNeverConsents() throws Exception {
     agent().recordOnV1(opener(), KEY);
     RunResult r = agent().scriptAlone(stored(), opener());

@@ -421,4 +421,30 @@ class PdfExtractorTest {
   private static void write(ByteArrayOutputStream out, String text) {
     out.writeBytes(text.getBytes(StandardCharsets.US_ASCII));
   }
+
+  @Test
+  void bodiesThatOverlapAndGiveNoOutputAreRefused() {
+    // Each keyword starts a stored block that holds the next keyword; the tail is empty blocks.
+    var file = new ByteArrayOutputStream();
+    for (int i = 0; i < 200; i++) {
+      write(file, "stream\nx.");
+      file.writeBytes(new byte[] {0, 9, 0, (byte) ~9, (byte) 0xff});
+    }
+    write(file, "stream\nx.");
+    for (int i = 0; i < 400_000; i++) {
+      file.writeBytes(new byte[] {0, 0, 0, (byte) 0xff, (byte) 0xff});
+    }
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(8),
+        () -> assertTrue(PdfExtractor.rawDecodedBytesOver(file.toByteArray(), 1 << 24)));
+  }
+
+  @Test
+  void crossReferenceBombWithWrongHeaderIsRefused() throws Exception {
+    byte[] bomb = crossReferenceBomb("");
+    int body =
+        new String(bomb, StandardCharsets.ISO_8859_1).indexOf("stream\n") + "stream\n".length();
+    bomb[body] = 0;
+    assertTrue(firstIssue(bomb).startsWith("refused: streams decode"));
+  }
 }

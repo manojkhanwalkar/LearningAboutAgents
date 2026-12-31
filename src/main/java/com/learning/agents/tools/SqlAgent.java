@@ -11,6 +11,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -57,6 +58,11 @@ public class SqlAgent implements AutoCloseable {
   /** The answer (or a note that it ran out of attempts) and every attempt. */
   record Result(String answer, boolean finished, List<Attempt> attempts) {}
 
+  /** Told to the model when it wrote an answer before the result it depends on. */
+  static final String EARLY_ANSWER_NOTE =
+      "NOTE: the ANSWER: written before this result was ignored. If you are done, reply with"
+          + " ANSWER: only.";
+
   private final Function<String, String> llm;
   private final Connection admin;
   private final Connection reader;
@@ -96,6 +102,7 @@ public class SqlAgent implements AutoCloseable {
     String schema = describeSchema();
     var history = new ArrayList<String>();
     var attempts = new ArrayList<Attempt>();
+    var invented = new HashSet<String>();
     for (int step = 0; step <= MAX_ATTEMPTS; step++) {
       String reply = llm.apply(prompt(schema, question, history));
       // The first label decides (but see below): an ANSWER: written after a query is invented.
@@ -110,12 +117,14 @@ public class SqlAgent implements AutoCloseable {
           Replies.after(next, "SQL:")
               .map(block -> Replies.upToLabel(block, "ROWS:", "OUTPUT:", "ANSWER:"))
               .map(SqlAgent::unfence);
-      // A query already run, restated with its answer, is not an invented answer.
-      if (sql.isPresent() && attempts.stream().anyMatch(a -> a.sql().equals(sql.get()))) {
-        Optional<String> answer = Replies.after(next, "ANSWER:");
-        if (answer.isPresent()) {
-          return new Result(answer.get(), true, attempts);
-        }
+      // A query that already gave rows, restated with an answer, is not an invented answer, unless
+      // it is the very answer written before the query had run.
+      Optional<String> late = Replies.after(next, "ANSWER:");
+      if (late.isPresent()
+          && !invented.contains(late.get())
+          && attempts.stream()
+              .anyMatch(a -> sql.equals(Optional.of(a.sql())) && a.outcome().startsWith("ROWS:"))) {
+        return new Result(late.get(), true, attempts);
       }
       if (attempts.size() == MAX_ATTEMPTS) {
         break;
@@ -128,6 +137,10 @@ public class SqlAgent implements AutoCloseable {
       attempts.add(new Attempt(sql.get(), outcome));
       history.add("SQL: " + PromptText.escape(sql.get()));
       history.add(outcome);
+      if (late.isPresent()) {
+        invented.add(late.get());
+        history.add(EARLY_ANSWER_NOTE);
+      }
     }
     return new Result("(no answer after " + MAX_ATTEMPTS + " queries)", false, attempts);
   }

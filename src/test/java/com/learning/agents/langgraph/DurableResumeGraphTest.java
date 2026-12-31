@@ -190,4 +190,14 @@ class DurableResumeGraphTest {
     assertEquals(
         "Release notes\nHand-written last line\n[k] hello\n", java.nio.file.Files.readString(file));
   }
+
+  @Test
+  void cutLineOfAnotherKeyIsPublishedAgainByItsOwnResume(@TempDir Path dir) throws Exception {
+    Path file = dir.resolve("published.txt");
+    Files.writeString(file, "[t-1] The full announ");
+    assertEquals("published (t-2)", DurableResumeGraph.publish(file, "t-2", "second"));
+    assertEquals(
+        "published (t-1)", DurableResumeGraph.publish(file, "t-1", "The full announcement"));
+    assertEquals("[t-2] second\n[t-1] The full announcement\n", Files.readString(file));
+  }
 }

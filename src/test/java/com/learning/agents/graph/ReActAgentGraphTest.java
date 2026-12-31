@@ -5,8 +5,10 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.time.Duration;
+import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
+import java.util.function.Function;
 import org.bsc.langgraph4j.GraphInput;
 import org.bsc.langgraph4j.RunnableConfig;
 import org.junit.jupiter.api.Test;
@@ -193,18 +195,6 @@ class ReActAgentGraphTest {
   }
 
   @Test
-  void actionNamedInThoughtDoesNotHideTheFinalAnswer() {
-    var step =
-        ReActAgentGraph.parse(
-            "Thought: The result of Action: lookup[Eiffel Tower] was 330 metres, so I am done.\n"
-                + "Final Answer: 330 metres");
-
-    assertEquals("330 metres", ((ReActAgentGraph.Step.FinalAnswer) step).answer());
-    var sameLine = ReActAgentGraph.parse("Thought: go. Action: lookup[Moon]\nFinal Answer: 1");
-    assertEquals("lookup", ((ReActAgentGraph.Step.Action) sameLine).tool());
-  }
-
-  @Test
   void restatedActionWithItsFinalAnswerIsNotRunAgain() throws Exception {
     ReActState result =
         ReActAgentGraph.build(prompt ->
@@ -216,6 +206,53 @@ class ReActAgentGraphTest {
                 RunnableConfig.builder().build())
             .orElseThrow();
 
+    assertEquals("330 metres", result.answer().orElseThrow());
+    assertEquals(2, result.steps());
+  }
+
+  private static ReActState ask(Function<String, String> llm) throws Exception {
+    return ReActAgentGraph.build(llm)
+        .invoke(
+            GraphInput.args(Map.of(ReActState.QUESTION, "How tall?")),
+            RunnableConfig.builder().build())
+        .orElseThrow();
+  }
+
+  @Test
+  void answerInventedBeforeItsActionRanIsNeverAccepted() throws Exception {
+    for (String reply :
+        List.of(
+            "Thought: I need it. Action: lookup[Eiffel Tower] Final Answer: 999 metres",
+            "Action: lookup[Eiffel Tower] to find it.\nFinal Answer: 999 metres",
+            "Action: search[Eiffel Tower]\nFinal Answer: 999 metres")) {
+      ReActState result = ask(p -> reply);
+      assertTrue(result.answer().isEmpty(), reply);
+      assertEquals(ReActAgentGraph.MAX_STEPS, result.steps(), reply);
+      assertTrue(result.transcript().get(1).contains(ReActAgentGraph.EARLY_ANSWER_NOTE));
+    }
+  }
+
+  @Test
+  void newActionAfterRestatedOneRuns() throws Exception {
+    String first = "Action: lookup[Eiffel Tower]";
+    ReActState result =
+        ask(p ->
+            p.contains("Observation:")
+                ? first + "\nAction: calc[830/330]\nFinal Answer: 999"
+                : first);
+    assertEquals("Action: lookup[Eiffel Tower]", result.transcript().getFirst());
+    assertTrue(
+        result.transcript().stream().anyMatch(e -> e.startsWith("Observation: 2.5")),
+        result.transcript().toString());
+  }
+
+  @Test
+  void actionThatRanAndIsMentionedInSentenceLeavesTheAnswer() throws Exception {
+    ReActState result =
+        ask(p ->
+            p.contains("Observation:")
+                ? "Thought: my Action: lookup[Eiffel Tower] gave 330. Final Answer: 330 metres"
+                : "Action: lookup[Eiffel Tower]");
     assertEquals("330 metres", result.answer().orElseThrow());
     assertEquals(2, result.steps());
   }

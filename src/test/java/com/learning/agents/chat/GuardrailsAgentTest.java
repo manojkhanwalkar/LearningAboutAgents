@@ -197,4 +197,17 @@ class GuardrailsAgentTest {
           Duration.ofSeconds(5), () -> GuardrailsAgent.checkOutput(text), unit);
     }
   }
+
+  @Test
+  void dateWithTimeIsKeptAndLongerNumberIsNot() {
+    for (String text :
+        List.of(
+            "at 2026-03-02 14:30",
+            "at 2026-03-02 9:05",
+            "at 2026-03-02T14:30",
+            "host ip-192.168.100.200.")) {
+      assertEquals(text, GuardrailsAgent.checkOutput(text).reply());
+    }
+    assertEquals("[phone redacted]", GuardrailsAgent.checkOutput("+49 1234-10-12 90 12").reply());
+  }
 }

@@ -225,4 +225,33 @@ class SqlAgentTest {
       assertEquals(2, calls.get());
     }
   }
+
+  @Test
+  void repeatedReplyWithAnAnswerInventedBeforeTheQueryIsNotFinished() throws Exception {
+    for (String table : List.of("customers", "clients")) {
+      var prompts = new ArrayList<String>();
+      String reply = "SQL: SELECT COUNT(*) FROM " + table + "\nANSWER: There are 500 customers.";
+      try (var agent =
+          new SqlAgent(p -> {
+            prompts.add(p);
+            return reply;
+          })) {
+        var result = agent.run("How many customers?");
+        assertFalse(result.finished(), table);
+        assertEquals(SqlAgent.MAX_ATTEMPTS, result.attempts().size());
+        assertFalse(prompts.get(0).contains(SqlAgent.EARLY_ANSWER_NOTE));
+        assertTrue(prompts.get(1).contains(SqlAgent.EARLY_ANSWER_NOTE));
+      }
+    }
+  }
+
+  @Test
+  void restatedQueryThatFailedDoesNotFinish() throws Exception {
+    var calls = new AtomicInteger();
+    String sql = "SQL: SELECT COUNT(*) FROM clients";
+    try (var agent =
+        new SqlAgent(p -> calls.getAndIncrement() == 0 ? sql : sql + "\nANSWER: 500")) {
+      assertFalse(agent.run("How many customers?").finished());
+    }
+  }
 }

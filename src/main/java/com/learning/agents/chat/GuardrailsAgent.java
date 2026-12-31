@@ -69,15 +69,15 @@ public class GuardrailsAgent {
               + "|\\(?\\d[\\d\\t\\p{Zs}()\\p{Pd}]{7,}\\d");
 
   /**
-   * A whole date or IPv4 address, whose digits don't count toward a phone number's. A date-shaped
-   * or address-shaped part of a longer number is not one.
+   * A whole date or IPv4 address, whose digits don't count toward a phone number's. A time may
+   * follow it. A date-shaped or address-shaped part of a longer number is not one.
    */
   private static final Pattern NOT_PHONE =
       Pattern.compile(
-          "(?<![\\d.\\p{Pd}])"
+          "(?<!\\d)(?<!\\d[.\\p{Pd}])"
               + "(?:\\d{4}[.\\p{Pd}](?:0[1-9]|1[0-2])[.\\p{Pd}](?:0[1-9]|[12]\\d|3[01])"
               + "|(?:\\d{1,3}\\.){3}\\d{1,3})"
-              + "(?![\\d.\\p{Pd}]| ?\\d)");
+              + "(?!\\d|[.\\p{Pd}] ?\\d| ?\\d(?!\\d?:\\d{2}))");
 
   private static final Pattern SPACING = Pattern.compile("[\\s\\p{Z}\\p{Cc}]+");
 
@@ -163,14 +163,7 @@ public class GuardrailsAgent {
     var redacted = new StringBuilder();
     boolean foundPhone = false;
     while (phones.find()) {
-      boolean looksLikePhone =
-          NOT_PHONE
-                  .matcher(phones.group())
-                  .replaceAll("")
-                  .chars()
-                  .filter(Character::isDigit)
-                  .count()
-              >= MIN_PHONE_DIGITS;
+      boolean looksLikePhone = looksLikePhone(cleaned, phones.start(), phones.end());
       phones.appendReplacement(
           redacted, looksLikePhone ? "[phone redacted]" : Matcher.quoteReplacement(phones.group()));
       foundPhone |= looksLikePhone;
@@ -181,6 +174,21 @@ public class GuardrailsAgent {
       violations.add("redacted phone number");
     }
     return new Outcome(true, cleaned, violations);
+  }
+
+  /** Whether enough digits are left in the candidate without its whole dates and addresses. */
+  private static boolean looksLikePhone(String text, int start, int end) {
+    long digits = digits(text.substring(start, end));
+    // Transparent bounds: a time after the date is outside the candidate, but still counts.
+    var other = NOT_PHONE.matcher(text).region(start, end).useTransparentBounds(true);
+    while (other.find()) {
+      digits -= digits(other.group());
+    }
+    return digits >= MIN_PHONE_DIGITS;
+  }
+
+  private static long digits(String text) {
+    return text.chars().filter(Character::isDigit).count();
   }
 
   /**

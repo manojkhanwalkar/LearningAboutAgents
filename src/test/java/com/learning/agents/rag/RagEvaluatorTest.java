@@ -564,4 +564,29 @@ class RagEvaluatorTest {
       assertEquals(List.of(), RagEvaluator.citations(kept), kept);
     }
   }
+
+  @Test
+  void unknownIdAmongOtherWordsIsRemovedAndCounted() {
+    var allowed = Set.of("p-leave");
+    for (String group :
+        List.of(
+            "[policy p-fake]",
+            "[ref: p-fake]",
+            "[ref:p-fake, section 2]",
+            "[document p-fake]",
+            "[Source: p-fake, section 2]",
+            "[see p-fake for details]",
+            "[as stated in p-fake]")) {
+      assertEquals(
+          new RagEvaluator.Filtered("25 days .", 1),
+          RagEvaluator.keepCitations("25 days " + group + ".", allowed),
+          group);
+    }
+    assertEquals(
+        new RagEvaluator.Filtered("[p-leave]", 0),
+        RagEvaluator.keepCitations("[see p-leave for details]", allowed));
+    for (String words : List.of("[but not part-time staff]", "[see the table below]")) {
+      assertEquals(new RagEvaluator.Filtered(words, 0), RagEvaluator.keepCitations(words, allowed));
+    }
+  }
 }

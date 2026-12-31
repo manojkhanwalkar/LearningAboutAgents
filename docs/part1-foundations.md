@@ -133,8 +133,8 @@ repeats until the model writes a **Final Answer**. It works with any instruction
 **How the sample does it.**
 - The `reason` node sends the question, the tool list and the whole transcript so far.
 - The reply is parsed with regexes for `Thought:`, `Action: tool[input]` and `Final Answer:`.
-- An action written before a final answer wins, unless it was already run; an `Action:` mentioned inside a sentence is
-  not counted.
+- An action written before a final answer wins. An action that already ran without an error, restated with a final answer,
+  gives that answer, but not the one that was written before the action ran.
 - The `act` node looks up the tool in `ReActTools` and appends `Observation: <result>`. The tools are `lookup` (a
   small fact table) and `calculate` (one `+ - * /` operation in `BigDecimal`; division is rounded).
 - Two defences against real model behaviour:

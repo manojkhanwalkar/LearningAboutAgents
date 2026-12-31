@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
@@ -285,5 +286,22 @@ class CodeExecutionAgentTest {
 
     assertEquals(List.of("6 * 7"), ran);
     assertEquals("42", result.answer());
+  }
+
+  @Test
+  void answerWithNoSuccessfulRunOfItsOwnBehindItIsNotFinished() throws Exception {
+    var failed = new RunResult("", List.of("exception ArithmeticException"), false);
+    var good = new RunResult("7", List.of(), false);
+    String code = "CODE:\nint x = 1 / 0;";
+    // The first reply already answers: that answer was invented, whatever the run gives.
+    for (var result : List.of(failed, good)) {
+      var agent = new CodeExecutionAgent(p -> code + "\nANSWER: 42", c -> result);
+      assertTrue(agent.run("divide").answer().startsWith("(no answer after"));
+    }
+    var calls = new AtomicInteger();
+    var agent =
+        new CodeExecutionAgent(
+            p -> calls.getAndIncrement() == 0 ? code : code + "\nANSWER: 42", c -> failed);
+    assertTrue(agent.run("divide").answer().startsWith("(no answer after"));
   }
 }

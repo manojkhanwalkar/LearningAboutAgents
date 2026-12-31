@@ -19,6 +19,7 @@ import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import org.bsc.langgraph4j.CompileConfig;
 import org.bsc.langgraph4j.CompiledGraph;
 import org.bsc.langgraph4j.GraphInput;
@@ -145,6 +146,9 @@ public class DurableResumeGraph {
     });
   }
 
+  /** The start of a published line, whatever its key. */
+  private static final Pattern MARKER = Pattern.compile("\\[[^\\]]++] ");
+
   /**
    * Appends {@code text} to {@code output} once per {@code key}: a complete line starting with the
    * key means an earlier attempt published, so this one doesn't write again. Line breaks in {@code
@@ -160,7 +164,7 @@ public class DurableResumeGraph {
       String record = marker + text.replaceAll("\\R", " ");
       String lineBreak = "";
       if (Files.exists(output)) {
-        String content = completeLines(output, marker, record);
+        String content = completeLines(output, record);
         if (content.lines().anyMatch(line -> line.startsWith(marker))) {
           return "already published (" + key + ")";
         }
@@ -180,11 +184,10 @@ public class DurableResumeGraph {
 
   /**
    * The file's text, after removing a last line that has no line break and is a piece of {@code
-   * record}: a crash cut it off, so it is published again. Any other unfinished line was written by
-   * someone else and stays.
+   * record}, or starts with any key's marker: a crash cut it off, and its own resume publishes it
+   * again. Any other unfinished line was written by someone else and stays.
    */
-  private static String completeLines(Path output, String marker, String record)
-      throws IOException {
+  private static String completeLines(Path output, String record) throws IOException {
     byte[] bytes = Files.readAllBytes(output);
     int end = bytes.length;
     while (end > 0 && bytes[end - 1] != '\n') {
@@ -193,12 +196,10 @@ public class DurableResumeGraph {
     // Compared as bytes: the cut may fall inside a character.
     byte[] tail = Arrays.copyOfRange(bytes, end, bytes.length);
     byte[] ours = record.getBytes(StandardCharsets.UTF_8);
-    byte[] start = marker.getBytes(StandardCharsets.UTF_8);
     boolean cut =
         tail.length > 0
             && (Arrays.equals(tail, 0, tail.length, ours, 0, Math.min(tail.length, ours.length))
-                || Arrays.equals(
-                    tail, 0, Math.min(tail.length, start.length), start, 0, start.length));
+                || MARKER.matcher(new String(tail, StandardCharsets.UTF_8)).lookingAt());
     if (!cut) {
       return new String(bytes, StandardCharsets.UTF_8);
     }
