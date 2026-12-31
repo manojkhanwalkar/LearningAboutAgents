@@ -489,6 +489,39 @@ class ContaminationCheckTest {
   }
 
   @Test
+  void regressionQuestionElsewhereDoesNotHideReversedFrozenQuestionOfItsTemplate() {
+    var frozen = TestSetDesign.frozenSet().cases();
+    var regression = TestSetDesign.regressionSet().cases();
+    var ps = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+    var missed = new ArrayList<String>();
+    for (var leaked : frozen) {
+      var example =
+          regression.stream()
+              .filter(c -> template(c).equals(template(leaked)))
+              .findFirst()
+              .orElse(regression.get(0));
+      var words = new ArrayList<>(List.of(leaked.question().split(" ")));
+      java.util.Collections.reverse(words);
+      var prompt = example.question() + "\n\n" + String.join(" ", words);
+      int code =
+          ContaminationCheck.run(
+              frozen,
+              Map.of("regression", regression),
+              List.of(target(Kind.PROMPT, "p", prompt)),
+              MODEL,
+              ps);
+      if (code != 1) {
+        missed.add(leaked.id());
+      }
+    }
+    assertEquals(List.of(), missed);
+  }
+
+  private static String template(TestCase testCase) {
+    return testCase.question().replaceAll("[0-9]+", "#");
+  }
+
+  @Test
   void embeddingTieIsSettledByWordRunsWhenTheyNameAnotherCase() {
     var frozen = caseWith("zz-1", "I cannot sign in to my account (confused, order 1554)", "x");
     var other = caseWith("aa-1", "I cannot sign in to my account (confused, order 1388)", "x");

@@ -884,8 +884,10 @@ there is information, not a violation.
   target (a longer target is cut and counted), each passage is embedded, and the closest case text is taken; a score
   of 0.80 or more, on the `(cosine + 1) / 2` scale where 0.5 means unrelated, is a hit, one per target and case.
   Cases that tie for closest are all reported, so a regression twin cannot hide a frozen case. A tie is settled by
-  the word-overlap detector when it can: a tied case is dropped if the word runs do not name it in this target and
-  every passage that does name it also ties a case they found there. When 120 regression questions are each planted
+  the word-overlap detector when it can, one passage at a time: a tied case is dropped if the word runs do not name it
+  in this target and every passage that does name it is mostly (more than half of its words) a word-for-word copy of
+  cases it also ties and the runs named. A regression question quoted elsewhere in the same file therefore settles
+  nothing for an edited frozen question next to it. When 120 regression questions are each planted
   in the few-shot example below, the embedding detector still blames a frozen case for 1 of them. The threshold is a measured choice, not a standard (below).
 - *Output and exit code.* `run(frozen, others, targets, embeddings, out)` stamps the canaries, scans, prints a table
   with a sanitised, capped target name, the case id, the set of the case and the evidence size, and returns 0 (clean),

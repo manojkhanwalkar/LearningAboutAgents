@@ -21,6 +21,7 @@ import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
@@ -331,7 +332,7 @@ public final class ContaminationCheck {
     var index = new GramIndex(cases);
     var overlap = overlapHits(index, targets, groups);
     hits.addAll(overlap);
-    var embedded = embeddingHits(cases, targets, embeddings, threshold, overlap);
+    var embedded = embeddingHits(cases, targets, embeddings, threshold, index, overlap);
     hits.addAll(embedded.hits());
     hits.sort(
         Comparator.comparing(Hit::detector)
@@ -496,6 +497,20 @@ public final class ContaminationCheck {
       return tellingTexts.getOrDefault(caseId, List.of()).stream().anyMatch(paddedTarget::contains);
     }
 
+    /** For each case with an indexed word run in {@code words}, the positions its runs cover. */
+    Map<String, BitSet> coveredWords(List<String> words) {
+      var covered = new HashMap<String, BitSet>();
+      byLength.forEach(
+          (length, grams) -> {
+            for (int i = 0; i + length <= words.size(); i++) {
+              for (var id : grams.getOrDefault(join(words, i, length), List.of())) {
+                covered.computeIfAbsent(id, k -> new BitSet()).set(i, i + length);
+              }
+            }
+          });
+      return covered;
+    }
+
     int boilerplate() {
       return boilerplate;
     }
@@ -574,11 +589,15 @@ public final class ContaminationCheck {
 
   private record Embedded(List<Hit> hits, int passages, int cutTargets) {}
 
+  /** The cases one passage ties, and the passage's words: {@code length} from {@code start}. */
+  private record Tie(Set<String> tied, int start, int length) {}
+
   private static Embedded embeddingHits(
       List<TestCase> cases,
       List<ScanTarget> targets,
       EmbeddingModel model,
       double threshold,
+      GramIndex index,
       List<Hit> overlap) {
     if (cases.isEmpty() || targets.isEmpty()) {
       return new Embedded(List.of(), 0, 0);
@@ -608,7 +627,7 @@ public final class ContaminationCheck {
     for (var target : targets) {
       var words = words(target.text());
       var best = new LinkedHashMap<String, Hit>();
-      var ties = new ArrayList<Set<String>>();
+      var ties = new ArrayList<Tie>();
       int count = 0;
       for (int start = 0; start < words.size(); start += PASSAGE_STRIDE) {
         if (count == MAX_PASSAGES) {
@@ -637,7 +656,7 @@ public final class ContaminationCheck {
               new Hit(Detector.EMBEDDING, target.kind(), target.name(), id, length, scores[i], ""),
               (old, now) -> now.score() > old.score() ? now : old);
         }
-        ties.add(tied);
+        ties.add(new Tie(tied, start, length));
         if (start + PASSAGE_WORDS >= words.size()) {
           break;
         }
@@ -648,8 +667,9 @@ public final class ContaminationCheck {
               .filter(h -> h.kind() == target.kind() && h.targetName().equals(target.name()))
               .map(Hit::caseId)
               .collect(Collectors.toSet());
+      var covered = index.coveredWords(words);
       for (var hit : best.values()) {
-        if (!settledByWords(hit, ties, byWords)) {
+        if (!settledByWords(hit, ties, byWords, covered)) {
           hits.add(hit);
         }
       }
@@ -659,15 +679,27 @@ public final class ContaminationCheck {
 
   /**
    * Whether the word runs settle a tie against this case: the runs do not name it, and every
-   * passage that does name it also names a case they found in the same target, as between two
-   * questions of one template that differ by an order number. Without such a case every tied case
-   * is reported.
+   * passage that does name it is mostly (more than half of its words) a word-for-word copy of cases
+   * it also ties and the runs named, as between two questions of one template that differ by an
+   * order number. A run elsewhere in the target says nothing about the passage, so then every tied
+   * case is reported.
    */
-  private static boolean settledByWords(Hit hit, List<Set<String>> ties, Set<String> byWords) {
+  private static boolean settledByWords(
+      Hit hit, List<Tie> ties, Set<String> byWords, Map<String, BitSet> covered) {
     return !byWords.contains(hit.caseId())
         && ties.stream()
-            .filter(tied -> tied.contains(hit.caseId()))
-            .allMatch(tied -> tied.stream().anyMatch(byWords::contains));
+            .filter(tie -> tie.tied().contains(hit.caseId()))
+            .allMatch(tie -> mostlyCopied(tie, byWords, covered));
+  }
+
+  private static boolean mostlyCopied(Tie tie, Set<String> byWords, Map<String, BitSet> covered) {
+    var copied = new BitSet();
+    for (var id : tie.tied()) {
+      if (byWords.contains(id) && covered.containsKey(id)) {
+        copied.or(covered.get(id));
+      }
+    }
+    return 2 * copied.get(tie.start(), tie.start() + tie.length()).cardinality() > tie.length();
   }
 
   private static float[] embed(EmbeddingModel model, String text) {
