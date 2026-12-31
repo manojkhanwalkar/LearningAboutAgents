@@ -105,6 +105,9 @@ public class StructuredOutputAgent {
       throw new IllegalArgumentException(
           "not valid JSON for the schema (" + e.getOriginalMessage() + ")");
     }
+    if (summary == null) {
+      throw new IllegalArgumentException("expected a JSON object");
+    }
     if (summary.product() == null || summary.product().isBlank()) {
       throw new IllegalArgumentException("\"product\" is missing or empty");
     }

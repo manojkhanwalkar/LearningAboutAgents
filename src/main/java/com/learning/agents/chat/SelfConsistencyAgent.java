@@ -120,6 +120,9 @@ public class SelfConsistencyAgent {
    * one vote.
    */
   static Optional<String> extractAnswer(String reply) {
+    if (reply == null) {
+      return Optional.empty();
+    }
     var matcher = ANSWER.matcher(reply);
     String last = null;
     while (matcher.find()) {
@@ -131,6 +134,7 @@ public class SelfConsistencyAgent {
                 .replaceAll("[*_`]", "")
                 .strip()
                 .replaceAll("[.!]+$", "")
+                .strip()
                 .toLowerCase(Locale.ROOT))
         .filter(answer -> !answer.isEmpty());
   }
