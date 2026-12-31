@@ -5,7 +5,8 @@
 A model alone answers one prompt. What turns it into an agent is the code around it: the loop, the prompt it builds
 each turn, the tools it offers, what it does with their results, and the rules that hold when the model misbehaves.
 That code is the **harness**. The chapters in this part read in order, and each adds one part to the loop that chapter
-73 builds.
+73 builds. The sample runs are scripted: they show the wiring, not how real models
+behave.
 
 ## What a harness is
 

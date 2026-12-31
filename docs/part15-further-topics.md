@@ -3,7 +3,8 @@
 [Guide home](README.md) · Previous: [Part 14, Swarms](part14-swarms.md) · Next: [Part 16, Harness engineering](part16-harness-engineering.md)
 
 The chapters in this part are independent: each one takes a single idea, builds a small sample around it and says what
-the idea does not give you. Read them in any order.
+the idea does not give you. Read them in any order. The runs are scripted, so their numbers show how each
+measurement works, not what a real model does.
 
 The chapters grouped by what they extend (no arrows: none depends on another):
 
