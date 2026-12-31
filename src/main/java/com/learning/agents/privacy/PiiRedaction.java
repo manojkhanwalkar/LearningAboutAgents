@@ -99,6 +99,10 @@ public final class PiiRedaction {
   private static final int MAX_MODEL_VALUE = 100;
   private static final int MIN_CARD_DIGITS = 13;
   private static final int MAX_CARD_DIGITS = 19;
+
+  /** Digits left over beside a card, in a run of at most 19, that are redacted too. */
+  private static final int MIN_REST_DIGITS = 4;
+
   private static final int MAX_GAP = 3;
   private static final String SEPARATORS = " .-\n\r()";
 
@@ -434,6 +438,9 @@ public final class PiiRedaction {
     // More digits than one card, in more than one group, is several numbers run together: a card
     // found by chance inside them must not leave the other digits in clear text.
     boolean several = count > MAX_CARD_DIGITS && pos[count - 1] + 1 - pos[0] > count;
+    // In a shorter run too (a 7 and an 11 digit phone), but there "1." or "CVV 123" before a real
+    // card stays readable.
+    int minRest = several ? 1 : MIN_REST_DIGITS;
     int done = 0;
     int from = 0;
     // A card may follow a short number in the same run ("1. 4111 1111 1111 1111", "CVV 123 4111
@@ -451,15 +458,15 @@ public final class PiiRedaction {
       while (last + 1 < count && pos[last + 1] == pos[last] + 1) {
         last++;
       }
-      if (several && from > done) {
+      if (from - done >= minRest) {
         found.add(phone(t, pos, done, from));
       }
       found.add(new Found(Type.CARD, pos[from], pos[last] + 1));
       from = last + 1;
       done = from;
     }
-    if (several) {
-      if (done < count) {
+    if (several || done > 0) {
+      if (count - done >= minRest) {
         found.add(phone(t, pos, done, count));
       }
     } else if (looksLikePhone(t, pos, done, count)) {

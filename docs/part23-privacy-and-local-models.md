@@ -139,7 +139,8 @@ miss and a false alarm, which is why it is a second layer and not a replacement.
   separator is not a phone. Only one national ID format is covered. Numbers separated by a space or a line break can
   merge into one long run (`1. 4111 1111 1111 1111`, or a list of phone numbers). The scanner tries a card at every
   group start, and a card that ends inside a digit group takes the rest of the group. A run with separators that holds
-  more than 19 digits is several numbers: every digit outside its cards is redacted as a phone, and a run of 16 to 19
+  more than 19 digits is several numbers: every digit outside its cards is redacted as a phone. In a shorter run with a
+  card, a rest of 4 or more digits is redacted too (up to 3, like `CVV 123`, stay), and a run of 16 to 19
   digits with no card and not grouped like one is redacted whole. It over-redacts rather than leave part of a number in
   clear text. An ISO date at the start of a run is left out of it. A card-shaped run on one line that fails Luhn is
   taken as a mistyped card and left alone. Separators other than spaces, dots, dashes, brackets and line breaks (`/`,

@@ -12,6 +12,7 @@ import com.learning.agents.rag.RagEvaluator.Chunk;
 import com.learning.agents.rag.RagEvaluator.RagResult;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
@@ -534,6 +535,33 @@ class RagEvaluatorTest {
           () -> evaluator.evaluate("p", interrupted, List.of(new Case("q", List.of()))));
     } finally {
       Thread.interrupted();
+    }
+  }
+
+  @Test
+  void bracketedWordsAreNotCitations() {
+    var allowed = Set.of("p-leave");
+    for (String text :
+        List.of(
+            "Employees [but not contractors] get 25 days [p-leave].",
+            "See [the leave policy](https://x/y) [p-leave].",
+            "See [policy](https://x/y) [p-leave].")) {
+      assertEquals(new RagEvaluator.Filtered(text, 0), RagEvaluator.keepCitations(text, allowed));
+    }
+    assertEquals(
+        new RagEvaluator.Filtered("25 days [p-leave] .", 2),
+        RagEvaluator.keepCitations("25 days [see p-leave] [p-fake-1 p-fake-2].", allowed));
+    assertEquals(
+        new RagEvaluator.Filtered("25 days (https://x/y).", 1),
+        RagEvaluator.keepCitations("25 days [p-fake](https://x/y).", allowed));
+  }
+
+  @Test
+  void removedInnerGroupDoesNotBuildNewCitation() {
+    var allowed = Set.of("p-leave");
+    for (String text : List.of("[p-fa[zz]ke] ok", "[order[1]-9999] ok", "[p-fake [x]] ok")) {
+      String kept = RagEvaluator.keepCitations(text, allowed).text();
+      assertEquals(List.of(), RagEvaluator.citations(kept), kept);
     }
   }
 }

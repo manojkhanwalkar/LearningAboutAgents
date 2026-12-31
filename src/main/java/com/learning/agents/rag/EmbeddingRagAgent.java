@@ -47,15 +47,31 @@ public class EmbeddingRagAgent {
   static final int MIN_RERANK_SCORE = 6;
   static final String NO_ANSWER = "I don't know: none of the documents cover that.";
 
+  /** U+2019, which models write in "I'd". */
+  private static final char CURLY_APOSTROPHE = 0x2019;
+
   /**
    * A whole score line: an optional "Score:", "Rating:" or scale-first lead-in, a number from 0 to
    * 10, then an optional "/10" or "out of 10" and punctuation.
    */
   private static final Pattern SCORE_LINE =
       Pattern.compile(
-          "(?:(?:score|rating)\\s*[:=]?\\s*|(?:on a (?:scale of )?0\\s*(?:\\p{Pd}|to)\\s*10(?:"
-              + " scale)?|out of 10)\\s*[,:]?\\s*(?:i(?:'d| would) (?:say|give it|rate it)(?:"
+          "(?:(?:score|rating)\\s*[:=]?\\s*|(?:on a (?:scale (?:of|from)"
+              + " )?0\\s*(?:\\p{Pd}|to)\\s*10(?: scale)?|out of 10)\\s*[,:]?\\s*(?:i(?:'d| would)"
+              + " (?:say|give it|rate it)(?:"
               + " an?)?\\s*)?)?(10(?:\\.0+)?|\\d(?:\\.\\d+)?)(?:\\s*(?:/|out of)\\s*10)?[.!]*",
+          Pattern.CASE_INSENSITIVE);
+
+  /**
+   * A number marked as a score, by a label with a colon or by "/10" or "out of 10", then the
+   * model's reason on the same line. Not matched: "Score: 100" and "Score: 9/100".
+   */
+  private static final Pattern MARKED_SCORE =
+      Pattern.compile(
+          "(?:(?:score|rating|relevance)\\s*[:=]\\s*(10|\\d)(?:\\.\\d+)?(?:\\s*(?:/|out"
+              + " of)\\s*10(?![\\d.]*\\d)|(?![\\d.]*\\d|\\s*(?:/|out"
+              + " of)\\s*\\d))|(10|\\d)(?:\\.\\d+)?\\s*(?:/|out"
+              + " of)\\s*10(?=\\s*(?:$|[,;:!(\\p{Pd}]|\\.(?!\\d))))(?!\\w).*",
           Pattern.CASE_INSENSITIVE);
 
   /** A chunk with the relevance score (0-10) the LLM gave it. */
@@ -146,18 +162,26 @@ public class EmbeddingRagAgent {
   }
 
   /**
-   * Reads the score from the first non-blank line of a reply, which must hold nothing but the
-   * score: "8", "8/10", "9 out of 10", "Score: 7" or a scale-first reply such as "On a 0-10 scale:
-   * 9". Markdown emphasis is ignored and a decimal is rounded down. Anything else, such as prose
-   * that merely holds a number, is empty, so it cannot keep a chunk.
+   * Reads the score from the first non-blank line of a reply. A bare number, or a scale-first reply
+   * such as "On a 0-10 scale: 9", must be the whole line. A number marked as a score ("Score: 7",
+   * "8/10", "9 out of 10") may be followed by the model's reason. Markdown emphasis is ignored and
+   * a decimal is rounded down. Anything else, such as prose that merely holds a number, is empty,
+   * so it cannot keep a chunk.
    */
   static Optional<Integer> parseScore(String reply) {
     String line =
         reply.lines().filter(l -> !l.isBlank()).findFirst().orElse("").replaceAll("[*_`]", "");
-    var score = SCORE_LINE.matcher(line.strip());
-    return score.matches()
-        ? Optional.of((int) Double.parseDouble(score.group(1)))
-        : Optional.empty();
+    line = line.replace(CURLY_APOSTROPHE, '\'').strip();
+    var score = SCORE_LINE.matcher(line);
+    if (score.matches()) {
+      return Optional.of((int) Double.parseDouble(score.group(1)));
+    }
+    var marked = MARKED_SCORE.matcher(line);
+    if (!marked.matches()) {
+      return Optional.empty();
+    }
+    return Optional.of(
+        Integer.parseInt(marked.group(1) != null ? marked.group(1) : marked.group(2)));
   }
 
   private static Map<String, String> handbook() {

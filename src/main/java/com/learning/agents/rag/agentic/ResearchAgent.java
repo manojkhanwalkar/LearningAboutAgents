@@ -732,7 +732,7 @@ public class ResearchAgent {
     for (String line : Replies.after(reply, "NOTES:").orElse("").lines().toList()) {
       String body = LEADING_MARK.matcher(line.strip()).replaceFirst("");
       String cited = RagEvaluator.keepCitations(body, seen.keySet()).text();
-      var ids = RagEvaluator.citations(cited);
+      var ids = RagEvaluator.citations(cited).stream().filter(seen::containsKey).toList();
       String text = CITATION.matcher(cited).replaceAll("").replaceAll("\\s+", " ").strip();
       if (!ids.isEmpty() && !text.isEmpty() && notes.size() < MAX_NOTES) {
         notes.add(new Note(question, PromptText.truncate(text, MAX_NOTE_CHARS), ids));

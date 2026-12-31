@@ -68,6 +68,7 @@ the model sees and has to work with.
   argument is cut at 200 characters.
 - **Citations are checked in code.** The final answer may cite only documents the agent actually read; a `[doc-id]`
   citation of any other id is removed and counted (`droppedCitations`), also inside a list such as `[a, b]`.
+  Words in brackets that are not a citation, such as `[but not contractors]` or the text of a link, stay as they are.
   The model cannot cite a document it only saw in a snippet or made up. An answer that is blank after this check
   is not accepted and the loop goes on. Chapter 53's scorer still counts only the single `[doc-id]` form, and the
   check rewrites a list as separate citations (`[a] [b]`), so they are scored too.

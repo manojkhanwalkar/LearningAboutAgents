@@ -1,5 +1,6 @@
 package com.learning.agents.multiagent;
 
+import com.learning.agents.OllamaConfig;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
@@ -53,7 +54,7 @@ public class SubAgentAsTool {
   /** The most children one {@code DELEGATE_ALL} may start; extra tasks are refused. */
   static final int MAX_PARALLEL_CHILDREN = 4;
 
-  /** How long the parent waits for all children of one delegation. */
+  /** How long the parent waits for all children of one delegation, with scripted replies. */
   static final Duration CHILD_TIMEOUT = Duration.ofMinutes(2);
 
   /** Search hits per child search. */
@@ -159,7 +160,7 @@ public class SubAgentAsTool {
 
   /**
    * Runs one child per task on virtual threads and returns their runs in task order. A child that
-   * fails or runs past the delegation's deadline ({@link #CHILD_TIMEOUT}) comes back {@code
+   * fails or runs past the delegation's deadline ({@link #timeoutFor}) comes back {@code
    * INCOMPLETE:}, so one bad child doesn't lose the others' reports. The parent never waits past
    * the deadline: late children are interrupted and left to stop on their own, since a model call
    * that ignores interrupts would otherwise hold the parent.
@@ -388,11 +389,23 @@ public class SubAgentAsTool {
     return start < 0 || end < 0 ? "" : prompt.substring(start, end);
   }
 
+  /** {@link #CHILD_TIMEOUT}, or for Ollama time for every child's calls, one at a time. */
+  static Duration timeoutFor(String backend) {
+    return LlmProvider.timeoutFor(
+        backend,
+        CHILD_TIMEOUT,
+        OllamaConfig.CHAT_TIMEOUT.multipliedBy((long) MAX_PARALLEL_CHILDREN * MAX_CHILD_STEPS));
+  }
+
   /** Runs the task and prints, per child, the tokens it spent against what the parent received. */
   public static void main(String[] args) throws InterruptedException {
     String task = args.length > 0 ? String.join(" ", args) : DEFAULT_TASK;
     var agent =
-        new SubAgentAsTool(LlmProvider.resolve(placeholder()), new KeywordRetriever(HANDBOOK));
+        new SubAgentAsTool(
+            LlmProvider.resolve(
+                placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
+            new KeywordRetriever(HANDBOOK),
+            timeoutFor(System.getenv(LlmProvider.ENV)));
     var result = agent.run(task);
 
     System.out.println("Task: " + task);

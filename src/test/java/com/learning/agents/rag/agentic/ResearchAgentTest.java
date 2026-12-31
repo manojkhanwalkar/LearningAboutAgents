@@ -709,4 +709,14 @@ class ResearchAgentTest {
     assertEquals(ResearchAgent.DEFAULT_WORKER_TIMEOUT, ResearchAgent.timeoutFor("placeholder"));
     assertEquals(Duration.ofMinutes(40), ResearchAgent.timeoutFor(" Ollama "));
   }
+
+  @Test
+  void idBuiltFromNestedBracketsIsNotNote() {
+    var seen = Map.of("p-refunds", EVIDENCE.get("p-refunds"));
+    var notes =
+        ResearchAgent.parseNotes(
+            "NOTES:\n- delivered [order[1]-9999]\n- in time [p-refunds]", 1, seen);
+    assertEquals(1, notes.size(), notes.toString());
+    assertEquals(List.of("p-refunds"), notes.getFirst().ids());
+  }
 }

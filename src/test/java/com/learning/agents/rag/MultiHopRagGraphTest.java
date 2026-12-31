@@ -2,6 +2,7 @@ package com.learning.agents.rag;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.MainRunner;
@@ -10,6 +11,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.ObjectInputStream;
 import java.io.ObjectOutputStream;
+import java.time.Duration;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Map;
@@ -197,5 +199,18 @@ class MultiHopRagGraphTest {
     assertEquals(
         Optional.of("done deals of 2025"),
         MultiHopRagGraph.decide("NEXT: done deals of 2025", oneHop).next());
+  }
+
+  @Test
+  void doneWithNoteStopsAndLongPunctuationIsReadQuickly() {
+    var oneHop = List.of(new Hop("first", List.of(), "f"));
+    assertEquals(
+        "done", MultiHopRagGraph.decide("NEXT: DONE - the facts answer it", oneHop).reason());
+    assertEquals(
+        Optional.of("done-for-you plans"),
+        MultiHopRagGraph.decide("NEXT: done-for-you plans", oneHop).next());
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(2),
+        () -> MultiHopRagGraph.decide("NEXT: DONE " + "(".repeat(40_000) + "x", oneHop));
   }
 }

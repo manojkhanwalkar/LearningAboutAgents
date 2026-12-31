@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.learning.agents.MainRunner;
 import com.learning.agents.llm.HashingEmbeddingModel;
 import java.util.ArrayList;
+import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
 import java.util.Optional;
@@ -142,6 +143,29 @@ class EmbeddingRagAgentTest {
     assertEquals(Optional.of(8), EmbeddingRagAgent.parseScore("8.5"));
     assertEquals(Optional.of(8), EmbeddingRagAgent.parseScore("\n**Score:** 8/10.\nIt fits."));
     assertEquals(Optional.of(7), EmbeddingRagAgent.parseScore("Rating: 7"));
+  }
+
+  @Test
+  void markedScoreMayBeFollowedByItsReason() {
+    var expected = new LinkedHashMap<String, Integer>();
+    expected.put("9/10 - it states the number of leave days.", 9);
+    expected.put("Score: 9. It states the leave days.", 9);
+    expected.put("Relevance: 8", 8);
+    expected.put("Score: 8 (directly relevant)", 8);
+    expected.put("Score: 7/10 because it names the days", 7);
+    expected.put("On a scale from 0 to 10: 9", 9);
+    expected.put("Out of 10, I" + Character.toString(0x2019) + "d say 8", 8);
+    expected.forEach((reply, score) ->
+        assertEquals(Optional.of(score), EmbeddingRagAgent.parseScore(reply), reply));
+    for (String reply :
+        List.of(
+            "Score: 100",
+            "Score: 9/100 of it",
+            "9/100 - barely",
+            "Score: 10.5.1x9",
+            "9/10 of the staff get a laptop")) {
+      assertEquals(Optional.empty(), EmbeddingRagAgent.parseScore(reply), reply);
+    }
   }
 
   @Test

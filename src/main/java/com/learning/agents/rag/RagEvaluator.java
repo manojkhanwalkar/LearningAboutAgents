@@ -71,6 +71,18 @@ public class RagEvaluator {
   private static final Pattern CITATION = Pattern.compile("\\[([^\\[\\]\\s]{1,80})]");
   private static final Pattern GROUP = Pattern.compile("\\[([^\\[\\]]*)]");
   private static final Pattern ID_SEPARATOR = Pattern.compile("[,;\\s]+");
+  private static final Pattern LIST_MARK = Pattern.compile("[,;]");
+
+  /** A token that looks like a document id: a letter, then a hyphen, underscore or digit inside. */
+  private static final Pattern ID_SHAPE =
+      Pattern.compile("\\p{L}[\\p{L}.:/]*+[-_\\p{N}][\\p{L}\\p{N}._:/-]*+");
+
+  /** Words models write before an id inside the brackets. */
+  private static final Set<String> CITATION_WORDS = Set.of("doc", "see", "source", "source:");
+
+  /** Passes of {@link #keepCitations}: enough for the nesting models write, and a fixed cost. */
+  private static final int MAX_CITATION_PASSES = 4;
+
   private static final Pattern SENTENCE_END = Pattern.compile("(?<=[.!?])\\s+|\\R+");
   private static final Pattern SCORE = Pattern.compile("^([0-2])(?!\\.?[0-9])");
 
@@ -181,29 +193,74 @@ public class RagEvaluator {
   public record Filtered(String text, int removed) {}
 
   /**
-   * Keeps only citations of {@code allowedIds}. Every {@code [...]} group is split on commas,
-   * semicolons and white space, so a list such as {@code [a, b]} is checked id by id; a group with
-   * no allowed id is removed. The filler word {@code doc} is dropped without being counted. Unlike
-   * {@link #citations}, which is strict and so fails closed when scoring, this is for cleaning a
-   * model's text.
+   * Keeps only citations of {@code allowedIds}. A {@code [...]} group is a citation when it holds
+   * an allowed id, one single token, a list of single tokens split by commas or semicolons, or only
+   * tokens shaped like ids ({@code p-leave}, {@code web1}). It is then checked id by id, and
+   * removed when no id is allowed. Any other group is the writer's own words, such as {@code [but
+   * not contractors]} or the text of a Markdown link, and stays as it is. The words {@code doc},
+   * {@code see} and {@code source} before an id are dropped without being counted. Unlike {@link
+   * #citations}, which is strict and so fails closed when scoring, this is for cleaning a model's
+   * text.
    */
   public static Filtered keepCitations(String text, Set<String> allowedIds) {
+    var result = new Filtered(text, 0);
+    // Removing an inner group can uncover an outer one ("[p-fake [x]]").
+    for (int pass = 0; pass < MAX_CITATION_PASSES; pass++) {
+      var next = keepCitationsOnce(result.text(), allowedIds);
+      if (next.text().equals(result.text())) {
+        break;
+      }
+      result = new Filtered(next.text(), result.removed() + next.removed());
+    }
+    return result;
+  }
+
+  private static Filtered keepCitationsOnce(String text, Set<String> allowedIds) {
     var out = new StringBuilder();
     int removed = 0;
     Matcher group = GROUP.matcher(text);
     while (group.find()) {
+      List<String> ids =
+          ID_SEPARATOR
+              .splitAsStream(group.group(1))
+              .filter(id -> !id.isEmpty() && !CITATION_WORDS.contains(id.toLowerCase(Locale.ROOT)))
+              .toList();
+      boolean link = group.end() < text.length() && text.charAt(group.end()) == '(';
+      if (!isCitation(group.group(1), ids, link, allowedIds)) {
+        group.appendReplacement(out, Matcher.quoteReplacement(group.group()));
+        continue;
+      }
       var kept = new StringBuilder();
-      for (String id : ID_SEPARATOR.split(group.group(1), -1)) {
+      for (String id : ids) {
         if (allowedIds.contains(id)) {
           kept.append(kept.isEmpty() ? "[" : " [").append(id).append(']');
-        } else if (!id.isEmpty() && !id.equalsIgnoreCase("doc")) {
+        } else {
           removed++;
         }
+      }
+      if (kept.isEmpty() && insideOpenBracket(text, group.start())) {
+        kept.append(' '); // so the two halves of "[p-fa[x]ke]" do not join into a new id
       }
       group.appendReplacement(out, Matcher.quoteReplacement(kept.toString()));
     }
     group.appendTail(out);
     return new Filtered(out.toString(), removed);
+  }
+
+  private static boolean isCitation(
+      String group, List<String> ids, boolean link, Set<String> allowedIds) {
+    if (ids.stream().anyMatch(allowedIds::contains)) {
+      return true;
+    }
+    if (!ids.isEmpty() && ids.stream().allMatch(id -> ID_SHAPE.matcher(id).matches())) {
+      return true;
+    }
+    return !link
+        && LIST_MARK.splitAsStream(group).map(String::strip).noneMatch(p -> p.matches(".*\\s.*"));
+  }
+
+  private static boolean insideOpenBracket(String text, int start) {
+    return start > 0 && text.lastIndexOf('[', start - 1) > text.lastIndexOf(']', start - 1);
   }
 
   /** The document ids cited as {@code [id]} in {@code answer}, in order, without repeats. */

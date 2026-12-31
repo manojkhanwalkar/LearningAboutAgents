@@ -386,4 +386,10 @@ class SubAgentAsToolTest {
     assertEquals("30 days", result.answer());
     assertEquals(1, result.children().size());
   }
+
+  @Test
+  void theDeadlineFitsTheBackend() {
+    assertEquals(SubAgentAsTool.CHILD_TIMEOUT, SubAgentAsTool.timeoutFor("placeholder"));
+    assertEquals(Duration.ofMinutes(40), SubAgentAsTool.timeoutFor("ollama"));
+  }
 }

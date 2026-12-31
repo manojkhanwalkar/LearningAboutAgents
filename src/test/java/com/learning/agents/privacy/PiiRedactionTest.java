@@ -191,6 +191,25 @@ class PiiRedactionTest {
   }
 
   @Test
+  void localNumberBesideMobileLeavesAtMostThreeDigits() {
+    assertEquals("[PHONE] [CARD]", rules.mask("07277 793614\n785 6882").replace('\n', ' '));
+    var random = new Random(436);
+    for (int trial = 0; trial < 5_000; trial++) {
+      String local =
+          String.format(
+              Locale.ROOT, "%03d %04d", 200 + random.nextInt(800), random.nextInt(10_000));
+      String mobile =
+          String.format(
+              Locale.ROOT, "07%03d %06d", random.nextInt(1_000), random.nextInt(1_000_000));
+      String text = trial % 2 == 0 ? local + "\n" + mobile : mobile + "\n" + local;
+      String masked = rules.mask(text);
+      assertTrue(
+          masked.chars().filter(Character::isDigit).count() <= 3, () -> text + " -> " + masked);
+    }
+    assertEquals("CVV 123 [CARD]", rules.mask("CVV 123 4111 1111 1111 1111"));
+  }
+
+  @Test
   void everyCardInLongRunIsFoundAndTheRestRedacted() {
     assertEquals(
         "[PHONE] [CARD] [CARD] [PHONE]",

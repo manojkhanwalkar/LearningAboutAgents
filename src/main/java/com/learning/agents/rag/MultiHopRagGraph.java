@@ -41,9 +41,12 @@ import org.bsc.langgraph4j.state.Channel;
  */
 public class MultiHopRagGraph {
 
-  /** {@code DONE} alone or with punctuation or a note in brackets, as models write it. */
+  /**
+   * {@code DONE} alone or followed by punctuation, with or without a note after it, as models write
+   * it. "done deals of 2025" and "done-for-you plans" are questions.
+   */
   private static final Pattern DONE_VALUE =
-      Pattern.compile("done\\b\\W*(\\(.*\\))?\\W*", Pattern.CASE_INSENSITIVE);
+      Pattern.compile("done\\b\\s*(?:$|(?!-\\p{L})[^\\s\\p{L}\\p{N}])", Pattern.CASE_INSENSITIVE);
 
   static final int MAX_HOPS = 3;
   static final int HITS = 3;
@@ -195,7 +198,7 @@ public class MultiHopRagGraph {
     Optional<String> next =
         Replies.lineAfter(reply, "NEXT:")
             .map(String::strip)
-            .filter(q -> !DONE_VALUE.matcher(q).matches());
+            .filter(q -> !DONE_VALUE.matcher(q).lookingAt());
     if (next.isEmpty()) {
       return new Decision(Optional.empty(), "done");
     }
