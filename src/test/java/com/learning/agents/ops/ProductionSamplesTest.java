@@ -499,6 +499,20 @@ class ProductionSamplesTest {
   }
 
   @Test
+  void blankReplyIsNotCached() {
+    var replies = new java.util.ArrayDeque<>(List.of("", "Paris"));
+    var cache =
+        new SemanticCache(
+            p -> replies.remove(),
+            new HashingEmbeddingModel(),
+            0.9,
+            Duration.ofHours(1),
+            new MutableClock());
+    assertEquals("", cache.apply("What is the capital of France?"));
+    assertEquals("Paris", cache.apply("What is the capital of France?"));
+  }
+
+  @Test
   void looseThresholdGivesWrongAnswer() {
     var cache =
         new SemanticCache(
