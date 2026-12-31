@@ -337,6 +337,23 @@ class AgentLoopTest {
   }
 
   @Test
+  void anInterruptDuringTheModelCallRunsNoTool() {
+    var result =
+        run(
+            p -> {
+              Thread.currentThread().interrupt();
+              return "TOOL: count {\"n\": 1}";
+            },
+            "task");
+
+    assertEquals(0, result.toolRuns());
+    assertEquals(0, counted.get());
+    assertEquals(StopReason.INTERRUPTED, result.reason());
+    assertEquals(1, result.outcomes().get(Outcome.INTERRUPTED));
+    assertEquals(1, result.turns());
+  }
+
+  @Test
   void hugeReplyIsCutAndTheTranscriptStaysBounded() {
     var script = new Script("y".repeat(1_000_000));
     run(script, "task");

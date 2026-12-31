@@ -41,7 +41,7 @@ class HookedLoopTest {
   private static final String NEL = Character.toString(0x85);
 
   /** A scripted model that remembers every prompt. */
-  private static final class Model implements Function<String, String> {
+  private static class Model implements Function<String, String> {
     final List<String> prompts = new ArrayList<>();
     private final List<String> replies;
 
@@ -930,6 +930,24 @@ class HookedLoopTest {
     new HookedLoop(model, ToolRegistry.of(List.of(echo())), List.of(), e -> {}).run(task);
 
     assertFalse(model.prompts.get(0).contains("AKIA"));
+  }
+
+  @Test
+  void anInterruptDuringTheModelCallRunsNoTool() throws Exception {
+    var model =
+        new Model(call("echo", "text", "hi")) {
+          @Override
+          public String apply(String prompt) {
+            Thread.currentThread().interrupt();
+            return super.apply(prompt);
+          }
+        };
+
+    var result = run(model, List.of(before("open", Policy.FAIL_OPEN, e -> new Allow())), echo());
+
+    assertEquals(List.of(), ran);
+    assertEquals(1, result.steps().get(HookedLoop.Step.INTERRUPTED));
+    assertEquals(HookedLoop.Stop.INTERRUPTED, result.stop());
   }
 
   private static void assertNoLineBreak(String text) {

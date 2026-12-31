@@ -51,8 +51,8 @@ import java.util.function.Function;
  *
  * <p><b>Privacy and threads.</b> The loop never logs prompts, replies, arguments, results or item
  * text; the turn log holds names, numbers and enum values. The thread's interrupt flag is read at
- * the start of each turn on the caller's thread: if set the run stops with {@link
- * StopReason#INTERRUPTED} and the flag stays set. An instance keeps no state between runs.
+ * the start of each turn and before a workspace tool runs, on the caller's thread: if set the tool
+ * is not run, the run stops with {@link StopReason#INTERRUPTED} and the flag stays set. An instance keeps no state between runs.
  */
 public final class TodoLoop {
 
@@ -128,7 +128,9 @@ public final class TodoLoop {
     /** The turn produced the final answer. */
     FINAL,
     /** The token budget refused the model call ({@link ObservedLlm}); the run stops. */
-    BUDGET
+    BUDGET,
+    /** An interrupt arrived before the tool; it was not run and the run stops. */
+    INTERRUPTED
   }
 
   /**
@@ -297,6 +299,9 @@ public final class TodoLoop {
       Tool.Validated validated = tool.validate(call.argsText());
       if (!validated.ok()) {
         return rejectReply(TurnOutcome.INVALID_ARGS, validated.error());
+      }
+      if (Thread.currentThread().isInterrupted()) {
+        return TurnOutcome.INTERRUPTED; // the loop stops before the next turn
       }
       toolRuns++;
       TurnOutcome outcome = TurnOutcome.TOOL_OK;

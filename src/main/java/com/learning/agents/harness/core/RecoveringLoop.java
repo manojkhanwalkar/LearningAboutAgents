@@ -71,9 +71,9 @@ import java.util.regex.Pattern;
  *
  * <p><b>What it does not do.</b> It measures no time (a timeout is an exception), puts no limit on
  * a handler (a handler that never returns hangs the run), and does not enforce {@link Tool.Tier}.
- * The thread's interrupt flag is read on the caller's thread at the start of each turn and before a
- * timed-out tool is run again (an interrupted thread gets no re-run); if set the run stops with
- * {@link Stop#INTERRUPTED} and the flag stays set. The model call is the caller's; this class is
+ * The thread's interrupt flag is read on the caller's thread at the start of each turn, before a
+ * tool runs (an interrupted thread runs none) and before a timed-out tool is run again; if set the
+ * run stops with {@link Stop#INTERRUPTED} and the flag stays set. The model call is the caller's; this class is
  * the one retry layer for tool failures, so wrap the model without retries of its own. An instance
  * keeps no state between runs.
  */
@@ -135,7 +135,9 @@ public final class RecoveringLoop {
     /** The reply was a final answer. */
     FINAL,
     /** The token budget refused the model call. */
-    BUDGET
+    BUDGET,
+    /** An interrupt arrived before the tool; it was not run and the run stopped. */
+    INTERRUPTED
   }
 
   /** Why a run ended. */
@@ -453,6 +455,10 @@ public final class RecoveringLoop {
         end(Step.INVALID_ARGS);
         incident(Failure.INVALID_ARGS, tool.name(), 0, Resolution.REPORTED);
         tell("ERROR INVALID_ARGS: " + validated.error() + ". The schema is " + tool.signature());
+        return Optional.empty();
+      }
+      if (Thread.currentThread().isInterrupted()) {
+        end(Step.INTERRUPTED); // the loop stops before the next turn
         return Optional.empty();
       }
       runChecked(tool, validated.args());

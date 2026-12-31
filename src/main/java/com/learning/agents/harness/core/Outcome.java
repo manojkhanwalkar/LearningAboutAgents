@@ -20,5 +20,7 @@ public enum Outcome {
   /** The call was the third identical one; it was not run and the run stopped. */
   NO_PROGRESS,
   /** The model call was refused by the token budget; the run stopped. */
-  BUDGET
+  BUDGET,
+  /** An interrupt arrived before the tool; it was not run and the run stopped. */
+  INTERRUPTED
 }

@@ -37,8 +37,8 @@ import java.util.function.LongSupplier;
  * arguments ({@link Tool#canonical}) have already been seen {@value #REPEAT_LIMIT} times in the
  * run, in a row or not, is <em>not run</em> the third time and stops with {@link
  * StopReason#NO_PROGRESS}, so a tool never runs more than twice with the same arguments. The
- * thread's interrupt flag is read at the start of each turn: if set the run stops with {@link
- * StopReason#INTERRUPTED} and the flag stays set.
+ * thread's interrupt flag is read at the start of each turn and again before a tool runs: if set the
+ * tool is not run, the run stops with {@link StopReason#INTERRUPTED} and the flag stays set.
  *
  * <p><b>Untrusted text.</b> Replies and tool results are data. A reply over {@value
  * #MAX_REPLY_CHARS} chars is rejected unparsed. In the transcript replies and results are cut to
@@ -224,6 +224,11 @@ public final class AgentLoop {
         emit(Kind.REPLY_REJECTED, tool.name(), argChars, 0, Outcome.NO_PROGRESS, null);
         count(Outcome.NO_PROGRESS);
         return Optional.of(StopReason.NO_PROGRESS);
+      }
+      if (Thread.currentThread().isInterrupted()) {
+        emit(Kind.REPLY_REJECTED, tool.name(), argChars, 0, Outcome.INTERRUPTED, null);
+        count(Outcome.INTERRUPTED);
+        return Optional.empty(); // the loop stops before the next turn
       }
       emit(Kind.TOOL_CALLED, tool.name(), argChars, 0, null, null);
       toolRuns++;

@@ -76,8 +76,9 @@ loop stops. It is the core that the rest of Part 16 extends (`harness.core`).
   the same call for two `number` keys, and `-0.0` is `0.0`. A call seen `REPEAT_LIMIT = 3` times in a run, in a row or
   not, is **not run** the third time and the run stops. So a tool never runs more than twice with the same arguments.
   A different value is a different call. Rejected replies do not count here; `MAX_TURNS` bounds them.
-- **The interrupt flag.** The loop reads the thread's flag at the start of each turn. If it is set, the run stops with
-  `INTERRUPTED`, **before** a new turn starts, and the flag is left set. A handler that sets it (or throws
+- **The interrupt flag.** The loop reads the thread's flag at the start of each turn and again before it runs a tool.
+  If it is set, the tool is not run (that turn's outcome is `INTERRUPTED`), the run stops with `INTERRUPTED` and the
+  flag is left set. A handler that sets it (or throws
   `InterruptedException`, which restores it) ends the run after that turn.
 - **Unknown tools and bad calls go back to the model.** An unknown tool name, bad arguments or an invalid reply are
   reported to the model as a result (`ERROR UNKNOWN_TOOL: ...`), cost one turn, and are counted. They are never thrown.
@@ -98,7 +99,7 @@ loop stops. It is the core that the rest of Part 16 extends (`harness.core`).
   **no prompt, reply, argument or result text**, and the trace `main` prints shows only these fields. The elapsed time
   comes from an injectable clock, so a test never sleeps.
 - **The counters add up.** Every started turn ends in exactly one `Outcome` (`TOOL_OK`, `TOOL_ERROR`, `UNKNOWN_TOOL`,
-  `INVALID_ARGS`, `INVALID_REPLY`, `FINAL`, `NO_PROGRESS`, `BUDGET`), so the outcome counts add up to the turn count.
+  `INVALID_ARGS`, `INVALID_REPLY`, `FINAL`, `NO_PROGRESS`, `BUDGET`, `INTERRUPTED`), so the outcome counts add up to the turn count.
   A test checks this on every path and `main` prints the sum.
 - **The sample workspace.** `harness/core` also holds a tiny Java project for the coding-agent examples that follow,
   kept under `src/main/resources/harness/workspace/`: three source files (`MathUtil`, `TextUtil`, `Inventory`), a task
@@ -948,7 +949,7 @@ models make these mistakes or how often real tools fail.
   `OK`), then runs the real tool. It keeps the tool's name, schema, tier and idempotent flag. It counts calls, so build a
   new one for each run.
 - **Counters add up.** The turn outcomes (`TOOL_OK`, `TOOL_ERROR`, `TIMEOUT`, `UNKNOWN_TOOL`, `INVALID_ARGS`,
-  `UNPARSEABLE`, `EMPTY_REPLY`, `BREAKER_OPEN`, `FINAL`, `BUDGET`) add up to the turn count; every turn ends in exactly
+  `UNPARSEABLE`, `EMPTY_REPLY`, `BREAKER_OPEN`, `FINAL`, `BUDGET`, `INTERRUPTED`) add up to the turn count; every turn ends in exactly
   one. Each failed turn has one incident of the matching kind, and a test checks that the counts match. A repeated-call
   nudge and a breaker opening are **notes** on a turn, with no turn of their own. Retries in the table add up to the
   run's retries.

@@ -57,7 +57,9 @@ import java.util.function.Function;
  * A hook that ignores the interrupt keeps its thread until it returns, and a later hook may time
  * out waiting for a free thread: the pool is bounded on purpose, so a stuck hook costs two threads
  * at most and not one thread per call. If the caller's thread is interrupted while it waits, the
- * flag is set again and the run stops with {@link Stop#INTERRUPTED} at the next turn.
+ * flag is set again, the tool of that turn is not run and the run stops with {@link
+ * Stop#INTERRUPTED}. The flag is read at the start of each turn and after the last before-tool
+ * hook.
  *
  * <p><b>Stopping.</b> A {@link Block} refuses a {@code FINAL:} and tells the model what is missing.
  * Two limits keep a block from becoming a trap: at most {@value #MAX_STOP_BLOCKS} blocks per run,
@@ -152,7 +154,9 @@ public final class HookedLoop {
     /** The arguments failed the tool's schema. */
     INVALID_ARGS,
     /** The run ended with a final answer. */
-    FINAL
+    FINAL,
+    /** An interrupt arrived before the tool; it was not run and the run stopped. */
+    INTERRUPTED
   }
 
   /** Why a run ended. */
@@ -605,6 +609,10 @@ public final class HookedLoop {
         } else {
           note(s, Verdict.ALLOW, "");
         }
+      }
+      if (Thread.currentThread().isInterrupted()) {
+        count(Step.INTERRUPTED); // the loop stops before the next turn
+        return;
       }
       runTool(tool, args);
     }

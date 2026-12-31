@@ -303,6 +303,24 @@ class TodoLoopTest {
   }
 
   @Test
+  void anInterruptDuringTheModelCallRunsNoTool() {
+    var result =
+        new TodoLoop(
+                p -> {
+                  Thread.currentThread().interrupt();
+                  return "TOOL: noop {}";
+                },
+                tools(),
+                new Config(3, 3, true))
+            .run("task");
+
+    assertEquals(0, result.toolRuns());
+    assertEquals(1, result.count(TurnOutcome.INTERRUPTED));
+    assertEquals(StopReason.INTERRUPTED, result.reason());
+    assertEquals(1, result.turns());
+  }
+
+  @Test
   void unknownToolMessageListsTheTodoToolWhenItIsOn() {
     var llm = new Script("TOOL: nope {}", FINAL);
     run(llm, true, 3, 5);
