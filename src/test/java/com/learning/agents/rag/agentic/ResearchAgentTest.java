@@ -699,4 +699,11 @@ class ResearchAgentTest {
     assertEquals(0, calls.get());
     assertTrue(run.interrupted());
   }
+
+  @Test
+  void theDeadlineFitsTheBackend() {
+    assertEquals(ResearchAgent.DEFAULT_WORKER_TIMEOUT, ResearchAgent.timeoutFor(null));
+    assertEquals(ResearchAgent.DEFAULT_WORKER_TIMEOUT, ResearchAgent.timeoutFor("placeholder"));
+    assertEquals(Duration.ofMinutes(40), ResearchAgent.timeoutFor(" Ollama "));
+  }
 }

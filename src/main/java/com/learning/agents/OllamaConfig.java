@@ -40,7 +40,8 @@ public final class OllamaConfig {
    */
   static final Duration CONNECT_TIMEOUT = Duration.ofSeconds(10);
 
-  static final Duration CHAT_TIMEOUT = Duration.ofMinutes(2);
+  /** The most one chat call may take. */
+  public static final Duration CHAT_TIMEOUT = Duration.ofMinutes(2);
   static final Duration EMBEDDING_TIMEOUT = Duration.ofMinutes(1);
 
   private OllamaConfig() {}

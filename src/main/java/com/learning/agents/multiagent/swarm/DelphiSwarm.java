@@ -1,5 +1,6 @@
 package com.learning.agents.multiagent.swarm;
 
+import com.learning.agents.OllamaConfig;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
@@ -627,9 +628,19 @@ public final class DelphiSwarm {
     return 0;
   }
 
+  /** {@link #DEFAULT_TIMEOUT}, or for Ollama time for a round's calls, one at a time. */
+  static Duration timeoutFor(String backend) {
+    return LlmProvider.timeoutFor(
+        backend, DEFAULT_TIMEOUT, OllamaConfig.CHAT_TIMEOUT.multipliedBy(AGENTS));
+  }
+
   /** Runs every built-in question twice (independent, then with a planted agent) and prints it. */
   public static void main(String[] args) {
-    var swarm = new DelphiSwarm(LlmProvider.resolve(placeholder()));
+    var swarm = new DelphiSwarm(
+            LlmProvider.resolve(placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
+            MAX_ROUNDS,
+            DEFAULT_MAX_LLM_CALLS,
+            timeoutFor(System.getenv(LlmProvider.ENV)));
     for (Question question : defaultQuestions()) {
       System.out.printf(
           Locale.ROOT,

@@ -430,7 +430,8 @@ connects an agent to functions, A2A connects an agent to another agent that has 
 - `A2aClient` fetches the card and calls `SendMessage` with an `A2A-Version: 1.0` header. It contacts only origins
   on its allow-list (origins compare without case and with default ports filled in), and that check covers the
   endpoint the card *points to*, not only the card's own address. It
-  puts a timeout on every call, caps responses at 256 KB, and records each exchange's method, path and status, but
+  puts a timeout on every call (10 seconds; with `LLM_BACKEND=ollama`, 150 seconds, and the models have no
+  retries of their own), caps responses at 256 KB, and records each exchange's method, path and status, but
   never its content.
 - The main agent, asked to "Plan a 3-day trip to Tokyo with a budget of 500 euros in yen", reads the card's skills
   (fenced as untrusted), replies `DELEGATE: <message>` or `FINAL:`, and treats the remote reply as data, fenced in

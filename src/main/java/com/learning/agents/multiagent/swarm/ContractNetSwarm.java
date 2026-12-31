@@ -1,5 +1,6 @@
 package com.learning.agents.multiagent.swarm;
 
+import com.learning.agents.OllamaConfig;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
@@ -641,9 +642,20 @@ public final class ContractNetSwarm {
     return String.format(Locale.ROOT, "%d.%03d", milli / 1000, milli % 1000);
   }
 
+  /** {@link #DEFAULT_TIMEOUT}, or for Ollama time for a round's calls, one at a time. */
+  static Duration timeoutFor(String backend) {
+    return LlmProvider.timeoutFor(
+        backend, DEFAULT_TIMEOUT, OllamaConfig.CHAT_TIMEOUT.multipliedBy(DEFAULT_AGENTS.size()));
+  }
+
   /** Allocates the release checklist (or the single task in {@code args}) and prints the run. */
   public static void main(String[] args) {
-    var swarm = new ContractNetSwarm(LlmProvider.resolve(placeholder()), DEFAULT_AGENTS);
+    var swarm = new ContractNetSwarm(
+            LlmProvider.resolve(placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
+            DEFAULT_AGENTS,
+            MAX_ROUNDS,
+            DEFAULT_MAX_LLM_CALLS,
+            timeoutFor(System.getenv(LlmProvider.ENV)));
     List<Task> tasks =
         args.length > 0 ? List.of(new Task("CUSTOM", String.join(" ", args))) : DEFAULT_TASKS;
 

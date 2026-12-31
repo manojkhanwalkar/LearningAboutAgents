@@ -419,7 +419,9 @@ flowchart TD
 **How the sample does it.**
 - **Workers run on virtual threads** (`Executors.newVirtualThreadPerTaskExecutor`, as in chapter 14). The
   number of workers is the number of sub-questions, so the concurrency cap is at most 5. Every worker has the same
-  deadline (`DEFAULT_WORKER_TIMEOUT`, 30 seconds); a worker that throws or runs out of time is cancelled and becomes a
+  deadline (`DEFAULT_WORKER_TIMEOUT`, 30 seconds; with
+  `LLM_BACKEND=ollama`, 40 minutes, one 2-minute chat timeout for each of a round's 20 possible calls, and no model
+  retries); a worker that throws or runs out of time is cancelled and becomes a
   sub-question with **no notes**, counted in `failedWorkers`, and the run goes on. A worker checks for interruption
   and the deadline before each model call, so a timed-out one makes no further call; the round still waits for a
   call already in flight (the model's own timeout bounds it), so no thread outlives the run and every call is counted.

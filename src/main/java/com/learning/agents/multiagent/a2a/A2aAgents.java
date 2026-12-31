@@ -1,5 +1,6 @@
 package com.learning.agents.multiagent.a2a;
 
+import com.learning.agents.OllamaConfig;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
@@ -54,6 +55,12 @@ public class A2aAgents {
   A2aAgents(Function<String, String> llm, A2aClient client) {
     this.llm = llm;
     this.client = client;
+  }
+
+  /** {@link #TIMEOUT}, or for Ollama one chat call plus a margin. */
+  static Duration timeoutFor(String backend) {
+    return LlmProvider.timeoutFor(
+        backend, TIMEOUT, OllamaConfig.CHAT_TIMEOUT.plusSeconds(30));
   }
 
   /** Reads the remote agent's card, then lets the model delegate until it answers. */
@@ -159,10 +166,11 @@ public class A2aAgents {
   public static void main(String[] args) throws Exception {
     String task = args.length > 0 ? String.join(" ", args) : DEFAULT_TASK;
     try (var remote =
-        RemoteAgentServer.start(LlmProvider.resolve(RemoteAgentServer.placeholder()))) {
+        RemoteAgentServer.start(
+            LlmProvider.resolve(RemoteAgentServer.placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat))) {
       String base = remote.baseUrl();
-      try (var client = new A2aClient(Set.of(base), TIMEOUT)) {
-        var agent = new A2aAgents(LlmProvider.resolve(placeholder()), client);
+      try (var client = new A2aClient(Set.of(base), timeoutFor(System.getenv(LlmProvider.ENV)))) {
+        var agent = new A2aAgents(LlmProvider.resolve(placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat), client);
         var result = agent.run(task, base);
 
         System.out.println("Remote agent at " + base);

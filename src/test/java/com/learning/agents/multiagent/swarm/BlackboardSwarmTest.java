@@ -683,4 +683,11 @@ class BlackboardSwarmTest {
     String out = MainRunner.run(BlackboardSwarm::main, "checkout", "crashes");
     assertTrue(out.startsWith("Bug report: checkout crashes"));
   }
+
+  @Test
+  void theDeadlineFitsTheBackend() {
+    assertEquals(BlackboardSwarm.DEFAULT_TIMEOUT, BlackboardSwarm.timeoutFor(null));
+    assertEquals(BlackboardSwarm.DEFAULT_TIMEOUT, BlackboardSwarm.timeoutFor("placeholder"));
+    assertEquals(Duration.ofMinutes(10), BlackboardSwarm.timeoutFor(" Ollama "));
+  }
 }

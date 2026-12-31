@@ -314,4 +314,11 @@ class A2aAgentsTest {
       assertEquals("done", result.answer());
     }
   }
+
+  @Test
+  void theDeadlineFitsTheBackend() {
+    assertEquals(A2aAgents.TIMEOUT, A2aAgents.timeoutFor(null));
+    assertEquals(A2aAgents.TIMEOUT, A2aAgents.timeoutFor("placeholder"));
+    assertEquals(Duration.ofSeconds(150), A2aAgents.timeoutFor(" Ollama "));
+  }
 }

@@ -1,5 +1,6 @@
 package com.learning.agents.rag.agentic;
 
+import com.learning.agents.OllamaConfig;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
@@ -179,6 +180,12 @@ public class ResearchAgent {
     this.llm = llm;
     this.sources = List.copyOf(sources);
     this.workerTimeout = workerTimeout;
+  }
+
+  /** {@link #DEFAULT_WORKER_TIMEOUT}, or for Ollama time for every call of a round, one at a time. */
+  static Duration timeoutFor(String backend) {
+    return LlmProvider.timeoutFor(
+        backend, DEFAULT_WORKER_TIMEOUT, OllamaConfig.CHAT_TIMEOUT.multipliedBy(MAX_SUB_QUESTIONS * MAX_WORKER_STEPS));
   }
 
   // ---- sources
@@ -980,9 +987,9 @@ public class ResearchAgent {
   public static void main(String[] args) {
     var agent =
         new ResearchAgent(
-            LlmProvider.resolve(placeholder()),
+            LlmProvider.resolve(placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
             defaultSources(Corpus.load(), LlmProvider.resolveEmbeddings(Corpus.embeddingModel())),
-            DEFAULT_WORKER_TIMEOUT);
+            timeoutFor(System.getenv(LlmProvider.ENV)));
     String question = args.length > 0 ? String.join(" ", args) : DEFAULT_QUESTION;
     Run run = agent.research(question);
 
