@@ -107,7 +107,7 @@ class HumanApprovalGraphTest {
   }
 
   @Test
-  void aReplyThatIsNotOneActionLineNeverReachesTheReviewer() throws Exception {
+  void replyThatIsNotOneActionLineNeverReachesTheReviewer() throws Exception {
     for (String reply :
         new String[] {"", "ACTION:", "restart it", "ACTION: restart\nACTION: wipe"}) {
       var asked = new AtomicInteger();

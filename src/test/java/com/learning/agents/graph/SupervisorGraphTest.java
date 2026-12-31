@@ -78,7 +78,7 @@ class SupervisorGraphTest {
   }
 
   @Test
-  void aFinishThatMentionsAnAgentFinishes() {
+  void finishThatMentionsAnAgentFinishes() {
     assertEquals(Optional.empty(), SupervisorGraph.parseNext("NEXT: FINISH. The writer did well"));
   }
 }

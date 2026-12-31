@@ -52,7 +52,7 @@ class WriterReviewerGraphTest {
   }
 
   @Test
-  void onlyAPlainApprovalEndsTheLoop() {
+  void onlyPlainApprovalEndsTheLoop() {
     for (String feedback : new String[] {"APPROVED", "APPROVED.", "**APPROVED**\nNice work"}) {
       assertTrue(WriterReviewerGraph.isDone(reviewed(feedback)), feedback);
     }

@@ -187,7 +187,7 @@ class ReActAgentGraphTest {
   }
 
   @Test
-  void aBlankLookupFindsNothingAndASmallQuotientIsNotZero() {
+  void blankLookupFindsNothingAndSmallQuotientIsNotZero() {
     assertTrue(ReActTools.lookup(" ").startsWith("No fact found"));
     assertEquals("0.00001000", ReActTools.calculate("1 / 100000"));
   }

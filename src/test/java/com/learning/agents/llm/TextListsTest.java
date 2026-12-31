@@ -8,7 +8,7 @@ import org.junit.jupiter.api.Test;
 class TextListsTest {
 
   @Test
-  void aMarkerNeverEatsContent() {
+  void markerNeverEatsContent() {
     String text = "3.5 GB of RAM\n-5 degrees\n**Step one**\n1.5x faster\n-item\n2.Second\n1) a";
 
     assertEquals(

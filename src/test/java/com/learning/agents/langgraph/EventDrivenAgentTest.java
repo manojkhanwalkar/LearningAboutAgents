@@ -1053,7 +1053,7 @@ class EventDrivenAgentTest {
   }
 
   @Test
-  void aFailedModelCallCostsOneEventNotTheRun() throws Exception {
+  void failedModelCallCostsOneEventNotTheRun() throws Exception {
     var source = List.of(now("a", 1), now("bad", 2), now("c", 3));
     var sink = new EffectSink();
 

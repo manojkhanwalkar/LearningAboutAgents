@@ -354,7 +354,7 @@ class EpisodicMemoryAgentTest {
   }
 
   @Test
-  void aTicketWhoseModelCallFailsDoesNotLoseTheSession() {
+  void ticketWhoseModelCallFailsDoesNotLoseTheSession() {
     var agent =
         new EpisodicMemoryAgent(
             prompt -> {

@@ -119,7 +119,7 @@ class StructuredOutputAgentTest {
   }
 
   @Test
-  void aBareNullReplyIsAnInvalidAttempt() {
+  void bareNullReplyIsAnInvalidAttempt() {
     var result = StructuredOutputAgent.extract(prompt -> "null", "great");
 
     assertTrue(result.value().isEmpty());

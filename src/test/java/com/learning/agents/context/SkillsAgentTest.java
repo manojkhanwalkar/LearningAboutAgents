@@ -226,7 +226,7 @@ class SkillsAgentTest {
   }
 
   @Test
-  void aLoadWrittenBeforeAnInventedFinalStillLoads() {
+  void loadWrittenBeforeAnInventedFinalStillLoads() {
     var calls = new AtomicInteger();
     var result =
         agent(p ->

@@ -170,7 +170,7 @@ class DurableResumeGraphTest {
   }
 
   @Test
-  void aLineCutByACrashIsWrittenAgain() throws Exception {
+  void lineCutByCrashIsWrittenAgain() throws Exception {
     var file = java.nio.file.Files.createTempFile("published", ".log");
     file.toFile().deleteOnExit();
     java.nio.file.Files.writeString(file, "[j] done\n[k] Heute st");

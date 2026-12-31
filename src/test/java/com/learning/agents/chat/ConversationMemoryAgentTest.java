@@ -76,7 +76,7 @@ class ConversationMemoryAgentTest {
   }
 
   @Test
-  void aFailedOrBlankSummaryLosesNoTurnAndNoReply() {
+  void failedOrBlankSummaryLosesNoTurnAndNoReply() {
     var summaries = new ArrayList<>(List.of("The user is Priya.", "boom", " "));
     var agent =
         new ConversationMemoryAgent(prompt -> {

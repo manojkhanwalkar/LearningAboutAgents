@@ -87,7 +87,7 @@ class RepliesTest {
   }
 
   @Test
-  void upToLabelCutsAtTheFirstLabelOutsideAFenceAndComment() {
+  void upToLabelCutsAtTheFirstLabelOutsideFenceAndComment() {
     assertEquals("SELECT 1", Replies.upToLabel("SELECT 1\n**ROWS:** 9\nANSWER: 9", "ROWS:"));
     assertEquals(
         "```\nanswer: 1\n```", Replies.upToLabel("```\nanswer: 1\n```\nANSWER: 2", "ANSWER:"));

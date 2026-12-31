@@ -180,7 +180,7 @@ class SqlAgentTest {
   }
 
   @Test
-  void aQueryWrittenBeforeInventedRowsAndAnswerStillRuns() throws Exception {
+  void queryWrittenBeforeInventedRowsAndAnswerStillRuns() throws Exception {
     var calls = new AtomicInteger();
     String first =
         "SQL: SELECT COUNT(*) AS n FROM customers\nROWS: 99\nANSWER: There are 99 customers.";

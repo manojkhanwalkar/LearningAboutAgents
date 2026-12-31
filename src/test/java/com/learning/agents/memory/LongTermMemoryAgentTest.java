@@ -240,7 +240,7 @@ class LongTermMemoryAgentTest {
   }
 
   @Test
-  void aCardNumberIsFoundBesideOtherDigitsAndInAnySpelling() {
+  void cardNumberIsFoundBesideOtherDigitsAndInAnySpelling() {
     String dash = Character.toString(0x2011);
     String noBreak = Character.toString(0xA0);
     String wideFour = Character.toString(0xFF14);
@@ -269,7 +269,7 @@ class LongTermMemoryAgentTest {
   }
 
   @Test
-  void aFailedExtractionCallStillReturnsTheReply() {
+  void failedExtractionCallStillReturnsTheReply() {
     var store = new FactStore(dir.resolve("m.json"), embeddings);
     var agent =
         new LongTermMemoryAgent(

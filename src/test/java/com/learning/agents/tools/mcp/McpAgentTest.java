@@ -262,7 +262,7 @@ class McpAgentTest {
   }
 
   @Test
-  void aRenamedParameterWarnsAndIsNotShown() throws Exception {
+  void renamedParameterWarnsAndIsNotShown() throws Exception {
     var prompts = new ArrayList<String>();
     try (var server = DemoMcpServer.start();
         var client = McpAgent.connect(server.url())) {

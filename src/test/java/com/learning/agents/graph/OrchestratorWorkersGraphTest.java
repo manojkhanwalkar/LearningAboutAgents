@@ -81,7 +81,7 @@ class OrchestratorWorkersGraphTest {
   }
 
   @Test
-  void aPlanWithNoUsableLineFallsBackToTheTaskItself() throws Exception {
+  void planWithNoUsableLineFallsBackToTheTaskItself() throws Exception {
     OrchestratorState result =
         OrchestratorWorkersGraph.build(prompt ->
                 prompt.startsWith("You are an orchestrator") ? "Here is the plan:" : "done")

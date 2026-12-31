@@ -79,13 +79,13 @@ class MemoryConsolidationTest {
   }
 
   @Test
-  void aNegationOrANewNumberIsNeverMergedAway() {
+  void negationOrNewNumberIsNeverMergedAway() {
     for (String[] pair :
         new String[][] {
           {"follows a vegetarian diet.", "no longer follows a vegetarian diet."},
           {"has 2 children.", "has 3 children."},
           {"is allergic to peanuts.", "is not allergic to peanuts."},
-          {"drinks coffee.", "doesn\u2019t drink coffee."}
+          {"drinks coffee.", "doesn" + Character.toString(0x2019) + "t drink coffee."}
         }) {
       var texts =
           new ArrayList<>(
@@ -519,7 +519,7 @@ class MemoryConsolidationTest {
   }
 
   @Test
-  void mainDoesNotPrintARejectedSecret() throws Exception {
+  void mainDoesNotPrintTheRejectedSecret() throws Exception {
     String output = MainRunner.run(MemoryConsolidation::main);
 
     assertTrue(output.contains("REJECTED_SECRET    (hidden)"), output);

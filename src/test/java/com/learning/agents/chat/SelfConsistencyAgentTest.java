@@ -131,7 +131,7 @@ class SelfConsistencyAgentTest {
   }
 
   @Test
-  void aNullReplyAbstainsAndSpacedPunctuationDoesNotSplitTheVote() {
+  void nullReplyAbstainsAndSpacedPunctuationDoesNotSplitTheVote() {
     assertEquals(Optional.empty(), SelfConsistencyAgent.extractAnswer(null));
     assertEquals(Optional.of("paris"), SelfConsistencyAgent.extractAnswer("ANSWER: Paris !"));
   }

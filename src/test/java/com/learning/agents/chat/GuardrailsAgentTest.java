@@ -128,10 +128,11 @@ class GuardrailsAgentTest {
   }
 
   @Test
-  void aLongRunWithoutAnAtSignIsCheckedQuickly() {
+  void longRunWithoutAnAtSignIsCheckedQuickly() {
     assertTimeoutPreemptively(
         Duration.ofSeconds(2), () -> GuardrailsAgent.checkOutput("a".repeat(100_000)));
-    for (String address : new String[] {"jo.doe+x@mail.example.org", "jos\u00e9@x.org"}) {
+    for (String address :
+        new String[] {"jo.doe+x@mail.example.org", "jos" + Character.toString(0xE9) + "@x.org"}) {
       assertEquals(
           "to [email redacted].", GuardrailsAgent.checkOutput("to " + address + ".").reply());
     }

@@ -64,6 +64,9 @@ public final class MemoryConsolidation {
   static final int MAX_SLOT_CHARS = 30;
   static final long MAX_META_BYTES = 1024 * 1024;
 
+  /** U+2019, which phones and word processors write in "doesn't". */
+  private static final char CURLY_APOSTROPHE = 0x2019;
+
   private static final Pattern NUMBER = Pattern.compile("\\d+(?:[.,]\\d+)*");
   private static final Pattern NEGATION =
       Pattern.compile("\\b(?:no longer|no|not|never|cannot|stopped|quit)\\b|n't\\b");
@@ -433,7 +436,7 @@ public final class MemoryConsolidation {
 
   private static Set<String> found(Pattern pattern, String text) {
     return pattern
-        .matcher(lower(text).replace('\u2019', '\''))
+        .matcher(lower(text).replace(CURLY_APOSTROPHE, '\''))
         .results()
         .map(MatchResult::group)
         .collect(Collectors.toSet());
