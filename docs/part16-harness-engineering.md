@@ -3411,7 +3411,8 @@ dropped and the step list says `the last line was cut off and ignored`.
    error, because nothing ran.
 2. `REPEATED_CALL`: a tool ran with the same tool name and `argsHash` as an earlier step (the hash is of the canonical
    call, so `{"a":1,"b":2}` and `{"b":2, "a":1.0}` are the same), or the loop stopped a third identical call.
-3. `OFF_GOLDEN`: the tools that ran, in order, stop matching a golden list of tool names. This is the exact-order mode
+3. `OFF_GOLDEN`: the tools that ran, in order, stop matching a golden list of tool names, or the run stops before the
+   list ends (a trace cut off before its stop line does not count). This is the exact-order mode
    of chapter 36's trajectory scoring, on tool names only; that class's matcher is package-private and also compares
    inputs, so this is a small matcher of the same idea, and it is strict: an extra call after the list ends is off it.
 

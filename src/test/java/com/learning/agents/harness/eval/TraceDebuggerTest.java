@@ -342,6 +342,18 @@ class TraceDebuggerTest {
     assertEquals(1, both.get(0).turn());
   }
 
+  @Test
+  void runThatStopsBeforeTheGoldenListEndsIsOffIt() {
+    Trace t = run(true, "TOOL: look {\"q\": \"a\"}", "FINAL: a guess");
+    assertEquals(
+        List.of(
+            new Finding(
+                2, Rule.OFF_GOLDEN, "the run stopped where the golden trajectory has boom")),
+        TraceDebugger.findings(t, List.of("look", "boom")));
+    Trace cut = new Trace(t.events().subList(0, t.events().size() - 1), true);
+    assertEquals(List.of(), TraceDebugger.findings(cut, List.of("look", "boom")));
+  }
+
   // ------------------------------------------------------------ sizes only
 
   @Test

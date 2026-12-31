@@ -74,7 +74,7 @@ import java.util.regex.Pattern;
  * and threw (a rejected reply, such as an unknown tool, is shown in the list but is not a tool
  * error). {@link Rule#REPEATED_CALL}: a tool ran with the same arguments hash as an earlier step,
  * or the loop stopped a third identical call. {@link Rule#OFF_GOLDEN}: the tools that ran, in
- * order, stop matching a golden list of tool names; this is the exact-order mode of {@code
+ * order, stop matching a golden list of tool names, or the run stops before the list ends; this is the exact-order mode of {@code
  * ops.TrajectoryEval} on tool names (that class's matcher is package-private and compares inputs
  * too, so this is a small matcher of the same idea). When several fire, the earliest step wins, and
  * a tie goes to the earlier rule.
@@ -808,6 +808,22 @@ public final class TraceDebugger {
         break;
       }
       next++;
+    }
+    boolean offAlready = found.stream().anyMatch(f -> f.rule() == Rule.OFF_GOLDEN);
+    int missingFrom = next;
+    if (!offAlready && missingFrom < golden.size()) {
+      // A trace with no STOPPED line was cut off: the missing calls may simply not be in it.
+      trace.events().stream()
+          .filter(e -> e.kind() == Kind.STOPPED)
+          .findFirst()
+          .ifPresent(
+              stop ->
+                  found.add(
+                      new Finding(
+                          stop.turn(),
+                          Rule.OFF_GOLDEN,
+                          "the run stopped where the golden trajectory has "
+                              + golden.get(missingFrom))));
     }
     found.sort(Comparator.comparingInt(Finding::turn).thenComparing(Finding::rule));
     return List.copyOf(found);
