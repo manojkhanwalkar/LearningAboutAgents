@@ -323,4 +323,19 @@ class FilteredRagTest {
     assertTrue(out.contains("Question: How do refunds work?"), out);
     assertTrue(out.contains("filters   : (none)"), out);
   }
+
+  @Test
+  void userWhoMayReadNothingGetsNoAnswerWithoutModelCalls() {
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var rag =
+        rag(p -> {
+          calls.incrementAndGet();
+          return "The answer from memory is 90 days.";
+        });
+
+    var answer = rag.ask(new User("nobody", Set.of()), "What is the refund window?", false);
+
+    assertEquals(RagAgent.NO_ANSWER, answer.reply());
+    assertEquals(0, calls.get());
+  }
 }

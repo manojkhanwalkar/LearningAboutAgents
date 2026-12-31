@@ -168,4 +168,36 @@ class DurableResumeGraphTest {
     assertTrue(out.contains("Phase 1: simulated crash after translate (3 model calls)"));
     assertTrue(out.contains("Phase 2: resumed from disk, 1 model call(s); published"));
   }
+
+  @Test
+  void lineCutByCrashIsWrittenAgain() throws Exception {
+    var file = java.nio.file.Files.createTempFile("published", ".log");
+    file.toFile().deleteOnExit();
+    java.nio.file.Files.writeString(file, "[j] done\n[k] Heute st");
+
+    assertEquals("published (k)", DurableResumeGraph.publish(file, "k", "Heute steht es"));
+    assertEquals("[j] done\n[k] Heute steht es\n", java.nio.file.Files.readString(file));
+    assertEquals("already published (k)", DurableResumeGraph.publish(file, "k", "x"));
+  }
+
+  @Test
+  void lineWrittenByAnotherWriterWithoutLineBreakIsKept() throws Exception {
+    var file = java.nio.file.Files.createTempFile("published", ".log");
+    file.toFile().deleteOnExit();
+    java.nio.file.Files.writeString(file, "Release notes\nHand-written last line");
+
+    assertEquals("published (k)", DurableResumeGraph.publish(file, "k", "hello"));
+    assertEquals(
+        "Release notes\nHand-written last line\n[k] hello\n", java.nio.file.Files.readString(file));
+  }
+
+  @Test
+  void cutLineOfAnotherKeyIsPublishedAgainByItsOwnResume(@TempDir Path dir) throws Exception {
+    Path file = dir.resolve("published.txt");
+    Files.writeString(file, "[t-1] The full announ");
+    assertEquals("published (t-2)", DurableResumeGraph.publish(file, "t-2", "second"));
+    assertEquals(
+        "published (t-1)", DurableResumeGraph.publish(file, "t-1", "The full announcement"));
+    assertEquals("[t-2] second\n[t-1] The full announcement\n", Files.readString(file));
+  }
 }

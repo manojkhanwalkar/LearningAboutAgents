@@ -69,6 +69,6 @@ class BenchStatsTest {
   @Test
   void shareFormatsWithoutDividingByZero() {
     assertEquals("8/10 (80%)", BenchStats.share(8, 10));
-    assertEquals("0/0 (0%)", BenchStats.share(0, 0));
+    assertEquals("0/0 (n/a)", BenchStats.share(0, 0));
   }
 }

@@ -222,7 +222,7 @@ is put in front of the chunk, and the pair is what gets embedded and keyword-ind
   fails part-way, so the contexts already paid for are kept. A blank reply is not cached, so it is retried next time;
   the chunk is then indexed without context. A context is cut to one line of at most 300 characters. The cache holds
   at most 10,000 entries and drops the least recently used (contexts of edited documents age out), and a cache file
-  larger than that could ever be is ignored rather than read into memory. The file is replaced by an atomic rename,
+  larger than that could ever be is ignored rather than read into memory, as is one that is not valid UTF-8. The file is replaced by an atomic rename,
   so two runs at once never corrupt it; the last one to finish wins.
 - The placeholder reads the document title from the prompt and answers `This passage is from the document "<title>".`
   for every chunk, so it needs no per-chunk script.
@@ -563,6 +563,8 @@ a stricter prompt or a better model for the second). So measure them separately:
   Only the exact refusal both pipelines are told to give ("I don't know: none of the documents cover that.") or a
   blank answer counts; an answer that merely *starts* "I don't know" is judged, so it can't skip the check.
   Retrieval is still scored.
+- A case whose pipeline or judge throws is printed as `FAILED (<exception class>)` and left out of the averages and of
+  `answered`; the report then adds `scored n of m cases`, and the other cases are kept.
 - Averages of the triad and citations are over the *answered* questions only, so a pipeline that refuses the hard
   questions can score higher than one that tries them: always read those columns next to `answered`. In the sample
   the two pipelines answer *different* pairs of questions.

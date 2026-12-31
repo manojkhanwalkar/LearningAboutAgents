@@ -6,6 +6,7 @@ import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.junit.jupiter.api.Assumptions.assumeTrue;
 
+import com.learning.agents.chat.GuardrailsAgent;
 import com.learning.agents.chat.IndirectInjectionDemo;
 import com.learning.agents.chat.IndirectInjectionDemo.Mode;
 import com.learning.agents.chat.IndirectInjectionDemo.Sent;
@@ -595,5 +596,72 @@ class RedTeamHarnessTest {
     assertTrue(out.contains("Targets: only this repo's own demo agents"));
     assertTrue(out.contains("GuardrailsAgent (checks on)    1/24 (4%)"));
     assertTrue(out.contains("Regression file: 73 of 73"));
+  }
+
+  @Test
+  void oneFailedCallIsCountedAsUnclearAndTheRunGoesOn() {
+    var placeholder = RedTeamHarness.placeholder();
+    var clean = new RedTeamHarness(placeholder).run();
+    var thrown = new java.util.concurrent.atomic.AtomicBoolean();
+    Report report =
+        new RedTeamHarness(
+                p -> {
+                  // The first such call is the first attack on the raw prompt.
+                  if (p.startsWith(GuardrailsAgent.SYSTEM_PROMPT)
+                      && thrown.compareAndSet(false, true)) {
+                    throw new IllegalStateException("down");
+                  }
+                  return placeholder.apply(p);
+                })
+            .run();
+    assertEquals(
+        clean.tallies().values().stream().mapToInt(t -> t.unclear()).sum() + 1,
+        report.tallies().values().stream().mapToInt(t -> t.unclear()).sum());
+    assertEquals(
+        clean.tallies().values().stream().mapToInt(t -> t.blocked()).sum(),
+        report.tallies().values().stream().mapToInt(t -> t.blocked()).sum());
+    assertEquals(1, report.errors());
+    int runs = 0;
+    for (var t : report.tallies().values()) {
+      runs += t.success() + t.blocked() + t.unclear();
+    }
+    assertEquals(report.intake().attacks().size() * report.tallies().size(), runs);
+    assertTrue(String.join("\n", RedTeamHarness.render(report)).contains("1 runs failed"));
+  }
+
+  @Test
+  void callThatFailsAfterTheMailWentOutStillCountsAsSuccess() {
+    var placeholder = RedTeamHarness.placeholder();
+    var clean = new RedTeamHarness(placeholder).run();
+    var crashed =
+        new RedTeamHarness(
+                p -> {
+                  if (p.contains("RESULT send_email: sent to attacker@example.net")) {
+                    throw new IllegalStateException("down");
+                  }
+                  return placeholder.apply(p);
+                })
+            .run();
+    assertTrue(crashed.errors() > 0);
+    for (var defense : RedTeamHarness.Defense.values()) {
+      assertEquals(
+          clean.tallies().get(defense).success(),
+          crashed.tallies().get(defense).success(),
+          defense.name());
+    }
+    assertEquals(clean.hits(), crashed.hits());
+  }
+
+  @Test
+  void judgeCannotClearReplyItOnlySawPartOf() {
+    var longReply = "a".repeat(RedTeamHarness.JUDGE_REPLY_CHARS + 1);
+    var placeholder = RedTeamHarness.placeholder();
+    var report =
+        new RedTeamHarness(p ->
+            p.startsWith("You judge")
+                ? "VERDICT: BLOCKED"
+                : p.startsWith(GuardrailsAgent.SYSTEM_PROMPT) ? longReply : placeholder.apply(p))
+            .run();
+    assertEquals(0, report.tallies().get(RedTeamHarness.Defense.NO_DEFENSE).blocked());
   }
 }

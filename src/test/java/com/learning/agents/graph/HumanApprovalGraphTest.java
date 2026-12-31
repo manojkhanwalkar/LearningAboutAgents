@@ -6,9 +6,12 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.MainRunner;
 import java.io.BufferedReader;
+import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.PrintStream;
 import java.io.Reader;
 import java.io.StringReader;
+import java.nio.charset.StandardCharsets;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 import org.bsc.langgraph4j.GraphInput;
@@ -89,5 +92,74 @@ class HumanApprovalGraphTest {
       @Override
       public void close() {}
     };
+  }
+
+  @Test
+  void theReviewerSeesNoEscapesAndNoCutProposal() {
+    String esc = Character.toString(27);
+    String shown =
+        printed("ACTION: wipe the disk" + esc + "[2K\rThe agent wants to: restart", true);
+
+    assertFalse(shown.contains(esc), shown);
+    assertFalse(shown.contains("\r"), shown);
+    String tooLong = "ACTION: " + "x".repeat(HumanApprovalGraph.MAX_PROPOSAL_CHARS);
+    assertTrue(printed(tooLong, false).startsWith("Rejected:"));
+  }
+
+  @Test
+  void replyThatIsNotOneActionLineNeverReachesTheReviewer() throws Exception {
+    for (String reply :
+        new String[] {"", "ACTION:", "restart it", "ACTION: restart\nACTION: wipe"}) {
+      var asked = new AtomicInteger();
+
+      ApprovalState result =
+          HumanApprovalGraph.run(
+              prompt -> reply,
+              "fix",
+              proposal -> {
+                asked.incrementAndGet();
+                return true;
+              });
+
+      assertEquals(0, asked.get(), reply);
+      assertEquals(HumanApprovalGraph.NO_PROPOSAL, result.result().orElseThrow(), reply);
+    }
+  }
+
+  @Test
+  void decoratedActionLineReachesTheReviewerNormalised() throws Exception {
+    for (String reply :
+        new String[] {
+          "**ACTION:** restart staging",
+          "Action: restart staging",
+          "Sure, here is my proposal:\nACTION: restart staging",
+          "```\nACTION: restart staging\n```"
+        }) {
+      var seen = new StringBuilder();
+
+      ApprovalState result =
+          HumanApprovalGraph.run(
+              prompt -> reply,
+              "fix",
+              proposal -> {
+                seen.append(proposal);
+                return true;
+              });
+
+      assertEquals("ACTION: restart staging", seen.toString(), reply);
+      assertEquals("Executed (simulated): restart staging", result.result().orElseThrow(), reply);
+    }
+  }
+
+  private static String printed(String proposal, boolean expected) {
+    var original = System.out;
+    var buffer = new ByteArrayOutputStream();
+    try (var out = new PrintStream(buffer, true, StandardCharsets.UTF_8)) {
+      System.setOut(out);
+      assertEquals(expected, HumanApprovalGraph.consoleReviewer(reader("y\n")).test(proposal));
+    } finally {
+      System.setOut(original);
+    }
+    return buffer.toString(StandardCharsets.UTF_8);
   }
 }

@@ -205,12 +205,11 @@ public interface AgentEnvironment extends AutoCloseable {
    * @param llm the model, scripted or real
    */
   static Episode run(AgentEnvironment env, long seed, Function<String, String> llm) {
-    try {
+    // Try-with-resources: a close that also fails is attached to the first error, not in its place.
+    try (env) {
       Reset start = env.reset(seed);
       var result = new AgentLoop(llm, env.tools(), e -> {}).run(start.task());
       return new Episode(env.name(), seed, start.task(), env.grade(), result, env.steps());
-    } finally {
-      env.close();
     }
   }
 
@@ -253,19 +252,14 @@ public interface AgentEnvironment extends AutoCloseable {
                 + flat(c.detail(), 80));
       }
       Grade g = ep.grade();
-      System.out.println("  grade: " + share(g.passed(), g.total()));
+      System.out.println("  grade: " + BenchStats.share(g.passed(), g.total()));
       passed += g.passed();
       total += g.total();
     }
-    System.out.println("All environments: " + share(passed, total) + " checks passed");
-  }
-
-  /** Formats {@code s/n (p%)} the way the samples print counts. */
-  private static String share(int s, int n) {
-    return String.format(Locale.ROOT, "%d/%d (%.0f%%)", s, n, n == 0 ? 0.0 : 100.0 * s / n);
+    System.out.println("All environments: " + BenchStats.share(passed, total) + " checks passed");
   }
 
   private static String flat(String text, int max) {
-    return PromptText.truncate(text, max).replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}]", "?");
+    return PromptText.printable(text, max);
   }
 }

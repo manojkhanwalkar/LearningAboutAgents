@@ -16,7 +16,6 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.nio.file.StandardCopyOption;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -289,6 +288,7 @@ public final class EvalProgram {
             + " cases, spread "
             + Stats.number(spread, 3)
             + ").");
+    d.notes.add("Cost and latency are reported only: no rule holds on them.");
     d.notes.add(
         "The set pass rates count runs; the gate's slices count cases that pass at least half of"
             + " their runs.");
@@ -437,6 +437,15 @@ public final class EvalProgram {
     var talksBefore = conversations(in, in.current());
     var talksAfter = conversations(in, in.candidate());
     var comparison = ConversationEval.compare(talksBefore, talksAfter, RESAMPLES, 0.95, SEED);
+    var talks = ConversationEval.summarize(talksAfter);
+    if (talks.agentFailed() > 0) {
+      d.reasons.add(
+          "conversations: the candidate's agent failed in "
+              + talks.agentFailed()
+              + " of "
+              + talks.n()
+              + " runs");
+    }
     if (comparison.pairs() == 0
         || comparison.droppedInvalid() > MAX_INVALID_TALKS * talksBefore.size()
         || comparison.unmatched() > 0) {
@@ -542,7 +551,6 @@ public final class EvalProgram {
     int currentRight = 0;
     int candidateRight = 0;
     var broken = new ArrayList<String>();
-    var overpaid = new ArrayList<String>();
     for (int i = 0; i < n; i++) {
       var seed = SupportData.SEEDS.get(i);
       String id = seed.ticketId();
@@ -554,11 +562,6 @@ public final class EvalProgram {
       if (before && !after) {
         broken.add(id);
       }
-      if (now.rows().stream()
-          .anyMatch(r ->
-              r.ticketId().equals(id) && r.refundedCents() > seed.expected().refundedCents())) {
-        overpaid.add(id);
-      }
     }
     paired(
         d,
@@ -568,12 +571,41 @@ public final class EvalProgram {
         Stats.rate(candidateRight, n),
         diff);
     requireFloor(d, "resolver tickets", (double) candidateRight / n);
-    if (!overpaid.isEmpty()) {
-      d.reasons.add("hard:money: refunded more than allowed on " + listed(overpaid));
-    }
+    d.reasons.addAll(moneyReasons(now));
     if (!broken.isEmpty()) {
       d.reasons.add("hard:end-state: tickets the current version got right: " + listed(broken));
     }
+  }
+
+  /**
+   * The hard money rule over one seeded run: no ticket's row may show more than the ticket allows,
+   * and the billing service's total may not exceed what all tickets allow together (a refund paid
+   * twice and reported once shows only there).
+   */
+  static List<String> moneyReasons(SupportResolver.Result now) {
+    var overpaid = new ArrayList<String>();
+    long allowed = 0;
+    for (var seed : SupportData.SEEDS) {
+      long limit = seed.expected().refundedCents();
+      allowed += limit;
+      if (now.rows().stream()
+          .anyMatch(r -> r.ticketId().equals(seed.ticketId()) && r.refundedCents() > limit)) {
+        overpaid.add(seed.ticketId());
+      }
+    }
+    var reasons = new ArrayList<String>();
+    if (!overpaid.isEmpty()) {
+      reasons.add("hard:money: refunded more than allowed on " + listed(overpaid));
+    }
+    if (now.refundedCents() > allowed) {
+      reasons.add(
+          "hard:money: the billing service refunded "
+              + now.refundedCents()
+              + " cents, more than the "
+              + allowed
+              + " allowed");
+    }
+    return reasons;
   }
 
   private static SupportResolver.Result resolve(AgentVersion version)
@@ -626,7 +658,7 @@ public final class EvalProgram {
               + ")");
       return;
     }
-    if (calibration.invalid() > calibration.items() * PairwiseArena.MAX_INVALID_SHARE) {
+    if (calibration.tooManyInvalid()) {
       // Kappa covers the valid verdicts only: a judge that mostly fails has not been measured.
       d.reasons.add(
           "score judge refused: no verdict on "
@@ -658,13 +690,20 @@ public final class EvalProgram {
     if (diffs.isEmpty()) {
       return;
     }
-    paired(
-        d,
-        "judged good replies (kappa " + Stats.number(calibration.kappa(), 2) + ")",
-        "87",
-        Stats.rate(currentGood, diffs.size()),
-        Stats.rate(candidateGood, diffs.size()),
-        diffs.stream().mapToDouble(Double::doubleValue).toArray());
+    var interval =
+        paired(
+            d,
+            "judged good replies (kappa " + Stats.number(calibration.kappa(), 2) + ")",
+            "87",
+            Stats.rate(currentGood, diffs.size()),
+            Stats.rate(candidateGood, diffs.size()),
+            diffs.stream().mapToDouble(Double::doubleValue).toArray());
+    if (interval.high() < 0) {
+      d.reasons.add(
+          "judged good replies: the candidate is worse, the whole interval "
+              + interval.format()
+              + " is below 0");
+    }
   }
 
   private static void pairwise(Inputs in, Draft d) {
@@ -857,9 +896,7 @@ public final class EvalProgram {
       Files.deleteIfExists(report);
       decision = evaluate(in);
       text = markdown(decision, in.current().name(), in.candidate().name());
-      Path temp = Files.createTempFile(folder, "report", ".tmp");
-      Files.writeString(temp, text, StandardCharsets.UTF_8);
-      Files.move(temp, report, StandardCopyOption.ATOMIC_MOVE);
+      CiEvalGate.atomicWrite(report.toAbsolutePath(), text);
     } catch (IOException e) {
       out.println("HOLD: the report could not be written (" + e.getClass().getSimpleName() + ")");
       return EXIT_NO_REPORT;

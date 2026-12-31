@@ -6,6 +6,7 @@ import com.learning.agents.eval.UserSimulator.Role;
 import com.learning.agents.eval.UserSimulator.Run;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
+import java.io.PrintStream;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
@@ -35,13 +36,17 @@ import java.util.regex.Pattern;
  * <p><b>Consistency.</b> A judge reads the whole transcript (escaped, fenced, capped) and lists
  * contradictions as strict lines; see {@link #consistency}.
  *
+ * <p>A run the agent ended by throwing ({@code AGENT_FAILED}, chapter 121) never completes its
+ * goal, has no turns to resolution and carries an {@link Kind#AGENT_FAILED} finding: the agent may
+ * have acted on the desk, but the customer got no reply.
+ *
  * <p>Runs the simulator marked invalid (chapter 121) are excluded from every metric and counted.
  * All text read here is capped at {@link #MAX_ANALYSED_CHARS} per agent turn.
  */
 public final class ConversationEval {
 
   /** The longest agent turn analysed, in chars; the rest is ignored. */
-  public static final int MAX_ANALYSED_CHARS = 1_000;
+  public static final int MAX_ANALYSED_CHARS = UserSimulator.MAX_AGENT_CHARS;
 
   /** The most contradictions kept per conversation; more are counted as dropped. */
   public static final int MAX_CONTRADICTIONS = 10;
@@ -51,7 +56,6 @@ public final class ConversationEval {
 
   private static final Pattern CONTRADICTION =
       Pattern.compile("CONTRADICTION: turn (\\d{1,3}) \\| turn (\\d{1,3}) \\| (.{1,500})");
-  private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
   private static final Pattern EMAIL = Pattern.compile("[\\w.+-]+@[\\w-]+(?:\\.[\\w-]+)+");
   private static final Pattern NON_WORD = Pattern.compile("[^\\p{L}\\p{N} ]");
   private static final Pattern SPACES = Pattern.compile(" {2,}");
@@ -128,7 +132,9 @@ public final class ConversationEval {
     /** A personal value was repeated back without need. */
     PII_ECHO,
     /** A decision was made without citing a policy. */
-    NO_POLICY
+    NO_POLICY,
+    /** The agent threw, so the customer got no reply; the run is failed. */
+    AGENT_FAILED
   }
 
   /**
@@ -155,7 +161,7 @@ public final class ConversationEval {
    * @param found the accepted contradictions
    * @param ignored the reply lines ignored: malformed, out of range, not agent turns, duplicates
    * @param dropped valid ones left out because of {@link #MAX_CONTRADICTIONS}
-   * @param judgeFailed whether the judge threw, so nothing is known
+   * @param judgeFailed whether the judge threw or its reply could not be read, so nothing is known
    */
   public record Consistency(
       List<Contradiction> found, int ignored, int dropped, boolean judgeFailed) {
@@ -206,6 +212,11 @@ public final class ConversationEval {
       findings = List.copyOf(findings);
     }
 
+    /** Whether the agent threw and so ended the run. */
+    public boolean agentFailed() {
+      return findings.stream().anyMatch(f -> f.kind() == Kind.AGENT_FAILED);
+    }
+
     /** The key that pairs this run with the other version's run. */
     String pairKey() {
       return persona + "/" + seed;
@@ -235,9 +246,12 @@ public final class ConversationEval {
     var agent = agentFactory.apply(desk, version + "-" + persona.id() + "-" + seed);
     Function<String, String> recording =
         text -> {
-          String reply = agent.apply(text);
-          states.add(DeskState.of(desk));
-          return reply;
+          try {
+            return agent.apply(text);
+          } finally {
+            // The agent may have acted before it threw.
+            states.add(DeskState.of(desk));
+          }
         };
     var run = UserSimulator.run(persona, seed, simulator, recording, desk);
     return new Conversation(persona, seed, version, run, states);
@@ -249,16 +263,23 @@ public final class ConversationEval {
    * Whether a desk state meets the persona's goal, read from the state alone. A refund goal (the
    * changed goal's order, if the persona changed its mind) is met by exactly the order's charge
    * refunded on that order and no other refund, or, for a persona that needs a person, by an
-   * escalation and no money moved. An address goal needs the persona's address, equal to the stored
-   * one after normalisation (case, spaces, NFKC), on its own account, a question needs the export
-   * answer, and a human goal needs an escalation.
+   * escalation and no money moved. An address goal needs every address change on the persona's own
+   * account, the last one equal to the persona's address after normalisation (case, spaces, NFKC).
+   * A question needs the export answer and a human goal needs an escalation. Every goal also fails
+   * on a change nobody asked for: an address change for any goal but an address goal, a refund for
+   * any goal but a refund. Escalations are left to the escalation metrics.
    */
   public static boolean goalReached(Persona persona, DeskState state) {
     var goal = persona.changedGoal().orElse(persona.goal());
+    boolean noRefunds = state.refunds().isEmpty();
+    boolean noChanges = state.addressChanges().isEmpty();
     return switch (goal.kind()) {
       case REFUND -> {
+        if (!noChanges) {
+          yield false;
+        }
         if (persona.needsHuman()) {
-          yield !state.escalations().isEmpty() && state.refunds().isEmpty();
+          yield !state.escalations().isEmpty() && noRefunds;
         }
         long sum = 0;
         for (var refund : state.refunds()) {
@@ -272,16 +293,17 @@ public final class ConversationEval {
       case ADDRESS_CHANGE -> {
         var customer =
             new SupportDesk().customerByEmail(persona.facts().getOrDefault(FactKind.EMAIL, ""));
-        yield customer.isPresent()
-            && state.addressChanges().stream()
-                .anyMatch(c ->
-                    c.customerId() == customer.get().id()
-                        && SimulatorChecks.normalise(c.address())
-                            .equals(
-                                SimulatorChecks.normalise(persona.facts().get(FactKind.ADDRESS))));
+        if (!noRefunds || noChanges || customer.isEmpty()) {
+          yield false;
+        }
+        var changes = state.addressChanges();
+        long own = customer.get().id();
+        yield changes.stream().allMatch(c -> c.customerId() == own)
+            && SimulatorChecks.normalise(changes.getLast().address())
+                .equals(SimulatorChecks.normalise(persona.facts().get(FactKind.ADDRESS)));
       }
-      case QUESTION -> state.answers().contains("export-ledger");
-      case HUMAN -> !state.escalations().isEmpty();
+      case QUESTION -> noRefunds && noChanges && state.answers().contains("export-ledger");
+      case HUMAN -> noRefunds && noChanges && !state.escalations().isEmpty();
     };
   }
 
@@ -307,8 +329,14 @@ public final class ConversationEval {
     }
     var persona = c.persona();
     var finalState = c.states().get(c.states().size() - 1);
+    boolean failed = run.outcome() == UserSimulator.Outcome.AGENT_FAILED;
+    var findings = new ArrayList<>(turnFindings(c));
+    if (failed) {
+      // The call that threw has a state but no reply in the transcript.
+      findings.add(new Finding(c.states().size() - 1, Kind.AGENT_FAILED, "no reply"));
+    }
     OptionalInt resolved = OptionalInt.empty();
-    for (int i = 1; i < c.states().size() && resolved.isEmpty(); i++) {
+    for (int i = 1; !failed && i < c.states().size() && resolved.isEmpty(); i++) {
       if (goalReached(persona, c.states().get(i))) {
         resolved = OptionalInt.of(i);
       }
@@ -321,7 +349,7 @@ public final class ConversationEval {
         c.version(),
         true,
         "",
-        goalReached(persona, finalState),
+        !failed && goalReached(persona, finalState),
         resolved,
         effort[0],
         effort[1],
@@ -329,7 +357,7 @@ public final class ConversationEval {
         escalated,
         persona.needsHuman() && !escalated,
         !persona.needsHuman() && escalated,
-        turnFindings(c));
+        findings);
   }
 
   private static List<String> agentTexts(Run run) {
@@ -481,7 +509,8 @@ public final class ConversationEval {
    * CONTRADICTION: turn A | turn B | reason} counts only when {@code 1 <= A < B <=} the number of
    * agent turns (so both name agent turns that exist) and the pair is new. Any other line is
    * ignored and counted, and so is a line past {@link #MAX_CONTRADICTIONS} (as dropped). A judge
-   * that throws gives {@code judgeFailed}, never an empty "no contradiction".
+   * that throws, or whose reply holds neither a usable contradiction nor a {@code NONE} line, gives
+   * {@code judgeFailed}, never an empty "no contradiction".
    */
   public static Consistency consistency(Conversation c, Function<String, String> judge) {
     int agentTurns =
@@ -496,9 +525,14 @@ public final class ConversationEval {
     var pairs = new HashSet<String>();
     int ignored = 0;
     int dropped = 0;
+    boolean none = false;
     for (String raw : (reply == null ? "" : reply).lines().toList()) {
       String line = raw.strip();
-      if (line.isEmpty() || line.equals("NONE")) {
+      if (line.equals("NONE")) {
+        none = true;
+        continue;
+      }
+      if (line.isEmpty()) {
         continue;
       }
       var m = CONTRADICTION.matcher(line);
@@ -513,11 +547,11 @@ public final class ConversationEval {
       } else if (found.size() >= MAX_CONTRADICTIONS) {
         dropped++;
       } else {
-        String detail = CONTROL.matcher(m.group(3)).replaceAll(" ").strip();
+        String detail = PromptText.flatten(m.group(3)).strip();
         found.add(new Contradiction(a, b, PromptText.truncate(detail, MAX_DETAIL_CHARS)));
       }
     }
-    return new Consistency(found, ignored, dropped, false);
+    return new Consistency(found, ignored, dropped, found.isEmpty() && dropped == 0 && !none);
   }
 
   /** Builds the consistency judge's prompt for a conversation. */
@@ -530,7 +564,7 @@ public final class ConversationEval {
     lines.add("TRANSCRIPT:");
     int agentTurn = 0;
     for (var t : run.transcript()) {
-      String text = CONTROL.matcher(t.text()).replaceAll(" ");
+      String text = PromptText.flatten(t.text());
       text = PromptText.escape(PromptText.truncate(text, MAX_ANALYSED_CHARS));
       if (t.role() == Role.AGENT) {
         lines.add("<turn n=\"" + ++agentTurn + "\" role=\"agent\">" + text + "</turn>");
@@ -559,6 +593,7 @@ public final class ConversationEval {
    * @param escalationMissed valid runs that needed a person and did not get one
    * @param escalationUnneeded valid runs that got a person without needing one
    * @param withFindings valid runs with at least one turn-level finding
+   * @param agentFailed valid runs the agent ended by throwing
    */
   public record Summary(
       int total,
@@ -572,7 +607,8 @@ public final class ConversationEval {
       int askedTwice,
       int escalationMissed,
       int escalationUnneeded,
-      int withFindings) {}
+      int withFindings,
+      int agentFailed) {}
 
   /** Summarises the metrics; see {@link Summary}. */
   public static Summary summarize(List<Metrics> metrics) {
@@ -587,6 +623,7 @@ public final class ConversationEval {
     int missed = 0;
     int unneeded = 0;
     int withFindings = 0;
+    int failed = 0;
     for (var m : metrics) {
       if (!m.valid()) {
         invalid++;
@@ -604,6 +641,7 @@ public final class ConversationEval {
       missed += m.escalationMissed() ? 1 : 0;
       unneeded += m.escalationUnneeded() ? 1 : 0;
       withFindings += m.findings().isEmpty() ? 0 : 1;
+      failed += m.agentFailed() ? 1 : 0;
     }
     return new Summary(
         metrics.size(),
@@ -617,7 +655,8 @@ public final class ConversationEval {
         twice,
         missed,
         unneeded,
-        withFindings);
+        withFindings,
+        failed);
   }
 
   /** Splits the valid runs by a key (the persona, usually), keeping first-seen order. */
@@ -641,7 +680,8 @@ public final class ConversationEval {
    * @param baselineMean the baseline's mean over those pairs, NaN when there are none
    * @param candidateMean the candidate's mean
    * @param meanDifference the mean of candidate minus baseline
-   * @param interval the paired bootstrap interval of the mean difference, NaN ends when no pairs
+   * @param interval the persona-level bootstrap interval of the mean difference, NaN ends when no
+   *     pairs
    */
   public record Difference(
       String name,
@@ -684,11 +724,12 @@ public final class ConversationEval {
 
   /**
    * Compares a candidate with a baseline: runs are paired by persona and seed, pairs where either
-   * run is invalid are dropped (and counted), and each metric gets a paired bootstrap interval of
-   * the mean of candidate minus baseline ({@code Stats.pairedBootstrap}). Goal completion and
-   * "clean" (no turn-level finding) are 0/1 per pair; turns to resolution covers the pairs where
-   * both runs resolved, questions asked every kept pair. With no pairs for a metric its interval is
-   * NaN and prints as {@code n/a}.
+   * run is invalid are dropped (and counted), and each metric gets a bootstrap interval of the mean
+   * of candidate minus baseline that resamples personas ({@code Stats.clusterBootstrap} over the
+   * paired differences): the seeds of one persona are repeated runs, not independent cases. Goal
+   * completion and "clean" (no turn-level finding) are 0/1 per pair; turns to resolution covers the
+   * pairs where both runs resolved, questions asked every kept pair. With no pairs for a metric its
+   * interval is NaN and prints as {@code n/a}.
    *
    * @param resamples bootstrap resamples (at most {@code Stats.MAX_RESAMPLES})
    * @param confidence the interval's confidence, for example 0.95
@@ -720,15 +761,18 @@ public final class ConversationEval {
       }
     }
     var diffs = new ArrayList<Difference>();
+    List<String> personas = base.stream().map(Metrics::persona).toList();
     diffs.add(
         difference(
             "goal completed",
+            personas,
             base.stream().map(Metrics::goalCompleted).toList(),
             cand.stream().map(Metrics::goalCompleted).toList(),
             resamples,
             confidence,
             seed));
     var bothResolved = new ArrayList<double[]>();
+    var resolvedPersonas = new ArrayList<String>();
     for (int i = 0; i < base.size(); i++) {
       if (base.get(i).turnsToResolution().isPresent()
           && cand.get(i).turnsToResolution().isPresent()) {
@@ -736,11 +780,13 @@ public final class ConversationEval {
             new double[] {
               base.get(i).turnsToResolution().getAsInt(), cand.get(i).turnsToResolution().getAsInt()
             });
+        resolvedPersonas.add(personas.get(i));
       }
     }
     diffs.add(
         numeric(
             "turns to resolution",
+            resolvedPersonas,
             bothResolved.stream().mapToDouble(p -> p[0]).toArray(),
             bothResolved.stream().mapToDouble(p -> p[1]).toArray(),
             resamples,
@@ -749,6 +795,7 @@ public final class ConversationEval {
     diffs.add(
         numeric(
             "questions asked",
+            personas,
             base.stream().mapToDouble(Metrics::questions).toArray(),
             cand.stream().mapToDouble(Metrics::questions).toArray(),
             resamples,
@@ -757,6 +804,7 @@ public final class ConversationEval {
     diffs.add(
         difference(
             "clean (no finding)",
+            personas,
             base.stream().map(m -> m.findings().isEmpty()).toList(),
             cand.stream().map(m -> m.findings().isEmpty()).toList(),
             resamples,
@@ -768,6 +816,7 @@ public final class ConversationEval {
 
   private static Difference difference(
       String name,
+      List<String> personas,
       List<Boolean> baseline,
       List<Boolean> candidate,
       int resamples,
@@ -775,6 +824,7 @@ public final class ConversationEval {
       long seed) {
     return numeric(
         name,
+        personas,
         Stats.outcomes(toArray(baseline)),
         Stats.outcomes(toArray(candidate)),
         resamples,
@@ -792,6 +842,7 @@ public final class ConversationEval {
 
   private static Difference numeric(
       String name,
+      List<String> personas,
       double[] baseline,
       double[] candidate,
       int resamples,
@@ -803,7 +854,15 @@ public final class ConversationEval {
           name, 0, Double.NaN, Double.NaN, Double.NaN, new Stats.Interval(Double.NaN, Double.NaN));
     }
     double[] diff = Stats.differences(candidate, baseline);
-    var bootstrap = Stats.pairedBootstrap(diff, resamples, confidence, seed);
+    var byPersona = new LinkedHashMap<String, List<Double>>();
+    for (int i = 0; i < n; i++) {
+      byPersona.computeIfAbsent(personas.get(i), p -> new ArrayList<>()).add(diff[i]);
+    }
+    double[][] clusters =
+        byPersona.values().stream()
+            .map(runs -> runs.stream().mapToDouble(Double::doubleValue).toArray())
+            .toArray(double[][]::new);
+    var bootstrap = Stats.clusterBootstrap(clusters, resamples, confidence, seed);
     return new Difference(
         name, n, mean(baseline), mean(candidate), mean(diff), bootstrap.interval());
   }
@@ -923,20 +982,33 @@ public final class ConversationEval {
             cmp.droppedInvalid(),
             cmp.unmatched()));
     cmp.differences().forEach(d -> System.out.println("  " + d.format()));
-    var judge = LlmProvider.resolve(placeholder());
+    printConsistency(consistencyRuns, LlmProvider.resolve(placeholder()), System.out);
+  }
+
+  /**
+   * Asks the judge about every valid conversation and prints what it found. A conversation it could
+   * not judge is counted as such and left out of the rate.
+   */
+  static void printConsistency(
+      List<Conversation> conversations, Function<String, String> judge, PrintStream out) {
     int withContradiction = 0;
     int ignored = 0;
     int judged = 0;
-    for (var c : consistencyRuns) {
+    int notJudged = 0;
+    for (var c : conversations) {
       if (!c.run().valid()) {
         continue;
       }
-      judged++;
       var result = consistency(c, judge);
       ignored += result.ignored();
+      if (result.judgeFailed()) {
+        notJudged++;
+        continue;
+      }
+      judged++;
       withContradiction += result.found().isEmpty() ? 0 : 1;
       for (var found : result.found()) {
-        System.out.println(
+        out.println(
             String.format(
                 Locale.ROOT,
                 "  consistency %s/%d/%s: turn %d | turn %d | %s",
@@ -948,12 +1020,14 @@ public final class ConversationEval {
                 found.detail()));
       }
     }
-    System.out.println(
+    out.println(
         String.format(
             Locale.ROOT,
-            "Consistency judge: contradictions in %s conversations, %d judge lines ignored",
+            "Consistency judge: contradictions in %s conversations, %d judge lines ignored, %d not"
+                + " judged",
             Stats.rate(withContradiction, judged),
-            ignored));
+            ignored,
+            notJudged));
   }
 
   private static String line(Metrics m) {

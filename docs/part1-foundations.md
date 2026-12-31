@@ -133,6 +133,8 @@ repeats until the model writes a **Final Answer**. It works with any instruction
 **How the sample does it.**
 - The `reason` node sends the question, the tool list and the whole transcript so far.
 - The reply is parsed with regexes for `Thought:`, `Action: tool[input]` and `Final Answer:`.
+- An action written before a final answer wins. An action that already ran without an error, restated with a final answer,
+  gives that answer, but not the one that was written before the action ran.
 - The `act` node looks up the tool in `ReActTools` and appends `Observation: <result>`. The tools are `lookup` (a
   small fact table) and `calculate` (one `+ - * /` operation in `BigDecimal`; division is rounded).
 - Two defences against real model behaviour:
@@ -196,7 +198,7 @@ than a single call gives.
 
 **How the sample does it.** Two nodes, `writer` and `reviewer`, share a `WriterState`. The reviewer replies with
 exactly `APPROVED` or with feedback. The conditional edge after `reviewer` calls `isDone(state)`, which is true when
-the feedback starts with `APPROVED` or `MAX_REVISIONS` (2) drafts have been written. If it is false, the graph goes
+the feedback's first line is `APPROVED` (a remark after `.` or `!` is fine, a condition such as "but" is not) or `MAX_REVISIONS` (2) drafts have been written. If it is false, the graph goes
 back to `writer`, whose prompt now includes the feedback.
 
 ```

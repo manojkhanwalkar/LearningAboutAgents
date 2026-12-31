@@ -505,6 +505,7 @@ public final class AnnotationWorkflow {
    * labellers, so a reader could not tell), and, where they differ, a ruling that equals one of
    * them (the format allows no third score). With {@code repeatSingle} an answer with one score is
    * written with it as both annotators: the agreement in such a file is then not a measurement.
+   * With three scores, the first and the first one that differs from it are written.
    */
   public static Export export(
       Plan plan,
@@ -534,7 +535,9 @@ public final class AnnotationWorkflow {
           break;
         }
         int first = values.get(0);
-        int second = values.size() > 1 ? values.get(1) : first;
+        // With three scores, one that differs is written, so a disagreement is never exported as
+        // agreement.
+        int second = values.stream().filter(v -> v != first).findFirst().orElse(first);
         int adjudicated = first;
         if (values.stream().distinct().count() > 1) {
           Ruling ruling = rulings.get(item);
@@ -843,15 +846,16 @@ public final class AnnotationWorkflow {
   }
 
   /** Returns the screens of the disputes: the answer and the scores given, without names. */
-  private static List<AnnotationConsole.Screen> rulingScreens(
-      List<Dispute> disputes, List<LabCase> cases) {
+  static List<AnnotationConsole.Screen> rulingScreens(List<Dispute> disputes, List<LabCase> cases) {
     var screens = screens(disputes.stream().map(Dispute::item).toList(), cases);
     var result = new ArrayList<AnnotationConsole.Screen>();
     for (int i = 0; i < screens.size(); i++) {
       var s = screens.get(i);
       Dispute d = disputes.get(i);
-      String answer = "(scores given: " + d.scores().values() + ") " + s.answer();
-      result.add(new AnnotationConsole.Screen(ruledKey(d), s.question(), s.context(), answer));
+      String heading = "(scores given: " + d.scores().values() + ")";
+      result.add(
+          new AnnotationConsole.Screen(
+              ruledKey(d), s.question(), s.context(), s.answer(), heading));
     }
     return result;
   }

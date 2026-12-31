@@ -92,7 +92,7 @@ public final class IncidentDrill {
   public static final long MIN_TICKETS = 20;
 
   private static final Pattern ID = Pattern.compile("[A-Za-z0-9][A-Za-z0-9._:-]{0,39}");
-  private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}&&[^\\n]]+");
+  private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}&&[^\\n]]+");
   private static final Pattern EVENT_REF = Pattern.compile("\\[E(\\d{1,3})\\]");
   private static final String BAD_LAYER = "When a customer says thanks, confirm the refund again.";
 
@@ -168,8 +168,10 @@ public final class IncidentDrill {
   /** A feature flag per tool; thread-safe, checked at the point of action. */
   public static final class KillSwitch {
     private final Clock clock;
-    private final Map<String, String> tripped = new java.util.concurrent.ConcurrentHashMap<>();
-    private final Map<String, Instant> trippedAt = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, Trip> tripped = new java.util.concurrent.ConcurrentHashMap<>();
+
+    /** Why and when a tool was disabled: one value, so a reset removes both together. */
+    private record Trip(String reason, Instant at) {}
 
     /** Creates a switch that stamps trips with {@code clock}. */
     public KillSwitch(Clock clock) {
@@ -190,8 +192,7 @@ public final class IncidentDrill {
       }
       String why = reason == null ? "" : PromptText.truncate(reason, 200);
       Instant now = clock.instant();
-      tripped.putIfAbsent(tool, why);
-      return trippedAt.computeIfAbsent(tool, k -> now);
+      return tripped.computeIfAbsent(tool, k -> new Trip(why, now)).at();
     }
 
     /** Whether the tool is disabled right now. */
@@ -202,17 +203,16 @@ public final class IncidentDrill {
     /** Enables the tool again (a person's decision, never automatic). */
     public void reset(String tool) {
       tripped.remove(tool);
-      trippedAt.remove(tool);
     }
 
     /** When the tool was tripped, or empty if it is enabled. */
     public Optional<Instant> trippedAt(String tool) {
-      return Optional.ofNullable(trippedAt.get(tool));
+      return Optional.ofNullable(tripped.get(tool)).map(Trip::at);
     }
 
     /** The reason recorded when the tool was tripped, or empty. */
     public Optional<String> reason(String tool) {
-      return Optional.ofNullable(tripped.get(tool));
+      return Optional.ofNullable(tripped.get(tool)).map(Trip::reason);
     }
   }
 
@@ -797,11 +797,16 @@ public final class IncidentDrill {
    * be found.
    *
    * @return the duplicates, ordered by ticket id
-   * @throws IllegalStateException if the bad config was never rolled out
+   * @throws IllegalStateException if the bad config was never rolled out, or if the trace log
+   *     dropped events, because a shorter list would look complete and miss customers
    */
   public List<Duplicate> blastRadius() {
     if (incidentStart == null) {
       throw new IllegalStateException("no incident to query");
+    }
+    if (traces.dropped() > 0) {
+      throw new IllegalStateException(
+          "the blast radius would be incomplete: " + traces.dropped() + " events were dropped");
     }
     return traces.duplicates(incidentStart, clock.instant());
   }
@@ -922,10 +927,11 @@ public final class IncidentDrill {
     clock.advance(Duration.ofMinutes(5));
     Instant windowEnd = clock.instant();
     var duplicates = drill.blastRadius();
+    var first = firstDuplicate(drill.traces.events(), duplicates);
     drill.note(
-        drill.firstDuplicateTime(duplicates),
+        first.map(RefundEvent::at).orElse(windowEnd),
         "first duplicate refund issued (ticket "
-            + (duplicates.isEmpty() ? "none" : duplicates.get(0).ticketId())
+            + first.map(RefundEvent::ticketId).orElse("none")
             + ")");
     drill.note("blast radius: " + duplicates.size() + " tickets refunded more than once");
     lines.add("Blast radius, window " + drill.incidentStart + " to " + windowEnd + ":");
@@ -979,20 +985,22 @@ public final class IncidentDrill {
         List.copyOf(lines), events, duplicates, drill.badHash, drill.rollout.stable(), postmortem);
   }
 
-  private Instant firstDuplicateTime(List<Duplicate> duplicates) {
+  /** The earliest second refund of a duplicated ticket. */
+  static Optional<RefundEvent> firstDuplicate(
+      List<RefundEvent> events, List<Duplicate> duplicates) {
     var ids = new LinkedHashSet<String>();
     duplicates.forEach(d -> ids.add(d.ticketId()));
     var counts = new java.util.HashMap<String, Integer>();
-    Instant first = null;
-    for (RefundEvent e : traces.events()) {
+    RefundEvent first = null;
+    for (RefundEvent e : events) {
       if (e.outcome() == Outcome.ISSUED
           && ids.contains(e.ticketId())
           && counts.merge(e.ticketId(), 1, Integer::sum) == 2
-          && (first == null || e.at().isBefore(first))) {
-        first = e.at();
+          && (first == null || e.at().isBefore(first.at()))) {
+        first = e;
       }
     }
-    return first == null ? clock.instant() : first;
+    return Optional.ofNullable(first);
   }
 
   /**

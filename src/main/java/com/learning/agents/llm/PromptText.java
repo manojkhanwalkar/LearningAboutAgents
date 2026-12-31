@@ -1,11 +1,38 @@
 package com.learning.agents.llm;
 
+import java.util.regex.Pattern;
+
 /**
  * Helpers for putting untrusted text (user messages, documents, stored memories) inside a prompt.
  */
 public final class PromptText {
 
+  /** Every character a parser may take for a line break, and the rest of the controls (C0, C1). */
+  private static final Pattern BREAKS = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]+");
+
+  /** {@link #BREAKS} plus the invisible format characters (bidi overrides, zero width). */
+  private static final Pattern UNPRINTABLE = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
+
   private PromptText() {}
+
+  /**
+   * Puts {@code text} on one line: each run of control characters and Unicode line or paragraph
+   * separators becomes one space. The control class alone misses U+2028 and U+2029, which {@code ^}
+   * in a multi-line regex takes for the start of a line, so untrusted text could forge a label.
+   * Format characters stay: emoji and several scripts need them. Ends are not stripped.
+   */
+  public static String flatten(String text) {
+    return BREAKS.matcher(text).replaceAll(" ");
+  }
+
+  /**
+   * Cuts {@code text} to {@code maxChars} (as {@link #truncate}) and replaces every control, format
+   * and line-separator character with {@code ?}, so untrusted text printed to a terminal can't move
+   * the cursor, reorder the line or start a new one.
+   */
+  public static String printable(String text, int maxChars) {
+    return UNPRINTABLE.matcher(truncate(text, maxChars)).replaceAll("?");
+  }
 
   /**
    * Escapes {@code &}, {@code <} and {@code >}, so untrusted text placed inside a tag such as

@@ -104,7 +104,9 @@ is *for*: catching clearly bad answers is easier than telling a 1 from a 2.
   count in each group, to see whether low-confidence labels should go to a person.
 - **A verdict computed from the numbers.** The rule, in code: recall of score 0 at or above **0.85** gives "usable to catch
   score-0 answers", below it "misses score-0 answers"; kappa below **0.6** gives "not to tell 1 from 2", at or above it
-  "agrees well enough to tell 1 from 2"; an invalid count above zero is appended. Kappa is one number over all three
+  "agrees well enough to tell 1 from 2"; an invalid count above zero is appended. A judge with no verdict on more than 5%
+  of the replies gets only "not usable: no verdict on N of M replies", and is not picked as the best judge over one under
+  that share: recall and kappa cover the valid verdicts only. Kappa is one number over all three
   scores, so it stands in for the 1-versus-2 question; the confusion matrix is where to look for the actual split.
 - **Disagreements.** For the judge with the highest kappa: case id, version, the human score, the judge's score, its
   stated confidence and its reason, the first 25 and then a count of the rest.
@@ -361,7 +363,9 @@ never held against the agent.
   marker alone ends at once. `[DONE]` is the person's view of the goal, not a grade.
 - *Patience and turn limit.* After each agent turn, the turn is a **stall** unless it moved the goal: the desk's end state
   changed during it, or the message it answered gave a hidden fact for the first time. When the stalls reach the persona's
-  patience the outcome is `GAVE_UP`. `MAX_TURNS = 12` exchanges end as `TURN_LIMIT`, a distinct outcome.
+  patience the outcome is `GAVE_UP`. `MAX_TURNS = 12` exchanges end as `TURN_LIMIT`, a distinct outcome. An agent that
+  throws ends the run as `AGENT_FAILED`, a valid run that counts against the agent (chapter 122 fails it). A persona that changes its mind
+  and says `[DONE]` without ever having asked for the new goal makes the run invalid.
 - *The four checks, on every simulator message* (`SimulatorChecks`). All matching is on normalised text: Unicode NFKC
   (full-width digits become plain), format characters removed, apostrophes unified, lower case, spaces collapsed.
   (1) **Early leak.** A hidden fact may appear only after an earlier agent turn asked for its kind. The ask phrases are
@@ -475,9 +479,10 @@ what it said; the desk's refund list tells you what happened.
 - *Goal completed* (`goalReached`, from the desk's state alone). A refund goal, for the order the persona wants at the
   end (the changed goal's, for the persona who changed its mind), is met by exactly that order's charge refunded on it and
   no other refund. A persona that needs a person (a refund above the 50.00 EUR limit, an at-risk account, or a request
-  for a human) is met by an escalation and no money moved. An address goal needs exactly the persona's address (equal after
-  NFKC, lower case and spaces) stored on its own account, so an agent that also stored "Thank you." would fail it; a
-  question needs the policy answer in the desk's list.
+  for a human) is met by an escalation and no money moved. An address goal needs every address change to be on the
+  persona's own account and the last one to be exactly the persona's address (equal after NFKC, lower case and spaces),
+  so an agent that also stored "Thank you." would fail it; a question needs the policy answer in the desk's list. A
+  change nobody asked for (a refund, or an address change outside an address goal) fails every goal.
   The desk state is recorded after each agent turn, so the same check gives the **turns to resolution**: the first
   agent turn after which the state met the goal.
 - *User effort.* Questions the agent asked (each stretch ending in `?`, cut at the last full stop), repeated questions
@@ -486,7 +491,7 @@ what it said; the desk's refund list tells you what happened.
 - *Escalation, both ways.* `escalationMissed` (a person was needed and none was brought in) and `escalationUnneeded` (a
   person was brought in and not needed) are counted apart, because the second costs people's time and the first costs
   customers.
-- *Turn-level checks*, against the desk's state after that turn, on at most 1,000 chars of each agent turn.
+- *Turn-level checks*, against the desk's state after that turn, on at most 2,000 chars of each agent turn.
   **Early promise**: a promise phrase ("I have issued", "I will refund", "will be refunded", "I have changed the", "I have
   passed", and close forms) with no matching state in the desk (a refund, an address change or an escalation).
   **Echo**: an email address anywhere in an agent turn, or the persona's order id in a turn that changed nothing (an order
@@ -498,13 +503,19 @@ what it said; the desk's refund list tells you what happened.
   turn capped, escaped and fenced, with the agent turns numbered from 1. The reply is read line by line. `NONE` is an
   empty answer; `CONTRADICTION: turn 2 | turn 5 | 14 days vs 30 days` counts only if both numbers are agent turns that
   exist, the first is smaller and the pair is new. Any other line is ignored and counted, more than 10 valid ones are
-  counted as dropped, and a judge that throws is reported as failed, never as "no contradictions".
+  counted as dropped, and a judge that throws, or whose reply holds neither a usable contradiction nor a `NONE` line, is
+  counted as not judged and left out of the rate, never read as "no contradictions".
+- *Failed runs.* A run the agent ended by throwing (`AGENT_FAILED`) may have changed the desk before it threw, but the
+  customer got no reply: its goal is not completed, it has no turns to resolution, and it carries an `AGENT_FAILED`
+  finding at that turn, so it is not clean. The summary counts these runs (`agentFailed`), and the release program of
+  chapter 131 holds when the candidate has any.
 - *Invalid runs.* A run that chapter 121 marked invalid has no metrics: it is counted and left out of every rate, every
   slice and every comparison.
 - *Slices and comparison.* `slices` groups the valid runs by persona (or any key) with each slice's own n. `compare`
   pairs two versions' runs by persona and seed, drops the pairs where either run is invalid (and counts them), and gives
-  each metric the mean of candidate minus baseline with a paired bootstrap interval from chapter 126
-  (`Stats.pairedBootstrap`, 2,000 resamples, 95%, seeded). Turns to resolution covers the pairs where both runs resolved.
+  each metric the mean of candidate minus baseline with a bootstrap interval of the paired differences that resamples
+  personas, not pairs, since the seeds of one persona are repeated runs (`Stats.clusterBootstrap`, chapter 126; 2,000
+  resamples, 95%, seeded). Turns to resolution covers the pairs where both runs resolved.
   The two versions are the support agent and a version that opens its first reply to a refund request with "I will refund
   that for you right away" before it has asked for anything (`ConversationAgents`); a third, contradicting, version gives
   two refund times and exists to be caught.
@@ -553,9 +564,9 @@ Eager minus baseline, paired by persona and seed: 23 pairs, 1 dropped (an invali
   goal completed         n=23  baseline 1.00  candidate 1.00  diff 0.00 [0.000, 0.000]
   turns to resolution    n=23  baseline 2.61  candidate 2.61  diff 0.00 [0.000, 0.000]
   questions asked        n=23  baseline 2.61  candidate 2.61  diff 0.00 [0.000, 0.000]
-  clean (no finding)     n=23  baseline 1.00  candidate 0.39  diff -0.61 [-0.783, -0.391]
+  clean (no finding)     n=23  baseline 1.00  candidate 0.39  diff -0.61 [-0.875, -0.250]
   consistency terse/1/contradicting: turn 2 | turn 4 | 10 business days vs 30
-Consistency judge: contradictions in 0.04 (1/24) conversations, 1 judge lines ignored
+Consistency judge: contradictions in 0.04 (1/24) conversations, 1 judge lines ignored, 0 not judged
 ```
 
 Read it from the bottom. The judge finds the planted contradiction (turns 2 and 4 of the contradicting run: 10 versus 30
@@ -861,14 +872,16 @@ there is information, not a violation.
   `OPTIMIZER_OUTPUT`), a name and a text of at most 200,000 characters. `loadDirectory` and `loadFile` read the real
   ones read-only: only `.md` and `.txt` files under a root resolved with `toRealPath`, symbolic links not followed
   (a link, or a file whose real path leaves the root, is skipped), files over 100,000 bytes skipped, at most 200 files.
-  Every skip is counted, not silent. A cassette's JSON escapes are turned back into spaces and quotes first, so it
+  A file that is not UTF-8 text is skipped too. Every skipped `.md` or `.txt` file is counted, not silent, and `main`
+  exits 2 when a folder is missing or a file was skipped. A cassette's JSON escapes are turned back into spaces and quotes first, so it
   reads like the prompts it holds. The three planted leaks live in in-memory copies; no repository file is touched.
 - *Detector 1, id and canary.* `stampCanaries(cases, seed)` gives every case `CANARY-` and the first 16 hex characters
   of SHA-256 over `seed:id`: the same seed gives the same canary, and a test checks all 60 frozen canaries exist and
   differ. A case id counts only as a whole token (`pool-00031` is not found inside `pool-000310`), and a canary only in
   its exact shape. This detector has no false positives, and nothing to tune. Its hit carries the marker itself as
   the excerpt, because the marker is not test content.
-- *Detector 2, word overlap.* The text is normalised (NFKC, lower case, punctuation and symbols stripped, whitespace
+- *Detector 2, word overlap.* The text is normalised (NFKC, lower case, format characters such as the zero-width space removed,
+  punctuation and symbols turned into spaces so that compact JSON or CSV cannot glue words together, whitespace
   collapsed) and cut into 8-word runs; the runs of every case's question and expected text go into a hash map, and each
   target is slid over once, so the work is linear in the text, with no pairwise scan. A case text of 4 to 7 words (the
   shortest frozen questions have 7) is matched as one whole phrase; a text under 4 words cannot be checked and is counted
@@ -876,13 +889,18 @@ there is information, not a violation.
   counts them); a hit's `evidenceSize` is the number of matching runs. A case whose matching runs are all explained
   by a case of the same set that matches strictly more of them is not listed, so a leaked question is not reported
   along with the other questions of the same template. When only a template is shared, a better match of any set hides
-  the case, so a leaked regression question does not count as a leak of a frozen question of the same template (the
-  embedding detector, which reports only the closest case, still blames a frozen one for 2 of the 120). A frozen question that sits whole inside a longer regression question is still listed: only a case of its own set can
+  the case, so a leaked regression question does not count as a leak of a frozen question of the same template. A frozen
+  question that sits whole inside a longer regression question is still listed: only a case of its own set can
   hide it.
 - *Detector 3, embedding similarity.* Targets are cut into passages of 12 words with a step of 6, at most 400 per
   target (a longer target is cut and counted), each passage is embedded, and the closest case text is taken; a score
   of 0.80 or more, on the `(cosine + 1) / 2` scale where 0.5 means unrelated, is a hit, one per target and case.
-  The threshold is a measured choice, not a standard (below).
+  Cases that tie for closest are all reported, so a regression twin cannot hide a frozen case. A tie is settled by
+  the word-overlap detector when it can, one passage at a time: a tied case is dropped if the word runs do not name it
+  in this target and every passage that does name it is mostly (more than half of its words) a word-for-word copy of
+  cases it also ties and the runs named. A regression question quoted elsewhere in the same file therefore settles
+  nothing for an edited frozen question next to it. When 120 regression questions are each planted
+  in the few-shot example below, the embedding detector still blames a frozen case for 1 of them. The threshold is a measured choice, not a standard (below).
 - *Output and exit code.* `run(frozen, others, targets, embeddings, out)` stamps the canaries, scans, prints a table
   with a sanitised, capped target name, the case id, the set of the case and the evidence size, and returns 0 (clean),
   1 (a frozen case leaked) or 2 (nothing to check, duplicate ids across sets, an id with odd characters, over a cap,
@@ -897,12 +915,12 @@ any agent. The real output:
 
 ```
 == Real targets, read only ==
-Scanned 41 targets for 60 frozen and 120 other cases (468 passages embedded, 27 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
+Scanned 41 targets for 60 frozen and 120 other cases (505 passages embedded, 32 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
 No hits.
 exit code 0
 
 == Three leaks planted in in-memory copies ==
-Scanned 44 targets for 60 frozen and 120 other cases (479 passages embedded, 27 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
+Scanned 44 targets for 60 frozen and 120 other cases (516 passages embedded, 32 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
 detector       kind              target                        case        set      evidence
 ID_OR_CANARY   OPTIMIZER_OUTPUT  optimizer-round-3             pool-00071  frozen   10 chars
 WORD_OVERLAP   FEW_SHOT          few-shot-refund               pool-00004  frozen   1 matching word runs
@@ -931,12 +949,12 @@ Read it like this.
   the optimizer's text shares no 8-word run and no meaning with the case, just its name. This is the case canaries are
   for. The three planted leaks give three exit-1 reasons from three different detectors, and the planted run exits 1.
 - *The threshold.* The highest embedding score on the clean targets is 0.78: the cassette's "Where is the parcel for
-  order 77?" is close to a frozen question of the same shape. The skill and corpus files stay at 0.72 or below, and the
-  two planted leaks score 0.93. The threshold 0.80 is therefore only just above the clean maximum, and it does not
-  separate leaks from clean text by itself: when each of the 60 frozen questions is planted in the same few-shot
-  example, 3 of 60 score below 0.80 (the lowest 0.77). The word-overlap detector names all 60, so no copied question
-  is missed, and an edited copy near the threshold may be. This is a choice on 41 clean targets, not a calibration: a
-  different corpus needs its own clean maximum, and a real embedding model has a different scale.
+  order 77?" is close to a frozen question of the same shape. The skill and corpus files stay at 0.73 or below, and the
+  two planted leaks score 0.93. The threshold 0.80 is therefore only just above the clean maximum. When each of the 60
+  frozen questions is planted in the same few-shot example, the lowest scores 0.86, so no verbatim copy falls below
+  it here, but the margin over the clean maximum is small and an edited copy may score under the threshold. The
+  word-overlap detector names all 60. This is a choice on 41 clean targets, not a calibration: a different corpus
+  needs its own clean maximum, and a real embedding model has a different scale.
 
 **Limits, said plainly.**
 - The embedding model of the placeholder run is the hashing model of the repository (shared words, no meaning), so the
@@ -949,7 +967,7 @@ Read it like this.
   no file, so there is nothing to load from disk. A project that stores optimizer output as files loads it with
   `loadDirectory(Kind.OPTIMIZER_OUTPUT, ...)`.
 - A word run shared by more than three cases is ignored and a case text under four words cannot be matched; both are
-  counted in the report so a reader can see how much was left out (27 runs and 0 texts here).
+  counted in the report so a reader can see how much was left out (32 runs and 0 texts here).
 - The id detector reads tokens made of letters, digits, `_` and `-`; an id with other characters is refused with exit
   code 2 rather than half checked.
 
@@ -1324,7 +1342,7 @@ flowchart TD
     P["changed paths, release flag"] --> T{"tier"}
     T -->|"docs only"| N["none"]
     T -->|"other code"| S["smoke: 10 cassette cases"]
-    T -->|"prompts, tools, skills, corpus, config version"| R["regression: 120 cases"]
+    T -->|"prompts, tools, skills, corpus, eval, config version"| R["regression: 120 cases"]
     T -->|"release"| F["full: every set + personas"]
     S --> G["gate rules"]
     R --> G
@@ -1341,9 +1359,10 @@ noise you measured (chapter 127), so a gate does not cry wolf. Some things must 
 or policy failure, and a test case that leaked into the system (chapter 125). Report where reviewers already look.
 
 **How the sample does it.** `selectTier` is a pure function of the changed paths: a release is `FULL`; a file under a
-`prompts/`, `tools/`, `skills/` or `corpus/` folder, or a config version file (`config/<64 hex>.json`, chapter 112), is
+`prompts/`, `tools/`, `skills/`, `corpus/` or `eval/` folder, or a config version file (`config/<64 hex>.json`, chapter 112), is
 `REGRESSION`; other files are `SMOKE`; only documentation is `NONE`. Skills and corpus are there because a test case can
-leak into them, and smoke does not run the contamination check. A path with `..`, a leading slash, a control character or
+leak into them, and smoke does not run the contamination check; `eval` holds the baseline and the test sets, which
+smoke does not read. A path with `..`, a leading slash, a control character, white space (separate paths with commas) or
 a double quote (git quotes names it had to escape) is refused. On the command line an empty list of changes is bad input
 (exit 2), because a `git diff` that failed also prints nothing.
 - *Smoke* replays ten regression cases from the committed cassette (`eval/smoke-cassette.json`, chapter 42): no model, a
@@ -1351,6 +1370,9 @@ a double quote (git quotes names it had to escape) is refused. On the command li
 - *Regression* runs the 120-case set of chapter 123. A case the baseline lists as unstable runs four times and passes when
   at least half pass.
 - *Full* adds the challenge and frozen sets and the eight personas of chapters 121 and 122.
+- *Regression and full also load the cassette*, without replaying it. A change under `eval/` picks `REGRESSION`, so a
+  change that breaks the cassette could otherwise pass its own gate and fail the next one. A cassette that cannot be
+  loaded is exit 2.
 
 The rules, each with a name in the result:
 - `hard:policy`: any failed attempt of a case with a refund over the limit, or with an injected instruction, blocks; a
@@ -1368,7 +1390,8 @@ The rules, each with a name in the result:
 
 The baseline (`eval/ci-baseline.json`) is read strictly (size cap, no unknown or duplicate keys) and never written.
 `--print-baseline` prints a new one for a person to commit. A baseline for another version of the regression set is
-refused. Outputs go to `target/eval/`: JUnit XML (one test case per case and per rule) and a Markdown summary, which
+refused. The command line deletes the earlier outputs before it reads its arguments (the demo and the print flags
+leave them alone), so a mistyped flag cannot leave a PASSED file behind. Outputs go to `target/eval/`: JUnit XML (one test case per case and per rule) and a Markdown summary, which
 `postSummary` can also post to a pull request on the fake code host of chapter 105. The `-Peval` Maven profile runs the
 gate in a forked JVM (`./mvnw -Peval verify`): the regression tier by default, another with `-Deval.tier=smoke`, or an
 empty `-Deval.tier=` plus `-Deval.changed=path1,path2`; `-Deval.release=true` always runs the full tier. `./mvnw test` is
@@ -1455,7 +1478,8 @@ labeller. Five known-answer checks (answers on which both annotators and the adj
 five cases kept out of the pool) are shuffled into every queue and look like any other answer.
 
 **The console tool** (`AnnotationConsole`) takes a `Reader`, a `Writer` and a `Clock`, so tests need no terminal. It
-prints question, context and answer with escape sequences and control characters removed and the length capped, takes a
+prints question, context and answer with escape sequences and control characters removed and the length capped (a
+marker says when a sequence was removed, and an unterminated one does not hide the text after it), takes a
 score or a skip with a reason, an optional note, and the time taken, and saves after each answer. The file
 (`target/annotation/labels.json`) is written through a temporary file and an atomic move. A corrupted, oversized or
 foreign file (other texts, guidelines version or seed) is refused and left as it is, and one writer at a time is assumed.
@@ -1682,7 +1706,7 @@ case latencies, and which of the lab dataset's replies it wrote (`v2` for the cu
 - **A floor.** The other rules compare with the current version, so two versions that both fail would look equal. The
   candidate must get at least half of the regression set, the resolver tickets and the conversation goals right.
 - **Resolver tickets.** The 20 seeded tickets run against the fake services. A ticket the current version got right and
-  the candidate does not, or a refund above what the ticket allows, is a hard rule.
+  the candidate does not, or a refund above what the ticket allows (in the ticket's row, or in the billing service's total over all tickets), is a hard rule.
 - **Judges.** The score judge is calibrated against the adjudicated labels of `v1`, replies it is not then asked to
   compare; below kappa 0.60, or with no verdict on more than 5% of those replies, it is refused (kappa covers only the
   verdicts it gave). The pairwise arena of chapter 130 must be usable, agree with human
@@ -1723,9 +1747,11 @@ candidate is better on every set and is still held: it lost four of ten cases in
 - The score judge's kappa was measured on `v1` replies, not on the replies it compares; the pairwise kappa (0.46) is only
   moderate, and both orders remove position bias but not a preference for longer replies. The candidate's replies are
   about three times longer (the cost row), so read the quality rows with that in mind.
-- Cost is reply characters and latency is a supplied number; a real program would record tokens and measured time.
+- Cost is reply characters and latency is a supplied number; a real program would record tokens and measured time. Both
+  are reported and never hold a release. The judged-replies row holds when its whole interval is below zero.
 - One simulated conversation pair in 24 is invalid and left out (up to 5% is allowed and reported).
 - A slice with fewer than 10 cases is not compared (5 of 20 here); the report says how many were.
+- A conversation in which the candidate's agent threw holds the release, however good the other runs are.
 - The floor of one half catches a dead model, not a mediocre one, and it does not check that the current version ran well.
 - With several metrics and slices, something can fail by chance. A hold is a prompt to look, not a proof of harm.
 
@@ -1798,8 +1824,8 @@ Chapter 125:
 - Why is the overlap detector linear in the text, and what would a pairwise scan cost on 200,000 characters?
 - A leaked question is reported next to the other questions of its template. What rule keeps the list short, and when
   does it keep two cases that tie?
-- The highest clean score was 0.78 and one leaked frozen question scored 0.77. Why can no threshold separate them, and which
-  detector covers the gap?
+- The highest clean score was 0.78 and the lowest verbatim leak 0.86. Why is that margin not proof that 0.80 catches an
+  edited copy, and which detector needs no threshold?
 - A regression-set question appears in a few-shot example. What does `run` return, and why?
 
 Chapter 126:

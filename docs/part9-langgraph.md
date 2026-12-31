@@ -295,7 +295,8 @@ a node that was interrupted mid-way runs again on resume, so its side effects mu
 - `publish` writes with an idempotency key (the thread id): a line already starting with `[announcement-1]` means
   an earlier attempt published, so a crash inside `publish` followed by a resume still publishes once. Every line
   break in the model's text (`\r` as well as `\n`) becomes a space, so a reply can't start a line with another
-  key's marker and make that key look published.
+  key's marker and make that key look published. A last line that a crash cut off in the
+  middle of this record is removed and written again; any other unfinished line is kept.
 
 **The flow, step by step.**
 For a short product announcement, in two phases with brand-new objects:

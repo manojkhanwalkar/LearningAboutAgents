@@ -11,6 +11,7 @@ import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Statement;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -39,6 +40,9 @@ public class SqlAgent implements AutoCloseable {
   /** Cap on the text one query sends back: 50 rows can still hold one enormous value. */
   static final int MAX_RESULT_CHARS = 4_000;
 
+  /** A decimal whose scale is further from zero than this is not written out in full. */
+  private static final int MAX_PLAIN_SCALE = 100;
+
   static final String DEFAULT_QUESTION =
       "Which 3 customers spent the most in 2025, and how much did each spend?";
 
@@ -53,6 +57,11 @@ public class SqlAgent implements AutoCloseable {
 
   /** The answer (or a note that it ran out of attempts) and every attempt. */
   record Result(String answer, boolean finished, List<Attempt> attempts) {}
+
+  /** Told to the model when it wrote an answer before the result it depends on. */
+  static final String EARLY_ANSWER_NOTE =
+      "NOTE: the ANSWER: written before this result was ignored. If you are done, reply with"
+          + " ANSWER: only.";
 
   private final Function<String, String> llm;
   private final Connection admin;
@@ -93,16 +102,33 @@ public class SqlAgent implements AutoCloseable {
     String schema = describeSchema();
     var history = new ArrayList<String>();
     var attempts = new ArrayList<Attempt>();
+    var invented = new HashSet<String>();
     for (int step = 0; step <= MAX_ATTEMPTS; step++) {
       String reply = llm.apply(prompt(schema, question, history));
-      Optional<String> answer = Replies.after(reply, "ANSWER:");
-      if (answer.isPresent()) {
-        return new Result(answer.get(), true, attempts);
+      // The first label decides (but see below): an ANSWER: written after a query is invented.
+      String next = Replies.fromFirstLabel(reply, "SQL:", "ANSWER:");
+      if (Replies.startsWith(next, "ANSWER:")) {
+        Optional<String> answer = Replies.after(next, "ANSWER:");
+        if (answer.isPresent()) {
+          return new Result(answer.get(), true, attempts);
+        }
+      }
+      Optional<String> sql =
+          Replies.after(next, "SQL:")
+              .map(block -> Replies.upToLabel(block, "ROWS:", "OUTPUT:", "ANSWER:"))
+              .map(SqlAgent::unfence);
+      // A query that already gave rows, restated with an answer, is not an invented answer, unless
+      // it is the very answer written before the query had run.
+      Optional<String> late = Replies.after(next, "ANSWER:");
+      if (late.isPresent()
+          && !invented.contains(late.get())
+          && attempts.stream()
+              .anyMatch(a -> sql.equals(Optional.of(a.sql())) && a.outcome().startsWith("ROWS:"))) {
+        return new Result(late.get(), true, attempts);
       }
       if (attempts.size() == MAX_ATTEMPTS) {
         break;
       }
-      Optional<String> sql = Replies.after(reply, "SQL:").map(SqlAgent::unfence);
       if (sql.isEmpty()) {
         history.add("ERROR: reply had no SQL: or ANSWER: line; try again");
         continue;
@@ -111,6 +137,10 @@ public class SqlAgent implements AutoCloseable {
       attempts.add(new Attempt(sql.get(), outcome));
       history.add("SQL: " + PromptText.escape(sql.get()));
       history.add(outcome);
+      if (late.isPresent()) {
+        invented.add(late.get());
+        history.add(EARLY_ANSWER_NOTE);
+      }
     }
     return new Result("(no answer after " + MAX_ATTEMPTS + " queries)", false, attempts);
   }
@@ -261,7 +291,10 @@ public class SqlAgent implements AutoCloseable {
   }
 
   /**
-   * Renders a result set as {@code col | col} lines, numbers formatted with {@link Locale#ROOT}.
+   * Renders a result set as {@code col | col} lines, numbers formatted with {@link Locale#ROOT}. A
+   * cell is cut to {@link #MAX_RESULT_CHARS}, a decimal with a huge exponent stays in scientific
+   * notation (written out, one value can take gigabytes), and no row is read once the text is
+   * longer than {@code MAX_RESULT_CHARS}.
    */
   static String table(ResultSet rs) throws SQLException {
     var meta = rs.getMetaData();
@@ -272,19 +305,25 @@ public class SqlAgent implements AutoCloseable {
       header.add(meta.getColumnLabel(c).toLowerCase(Locale.ROOT));
     }
     lines.add(String.join(" | ", header));
-    while (rs.next()) {
+    int length = lines.getFirst().length();
+    while (length <= MAX_RESULT_CHARS && rs.next()) {
       var cells = new ArrayList<String>();
-      for (int c = 1; c <= n; c++) {
+      int rowLength = 0;
+      for (int c = 1; c <= n && rowLength <= MAX_RESULT_CHARS; c++) {
         Object v = rs.getObject(c);
-        cells.add(
+        String cell =
             switch (v) {
               case null -> "NULL";
-              case BigDecimal d -> d.toPlainString();
+              case BigDecimal d ->
+                  Math.abs(d.scale()) > MAX_PLAIN_SCALE ? d.toString() : d.toPlainString();
               case Number num -> String.format(Locale.ROOT, "%s", num);
               default -> v.toString();
-            });
+            };
+        cells.add(PromptText.truncate(cell, MAX_RESULT_CHARS));
+        rowLength += cells.getLast().length() + 3;
       }
       lines.add(String.join(" | ", cells));
+      length += rowLength + 1;
     }
     return String.join("\n", lines);
   }

@@ -5,6 +5,7 @@ import com.learning.agents.harness.WorkspaceFiles.ToolFailure;
 import com.learning.agents.harness.core.Tool;
 import com.learning.agents.harness.core.Tool.Param;
 import com.learning.agents.harness.core.ToolRegistry;
+import com.learning.agents.llm.PromptText;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.LinkOption;
@@ -103,7 +104,7 @@ final class BadTools {
           case "sed" -> sed(w);
           default -> throw new ToolFailure("ERR 2");
         };
-    return out.length() <= HARD_OUTPUT_CHARS ? out : out.substring(0, HARD_OUTPUT_CHARS);
+    return PromptText.truncate(out, HARD_OUTPUT_CHARS);
   }
 
   private String grep(List<String> w) throws ToolFailure {
@@ -112,7 +113,7 @@ final class BadTools {
     }
     Path start = files.resolveRelative(w.get(2), Kind.EITHER);
     var sb = new StringBuilder();
-    for (Path file : files.files(start)) {
+    for (Path file : files.files(start).files()) {
       List<String> lines;
       try {
         lines = files.read(file, true).text().lines().toList();

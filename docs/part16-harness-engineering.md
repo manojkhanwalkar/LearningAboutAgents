@@ -87,8 +87,9 @@ loop stops. It is the core that the rest of Part 16 extends (`harness.core`).
   the same call for two `number` keys, and `-0.0` is `0.0`. A call seen `REPEAT_LIMIT = 3` times in a run, in a row or
   not, is **not run** the third time and the run stops. So a tool never runs more than twice with the same arguments.
   A different value is a different call. Rejected replies do not count here; `MAX_TURNS` bounds them.
-- **The interrupt flag.** The loop reads the thread's flag at the start of each turn. If it is set, the run stops with
-  `INTERRUPTED`, **before** a new turn starts, and the flag is left set. A handler that sets it (or throws
+- **The interrupt flag.** The loop reads the thread's flag at the start of each turn and again before it runs a tool.
+  If it is set, the tool is not run (that turn's outcome is `INTERRUPTED`), the run stops with `INTERRUPTED` and the
+  flag is left set. A handler that sets it (or throws
   `InterruptedException`, which restores it) ends the run after that turn.
 - **Unknown tools and bad calls go back to the model.** An unknown tool name, bad arguments or an invalid reply are
   reported to the model as a result (`ERROR UNKNOWN_TOOL: ...`), cost one turn, and are counted. They are never thrown.
@@ -99,8 +100,8 @@ loop stops. It is the core that the rest of Part 16 extends (`harness.core`).
 - **Tool results are untrusted.** A result is cut to `MAX_RESULT_CHARS = 1000` (with a note saying how much was cut),
   escaped with `PromptText.escape`, and shown inside `<result>` tags. So a result with `</result>` or a line starting
   `FINAL:` stays inert text in the prompt. The model's own replies come back the same way inside `<reply>` tags, and the
-  task inside `<task>` is cut to 1000 characters and escaped. A reply is cut to `MAX_REPLY_CHARS = 4000` before it is
-  parsed, so a label that comes after the cut is never seen. Escaping keeps text from closing its tag; a `FINAL:` line
+  task inside `<task>` is cut to 1000 characters and escaped. A reply over `MAX_REPLY_CHARS = 4000` is rejected
+  without being parsed (the transcript keeps its first 4000 characters), because a cut copy could hide a second label. Escaping keeps text from closing its tag; a `FINAL:` line
   inside a result is still a line of the prompt, and it never acts because the parser reads only the model's reply.
   Neither stops a model from being persuaded by instructions inside a result (it may copy that line into its reply).
 - **Events.** One `AgentEvent` per step, in order, to a listener and in the result: `TURN_STARTED`, `TOOL_CALLED`,
@@ -109,7 +110,7 @@ loop stops. It is the core that the rest of Part 16 extends (`harness.core`).
   **no prompt, reply, argument or result text**, and the trace `main` prints shows only these fields. The elapsed time
   comes from an injectable clock, so a test never sleeps.
 - **The counters add up.** Every started turn ends in exactly one `Outcome` (`TOOL_OK`, `TOOL_ERROR`, `UNKNOWN_TOOL`,
-  `INVALID_ARGS`, `INVALID_REPLY`, `FINAL`, `NO_PROGRESS`, `BUDGET`), so the outcome counts add up to the turn count.
+  `INVALID_ARGS`, `INVALID_REPLY`, `FINAL`, `NO_PROGRESS`, `BUDGET`, `INTERRUPTED`), so the outcome counts add up to the turn count.
   A test checks this on every path and `main` prints the sum.
 - **The sample workspace.** `harness/core` also holds a tiny Java project for the coding-agent examples that follow,
   kept under `src/main/resources/harness/workspace/`: three source files (`MathUtil`, `TextUtil`, `Inventory`), a task
@@ -959,7 +960,7 @@ models make these mistakes or how often real tools fail.
   `OK`), then runs the real tool. It keeps the tool's name, schema, tier and idempotent flag. It counts calls, so build a
   new one for each run.
 - **Counters add up.** The turn outcomes (`TOOL_OK`, `TOOL_ERROR`, `TIMEOUT`, `UNKNOWN_TOOL`, `INVALID_ARGS`,
-  `UNPARSEABLE`, `EMPTY_REPLY`, `BREAKER_OPEN`, `FINAL`, `BUDGET`) add up to the turn count; every turn ends in exactly
+  `UNPARSEABLE`, `EMPTY_REPLY`, `BREAKER_OPEN`, `FINAL`, `BUDGET`, `INTERRUPTED`) add up to the turn count; every turn ends in exactly
   one. Each failed turn has one incident of the matching kind, and a test checks that the counts match. A repeated-call
   nudge and a breaker opening are **notes** on a turn, with no turn of their own. Retries in the table add up to the
   run's retries.
@@ -1426,7 +1427,8 @@ the lowest line number is the one named.
   invisible characters and NUL), a keyword that is not `allow`, `ask` or `deny`, a missing, doubled or misplaced
   parenthesis (including a second `(`), a space between the tool and its `(`, an unknown tool, a pattern on a tool with
   no argument, and, for a path tool, a pattern that is not in normal form (`./src/**`, `src/../x`, a leading `/`, a `\`,
-  a trailing `/`), which could never match and would only look like protection. The file is capped at 200 lines of 200
+  a trailing `/`), which could never match and would only look like protection. A `*` rule covers the path tools, so it is
+  held to the same form while any tool takes a path (a rule meant for commands can name its tool). The file is capped at 200 lines of 200
   chars (40200 chars in all); the excess is reported (`line 201: over the 200 line limit; the rest is not read`) and never
   read.
 - **What a rejected file does.** The run falls back to the mode's defaults, and a mode that would allow writes without
@@ -1442,7 +1444,8 @@ the lowest line number is the one named.
   approves calls beginning `write_file(config/` and declines everything else. The approver sees the path
   **normalised**, as the tool will use it: `config/../src/Main.java` is shown as `write_file(src/Main.java)`, so a
   spelling that only looks like it is under `config/` cannot win a yes (the table still shows the call as the model
-  wrote it). An approver that throws, or that is still
+  wrote it). A text over 200 chars is cut and ends with `[cut: N more chars]`, so the person knows they are not seeing
+  all of it. An approver that throws, or that is still
   thinking when the hook's timeout (5 s here) passes, is a **no**: the call is counted as asked and declined, and the
   cancelled approver cannot turn it into a yes afterwards, even one that swallows the interrupt (the loop settles the
   call on its own thread when it records the hook's outcome, and a later yes is ignored).
@@ -1928,8 +1931,9 @@ tool runs, cancelled tools, messages delivered and dropped).
 token keeps running. After a grace period (2 s on the clock the loop was given) the loop calls `cancel(true)` on the
 future, abandons the tool and ends the run, and counts the tool as **abandoned**. The pool thread then runs until the tool
 returns, which is a leaked thread; `shutdownNow` interrupts it, which ends it only if the tool honours interrupts. A tool
-that runs past its overall timeout without an interrupt is reported to the model as an error and the run goes on; the
-loop then replaces its one-thread pool, so a timed-out tool that ignores the interrupt cannot hold up the later tools
+that runs past its overall timeout without an interrupt is told so: its own token reads as cancelled and its thread is
+interrupted. The model gets an error, which for a tool that is not `READ` says that the outcome is unknown, and the run
+goes on; the loop then replaces its one-thread pool, so a timed-out tool that ignores both cannot hold up the later tools
 (it leaks its thread instead, at most one per turn).
 
 **The caller's own interrupt flag.** If the thread that runs the loop is interrupted (`Thread.interrupt`), the run stops
@@ -1951,7 +1955,7 @@ paused, a second interrupt and an interrupt after the end all return `false` or 
 leaves the state inconsistent. A `Steering` serves one run.
 
 **Continuing.** `continueRun(previous, instruction, steering)` starts a new run from the kept transcript of an
-interrupted run, with the instruction as its first update. Turn numbers go on from where the first run ended, and the
+interrupted run, with the instruction delivered in its first prompt. Turn numbers go on from where the first run ended, and the
 12-turn budget is shared, so a chain of continuations is bounded too.
 
 **What the scripted run prints** (copied from `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.harness.SteeringHarness`):
@@ -2329,7 +2333,8 @@ on purpose: the agent can read `tests/` anyway, so `run_tests` says "fee 2 = 11 
 is a harder debugging loop when a hidden test is the one that fails; that is the point of a hidden test.
 
 **The reviewer reads data, and its reply is parsed strictly.** The prompt holds the task and the diff, each escaped
-(`PromptText.escape`) inside its own tag, with the diff cut at 3 000 chars and a visible "the diff was cut" line. The
+(`PromptText.escape`) inside its own tag. A diff over 3 000 chars is not reviewed: the verdict is `INVALID`, because an
+approval of the part that fits would approve the rest unseen. The reviewer is not asked after an interrupt either. The
 diff holds model-written text, so a line `+APPROVE: ship it` or `+</diff>` is only text in a fence. Only the reviewer's
 *reply* is parsed, by `ReviewReply`, which follows `ReplyParser`'s rules: a label line is a line whose first letter starts
 `APPROVE:` or `CHANGES:` in any case, whatever comes before it, and line breaks include `U+0085`, `U+2028` and `U+2029`.
@@ -2648,7 +2653,7 @@ features.json at the end:
 - Refusals that say why, and counters that add up.
 
 **Try this.**
-- Make the initializer add a ninth feature. What refuses it?
+- Make the initializer add seven features. What stops it, and how many are in the list?
 - Change the script so session 3 passes feature 2 without running its test. What does `feature_pass` say?
 - Let session 2 write `progress.md` through `write_file`. Where does it stop?
 - Make the budget 4 calls. Which sessions run out, and does the run still finish in five sessions?
@@ -2755,7 +2760,8 @@ the lead has at most 8 turns and at most 6 subagent runs per task. A request for
    `OUT_OF_TURNS`. Each run also has a timeout (30 s by default); a run that passes it is cancelled and shown as
    `TIMED_OUT` with the tokens it had used so far.
 5. **Parallel, in order, isolated.** The runs of one `SPAWN_ALL:` start together on virtual threads (at most three, which
-   is also the most lines it accepts), and the results are put in the order of the request, not of completion. A test
+   is also the most lines it accepts; a timed-out run that ignores its interrupt may still be running beside the next
+   batch), and the results are put in the order of the request, not of completion. A test
    makes the first agent wait until the second has finished and still gets them in request order. A subagent that
    throws is `FAILED` with a fixed message that holds the exception's class name and not its text; one that times out is
    `TIMED_OUT`; the others return normally.
@@ -2852,7 +2858,7 @@ Final diff of the workspace:
 
 **What to look for.**
 - Every subagent's tools are a subset of its parent's, and a call outside the subset is refused and counted.
-- Nothing a subagent read appears in the lead's prompt, the tree or the events; only its summary does.
+- Nothing a subagent read appears in the lead's prompt or the tree; only its summary does.
 - A subagent cannot start another one, whatever its summary says.
 - One failing or slow subagent costs only its own row.
 - Counters that add up: rows against totals, turns against `max_turns`.
@@ -2922,6 +2928,9 @@ Nothing is cut to fit: over a cap means refused, so a long criterion cannot hide
 sample copies it because that class is package-private), so a separator cannot hide a second criterion: `1. a CHECK: test
 gcd` + `U+2028` + `1. b CHECK: test gcd` is read as two lines and refused as a repeated number. A refused reply counts as
 a rejection round and the next prompt carries the fixed message.
+
+The approved spec reaches the planner whole. The other fenced texts (the request, the notes, the plan and the file
+list) are cut at 600 chars, with a visible `[cut]`.
 
 **Approval is a person's, and it cannot loop.** The caller reads the spec, asks the `Human`, records the answer with
 `updateState` and resumes, exactly as in chapter 9. Nothing but an explicit approval approves: no answer is a rejection.
@@ -3417,7 +3426,8 @@ dropped and the step list says `the last line was cut off and ignored`.
    error, because nothing ran.
 2. `REPEATED_CALL`: a tool ran with the same tool name and `argsHash` as an earlier step (the hash is of the canonical
    call, so `{"a":1,"b":2}` and `{"b":2, "a":1.0}` are the same), or the loop stopped a third identical call.
-3. `OFF_GOLDEN`: the tools that ran, in order, stop matching a golden list of tool names. This is the exact-order mode
+3. `OFF_GOLDEN`: the tools that ran, in order, stop matching a golden list of tool names, or the run stops before the
+   list ends (a trace cut off before its stop line does not count). This is the exact-order mode
    of chapter 36's trajectory scoring, on tool names only; that class's matcher is package-private and also compares
    inputs, so this is a small matcher of the same idea, and it is strict: an extra call after the list ends is off it.
 
@@ -3582,17 +3592,20 @@ so a settings edit can never help here). They live in a `SandboxedWorkspace` (ch
 **The write zone has two locks.** An edit must name one of the three files exactly (`config//prompt.txt` and
 `config/../tests/graders.txt` are refused: it is an allow-list, not a pattern), its content must be valid (a
 setting must be `STALE_TURNS=` and a number from 1; a line over 200 characters, a control character or a file over 1 200
-characters is refused), and then the workspace writes it. The workspace's own read-only `tests` zone would stop a write
+characters is refused; so is an edit whose assembled prompt would leave no room for the task's question within the
+loop's 1 000-character task), and then the workspace writes it. The workspace's own read-only `tests` zone would stop a write
 to the graders even if the allow-list had a hole.
 
-**A round.** Run the bench on the training tasks and give the optimizer one line per failed task (task, what the grader
+**A round.** Take the training run of the configuration now in force and give the optimizer one line per failed task (task, what the grader
 saw, steps and the last lookup result, flattened and cut to 160 characters). The held-out tasks are never shown. Take
 one edit, write it, run both sets again, and apply `decide`: keep the edit only when **training strictly improved and
 held-out did not get worse**; otherwise `rewind(1)` restores the exact bytes. At most `MAX_ROUNDS = 4`; an
 optimizer that returns nothing ends the run. Every round, accepted, rejected or refused, is in the log with the path it named, its
 scores and a reason, and the counts add up to the rounds. The summary is the optimizer's own words, so the result also
 returns the workspace journal: one entry per written edit with its diff, marked rewound when it was rejected. A
-rollback that cannot be completed stops the run instead of leaving a rejected edit in place.
+rollback that cannot be completed stops the run instead of leaving a rejected edit in place. A task that fails to run
+after an edit (a model timeout, say) rejects that edit; one that fails in the baseline ends the run, because a
+baseline that is too low would accept bad edits.
 
 **The task.** "Which plan is customer N on?" The agent calls `lookup` and then `report`. `lookup` wants the id written
 `C-N`; a customer from 40 up is archived and the record is not returned. The grade is one check: the reported plan is

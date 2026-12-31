@@ -572,9 +572,17 @@ public final class MultiSessionHarness {
     return report(session, result, budget, outcome, regressions);
   }
 
-  /** Runs every test and notes each feature that is marked passing but fails now. */
+  /**
+   * Runs every test and notes each feature that is marked passing but fails now. A program the
+   * workspace refuses to read (a NUL char, say) passes no test, so it is read as empty.
+   */
   private static int regressions(int number, Artifacts art) {
-    String source = art.workspace.read(PROGRAM_FILE);
+    String source;
+    try {
+      source = art.workspace.read(PROGRAM_FILE);
+    } catch (SandboxedWorkspace.Refusal e) {
+      source = "";
+    }
     int count = 0;
     for (var f : art.board.features()) {
       if (art.board.passes(f.id())

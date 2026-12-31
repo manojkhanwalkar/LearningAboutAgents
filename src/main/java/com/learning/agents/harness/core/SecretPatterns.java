@@ -28,8 +28,9 @@ public final class SecretPatterns {
           new Rule(
               "assigned-secret",
               Pattern.compile(
-                  "(?i)(?:api[_-]?key|secret|token|password)\\s{0,8}[:=]\\s{0,8}[\"']?"
-                      + "[A-Za-z0-9/+_=.-]{12,}")));
+                  // the optional quotes, maybe escaped, cover the JSON form "password": "..."
+                  "(?i)(?:api[_-]?key|secret|token|password)(?:\\\\?[\"'])?\\s{0,8}[:=]\\s{0,8}"
+                      + "(?:\\\\?[\"'])?[A-Za-z0-9/+_=.-]{12,}")));
 
   private SecretPatterns() {}
 

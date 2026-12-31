@@ -105,7 +105,7 @@ public class RagAgent {
   /**
    * Escapes a document id for the {@code id="..."} attribute: markup characters and double quotes.
    */
-  private static String escapeId(String id) {
+  static String escapeId(String id) {
     return PromptText.escape(id).replace("\"", "&quot;");
   }
 

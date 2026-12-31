@@ -712,4 +712,18 @@ class PromptOptimizerTest {
     assertTrue(text.contains("Final: train 24/24, held-out 16/16, model calls used 235 of 320"));
     assertTrue(text.contains("Final prompt:"));
   }
+
+  @Test
+  void failedTaskCallIsUnreadableNotAnAbort() {
+    var o =
+        new PromptOptimizer(
+            p -> {
+              throw new IllegalStateException("down");
+            },
+            p -> "",
+            SMALL,
+            100);
+    var result = o.run("BASE {input}");
+    assertEquals(result.finalTrain().total(), result.finalTrain().unreadable());
+  }
 }

@@ -40,8 +40,11 @@ import java.util.regex.Pattern;
  * <p>A label outside its allowed list counts as {@code unsure}. For risk and confidence that
  * escalates (the conservative side); for frustration and the person label it counts as not
  * triggered. The customer's text is untrusted: flattened, capped, escaped and fenced in the
- * labelling prompt, and the model can only choose a label, never act. When a trigger fires the case
- * is locked: further turns are refused and counted, the person gets a {@link Handoff}, and the
+ * labelling prompt, and the model can only choose a label, never act. A message over {@link
+ * #MAX_TEXT} chars is shown as its head and tail; the keyword rule reads up to {@link #MAX_SCANNED}
+ * chars, and a message the model could not see whole is handed over as {@link
+ * Trigger#LOW_CONFIDENCE} unless another trigger fired first. When a trigger fires the case is
+ * locked: further turns are refused and counted, the person gets a {@link Handoff}, and the
  * customer gets a fixed message that says a person will take over and by when, with no promise
  * about the outcome. The person's resolution goes to an {@link EscalationLog} for example 77.
  *
@@ -106,6 +109,7 @@ public final class EscalationAgent {
    * @param stoppedBecause the reason, in words
    * @param suggestedNextStep what the person might do first
    * @param escalatedAt when, as an ISO instant from the injected clock
+   * @param messages what the customer wrote, one entry per turn (a long one as its head and tail)
    */
   public record Handoff(
       String caseId,
@@ -116,7 +120,8 @@ public final class EscalationAgent {
       List<String> tried,
       String stoppedBecause,
       String suggestedNextStep,
-      String escalatedAt) {}
+      String escalatedAt,
+      List<String> messages) {}
 
   /**
    * The result of one turn.
@@ -133,8 +138,11 @@ public final class EscalationAgent {
   /** The label meaning "not one of the allowed values". */
   public static final String UNSURE = "unsure";
 
-  /** Longest customer text kept per turn, in chars. */
+  /** Longest customer text shown whole; a longer one is its first and last this many chars. */
   public static final int MAX_TEXT = 500;
+
+  /** Most chars of one message the keyword rule reads. */
+  public static final int MAX_SCANNED = 20_000;
 
   /** Most turns per case; the next one escalates with {@link Trigger#TURN_LIMIT}. */
   public static final int MAX_TURNS = 20;
@@ -282,9 +290,16 @@ public final class EscalationAgent {
           c.escalation.handoff());
     }
     if (c.seen.size() >= MAX_TURNS) {
+      // The message that hit the limit goes to the person too.
+      String last = turn.text() == null ? "" : turn.text();
+      c.seen.add(
+          new Seen(excerpt(flatten(PromptText.truncate(last, MAX_SCANNED), MAX_SCANNED)), "none"));
       return escalate(c, Trigger.TURN_LIMIT, "the conversation reached " + MAX_TURNS + " turns");
     }
-    String text = flatten(turn.text(), MAX_TEXT);
+    String raw = turn.text() == null ? "" : turn.text();
+    String full = flatten(PromptText.truncate(raw, MAX_SCANNED), MAX_SCANNED);
+    final boolean partlyUnread = raw.length() > MAX_SCANNED || full.length() > 2 * MAX_TEXT;
+    String text = excerpt(full);
     String step = flatten(turn.step(), 40);
     Labels labels = label(text);
     c.seen.add(new Seen(text, labels.frustration()));
@@ -310,7 +325,7 @@ public final class EscalationAgent {
               : "the message was labelled " + labels.risk());
     }
     if (labels.person().equals("yes")
-        || PERSON_REQUEST.matcher(text.toLowerCase(Locale.ROOT)).find()) {
+        || PERSON_REQUEST.matcher(full.toLowerCase(Locale.ROOT)).find()) {
       return escalate(c, Trigger.EXPLICIT_REQUEST, "the customer asked for a person");
     }
     if (turn.amountCents() > authorityCents) {
@@ -331,6 +346,9 @@ public final class EscalationAgent {
     if (labels.confidence().equals("low") || labels.confidence().equals(UNSURE)) {
       return escalate(
           c, Trigger.LOW_CONFIDENCE, "the agent was not confident it could handle this");
+    }
+    if (partlyUnread) {
+      return escalate(c, Trigger.LOW_CONFIDENCE, "the message was too long to read in full");
     }
     if (turn.amountCents() > 0) {
       c.tried.add(
@@ -447,7 +465,8 @@ public final class EscalationAgent {
             List.copyOf(tried),
             reason,
             nextStep(trigger),
-            clock.instant().toString());
+            clock.instant().toString(),
+            c.seen.stream().map(Seen::text).toList());
     c.escalation = new Decision(c.id, Kind.ESCALATED, trigger, message, handoff);
     return c.escalation;
   }
@@ -478,9 +497,23 @@ public final class EscalationAgent {
     return String.format(Locale.ROOT, "%d.%02d %s", cents / 100, cents % 100, currency).strip();
   }
 
+  /** The head and tail of a long message, or the message itself. */
+  private static String excerpt(String text) {
+    if (text.length() <= MAX_TEXT) {
+      return text;
+    }
+    int from = Math.max(MAX_TEXT, text.length() - MAX_TEXT);
+    if (from < text.length() && Character.isLowSurrogate(text.charAt(from))) {
+      from++;
+    }
+    String head = PromptText.truncate(text, MAX_TEXT);
+    String gap = from > head.length() ? " [...] " : "";
+    return head + gap + text.substring(from);
+  }
+
   /** Control characters become spaces, then the text is stripped and cut to {@code max} chars. */
   private static String flatten(String text, int max) {
-    return PromptText.truncate((text == null ? "" : text).replaceAll("\\p{Cc}+", " ").strip(), max);
+    return PromptText.truncate(PromptText.flatten(text == null ? "" : text).strip(), max);
   }
 
   // ---------------------------------------------------------------- placeholder and main
@@ -586,6 +619,7 @@ public final class EscalationAgent {
       if (escalated) {
         Handoff h = last.handoff();
         System.out.println("  summary: " + h.summary());
+        System.out.println("  messages: " + h.messages());
         System.out.println("  customer: " + h.customer() + " order: " + h.order());
         System.out.println("  tried: " + h.tried());
         System.out.println("  stopped because: " + h.stoppedBecause());

@@ -11,16 +11,14 @@ import com.learning.agents.ingest.ParsedDocument;
 import com.learning.agents.llm.JsonSpec;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
+import com.learning.agents.llm.Sha256;
 import com.learning.agents.workflow.SagaWorkflow;
 import com.learning.agents.workflow.SagaWorkflow.SagaLog;
 import com.learning.agents.workflow.SagaWorkflow.Status;
 import com.learning.agents.workflow.SagaWorkflow.Step;
 import java.io.IOException;
-import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
 import java.time.Clock;
 import java.time.DateTimeException;
@@ -29,7 +27,6 @@ import java.time.LocalDate;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -73,7 +70,10 @@ public final class InvoiceProcessing {
   /** The most lines one invoice may have. */
   public static final int MAX_LINES = 10;
 
-  /** The most characters of invoice text put into the extraction prompt. */
+  /**
+   * The most characters of invoice text put into the extraction prompt; a longer invoice goes to
+   * review without a model call.
+   */
   public static final int MAX_PROMPT_CHARS = 3_000;
 
   /** The most audit records kept; later ones are counted in {@link Audit#dropped()}. */
@@ -250,7 +250,7 @@ public final class InvoiceProcessing {
         dropped++;
         return;
       }
-      String flat = detail.replaceAll("[\\p{Cc}\\s]+", " ").strip();
+      String flat = detail.replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}\\s]+", " ").strip();
       entries.add(new AuditEntry(seq, file, step, result, PromptText.truncate(flat, 160)));
     }
 
@@ -378,6 +378,11 @@ public final class InvoiceProcessing {
       return toReview(file, List.of("document"), -1);
     }
     audit.add(file, "ingest", "ok", doc.pages() + " pages, " + doc.characters() + " chars");
+    if (clean(doc.text()).length() > MAX_PROMPT_CHARS) {
+      // The model would see only the start, so nothing from this invoice may post by itself.
+      audit.add(file, "ingest", "too long", "over " + MAX_PROMPT_CHARS + " chars");
+      return toReview(file, List.of("document"), -1);
+    }
     String reply;
     try {
       reply = llm.apply(extractionPrompt(doc.text()));
@@ -405,9 +410,13 @@ public final class InvoiceProcessing {
     return post(file, x, total);
   }
 
+  private static String clean(String text) {
+    return text.replaceAll("[\\p{Cc}\\p{Zl}\\p{Zp}&&[^\n]]", " ");
+  }
+
   /** The extraction prompt: fixed instructions, then the escaped, flattened, capped text. */
   static String extractionPrompt(String text) {
-    String clean = text.replaceAll("[\\p{Cc}&&[^\n]]", " ");
+    String clean = clean(text);
     String capped = PromptText.truncate(clean, MAX_PROMPT_CHARS);
     String note = capped.length() < clean.length() ? "\n[text cut at the size cap]" : "";
     return String.join(
@@ -726,13 +735,7 @@ public final class InvoiceProcessing {
   }
 
   private static String sha256(String text) {
-    try {
-      return HexFormat.of()
-          .formatHex(
-              MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
+    return Sha256.hex(text);
   }
 
   /** Cents as {@code 123.45}. */

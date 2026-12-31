@@ -59,7 +59,8 @@ picks the highest and writes. It decides *who goes next*, never *what is written
 
 **How the sample does it.**
 - **Bids in parallel.** One virtual thread per specialist (`Executors.newVirtualThreadPerTaskExecutor`, as in
-  chapter 57), all against the same prompt, one shared deadline per round (`DEFAULT_TIMEOUT`, 30 seconds). Replies are
+  chapter 57), all against the same prompt, one shared deadline per round (`DEFAULT_TIMEOUT`, 30 seconds; with
+  `LLM_BACKEND=ollama`, one 2-minute chat timeout per call of the round, and no model retries). Replies are
   read in specialist order, so the result does not depend on which thread finishes first.
 - **Bids are parsed strictly.** `Replies.lineAfter(reply, "BID:")` must give exactly an integer 0 to 10 in ASCII digits.
   `BID: 7/10`, `BID: 11`, `BID: -1`, `BID: 07`, `BID: 9.`, `BID: 9 (high)`, `BID: 7 because...`, a fullwidth
@@ -214,7 +215,8 @@ price in tokens per call: `GENERALIST` 800, `WRITER` 400, `LOCALIZER` 300, `CHEC
   never divide by zero or give an infinite score, and a tie is a real tie, with no floating-point rounding.
 - **The score is printed** as `price * 1000 / confidence-in-thousandths` with one decimal, formatted with `Locale.ROOT`;
   it is for people, the comparison itself uses integers.
-- **Bids in parallel**, one virtual thread per asked agent against one shared deadline (`DEFAULT_TIMEOUT`, 30 seconds);
+- **Bids in parallel**, one virtual thread per asked agent against one shared deadline (`DEFAULT_TIMEOUT`, 30 seconds;
+  with `LLM_BACKEND=ollama`, one 2-minute chat timeout for each agent, and no model retries);
   results are read in agent order. The parsing and waiting helpers are shared with chapter 58 (`BlackboardSwarm.await`
   and `Reply` are now package-private, `clean` and `labelLines` already were; their behaviour did not change).
 - **A failure is a missing `RESULT:` line**, an exception or a timeout. Then the contractor's slot is given back, the
@@ -483,7 +485,8 @@ sample scores every round against a truth that code computes, so the error is ne
 
 **How the sample does it.**
 - **Seven personas** (pessimist, skeptic, historian, quick-guesser, planner, optimist, enthusiast) each estimate with
-  `ESTIMATE: n` and `REASON: ...`, in parallel on virtual threads, under one deadline per round. Results are kept in
+  `ESTIMATE: n` and `REASON: ...`, in parallel on virtual threads, under one deadline per round (30 seconds, or with Ollama one 2-minute chat timeout for each of the
+  7 agents, and no model retries). Results are kept in
   persona order, so they do not depend on which thread finishes first.
 - **The reply is parsed strictly.** The `ESTIMATE:` line must hold one ASCII number: an optional minus, an integer
   without leading zeros, and optionally a point with up to 4 digits, within plus or minus 1,000,000. `63`, `63.5`,

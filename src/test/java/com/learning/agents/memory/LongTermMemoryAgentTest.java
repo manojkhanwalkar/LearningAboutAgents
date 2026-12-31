@@ -238,4 +238,58 @@ class LongTermMemoryAgentTest {
     assertTrue(out.contains("Saved facts: [The user follows a vegetarian diet.]"));
     assertTrue(out.contains("mushroom risotto"));
   }
+
+  @Test
+  void cardNumberIsFoundBesideOtherDigitsAndInAnySpelling() {
+    String dash = Character.toString(0x2011);
+    String noBreak = Character.toString(0xA0);
+    String wideFour = Character.toString(0xFF14);
+    String zeroWidth = Character.toString(0x200B);
+    for (String text :
+        List.of(
+            "My visa is 4111 1111 1111 1111 12/27",
+            "My visa is 4111 1111 1111 1111 123",
+            "4111.1111.1111.1111",
+            "4111  1111  1111  1111",
+            String.join(dash, "4111", "1111", "1111", "1111"),
+            String.join(noBreak, "4111", "1111", "1111", "1111"),
+            wideFour + "111 1111 1111 1111",
+            "4111" + zeroWidth + "111111111111")) {
+      var store = new FactStore(dir.resolve("m.json"), embeddings);
+      var agent =
+          new LongTermMemoryAgent(
+              p -> p.startsWith("List lasting facts") ? "FACT: The user wrote " + text : "ok",
+              store);
+
+      agent.chat(text);
+
+      assertTrue(LongTermMemoryAgent.containsSecret(text), text);
+      assertTrue(store.all().isEmpty(), text);
+    }
+  }
+
+  @Test
+  void failedExtractionCallStillReturnsTheReply() {
+    var store = new FactStore(dir.resolve("m.json"), embeddings);
+    var agent =
+        new LongTermMemoryAgent(
+            prompt -> {
+              if (prompt.startsWith("List lasting facts")) {
+                throw new IllegalStateException("timeout");
+              }
+              return "hello";
+            },
+            store);
+
+    assertEquals("hello", agent.chat("hi"));
+    assertTrue(store.all().isEmpty());
+  }
+
+  @Test
+  void dateRangeThatPassesLuhnIsNotCard() {
+    assertTrue(LongTermMemoryAgent.passesLuhn("2026030120260313"));
+    assertTrue(LongTermMemoryAgent.isStorable("The user is away 2026-03-01 - 2026-03-13."));
+    assertTrue(LongTermMemoryAgent.containsSecret("card 2026-0301-2026-0313"));
+    assertTrue(LongTermMemoryAgent.containsSecret("4111 1111 1111 1111 2027-05-01"));
+  }
 }

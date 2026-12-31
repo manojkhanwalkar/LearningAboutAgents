@@ -79,6 +79,7 @@ public final class SagaWorkflow {
     private static final long serialVersionUID = 1L;
 
     private final boolean outcomeUnknown;
+    private final boolean refusedBeforeLookup;
 
     /** A definite failure: the call did not happen. */
     public StepException(String message) {
@@ -92,8 +93,27 @@ public final class SagaWorkflow {
      *     than 503), so the saga must check before it moves on
      */
     public StepException(String message, boolean outcomeUnknown) {
+      this(message, outcomeUnknown, false);
+    }
+
+    private StepException(String message, boolean outcomeUnknown, boolean refusedBeforeLookup) {
       super(message);
       this.outcomeUnknown = outcomeUnknown;
+      this.refusedBeforeLookup = refusedBeforeLookup;
+    }
+
+    /**
+     * This attempt was turned away before the service looked at its idempotency key (401, 403, 408,
+     * 425, 429, 503, or a key reused with another body). The attempt did nothing, but it says
+     * nothing about an earlier attempt with the same key.
+     */
+    public static StepException refused(String message) {
+      return new StepException(message, false, true);
+    }
+
+    /** True when this attempt was turned away before its key was looked up. */
+    public boolean refusedBeforeLookup() {
+      return refusedBeforeLookup;
     }
 
     /** True when the call may have happened despite the failure. */
@@ -143,7 +163,8 @@ public final class SagaWorkflow {
    * @param status the final status
    * @param recoveries recovery proposals used
    * @param events the transitions, in order
-   * @param openItems what a person must still do (empty unless {@code NEEDS_ATTENTION})
+   * @param openItems what a person must still do (empty unless {@code NEEDS_ATTENTION}, or a step
+   *     without an undo may have happened before compensation)
    */
   public record Result(
       Status status, int recoveries, List<String> events, List<String> openItems) {}
@@ -305,6 +326,10 @@ public final class SagaWorkflow {
         continue;
       }
       // After a crash mid-step, the same option runs again with the same key, so it happens once.
+      // Only an answer from the service itself then says whether the first run happened.
+      boolean rerun =
+          done != null
+              && (done.get("state").equals("STARTED") || done.get("state").equals("UNKNOWN"));
       String option =
           done != null && !done.get("note").isEmpty()
               ? done.get("note")
@@ -319,13 +344,28 @@ public final class SagaWorkflow {
           transition(step.name(), "DONE", resource, option);
           break;
         } catch (StepException e) {
-          if (e.outcomeUnknown()) {
+          boolean unknown = e.outcomeUnknown() || (rerun && e.refusedBeforeLookup());
+          if (unknown && step.compensate() == null) {
+            // Nothing could undo it, so find out now rather than cancel around it.
+            try {
+              String resource = checkUnknown(step, option);
+              if (resource != null) {
+                transition(step.name(), "DONE", resource, option);
+                break;
+              }
+              unknown = false;
+            } catch (StepException stillUnknown) {
+              // Stays unknown, and is listed for a person.
+            }
+          }
+          if (unknown) {
             // It may have happened: no other option (that could book twice), and compensation
             // checks it by replaying the same key.
             transition(step.name(), "UNKNOWN", "", option);
             events.add(step.name() + " may have happened: " + e.getMessage());
             return beginCompensation();
           }
+          rerun = false;
           transition(step.name(), "FAILED", "", option);
           events.add(step.name() + " failed: " + e.getMessage());
           if (recoveries >= MAX_RECOVERIES || step.options().size() <= 1) {
@@ -460,13 +500,15 @@ public final class SagaWorkflow {
     }
     log.append(Map.of("saga", Status.COMPENSATED.name()));
     events.add("saga compensated");
-    return new Result(Status.COMPENSATED, recoveries, List.copyOf(events), List.of());
+    return new Result(
+        Status.COMPENSATED, recoveries, List.copyOf(events), openItems(Status.COMPENSATED));
   }
 
   /**
    * Finds out whether a step whose reply was lost happened, by running it again with the same
    * option and key: the service replays the first outcome, or does it now (and compensation undoes
-   * it). Retries while the outcome stays unknown.
+   * it). Retries while the outcome stays unknown or the replay is turned away before the key is
+   * looked up.
    *
    * @return the resource id, or null when the step definitely did not happen
    * @throws StepException when the outcome is still unknown after every attempt
@@ -478,7 +520,7 @@ public final class SagaWorkflow {
       try {
         return step.run().apply(option, key);
       } catch (StepException e) {
-        if (!e.outcomeUnknown()) {
+        if (!e.outcomeUnknown() && !e.refusedBeforeLookup()) {
           return null;
         }
         last = e;
@@ -508,9 +550,12 @@ public final class SagaWorkflow {
     return error;
   }
 
-  /** For a person: each step's last state, and the steps still not undone. */
+  /**
+   * For a person: each step's last state, and the steps still not undone. A compensated saga lists
+   * only a step that may have happened and has no undo.
+   */
   private List<String> openItems(Status status) {
-    if (status != Status.NEEDS_ATTENTION) {
+    if (status != Status.NEEDS_ATTENTION && status != Status.COMPENSATED) {
       return List.of();
     }
     var last = new LinkedHashMap<String, Map<String, String>>();
@@ -522,6 +567,14 @@ public final class SagaWorkflow {
     var open = new ArrayList<String>();
     for (var entry : last.entrySet()) {
       String state = entry.getValue().get("state");
+      if (status == Status.COMPENSATED) {
+        boolean noUndo =
+            steps.stream().anyMatch(s -> s.name().equals(entry.getKey()) && s.compensate() == null);
+        if (state.equals("UNKNOWN") && noUndo) {
+          open.add(entry.getKey() + " may have happened and has no undo: check it by hand");
+        }
+        continue;
+      }
       if (state.equals("DONE")
           || state.equals("UNKNOWN")
           || state.equals("COMPENSATING")
@@ -555,11 +608,11 @@ public final class SagaWorkflow {
 
   /** {@code text} on one line: every run of whitespace or control characters becomes a space. */
   private static String flat(String text) {
-    return text.replaceAll("[\\s\\p{Cntrl}]+", " ").strip();
+    return text.replaceAll("[\\s\\p{Cc}\\p{Zl}\\p{Zp}]+", " ").strip();
   }
 
   private static String printable(String text) {
-    return PromptText.truncate(text, 60).replaceAll("\\p{Cntrl}", "?");
+    return PromptText.printable(text, 60);
   }
 
   /**
@@ -587,7 +640,7 @@ public final class SagaWorkflow {
                         token,
                         "POST",
                         warehouse.resolve("/reservations"),
-                        Map.of("sku", "FS-LEDGER", "qty", 1),
+                        HybridWorkflow.fields("sku", "FS-LEDGER", "qty", 1),
                         key)),
             (id, key) ->
                 call(http, token, "DELETE", warehouse.resolve("/reservations/" + id), null, null)),
@@ -601,7 +654,7 @@ public final class SagaWorkflow {
                         token,
                         "POST",
                         billing.resolve("/charges"),
-                        Map.of("customer_id", customerId, "amount_cents", 4_900),
+                        HybridWorkflow.fields("customer_id", customerId, "amount_cents", 4_900),
                         key)),
             (id, key) ->
                 call(
@@ -621,7 +674,7 @@ public final class SagaWorkflow {
                         token,
                         "POST",
                         warehouse.resolve("/shipments"),
-                        Map.of("order_id", orderId, "carrier", option),
+                        HybridWorkflow.fields("order_id", orderId, "carrier", option),
                         key)),
             (id, key) ->
                 call(http, token, "DELETE", warehouse.resolve("/shipments/" + id), null, null)),
@@ -635,7 +688,7 @@ public final class SagaWorkflow {
                         token,
                         "POST",
                         crm.resolve("/customers/" + customerId + "/messages"),
-                        Map.of(
+                        HybridWorkflow.fields(
                             "subject",
                             "Order " + orderId + " confirmed",
                             "text",
@@ -670,15 +723,21 @@ public final class SagaWorkflow {
       try {
         json = Json.readObject(reply.body());
       } catch (IllegalArgumentException e) {
-        throw new StepException(
-            uri.getPath() + " answered " + reply.status() + " with a body that is not JSON",
-            unknown || reply.ok());
+        String why =
+            uri.getPath() + " answered " + reply.status() + " with a body that is not JSON";
+        if (refusedBeforeLookup(reply.status(), "")) {
+          throw StepException.refused(why);
+        }
+        throw new StepException(why, unknown || reply.ok());
       }
       if (!reply.ok()) {
         String why = flat(String.valueOf(json.get("error_description")));
-        throw new StepException(
-            uri.getPath() + " answered " + reply.status() + ": " + PromptText.truncate(why, 200),
-            unknown);
+        String message =
+            uri.getPath() + " answered " + reply.status() + ": " + PromptText.truncate(why, 200);
+        if (refusedBeforeLookup(reply.status(), String.valueOf(json.get("error")))) {
+          throw StepException.refused(message);
+        }
+        throw new StepException(message, unknown);
       }
       return json;
     } catch (IOException e) {
@@ -688,6 +747,20 @@ public final class SagaWorkflow {
       Thread.currentThread().interrupt();
       throw new StepException("interrupted", true);
     }
+  }
+
+  /**
+   * Whether this answer is a gate in front of the handler rather than the handler's own. {@code
+   * carrier_unavailable} is the shipping service's own 503, so it does prove that the booking did
+   * not happen.
+   */
+  private static boolean refusedBeforeLookup(int status, String error) {
+    return switch (status) {
+      case 401, 403, 408, 425, 429 -> true;
+      case 422 -> error.equals("idempotency_key_reused");
+      case 503 -> !error.equals("carrier_unavailable");
+      default -> false;
+    };
   }
 
   /**

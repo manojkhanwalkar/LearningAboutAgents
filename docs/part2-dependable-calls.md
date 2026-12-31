@@ -95,7 +95,8 @@ a call. *Output* guardrails inspect the reply before the user sees it.
   is still caught.
 - **Fencing:** user text goes inside `<user>` tags, labelled as data, with `<`, `>` and `&` escaped, so `</user >`
   cannot close the tag.
-- **Output checks:** email addresses and phone numbers (9 or more digits, so dates survive) are redacted. A reply
+- **Output checks:** email addresses and phone numbers (9 or more digits, not counting a whole date or IPv4 address) are redacted. Dots separate the groups
+  only after a leading `+`, as in `555.010.9999`, or with three dots or more, so lists of prices and versions survive. A reply
   containing the system prompt's marker is blocked.
 
 **The flow, step by step.**
@@ -150,6 +151,8 @@ into a running summary.
 - Up to `RECENT_TURNS` (4) recent messages are kept verbatim.
 - When a fifth arrives, the two oldest are folded into the summary by an LLM call ("keep every fact the user
   stated"), and the summary is capped in code at `MAX_SUMMARY_CHARS` (600).
+- A turn is removed only once the summary call returns text. If it fails or returns nothing, the reply is still
+  given, the turns stay and are tried again after the next message, and at most `MAX_HELD_TURNS` (12) are held.
 - Each prompt is: instructions, summary, recent turns, then the new message.
 
 **The flow, step by step.**

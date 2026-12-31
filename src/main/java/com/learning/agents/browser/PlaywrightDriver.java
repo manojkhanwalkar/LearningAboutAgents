@@ -8,6 +8,7 @@ import com.microsoft.playwright.Page;
 import com.microsoft.playwright.Playwright;
 import com.microsoft.playwright.PlaywrightException;
 import com.microsoft.playwright.options.SelectOption;
+import com.microsoft.playwright.options.ServiceWorkerPolicy;
 import java.io.IOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -26,10 +27,13 @@ import java.util.regex.Pattern;
  * A {@link BrowserDriver} on a real Chromium through Playwright for Java. This is the only class
  * that touches Playwright; everything above it is tested on {@link FakeBrowserDriver}.
  *
- * <p>Safety here is a second layer under the agent's own checks: every request the page makes,
- * including redirects and sub-resources, is checked against the allowed {@link Origin} and aborted
- * if it is elsewhere, and downloads are saved under one fresh temporary folder. Exceptions are cut
- * to their first line, because Playwright's call log can contain what was typed.
+ * <p>Safety here is a second layer under the agent's own checks: a request the page or a resource
+ * of it starts is checked against the allowed {@link Origin} and aborted if it is elsewhere,
+ * service workers are blocked, and downloads are saved under one fresh temporary folder. It is not
+ * a network boundary: Playwright does not route the hop of a redirect, so a redirect on the allowed
+ * site does make the browser request the other address, and the agent only leaves it afterwards;
+ * WebSockets are not routed either. For real use, block other hosts at the network. Exceptions are
+ * cut to the message's first line, because Playwright's call log can contain what was typed.
  *
  * <p>{@link #launch} never downloads a browser: it always sets {@code
  * PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1} for the Playwright driver, even when the environment sets it
@@ -129,8 +133,7 @@ public final class PlaywrightDriver implements BrowserDriver {
     try {
       pw = Playwright.create(new Playwright.CreateOptions().setEnv(driverEnv(System.getenv())));
       browser = pw.chromium().launch();
-      BrowserContext context =
-          browser.newContext(new Browser.NewContextOptions().setAcceptDownloads(true));
+      BrowserContext context = browser.newContext(contextOptions());
       context.route(
           "**/*",
           route -> {
@@ -153,6 +156,13 @@ public final class PlaywrightDriver implements BrowserDriver {
           "no browser is installed or it could not start; install one with: mvn exec:java -e"
               + " -Dexec.mainClass=com.microsoft.playwright.CLI -Dexec.args=\"install chromium\"");
     }
+  }
+
+  /** Downloads on; service workers off, since their requests would not pass the route. */
+  static Browser.NewContextOptions contextOptions() {
+    return new Browser.NewContextOptions()
+        .setAcceptDownloads(true)
+        .setServiceWorkers(ServiceWorkerPolicy.BLOCK);
   }
 
   /** The environment for the Playwright driver: {@code base} with browser downloads always off. */
@@ -184,7 +194,18 @@ public final class PlaywrightDriver implements BrowserDriver {
     if (message == null) {
       return "unknown error";
     }
-    String line = message.lines().findFirst().orElse("unknown error");
+    List<String> lines = message.lines().limit(2).toList();
+    String line = lines.isEmpty() ? "unknown error" : lines.get(0);
+    // Playwright for Java writes "Error {" and puts the message on the next line.
+    if (line.equals("Error {") && lines.size() > 1) {
+      line = lines.get(1).strip();
+      if (line.startsWith("message='")) {
+        line = line.substring("message='".length());
+      }
+      if (line.endsWith("'")) {
+        line = line.substring(0, line.length() - 1);
+      }
+    }
     return line.length() <= 160 ? line : line.substring(0, 160);
   }
 

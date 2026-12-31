@@ -1,9 +1,6 @@
 package com.learning.agents.service;
 
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
-import java.util.HexFormat;
+import com.learning.agents.llm.Sha256;
 import java.util.List;
 import java.util.Locale;
 import java.util.regex.Pattern;
@@ -118,11 +115,6 @@ public record AgentConfig(
    * @return the hash that names this version
    */
   public String hash() {
-    try {
-      var digest = MessageDigest.getInstance("SHA-256");
-      return HexFormat.of().formatHex(digest.digest(canonical().getBytes(StandardCharsets.UTF_8)));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is required by every Java platform", e);
-    }
+    return Sha256.hex(canonical());
   }
 }

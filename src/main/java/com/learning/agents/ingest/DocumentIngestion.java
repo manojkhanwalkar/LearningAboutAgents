@@ -145,6 +145,11 @@ public final class DocumentIngestion {
     extractors.put(Kind.HTML, new HtmlExtractor());
   }
 
+  /** Replaces the extractor of one kind (tests). */
+  void extractWith(Kind kind, Extractor extractor) {
+    extractors.put(kind, extractor);
+  }
+
   /**
    * Ingests the regular files directly under {@code root}, in name order. Symbolic links,
    * directories and anything over the caps are reported, not read.
@@ -216,7 +221,8 @@ public final class DocumentIngestion {
     ParsedDocument doc;
     try {
       doc = extractors.get(kind.get()).extract(label, bytes, limits);
-    } catch (IOException | RuntimeException e) {
+    } catch (IOException | RuntimeException | OutOfMemoryError | StackOverflowError e) {
+      // A parser may still blow up on a hostile file; one file never ends the batch.
       return refused(
           label, size, "unreadable " + kind.get() + " (" + e.getClass().getSimpleName() + ")");
     }

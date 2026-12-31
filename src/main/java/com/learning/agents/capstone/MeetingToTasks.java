@@ -17,18 +17,15 @@ import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.ScriptedLlm;
-import java.nio.charset.StandardCharsets;
+import com.learning.agents.llm.Sha256;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.LocalDate;
 import java.util.ArrayList;
 import java.util.Collection;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.LinkedHashSet;
 import java.util.List;
@@ -442,7 +439,7 @@ public final class MeetingToTasks {
 
   /** Replaces control characters (newlines included) with spaces and strips the ends. */
   static String flatten(String text) {
-    return text.replaceAll("\\p{Cc}+", " ").strip();
+    return PromptText.flatten(text).strip();
   }
 
   /**
@@ -622,23 +619,23 @@ public final class MeetingToTasks {
   }
 
   private FollowUp followUp(Meeting meeting) throws InterruptedException {
-    Optional<User> organizer =
-        users(calendar).stream()
-            .filter(u -> u.email().equalsIgnoreCase(meeting.organizerEmail()))
-            .findFirst();
-    if (organizer.isEmpty()) {
-      return FollowUp.SKIPPED;
-    }
-    String title =
-        "Follow-up: "
-            + meeting.title()
-            + " ("
-            + meeting.id()
-            + ", "
-            + meeting.date().plusWeeks(1)
-            + ")";
-    String body = Json.write(Map.of("user_id", organizer.get().id(), "title", title));
     try {
+      Optional<User> organizer =
+          users(calendar).stream()
+              .filter(u -> u.email().equalsIgnoreCase(meeting.organizerEmail()))
+              .findFirst();
+      if (organizer.isEmpty()) {
+        return FollowUp.SKIPPED;
+      }
+      String title =
+          "Follow-up: "
+              + meeting.title()
+              + " ("
+              + meeting.id()
+              + ", "
+              + meeting.date().plusWeeks(1)
+              + ")";
+      String body = Json.write(Map.of("user_id", organizer.get().id(), "title", title));
       HttpJson.Reply reply =
           calendar.send("POST", "/events", body, hash(meeting.id() + "\nfollow-up"), Map.of());
       return "true".equals(reply.header("idempotent-replayed"))
@@ -646,6 +643,8 @@ public final class MeetingToTasks {
           : FollowUp.BOOKED;
     } catch (ToolErrorException e) {
       return e.getMessage().contains("(422)") ? FollowUp.ALREADY_BOOKED : FollowUp.FAILED;
+    } catch (IllegalArgumentException e) {
+      return FollowUp.FAILED;
     }
   }
 
@@ -687,13 +686,7 @@ public final class MeetingToTasks {
   }
 
   private static String hash(String text) {
-    try {
-      byte[] digest =
-          MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
-      return "mtg-" + HexFormat.of().formatHex(digest, 0, 16);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
+    return "mtg-" + Sha256.hex(text).substring(0, 32);
   }
 
   /** Reads the directory's users over HTTP, at most {@link #MAX_USERS}; bad rows are skipped. */

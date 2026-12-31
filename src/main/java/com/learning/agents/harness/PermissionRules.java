@@ -212,9 +212,16 @@ public final class PermissionRules {
     return bad;
   }
 
+  private static final String NOT_NORMAL =
+      "a path pattern must be a normal relative path: no leading /, \\, ., .. or empty "
+          + "segment, no trailing /";
+
   private static String checkTool(String tool, String pattern, ToolRegistry tools) {
     if (tool.equals("*")) {
-      return null;
+      // A * rule covers the path tools too, where a pattern in another form never matches.
+      return !normalForm(pattern) && tools.names().stream().anyMatch(n -> hasPathArg(tools, n))
+          ? NOT_NORMAL
+          : null;
     }
     if (!TOOL.matcher(tool).matches()) {
       return "the tool name is not a name";
@@ -229,11 +236,15 @@ public final class PermissionRules {
           ? null
           : "this tool has no argument; the pattern must be empty or *";
     }
-    if (main.get().name().equals(PermissionPolicy.PATH_PARAM) && !normalForm(pattern)) {
-      return "a path pattern must be a normal relative path: no leading /, \\, ., .. or empty "
-          + "segment, no trailing /";
-    }
-    return null;
+    return hasPathArg(tools, tool) && !normalForm(pattern) ? NOT_NORMAL : null;
+  }
+
+  private static boolean hasPathArg(ToolRegistry tools, String name) {
+    return tools
+        .find(name)
+        .flatMap(PermissionPolicy::mainParam)
+        .filter(p -> p.name().equals(PermissionPolicy.PATH_PARAM))
+        .isPresent();
   }
 
   /** Whether a pattern is a relative path that normalisation would leave unchanged. */

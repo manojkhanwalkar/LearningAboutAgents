@@ -4,6 +4,7 @@ import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.function.UnaryOperator;
 import java.util.stream.Collectors;
 
 /**
@@ -43,10 +44,24 @@ public final class SnapshotBuilder {
     }
   }
 
+  private final UnaryOperator<String> scrubber;
   private int nextRef = 1;
   private long generation = Long.MIN_VALUE;
   private Snapshot last;
   private Map<String, Integer> refsById = new HashMap<>();
+
+  /** A builder that shows page text as it is. */
+  public SnapshotBuilder() {
+    this(UnaryOperator.identity());
+  }
+
+  /**
+   * A builder that applies {@code scrubber} to the address, title, names, values and options before
+   * they are cut, so a secret that straddles a cap is still recognised.
+   */
+  public SnapshotBuilder(UnaryOperator<String> scrubber) {
+    this.scrubber = scrubber;
+  }
 
   /** Takes a snapshot of the driver's page now. */
   public synchronized Snapshot build(BrowserDriver driver) {
@@ -69,8 +84,8 @@ public final class SnapshotBuilder {
     refsById = kept;
     last =
         new Snapshot(
-            PageText.clean(driver.url(), 200),
-            PageText.clean(driver.title(), MAX_NAME_CHARS),
+            clean(driver.url(), 200),
+            clean(driver.title(), MAX_NAME_CHARS),
             gen,
             lines,
             refs,
@@ -97,20 +112,24 @@ public final class SnapshotBuilder {
     return element;
   }
 
-  private static String line(int ref, PageElement e) {
+  private String clean(String text, int maxChars) {
+    return PageText.clean(text, maxChars, scrubber);
+  }
+
+  private String line(int ref, PageElement e) {
     var out = new StringBuilder();
     out.append('[').append(ref).append("] ").append(e.role());
-    out.append(" \"").append(PageText.clean(e.name(), MAX_NAME_CHARS)).append('"');
+    out.append(" \"").append(clean(e.name(), MAX_NAME_CHARS)).append('"');
     if (e.role().equals("password")) {
       out.append(" value \"").append(e.value().isEmpty() ? "" : "****").append('"');
     } else if (!e.value().isEmpty()) {
-      out.append(" value \"").append(PageText.clean(e.value(), MAX_NAME_CHARS)).append('"');
+      out.append(" value \"").append(clean(e.value(), MAX_NAME_CHARS)).append('"');
     }
     if (!e.options().isEmpty()) {
       String shown =
           e.options().stream()
               .limit(MAX_OPTIONS)
-              .map(o -> '"' + PageText.clean(o, MAX_OPTION_CHARS) + '"')
+              .map(o -> '"' + clean(o, MAX_OPTION_CHARS) + '"')
               .collect(Collectors.joining(" | "));
       int more = e.options().size() - MAX_OPTIONS;
       out.append(" options: ").append(shown).append(more > 0 ? " | (" + more + " more)" : "");

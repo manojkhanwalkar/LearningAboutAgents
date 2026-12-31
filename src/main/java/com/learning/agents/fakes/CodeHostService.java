@@ -205,9 +205,12 @@ public final class CodeHostService extends FakeService {
     protectedBranches.add(name);
   }
 
-  /** Whether {@code name} is protected. */
+  /**
+   * Whether {@code name} is protected. Case is ignored: on a case-insensitive file system {@code
+   * MAIN} can be the same ref file as {@code main}.
+   */
   public synchronized boolean isProtected(String name) {
-    return protectedBranches.contains(name);
+    return protectedBranches.stream().anyMatch(name::equalsIgnoreCase);
   }
 
   /** The commit a branch points to, or {@code null} when it does not exist. */

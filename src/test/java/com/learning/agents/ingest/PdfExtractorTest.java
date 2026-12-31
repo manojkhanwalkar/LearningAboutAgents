@@ -4,18 +4,25 @@ import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
+import static org.junit.jupiter.api.Assertions.assertTimeoutPreemptively;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.learning.agents.ingest.ParsedDocument.Section;
 import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.time.Duration;
 import java.util.List;
 import java.util.Optional;
+import java.util.zip.DeflaterOutputStream;
+import org.apache.pdfbox.cos.COSArray;
+import org.apache.pdfbox.cos.COSDictionary;
 import org.apache.pdfbox.cos.COSName;
+import org.apache.pdfbox.filter.FilterFactory;
 import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDPageContentStream;
@@ -294,5 +301,168 @@ class PdfExtractorTest {
     assertNotNull(doc);
     assertEquals(0, doc.characters());
     assertTrue(doc.issues().get(0).startsWith("refused: streams decode"), doc.issues().toString());
+  }
+
+  /** More spaces than the decoded cap, as one-page content behind the given filters. */
+  private static byte[] bombPage(COSName... filters) throws IOException {
+    var zipped = new ByteArrayOutputStream();
+    boolean runLength = filters[filters.length - 1].equals(COSName.RUN_LENGTH_DECODE);
+    boolean ascii = filters[0].equals(COSName.ASCII85_DECODE);
+    try (var out = new DeflaterOutputStream(zipped)) {
+      // Run length: a count byte of 129 repeats the next byte 128 times.
+      byte[] chunk = new byte[1 << 20];
+      for (int i = 0; i < chunk.length; i++) {
+        chunk[i] = runLength && i % 2 == 0 ? (byte) 129 : (byte) ' ';
+      }
+      long expands = runLength ? 64 : 1;
+      for (long n = 0; n <= PdfExtractor.MAX_DECODED_BYTES; n += chunk.length * expands) {
+        out.write(chunk);
+      }
+    }
+    byte[] data = zipped.toByteArray();
+    if (ascii) {
+      var encoded = new ByteArrayOutputStream();
+      FilterFactory.INSTANCE
+          .getFilter(COSName.ASCII85_DECODE)
+          .encode(new ByteArrayInputStream(data), encoded, new COSDictionary(), 0);
+      data = encoded.toByteArray();
+    }
+    try (var doc = new PDDocument()) {
+      var page = new PDPage();
+      doc.addPage(page);
+      var stream = new PDStream(doc);
+      try (var out = stream.getCOSObject().createRawOutputStream()) {
+        out.write(data);
+      }
+      var chain = new COSArray();
+      for (COSName filter : filters) {
+        chain.add(filter);
+      }
+      stream.getCOSObject().setItem(COSName.FILTER, chain);
+      page.setContents(stream);
+      var saved = new ByteArrayOutputStream();
+      doc.save(saved);
+      return saved.toByteArray();
+    }
+  }
+
+  private String firstIssue(byte[] bytes) throws IOException {
+    var issues = extractor.extract("bomb.pdf", bytes, Limits.defaults()).issues();
+    return issues.isEmpty() ? "" : issues.get(0);
+  }
+
+  @Test
+  void filterChainThatCannotBeMeasuredIsRefused() throws IOException {
+    String issue = firstIssue(bombPage(COSName.FLATE_DECODE, COSName.RUN_LENGTH_DECODE));
+    assertTrue(issue.startsWith("refused: unsupported stream filter"), issue);
+  }
+
+  @Test
+  void bombBehindAsciiLayerIsMeasured() throws IOException {
+    String issue = firstIssue(bombPage(COSName.ASCII85_DECODE, COSName.FLATE_DECODE));
+    assertTrue(issue.startsWith("refused: streams decode"), issue);
+  }
+
+  @Test
+  void crossReferenceStreamBombIsRefusedBeforeParsing() throws IOException {
+    for (String claim : new String[] {"", " /Subtype /Image"}) {
+      String issue = firstIssue(crossReferenceBomb(claim));
+      assertTrue(issue.startsWith("refused: streams decode"), claim + issue);
+    }
+  }
+
+  /** A file whose cross-reference stream is a bomb; {@code claim} is added to its dictionary. */
+  private static byte[] crossReferenceBomb(String claim) throws IOException {
+    var file = new ByteArrayOutputStream();
+    write(file, "%PDF-1.7\n");
+    int catalog = file.size();
+    write(file, "1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+    int pages = file.size();
+    write(file, "2 0 obj\n<< /Type /Pages /Kids [] /Count 0 >>\nendobj\n");
+    final int xref = file.size();
+    var zipped = new ByteArrayOutputStream();
+    try (var out = new DeflaterOutputStream(zipped)) {
+      // The stream leaves itself out of the table, so only the parser ever sees it.
+      var table = java.nio.ByteBuffer.allocate(3 * 7);
+      for (int offset : new int[] {0, catalog, pages}) {
+        table.put((byte) (offset == 0 ? 0 : 1)).putInt(offset).putShort((short) 0);
+      }
+      out.write(table.array());
+      byte[] zeros = new byte[1 << 20];
+      for (long n = 0; n <= PdfExtractor.MAX_DECODED_BYTES; n += zeros.length) {
+        out.write(zeros);
+      }
+    }
+    write(
+        file,
+        "3 0 obj\n<< /Type /XRef"
+            + claim
+            + " /Size 3 /W [1 4 2] /Root 1 0 R /Filter /FlateDecode /Length "
+            + zipped.size()
+            + " >>\nstream\n");
+    zipped.writeTo(file);
+    write(file, "\nendstream\nendobj\nstartxref\n" + xref + "\n%%EOF\n");
+    return file.toByteArray();
+  }
+
+  @Test
+  void hostileKeywordsAreScannedInLinearTime() {
+    byte[] digits =
+        ("1".repeat(100_000) + "stream\nx".repeat(1_000)).getBytes(StandardCharsets.ISO_8859_1);
+    byte[] keywords = "stream\nx".repeat(250_000).getBytes(StandardCharsets.ISO_8859_1);
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(8),
+        () -> assertFalse(PdfExtractor.rawDecodedBytesOver(digits, 1 << 20)));
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(8),
+        () -> assertFalse(PdfExtractor.rawDecodedBytesOver(keywords, 1 << 20)));
+  }
+
+  private static void write(ByteArrayOutputStream out, String text) {
+    out.writeBytes(text.getBytes(StandardCharsets.US_ASCII));
+  }
+
+  @Test
+  void bodiesThatOverlapAndGiveNoOutputAreRefused() {
+    // Each keyword starts a stored block that holds the next keyword; the tail is empty blocks.
+    var file = new ByteArrayOutputStream();
+    for (int i = 0; i < 200; i++) {
+      write(file, "stream\nx.");
+      file.writeBytes(new byte[] {0, 9, 0, (byte) ~9, (byte) 0xff});
+    }
+    write(file, "stream\nx.");
+    for (int i = 0; i < 400_000; i++) {
+      file.writeBytes(new byte[] {0, 0, 0, (byte) 0xff, (byte) 0xff});
+    }
+    assertTimeoutPreemptively(
+        Duration.ofSeconds(8),
+        () -> assertTrue(PdfExtractor.rawDecodedBytesOver(file.toByteArray(), 1 << 24)));
+  }
+
+  @Test
+  void crossReferenceBombThatFakesItsStartOrAnImageIsRefused() throws Exception {
+    byte[] plain = crossReferenceBomb("");
+    String text = new String(plain, StandardCharsets.ISO_8859_1);
+    int body = text.indexOf("stream\n") + "stream\n".length();
+    byte[] spaces = plain.clone();
+    spaces[body - 1] = '\r';
+    spaces[body] = ' ';
+    spaces[body + 1] = ' ';
+    assertTrue(PdfExtractor.rawDecodedBytesOver(spaces, PdfExtractor.MAX_DECODED_BYTES));
+    byte[] claim = crossReferenceBomb(" /X (9 0 obj /Subtype /Image)");
+    assertTrue(PdfExtractor.rawDecodedBytesOver(claim, PdfExtractor.MAX_DECODED_BYTES));
+    // A keyword inside the string hides the type, so the claim is believed, up to the image limit.
+    byte[] hidden = crossReferenceBomb(" /X (stream 9 0 obj /Subtype /Image)");
+    assertFalse(PdfExtractor.rawDecodedBytesOver(hidden, PdfExtractor.MAX_DECODED_BYTES));
+    assertTrue(PdfExtractor.rawDecodedBytesOver(hidden, PdfExtractor.MAX_DECODED_BYTES / 8));
+  }
+
+  @Test
+  void crossReferenceBombWithWrongHeaderIsRefused() throws Exception {
+    byte[] bomb = crossReferenceBomb("");
+    int body =
+        new String(bomb, StandardCharsets.ISO_8859_1).indexOf("stream\n") + "stream\n".length();
+    bomb[body] = 0;
+    assertTrue(firstIssue(bomb).startsWith("refused: streams decode"));
   }
 }

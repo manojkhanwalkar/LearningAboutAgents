@@ -81,14 +81,22 @@ The page is untrusted input, so the code around the model decides what may happe
   agent checks the address again, because a click can follow a redirect: it then goes back to the last good page and
   says so, and if the browser will not come back the run stops (`STOPPED_OFF_ORIGIN`), as it does before the first
   model call when the start page redirects elsewhere. `PlaywrightDriver` adds a
-  second layer: every request the page makes is checked against the origin and aborted if it is elsewhere.
+  second layer: a request the page or one of its resources starts is checked against the origin and aborted if it is
+  elsewhere, and service workers are blocked. It is **not** a network boundary: Playwright does not route the hop of
+  a redirect, so an open redirect on the allowed site (the sample's `/go?to=`) does make a real browser request the
+  other address, and the agent only leaves it afterwards; WebSockets are not routed either. For real use, block other
+  hosts at the network.
+- **A page that cannot be read.** A look that fails (the page is navigating) is tried once more; after that the run
+  ends with `BROWSER_FAILED` and keeps its history.
 - **Secrets** (`Secrets`). The model never types a password. It writes `type_secret 3 shop_password`; code looks the
   value up by name and types it into a field that must be a password field on the allowed origin. The model sees the
   name, the snapshot shows `****`, and every text on its way out (prompt, trace, observation, approval request, final
   answer, exception message) is scrubbed of secret values, also in the forms page text gives them on the way: as
   `PageText.clean` writes them (a password with `<` or `"` changes when cleaned) and URL-encoded in an address.
+  Where text is cut to a length, it is scrubbed **before** the cut, because half a secret is not recognised.
 - **Approval** (`Approver`). A click on a button that commits a form (the last step) or whose name says submit,
-  confirm, pay, purchase, delete or place order asks the approver first. A refusal means nothing is clicked and the model is told so. The sample's approver denies, since nobody is there to ask.
+  confirm, pay, purchase, delete, place order or subscribe asks the approver first (`SubmitNames`: an English list,
+  matched after NFKC and without format characters, so an invisible character does not hide a word). A refusal means nothing is clicked and the model is told so. The sample's approver denies, since nobody is there to ask.
 - **Downloads in code** (`ReportCsv`). The export is size-capped (256 KiB) and read as strict UTF-8; the header must
   match exactly; quoting follows RFC 4180 (commas, quotes and line breaks inside quotes); rows are capped at 5,000;
   a row with a bad number, date or field count is counted and skipped. The best-selling product is computed here, by
@@ -198,8 +206,10 @@ checked in code, and when the whole run works the repaired recording is saved, s
   then only the page elements *of that role*, each cleaned like a snapshot line, fenced, at most 40 and 3000
   characters. The table rows, with the poisoned product name, never reach it. The model answers `REF: 12` or `REF:
   none`. The code accepts the reference only if it is in the current snapshot of the same page load, has the step's
-  role, is enabled, is not a button that commits or a name with *submit, confirm, pay, delete, subscribe*, and then the
-  step's own effect is seen (the download happened). A page that leaves the allowed origin is sent back and the repair
+  role, is enabled, is not a button that commits or a name in the `SubmitNames` list, and then the
+  step's own effect is seen (the download happened; a file left by an earlier step does not count). A script step
+  types or clicks nothing while the page is off the allowed origin, and `TYPE_SECRET` goes only into a `password`
+  element. A page that leaves the allowed origin is sent back and the repair
   is refused.
 - **Saving** (`RecordingStore`). After a successful run with at least one repair, the recording is written to a
   temporary file and moved into place in one step, under one folder, with a name of at most 40 letters, digits and
@@ -242,7 +252,8 @@ computed in code: Pine Desk, 43 units
 - *Why a heal is saved only after the run works.* A repair that clicked the wrong thing and left the task unfinished is
   not stored. Saving after success also means a crash leaves the old recording in place.
 - *Limits.* A link's address is not in the snapshot, so a wrong-origin link is caught after the click, by sending the
-  browser back; with a real browser the page was visited for a moment (the driver also blocks other origins). A
+  browser back; with a real browser the page was visited for a moment if the site redirected there (see chapter 103:
+  redirect hops are not routed). A
   rename and a changed meaning look the same to the script, so effects matter. Two broken steps in a row use more of the
   cap, and a third heal in a run is refused. The 800 ms and the 2 s per call are made up for the simulation.
 
@@ -294,27 +305,31 @@ edits; everything that must hold, whatever the model says, is checked in code.
   network, no real remote.
 - **Protection is where the push lands.** `GitRepo.push` sends the push through `HostTransport`, a JGit transport that
   talks to the host's receive-pack over in-memory pipes. The host's hook refuses a protected branch and a ref that is
-  not a branch, the receive-pack itself refuses a delete and a non-fast-forward, and the tool returns the host's words.
+  not a branch (the branch name is compared without case), the receive-pack itself refuses a delete and a non-fast-forward, and the tool returns the host's words.
   Nothing in the client decides it, so a changed client cannot skip it. The host also needs a live token with the
   `code:write` scope before it opens a receive-pack.
 - **One remote, nothing from the repository runs.** `GitRepo` clones one local bare folder and fetches from that
   folder by path, so a remote URL or `uploadpack` command in the configuration is never read. No method takes a remote
   or a URL. Hook files in `.git/hooks`, a `.git/info/attributes` file, a filter driver in the repository's own
-  configuration (a user's global git-lfs filter is fine: no attributes rule can select it), a `core.hooksPath`,
-  `core.sshCommand` or similar setting make every changing call refuse (JGit skips the pre-commit and commit-msg hooks with `noVerify` but still runs others, so
+  configuration (a user's global git-lfs filter is fine: no attributes rule can select it), or a `core.hooksPath`,
+  `core.sshCommand`, `core.editor`, alias or similar setting there make every changing call refuse. In the user's own
+  Git configuration only `core.hooksPath` and `core.attributesFile`, which JGit acts on, are refused (JGit skips the pre-commit and commit-msg hooks with `noVerify` but still runs others, so
   the only safe answer to a hook file is to stop; the sample's own test plants one and shows the refusal). A tree with a
   `.gitattributes` that names a `filter`, a `.gitmodules`, a submodule or a symbolic link is refused before it is
-  checked out, and again for the upstream commits before a rebase checks them out. Commits are never signed.
+  checked out, again before a remote branch is checked out, and again for the upstream commits before a rebase checks
+  them out. Commits are never signed.
 - **Edits through the sandbox.** `GitTools` puts the file tools on a `SandboxedWorkspace` (chapter 80): paths under
   the root, no links, size caps, a journal with diffs, and `tests/` read-only. On top of that no path may start a
   segment with `.git`, so the agent cannot touch the repository's own files. The tools are harness.core `Tool`s
   (`git_status`, `git_diff`, `create_branch`, `commit`, `push`, `create_pull_request`, `read_file`, `write_file`,
-  `run_tests`).
+  `run_tests`). `read_file` cuts at 20,000 characters and says so; where the model is asked to return the whole file,
+  the agents read with `readWhole`, which refuses such a file, so a reply cannot delete the unseen part.
 - **Drafts are checked in code** (`CommitChecks`). The model writes the commit message from the real diff and the real
   test result, and the code refuses it unless the subject is one line of at most 72 characters, a body is set off by a
   blank line, it holds no control or invisible character, it contains the exact evidence line (the test command and its
   real result) and no second, different result line, and it does not claim the tests pass when the run failed. A refused draft is asked for once more with
-  the reasons; after two refusals the agent stops. The pull request text goes through the same checks.
+  the reasons; after two refusals the agent stops. The pull request text goes through the same checks, and its title
+  may hold no invisible character and no false claim either.
 - **Tests gate the commit and the push.** A commit is accepted only after a test run of exactly the files being
   committed (a digest of the tree must match the run). The `push` tool runs the tests again on the committed tree and
   pushes nothing when they fail. The pull request needs the branch pushed at its current commit.
@@ -464,7 +479,7 @@ a verdict.
   re-run is not re-run again.
 - **Fixing a real failure.** The code picks the files: the ones the lint lines name, and the ones holding the method a
   failing test calls. The model returns the whole file. The edit is refused if it holds `PASS` or `FAIL` text, or names
-  `System`, `Runtime`, a process, a thread, reflection or an `equals(Object)` override (the workspace runner trusts what
+  `System`, `IO`, `printStackTrace`, `Runtime`, a process, a thread, reflection or an `equals(Object)` override (the workspace runner trusts what
   the tests print, and source files load into the same JShell first, so a `System.setOut` that drops `FAIL` lines would
   fool the local run and CI alike); Unicode escapes and invisible characters are decoded first so they cannot hide a
   name. Otherwise it is written through the sandbox, checked
@@ -479,6 +494,8 @@ a verdict.
   changed its file and still has that thread's edit** (the lines it added are there, the lines it removed are gone), read
   from the commit's diff and the pushed file, not from what the model said. A later edit to the same file that undoes an
   earlier thread's change leaves that thread open.
+- **Errors keep the record.** A Git or host error ends the run with a reason and the timeline so far (chapter 105's
+  workflow also aborts a rebase in progress).
 - **Bounded.** `MAX_ROUNDS = 3` pushes in all. When they are spent and CI is still red the agent stops and says so; a
   change request after the limit gets a reply that a person must pick it up.
 - **Tests stay protected.** `tests/` is read-only in the sandbox, and so is everything outside `src/`; no test can be

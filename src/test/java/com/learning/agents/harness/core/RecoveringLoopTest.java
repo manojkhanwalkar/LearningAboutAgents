@@ -651,6 +651,36 @@ class RecoveringLoopTest {
 
   // ---- review additions ----------------------------------------------------------------------
 
+  /** A call, then enough padding to push a second label past the reply cap. */
+  private static String ambiguousLong(String call) {
+    return call + "\n" + "x".repeat(4_500) + "\nFINAL: do not";
+  }
+
+  @Test
+  void anOverLongReplyRunsNoTool() {
+    var result =
+        run(
+            new Script(ambiguousLong("TOOL: look {}"), "FINAL: ok"),
+            tool("look", true, () -> "seen"));
+    assertEquals(0, result.toolRuns());
+    assertEquals(1, stepCount(result, Step.UNPARSEABLE));
+  }
+
+  @Test
+  void anInterruptDuringTheModelCallRunsNoTool() {
+    var result =
+        run(
+            p -> {
+              Thread.currentThread().interrupt();
+              return "TOOL: look {}";
+            },
+            tool("look", true, () -> "seen"));
+
+    assertEquals(0, result.toolRuns());
+    assertEquals(1, stepCount(result, Step.INTERRUPTED));
+    assertEquals(1, result.turns());
+  }
+
   private static Body timesOut() {
     return () -> {
       throw new ToolTimeoutException("slow");

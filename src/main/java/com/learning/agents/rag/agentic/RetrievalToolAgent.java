@@ -180,39 +180,6 @@ public class RetrievalToolAgent {
   }
 
   /**
-   * {@code reply} from its first line that starts (after Markdown or punctuation, in any case) with
-   * {@code ACTION:} or {@code FINAL:}, or empty when no line does. Which label comes first decides
-   * the step, so a label mentioned mid-sentence ("before my FINAL: answer") does not count, the
-   * same rule {@link Replies} uses to read the line. Each line is looked at once.
-   */
-  static String fromFirstLabel(String reply) {
-    int start = 0;
-    while (start < reply.length()) {
-      int end = reply.indexOf('\n', start);
-      if (end < 0) {
-        end = reply.length();
-      }
-      String line = reply.substring(start, end);
-      if (startsWithLabel(line, "FINAL:") || startsWithLabel(line, "ACTION:")) {
-        return reply.substring(start);
-      }
-      start = end + 1;
-    }
-    return "";
-  }
-
-  /** Whether {@code text}'s first line starts with {@code label} after leading decoration. */
-  private static boolean startsWithLabel(String text, String label) {
-    int i = 0;
-    while (i < text.length()
-        && text.charAt(i) != '\n'
-        && !Character.isLetterOrDigit(text.charAt(i))) {
-      i++;
-    }
-    return text.regionMatches(true, i, label, 0, label.length());
-  }
-
-  /**
    * What {@code read_doc} returns for {@code d}: title and body, at most {@link #MAX_DOC_CHARS}.
    */
   static String render(Doc d) {
@@ -232,16 +199,15 @@ public class RetrievalToolAgent {
     for (int step = 0; step < MAX_STEPS; step++) {
       String reply = llm.apply(prompt(question, history.toString(), resultNo));
       calls++;
-      String labelled = fromFirstLabel(reply);
-      if (startsWithLabel(labelled, "FINAL:")) {
+      String labelled = Replies.fromFirstLabel(reply, "FINAL:", "ACTION:");
+      if (Replies.startsWith(labelled, "FINAL:")) {
         String raw = Replies.after(labelled, "FINAL:").orElse("").strip();
-        String answer = raw;
-        int dropped = 0;
-        for (String id : RagEvaluator.citations(raw)) {
-          if (!read.contains(id)) {
-            answer = answer.replace("[" + id + "]", "");
-            dropped++;
-          }
+        var checked = RagEvaluator.keepCitations(raw, read);
+        String answer = checked.text();
+        if (answer.isBlank()) {
+          steps.add("ERROR: empty answer");
+          history.append("(your last answer was empty: cite only documents you read)\n");
+          continue;
         }
         steps.add("FINAL (" + answer.length() + " chars)");
         return new Run(
@@ -253,7 +219,7 @@ public class RetrievalToolAgent {
             calls,
             List.copyOf(queries),
             List.copyOf(read),
-            dropped,
+            checked.removed(),
             steps,
             true);
       }

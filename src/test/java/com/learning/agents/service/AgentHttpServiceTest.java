@@ -725,6 +725,63 @@ class AgentHttpServiceTest {
   }
 
   @Test
+  void theNextMessageIsAcceptedAsSoonAsTheDoneEventArrives() throws Exception {
+    var inner = new SessionStore.InMemory(5);
+    SessionStore slow =
+        new SessionStore() {
+          @Override
+          public java.util.Optional<Session> find(String id) {
+            return inner.find(id);
+          }
+
+          @Override
+          public java.util.Optional<Session> create(String owner) {
+            return inner.create(owner);
+          }
+
+          @Override
+          public void save(Session session) {
+            try {
+              Thread.sleep(500);
+            } catch (InterruptedException e) {
+              Thread.currentThread().interrupt();
+            }
+            inner.save(session);
+          }
+
+          @Override
+          public boolean delete(String id) {
+            return inner.delete(id);
+          }
+
+          @Override
+          public int count() {
+            return inner.count();
+          }
+
+          @Override
+          public int corruptSkipped() {
+            return 0;
+          }
+        };
+    var service = start(AgentHttpService.placeholder(), fast(Limits.defaults()), slow);
+    String id = newSession(service, KEY_A);
+    String path = "/sessions/" + id + "/messages";
+    var request =
+        HttpRequest.newBuilder(URI.create(url(service, path)))
+            .timeout(Duration.ofSeconds(8))
+            .header("Content-Type", "application/json")
+            .header("X-Api-Key", KEY_A)
+            .POST(BodyPublishers.ofString(message("hi")))
+            .build();
+    var response = client.send(request, BodyHandlers.ofLines());
+    try (var lines = response.body()) {
+      assertTrue(lines.anyMatch("event: done"::equals), "no done event");
+      assertEquals(200, post(service, path, KEY_A, message("again")).statusCode());
+    }
+  }
+
+  @Test
   void unsavedSessionIsCounted() throws Exception {
     var inner = new SessionStore.InMemory(5);
     SessionStore failing =

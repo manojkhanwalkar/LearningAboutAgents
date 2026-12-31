@@ -109,4 +109,14 @@ class ReportCsvTest {
     assertEquals(List.of(), ReportCsv.parse(csv()).rows());
     assertTrue(ReportCsv.parse(csv()).summary("e.csv").contains("no valid rows"));
   }
+
+  @Test
+  void rowsLeftUnreadAfterRejectedRowsMarkReportTruncated() {
+    var csv = new StringBuilder(ReportCsv.HEADER).append('\n');
+    csv.append("bad\n".repeat(10));
+    csv.append("1,2026-02-01,c,A,1,100\n".repeat(5_000));
+    csv.append("2,2026-02-01,c,B,9,100\n".repeat(1_000));
+    var report = ReportCsv.parse(csv.toString().getBytes(java.nio.charset.StandardCharsets.UTF_8));
+    assertTrue(report.truncated());
+  }
 }

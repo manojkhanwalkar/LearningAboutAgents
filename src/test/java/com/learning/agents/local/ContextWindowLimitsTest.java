@@ -25,6 +25,7 @@ import java.util.EnumMap;
 import java.util.List;
 import java.util.Map;
 import java.util.concurrent.CountDownLatch;
+import java.util.function.IntFunction;
 import org.junit.jupiter.api.Test;
 
 class ContextWindowLimitsTest {
@@ -571,7 +572,50 @@ class ContextWindowLimitsTest {
                 .build();
           }
         };
-    assertEquals(0, new ContextWindowLimits.OllamaLocalModel(silent).generate("x").promptTokens());
+    assertEquals(-1, new ContextWindowLimits.OllamaLocalModel(silent).generate("x").promptTokens());
+  }
+
+  @Test
+  void serverThatReportsNoCountsAndNoTextIsNotCalledTruncated() {
+    dev.langchain4j.model.chat.ChatModel empty =
+        new dev.langchain4j.model.chat.ChatModel() {
+          @Override
+          public dev.langchain4j.model.chat.response.ChatResponse doChat(
+              dev.langchain4j.model.chat.request.ChatRequest request) {
+            return dev.langchain4j.model.chat.response.ChatResponse.builder()
+                .aiMessage(dev.langchain4j.data.message.AiMessage.builder().build())
+                .build();
+          }
+        };
+    var model = new ContextWindowLimits.OllamaLocalModel(empty);
+    var point = ContextWindowLimits.sweep(model, List.of(5), 10).get(0);
+    assertFalse(point.truncated());
+    var rig =
+        new ContextWindowLimits.Rig(
+            "x", new ContextWindowLimits.ModelDetails(0, 0), 4096, model, n -> model);
+    String out = ContextWindowLimits.run(rig);
+    assertTrue(out.lines().anyMatch(l -> l.matches(" +5 +\\d+ +n/a +no .*")), out);
+  }
+
+  @Test
+  void theSecondSweepStaysWithinWhatTheModelSupports() {
+    var asked = new java.util.ArrayList<Integer>();
+    IntFunction<ContextWindowLimits.LocalModel> with =
+        n -> {
+          asked.add(n);
+          return new FakeLocalModel(n);
+        };
+    for (long supported : new long[] {6000, 4096, 2048}) {
+      var details = new ContextWindowLimits.ModelDetails(supported, 0);
+      ContextWindowLimits.run(
+          new ContextWindowLimits.Rig("x", details, 4096, new FakeLocalModel(4096), with));
+    }
+    assertEquals(List.of(6000), asked);
+    asked.clear();
+    var huge = new ContextWindowLimits.ModelDetails(0, 0);
+    ContextWindowLimits.run(
+        new ContextWindowLimits.Rig("x", huge, 1 << 30, new FakeLocalModel(4096), with));
+    assertEquals(List.of(Integer.MAX_VALUE), asked);
   }
 
   @Test

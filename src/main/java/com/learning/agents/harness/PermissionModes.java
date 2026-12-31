@@ -92,7 +92,10 @@ public final class PermissionModes {
 
   private static final int CALL_CHARS = 48;
   private static final int ASK_CHARS = 200;
-  private static final int CLEAN_INPUT_CHARS = 1_000;
+
+  /** The most chars of a text that {@code clean} reads. */
+  static final int CLEAN_INPUT_CHARS = 1_000;
+
   private static final Duration TIMEOUT = Duration.ofSeconds(5);
   private static final String PERMISSION_HOOK = "permissions";
 
@@ -135,7 +138,8 @@ public final class PermissionModes {
      * Decides one asked call.
      *
      * @param call the tool and its main argument as the tool will use it (a path normalised, so
-     *     {@code config/../src/x} is shown as {@code src/x}), cleaned and cut to one line
+     *     {@code config/../src/x} is shown as {@code src/x}), cleaned and cut to one line; a text
+     *     over {@value PermissionModes#ASK_CHARS} chars ends with {@code [cut: N more chars]}
      * @return whether the call may run
      */
     boolean approve(String call);
@@ -454,7 +458,11 @@ public final class PermissionModes {
       return tool + "(" + clean(raw, CALL_CHARS) + ")";
     }
     String shown = isPath ? PermissionPolicy.normalizePath(raw).orElse(raw) : raw;
-    return tool + "(" + clean(shown, ASK_CHARS) + ")";
+    // A person must be able to tell that they are not seeing the end of what they approve.
+    int length = clean(shown, CLEAN_INPUT_CHARS).length();
+    int more = Math.max(0, length - ASK_CHARS) + Math.max(0, shown.length() - CLEAN_INPUT_CHARS);
+    String cut = more > 0 ? " [cut: " + more + " more chars]" : "";
+    return tool + "(" + clean(shown, ASK_CHARS) + cut + ")";
   }
 
   /**

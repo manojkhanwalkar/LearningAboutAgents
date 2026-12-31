@@ -12,6 +12,7 @@ import com.learning.agents.service.SessionStore;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -458,6 +459,121 @@ class RetentionAndDeletionTest {
         RetentionAndDeletion.canonB("4-1" + Character.toString(0x200B) + "1 1.1 1 1 1"));
     assertEquals(
         "12", RetentionAndDeletion.canonB(Character.toString(0x0661) + Character.toString(0x0662)));
+  }
+
+  /** A session store whose first delete fails, like a full or read-only disk. */
+  private static final class FailingOnce implements SessionStore {
+    private final SessionStore backing = new SessionStore.InMemory(5);
+    private boolean failSave;
+    private boolean failDelete;
+
+    @Override
+    public Optional<Session> find(String id) {
+      return backing.find(id);
+    }
+
+    @Override
+    public Optional<Session> create(String owner) throws IOException {
+      return backing.create(owner);
+    }
+
+    @Override
+    public void save(Session session) throws IOException {
+      if (failSave) {
+        failSave = false;
+        throw new IOException("disk full");
+      }
+      backing.save(session);
+    }
+
+    @Override
+    public boolean delete(String id) throws IOException {
+      if (failDelete) {
+        failDelete = false;
+        throw new IOException("read only");
+      }
+      return backing.delete(id);
+    }
+
+    @Override
+    public int count() {
+      return backing.count();
+    }
+
+    @Override
+    public int corruptSkipped() {
+      return backing.corruptSkipped();
+    }
+  }
+
+  @Test
+  void sessionWhoseDeleteFailedIsStillFoundAndDeletedOnRetry() {
+    var store = new FailingOnce();
+    var adapter = new SessionDataStore(store, clock, Duration.ofDays(1));
+    adapter.start("alice", List.of(new SessionStore.Turn("user", "hi")));
+    var fresh = new RetentionAndDeletion(clock, dir.resolve("e3"));
+    fresh.register(adapter);
+    store.failDelete = true;
+    assertThrows(UncheckedIOException.class, () -> fresh.delete("alice", Set.of(EMAIL), List.of()));
+    var retry = fresh.delete("alice", Set.of(EMAIL), List.of());
+    assertEquals(1, retry.deletedTotal());
+    assertEquals(0, store.count());
+  }
+
+  @Test
+  void sessionWhoseFirstSaveFailedIsStillDeleted() {
+    var store = new FailingOnce();
+    var adapter = new SessionDataStore(store, clock, Duration.ofDays(1));
+    store.failSave = true;
+    assertThrows(
+        UncheckedIOException.class,
+        () -> adapter.start("alice", List.of(new SessionStore.Turn("user", "hi"))));
+    assertEquals(1, adapter.find("alice").size());
+  }
+
+  @Test
+  void heldRecordThatOnlyTheSweepFindsStillCountsAsKept() {
+    evals.add(item("case-9", null, null, "mail " + EMAIL));
+    assertTrue(service.placeHold("eval-cases", "case-9", "Open dispute under legal review"));
+    var report = deleteAlice(List.of());
+    assertEquals(List.of("eval-cases/case-9"), report.keptByHold());
+    assertFalse(report.nothingLeft());
+  }
+
+  @Test
+  void theSweepMatchesComposedAndDecomposedAccentsBothWays() {
+    String composed = "Jos" + Character.toString(0xE9) + " Ruiz";
+    String decomposed = "Jose" + Character.toString(0x301) + " Ruiz";
+    traces.add(item("t-composed", null, null, composed));
+    traces.add(item("t-decomposed", null, null, decomposed));
+    for (String identifier : List.of(composed, decomposed)) {
+      assertEquals(
+          List.of("t-composed", "t-decomposed"),
+          service.sweep(Set.of(identifier), Map.of(), List.of()).stream()
+              .map(Leftover::recordId)
+              .toList());
+    }
+  }
+
+  @Test
+  void failedExportLeavesNoTemporaryCopyBehind() throws IOException {
+    Path exports = dir.resolve("exports");
+    Files.createDirectories(exports.resolve("export-alice.json").resolve("in-the-way"));
+    assertThrows(UncheckedIOException.class, () -> service.export("alice"));
+    try (var files = Files.list(exports)) {
+      assertEquals(
+          List.of("export-alice.json"), files.map(f -> f.getFileName().toString()).toList());
+    }
+  }
+
+  @Test
+  void recordWithNoTextDoesNotBreakTheSweep() {
+    traces.add(item("empty", null, null, null));
+    assertEquals(
+        List.of(),
+        service.sweep(Set.of(EMAIL), Map.of(), List.of(traces)).stream()
+            .filter(l -> l.recordId().equals("empty"))
+            .toList());
   }
 
   @Test

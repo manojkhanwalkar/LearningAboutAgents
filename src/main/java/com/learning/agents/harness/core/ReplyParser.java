@@ -12,8 +12,8 @@ package com.learning.agents.harness.core;
  * a new line ends one here too, so no line separator can hide a second label. Decoration is
  * <em>counted</em> (so it cannot hide a second line) but not <em>forgiven</em>: {@code **TOOL: add
  * {}**} is read as a call whose arguments are {@code {}**}, which fails validation. A label in the
- * middle of a line is plain text. A label that lies after the reply was cut to its size limit is
- * never seen, so a cut reply without a label earlier is invalid.
+ * middle of a line is plain text. A loop reads a reply through {@link #parseWhole}, which refuses
+ * one over its size limit without looking for labels: a cut copy could hide a second label.
  *
  * <p>Scanning looks at each character a bounded number of times (no backtracking pattern).
  */
@@ -48,6 +48,17 @@ final class ReplyParser {
    * @param reason a fixed message safe to show the model
    */
   record Invalid(String reason) implements Parsed {}
+
+  /**
+   * Parses a reply as the model sent it: one longer than {@code maxChars} is invalid, because
+   * parsing a cut copy could miss a second label or return half an answer.
+   */
+  static Parsed parseWhole(String raw, int maxChars) {
+    if (raw.length() > maxChars) {
+      return new Invalid("the reply is over " + maxChars + " chars; send exactly one short line");
+    }
+    return parse(raw);
+  }
 
   static Parsed parse(String reply) {
     int toolLines = 0;

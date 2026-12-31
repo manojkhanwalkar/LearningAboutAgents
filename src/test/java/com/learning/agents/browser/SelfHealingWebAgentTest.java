@@ -22,6 +22,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicBoolean;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Consumer;
 import java.util.function.Function;
 import java.util.regex.Matcher;
@@ -205,6 +207,51 @@ class SelfHealingWebAgentTest {
     RunResult r = agent().scriptAlone(stored(), opener());
     assertEquals(3, r.banners());
     assertEquals(0, r.llmCalls());
+  }
+
+  @Test
+  void bannerOnPageOffTheAllowedOriginIsNotClicked() throws Exception {
+    agent().recordOnV1(opener(), KEY);
+    var looks = new AtomicInteger();
+    tweak =
+        d -> {
+          // The page moves by itself once the start page has been checked.
+          d.urlHook = u -> looks.getAndIncrement() == 0 ? u : "http://evil.example/";
+          d.elementsHook = e -> List.of(PageElement.of("ghost", "button", "Reject all cookies"));
+        };
+    RunResult r = agent().scriptAlone(stored(), opener());
+    assertEquals(0, r.banners());
+    assertFalse(r.success());
+  }
+
+  @Test
+  void pageOffTheAllowedOriginIsLeftBeforeTheModelReadsAnyPage() throws Exception {
+    agent().recordOnV1(opener(), KEY);
+    int asked = 0;
+    for (int moveAt = 2; moveAt <= 30; moveAt++) {
+      int look = moveAt;
+      var foreign = new AtomicBoolean();
+      var looks = new AtomicInteger();
+      tweak =
+          d -> {
+            // The page moves by itself at that look and stays there until the agent leaves it.
+            d.urlHook =
+                u -> {
+                  if (looks.incrementAndGet() == look) {
+                    foreign.set(true);
+                  }
+                  return foreign.get() ? "http://evil.example/" : u;
+                };
+            d.elementsHook =
+                e -> foreign.get() ? List.of(PageElement.of("x", "button", "evil words")) : e;
+            d.onNavigate = () -> foreign.set(false);
+          };
+      prompts.clear();
+      agent().hybrid("moved", opener(), KEY);
+      asked += prompts.size();
+      assertTrue(prompts.stream().noneMatch(p -> p.contains("evil words")), "moved at " + look);
+    }
+    assertTrue(asked > 0);
   }
 
   @Test
@@ -605,16 +652,19 @@ class SelfHealingWebAgentTest {
 
   @Test
   void stepFailuresAreReportedNotThrown() throws Exception {
-    var secretStep =
+    var steps = new ArrayList<>(SelfHealingWebAgent.sampleRecording().steps().subList(0, 1));
+    steps.add(
         new RecordedStep(
             RecordedStep.Kind.TYPE_SECRET,
-            "textbox",
-            "Search orders",
+            "password",
+            "Password",
             "no_such_secret",
             RecordedStep.Expect.NONE,
             "x",
-            false);
-    assertEquals("no secret with that name", runSteps(List.of(secretStep)).failure());
+            false));
+    assertEquals(
+        "no secret with that name",
+        agent().scriptAlone(new Recording("t", steps), opener()).failure());
     var option =
         new RecordedStep(
             RecordedStep.Kind.SELECT,
@@ -769,5 +819,124 @@ class SelfHealingWebAgentTest {
     RunResult r = agent().scriptAlone(stored(), opener());
     assertEquals(7, r.failedStep());
     assertTrue(r.failure().startsWith("element not found"), r.failure());
+  }
+
+  @Test
+  void secretIsNotTypedOnStartPageThatRedirectedOffTheOrigin() throws Exception {
+    tweak = d -> d.urlHook = u -> "http://evil.example/login";
+    RunResult r = agent().scriptAlone(SelfHealingWebAgent.sampleRecording(), opener());
+    assertEquals(0, r.failedStep());
+    assertEquals("the page is not on the allowed origin", r.failure());
+    assertEquals(List.of(), lastDriver().typed);
+  }
+
+  @Test
+  void secretIsNotTypedOnPageThatMovedByItselfWhileTheStepWaited() throws Exception {
+    var moved = new AtomicBoolean();
+    tweak =
+        d -> {
+          d.elementsHook =
+              e -> {
+                moved.set(e.stream().anyMatch(x -> x.role().equals("password")));
+                return e;
+              };
+          d.urlHook = u -> moved.get() ? "http://evil.example/login" : u;
+        };
+    var steps = SelfHealingWebAgent.sampleRecording().steps().subList(1, 2);
+    RunResult r = agent().scriptAlone(new Recording("t", steps), opener());
+    assertFalse(r.success());
+    assertEquals(List.of(), lastDriver().typed);
+  }
+
+  @Test
+  void secretStepNeedsPasswordField() {
+    var e =
+        assertThrows(
+            IllegalArgumentException.class,
+            () ->
+                new RecordedStep(
+                    RecordedStep.Kind.TYPE_SECRET,
+                    "textbox",
+                    "Search",
+                    "shop_password",
+                    RecordedStep.Expect.NONE,
+                    "x",
+                    false));
+    assertTrue(e.getMessage().contains("password field"));
+  }
+
+  @Test
+  void secondDownloadStepNeedsItsOwnDownload() throws Exception {
+    var steps = new ArrayList<>(SelfHealingWebAgent.sampleRecording().steps());
+    steps.add(click("button", "Apply filters", RecordedStep.Expect.DOWNLOAD));
+    SelfHealingWebAgent.Opener v1 =
+        variant ->
+            new Env(
+                new TestDriver(new FakeBrowserDriver(new FakeSite(FakeSite.Variant.V1), clock)),
+                ORIGIN,
+                () -> {});
+    RunResult r = agent().scriptAlone(new Recording("t", steps), v1);
+    assertEquals(8, r.failedStep(), r.log().toString());
+    assertEquals("no file was downloaded", r.failure());
+  }
+
+  @Test
+  void repairWithGoodFileSucceedsAfterRefusedFile() throws Exception {
+    agent().recordOnV1(opener(), KEY);
+    var files = new AtomicInteger();
+    tweak =
+        d ->
+            d.downloadHook =
+                max ->
+                    d.inner
+                        .takeDownload(max)
+                        .map(f ->
+                            files.getAndIncrement() == 0
+                                ? new BrowserDriver.DownloadedFile(f.name(), new byte[] {'x'})
+                                : f);
+    RunResult r =
+        agent(repairs(SelfHealingWebAgent.placeholder()), Limits.DEFAULT)
+            .hybrid("hybrid", opener(), KEY);
+    assertTrue(r.success(), r.log().toString());
+    assertEquals(2, r.llmCalls());
+  }
+
+  @Test
+  void pageThatCannotBeReadFailsTheStepInsteadOfThrowing() throws Exception {
+    agent().recordOnV1(opener(), KEY);
+    tweak =
+        d ->
+            d.elementsHook =
+                e -> {
+                  throw new BrowserException("Execution context was destroyed");
+                };
+    RunResult r = agent().hybrid("hybrid", opener(), KEY);
+    assertEquals(0, r.failedStep());
+    assertTrue(r.failure().startsWith("element not found"), r.failure());
+  }
+
+  @Test
+  void healPromptNeverHoldsPartOfSecretCutAtNameCap() throws Exception {
+    agent().recordOnV1(opener(), KEY);
+    String name = "x".repeat(70) + FakeSite.PASSWORD;
+    tweak =
+        d ->
+            d.elementsHook =
+                e -> {
+                  var out = new ArrayList<>(e);
+                  out.add(PageElement.of("z1", "link", name));
+                  return out;
+                };
+    agent(repairs(p -> "REF: none"), Limits.DEFAULT).hybrid("hybrid", opener(), KEY);
+    assertFalse(prompts.isEmpty());
+    String part = FakeSite.PASSWORD.substring(0, 6);
+    assertFalse(String.join("\n", prompts).contains(part), prompts.toString());
+  }
+
+  @Test
+  void invisibleCharacterDoesNotHideSubmitName() {
+    assertTrue(SubmitNames.matches("Con" + Character.toString(0x200B) + "firm order"));
+    assertTrue(SubmitNames.matches("Subscribe"));
+    assertFalse(SubmitNames.matches("Apply filters"));
   }
 }

@@ -280,4 +280,17 @@ class TestSetDesignTest {
     assertTrue(out.contains("regression v1: 120 cases"));
     assertTrue(out.contains("too few cases"));
   }
+
+  @Test
+  void missedMinimumIsNamedInTheChangelog() {
+    var all = TestSetDesign.pool(TestSetDesign.POOL_SIZE, 4);
+    var over = all.stream().filter(c -> c.risk() == Risk.MONEY_OVER_LIMIT).limit(5).toList();
+    var pool = new java.util.ArrayList<>(over);
+    all.stream().filter(c -> c.risk() != Risk.MONEY_OVER_LIMIT).forEach(pool::add);
+    var sets = TestSetDesign.design(pool, 4);
+    for (var set : List.of(sets.regression(), sets.frozen())) {
+      var reason = set.changelog().get(0).reason();
+      assertTrue(reason.contains("short of the minimum: money_over_limit by "), reason);
+    }
+  }
 }

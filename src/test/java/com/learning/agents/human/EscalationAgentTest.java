@@ -219,7 +219,9 @@ class EscalationAgentTest {
     for (int i = 0; i < EscalationAgent.MAX_TURNS; i++) {
       assertEquals(Kind.CONTINUE, agent.handle("t1", new Turn("hi", "", false, 0)).kind());
     }
-    assertEscalates(agent.handle("t1", new Turn("hi", "", false, 0)), Trigger.TURN_LIMIT);
+    var last = agent.handle("t1", new Turn("the newest message", "", false, 0));
+    assertEscalates(last, Trigger.TURN_LIMIT);
+    assertEquals("the newest message", last.handoff().messages().getLast());
   }
 
   @Test
@@ -438,5 +440,32 @@ class EscalationAgentTest {
     assertTrue(text.contains("trigger=REPEATED_FAILURE"));
     assertTrue(text.contains("trigger=FRUSTRATION"));
     assertEquals(3, text.split("trigger=none", -1).length - 1);
+  }
+
+  @Test
+  void requestForPersonPastTheShownTextStillEscalates() {
+    String filler = "This is an ordinary sentence about my account. ".repeat(11);
+    String ask = "Let me speak to a manager or my lawyer will sue you.";
+    var last = turn("long1", filler + ask);
+    assertEquals(Trigger.EXPLICIT_REQUEST, last.trigger());
+    assertTrue(prompts.get(0).contains("lawyer"), prompts.get(0));
+    var middle = turn("long2", filler.repeat(2) + ask + filler.repeat(2));
+    assertEquals(Trigger.EXPLICIT_REQUEST, middle.trigger());
+  }
+
+  @Test
+  void messageTooLongToReadWholeIsHandedOver() {
+    var d = turn("long3", "word ".repeat(400));
+    assertEquals(Trigger.LOW_CONFIDENCE, d.trigger());
+    assertTrue(d.handoff().stoppedBecause().contains("too long"));
+  }
+
+  @Test
+  void handoffHoldsEveryMessageOfTheCustomer() {
+    agent.open("m1", 1, 0);
+    agent.handle("m1", new Turn("first", "", false, 0));
+    agent.handle("m1", new Turn("second", "", false, 0));
+    var d = agent.handle("m1", new Turn("I want a real person", "", false, 0));
+    assertEquals(List.of("first", "second", "I want a real person"), d.handoff().messages());
   }
 }

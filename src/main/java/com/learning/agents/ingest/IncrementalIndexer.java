@@ -9,6 +9,7 @@ import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.ScriptedLlm;
+import com.learning.agents.llm.Sha256;
 import com.learning.agents.rag.Corpus;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
@@ -25,8 +26,6 @@ import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.nio.file.StandardOpenOption;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.time.Clock;
 import java.time.Duration;
 import java.time.Instant;
@@ -168,7 +167,8 @@ public final class IncrementalIndexer {
       return orphanChunks.isEmpty()
           && missingChunks.isEmpty()
           && missingFromIndex.isEmpty()
-          && missingFromSource.isEmpty();
+          && missingFromSource.isEmpty()
+          && staleFor.isEmpty();
     }
   }
 
@@ -352,7 +352,7 @@ public final class IncrementalIndexer {
       DocEntry old = active.get(item.getKey());
       if (old != null
           && old.contentHash().equals(item.getValue().contentHash())
-          && old.chunks().stream().allMatch(c -> store.get(c.id()) != null)) {
+          && old.chunks().stream().allMatch(this::intact)) {
         keep.add(item.getKey());
         plannedTotal += old.chunks().size();
       }
@@ -504,6 +504,14 @@ public final class IncrementalIndexer {
     return pool;
   }
 
+  /** Whether the store holds this chunk, text and hash, as the manifest recorded it. */
+  private boolean intact(ChunkEntry chunk) {
+    StoredChunk stored = store.get(chunk.id());
+    return stored != null
+        && stored.hash().equals(chunk.hash())
+        && sha256(stored.text()).equals(chunk.hash());
+  }
+
   private void dropChunks(DocEntry entry) {
     entry.chunks().forEach(c -> store.remove(c.id()));
   }
@@ -529,7 +537,8 @@ public final class IncrementalIndexer {
 
   /**
    * Compares the index with the source without embedding anything. Orphan chunks are in the store
-   * but not in the manifest; missing chunks are in the manifest but not in the store; documents
+   * but not in the manifest; missing chunks are in the manifest but not in the store, or stored
+   * with another text or hash (they are not served, and {@link #run()} repairs them); documents
    * missing from the index are in the source only, and documents missing from the source are
    * indexed but gone. {@code staleFor} gives, for every stale document, the time since this check
    * first saw the source differ from the index (the clock is injected).
@@ -550,7 +559,7 @@ public final class IncrementalIndexer {
       }
       for (ChunkEntry chunk : entry.chunks()) {
         listed.add(chunk.id());
-        if (store.get(chunk.id()) == null) {
+        if (!intact(chunk)) {
           missingChunks.add(chunk.id());
         }
       }
@@ -636,7 +645,7 @@ public final class IncrementalIndexer {
       for (DocEntry entry : docs.values()) {
         for (ChunkEntry chunk : entry.chunks()) {
           StoredChunk stored = store.get(chunk.id());
-          if (stored != null) {
+          if (intact(chunk)) {
             scored.add(
                 Map.entry((double) CosineSimilarity.between(query, stored.embedding()), stored));
           }
@@ -667,7 +676,7 @@ public final class IncrementalIndexer {
   }
 
   private static String flatten(String text, int max) {
-    return PromptText.truncate(text.replaceAll("\\p{Cc}+", " ").strip(), max);
+    return PromptText.truncate(PromptText.flatten(text).strip(), max);
   }
 
   // ---------------------------------------------------------------- source scan
@@ -737,13 +746,7 @@ public final class IncrementalIndexer {
 
   /** The hex SHA-256 of {@code text} as UTF-8. */
   static String sha256(String text) {
-    try {
-      byte[] digest =
-          MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8));
-      return java.util.HexFormat.of().formatHex(digest);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException(e);
-    }
+    return Sha256.hex(text);
   }
 
   /**

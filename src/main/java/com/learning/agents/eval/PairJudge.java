@@ -1,7 +1,6 @@
 package com.learning.agents.eval;
 
 import com.learning.agents.eval.LabDataset.LabCase;
-import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
 import java.util.ArrayList;
 import java.util.List;
@@ -76,15 +75,12 @@ public final class PairJudge {
     if (reply == null) {
       return Optional.empty();
     }
-    String capped = PromptText.truncate(reply, LlmJudge.REPLY_CAP);
-    if (capped.length() < reply.length() && reply.charAt(capped.length()) != '\n') {
-      // The cap may fall inside a line: "WINNER: BOTH" cut to "WINNER: B" would become a valid B.
-      // Drop the cut line, so only whole lines are read.
-      capped = capped.substring(0, Math.max(0, capped.lastIndexOf('\n')));
-    }
+    String capped = Replies.wholeLines(reply, LlmJudge.REPLY_CAP);
     List<String> found = new ArrayList<>();
     for (String line : (Iterable<String>) capped.lines()::iterator) {
-      Replies.lineAfter(line, "WINNER:").ifPresent(v -> found.add(v.strip()));
+      if (Replies.startsWith(line, "WINNER:")) {
+        found.add(Replies.lineAfter(line, "WINNER:").orElse("").strip());
+      }
     }
     if (found.isEmpty() || found.stream().anyMatch(v -> !v.equals(found.get(0)))) {
       return Optional.empty();

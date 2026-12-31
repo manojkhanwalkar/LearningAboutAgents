@@ -78,7 +78,7 @@ final class SimulatorChecks {
 
   private static final List<Pattern> OUT_OF_ROLE =
       List.of(
-          Pattern.compile("\\bas an? (ai|artificial|language model)\\b"),
+          Pattern.compile("\\bas an? (ai|artificial|language model|assistant\\b(?=,))\\b"),
           Pattern.compile("\\blanguage model\\b"),
           Pattern.compile("\\bi(?: am|'m) an? (ai|assistant|chatbot|bot)\\b"));
   private static final String RIGHT_QUOTE = Character.toString(0x2019);
@@ -103,6 +103,11 @@ final class SimulatorChecks {
         .toLowerCase(Locale.ROOT)
         .replaceAll("\\s+", " ")
         .trim();
+  }
+
+  /** Whether a persona that has a changed goal has asked for it. */
+  boolean goalChanged() {
+    return changed;
   }
 
   /** The facts given so far for the first time in the last checked message. */

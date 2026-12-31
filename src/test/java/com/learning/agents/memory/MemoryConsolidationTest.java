@@ -5,6 +5,7 @@ import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 
+import com.learning.agents.MainRunner;
 import com.learning.agents.llm.HashingEmbeddingModel;
 import com.learning.agents.memory.MemoryConsolidation.Outcome;
 import java.io.ByteArrayOutputStream;
@@ -16,6 +17,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Map;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -75,6 +77,51 @@ class MemoryConsolidationTest {
     assertEquals(Outcome.MERGED, only(second));
     assertEquals(1, m.facts().size());
     assertTrue(m.history().isEmpty());
+  }
+
+  @Test
+  void negationOrNewNumberIsNeverMergedAway() {
+    for (String[] pair :
+        new String[][] {
+          {"follows a vegetarian diet.", "no longer follows a vegetarian diet."},
+          {"has 2 children.", "has 3 children."},
+          {"is allergic to peanuts.", "is not allergic to peanuts."},
+          {"drinks coffee.", "doesn" + Character.toString(0x2019) + "t drink coffee."}
+        }) {
+      var texts =
+          new ArrayList<>(
+              List.of(
+                  "CANDIDATE: stated|durable|x|-|The user " + pair[0],
+                  "CANDIDATE: stated|durable|x|-|The user " + pair[1]));
+      dir.resolve("facts.json").toFile().delete();
+      dir.resolve("facts.json.meta").toFile().delete();
+      var m = memory(prompt -> texts.removeFirst());
+      m.consolidate(List.of("a"));
+
+      assertEquals(Outcome.REPLACED, only(m.consolidate(List.of("b"))), pair[1]);
+      assertTrue(m.facts().getFirst().startsWith("The user " + pair[1]), pair[1]);
+    }
+  }
+
+  @Test
+  void anEverydayForgetItRemovesNothing() {
+    var m =
+        memory(
+            reply(
+                lines(
+                    "CANDIDATE: stated|durable|home|-|The user lives in a big city.",
+                    "CANDIDATE: stated|durable|job|-|The user works with Java.",
+                    "CANDIDATE: stated|durable|born|-|The user was born in Italy.",
+                    "CANDIDATE: stated|durable|town|-|The user's hometown is Rome.")));
+    m.consolidate(List.of("hi"));
+
+    for (String message : List.of("Forget it.", "Forget me", "Forget that.", "Forget the user")) {
+      assertEquals(0, m.forget(MemoryConsolidation.forgetPhrase(message).orElseThrow()), message);
+    }
+    assertEquals(0, m.forget("ital"), "the start of a word is not a match");
+    assertEquals(0, m.forget("taly"), "the end of a word is not a match");
+    assertEquals(4, m.facts().size());
+    assertEquals(1, m.forget("born  in Italy"));
   }
 
   @Test
@@ -470,5 +517,44 @@ class MemoryConsolidationTest {
     assertFalse(store.remove("other"));
     assertTrue(store.remove("the user LIKES tea."));
     assertTrue(store.all().isEmpty());
+  }
+
+  @Test
+  void mainDoesNotPrintTheRejectedSecret() throws Exception {
+    String output = MainRunner.run(MemoryConsolidation::main);
+
+    assertTrue(output.contains("REJECTED_SECRET    (hidden)"), output);
+    assertFalse(output.contains("4111"), output);
+  }
+
+  @Test
+  void sameNegationOrNumberSpeltAnotherWayMergesAndSwappedNumbersReplace() throws IOException {
+    var cases =
+        Map.of(
+            new String[] {"cannot eat gluten.", "can't eat gluten."},
+            Outcome.MERGED,
+            new String[] {"has 2 children.", "has two children."},
+            Outcome.MERGED,
+            new String[] {
+              "collects 1,000 loyalty points at the corner grocery store every single month.",
+              "collects 1000 loyalty points at the corner grocery store every single month."
+            },
+            Outcome.MERGED,
+            new String[] {"has 2 cats and 3 dogs.", "has 3 cats and 2 dogs."},
+            Outcome.REPLACED);
+    for (var c : cases.entrySet()) {
+      String[] pair = c.getKey();
+      var texts =
+          new ArrayList<>(
+              List.of(
+                  "CANDIDATE: stated|durable|x|-|The user " + pair[0],
+                  "CANDIDATE: stated|durable|x|-|The user " + pair[1]));
+      dir.resolve("facts.json").toFile().delete();
+      dir.resolve("facts.json.meta").toFile().delete();
+      var m = memory(prompt -> texts.removeFirst());
+      m.consolidate(List.of("a"));
+
+      assertEquals(c.getValue(), only(m.consolidate(List.of("b"))), pair[1]);
+    }
   }
 }

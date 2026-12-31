@@ -59,8 +59,10 @@ public final class BenchStats {
     return !trials.isEmpty() && trials.stream().allMatch(Boolean::booleanValue);
   }
 
-  /** Formats {@code s/n (p%)}, with 0% for n = 0. */
+  /** Formats {@code s/n (p%)}; a zero denominator has no rate and gives {@code s/0 (n/a)}. */
   public static String share(int s, int n) {
-    return String.format(Locale.ROOT, "%d/%d (%.0f%%)", s, n, n == 0 ? 0.0 : 100.0 * s / n);
+    return n == 0
+        ? s + "/0 (n/a)"
+        : String.format(Locale.ROOT, "%d/%d (%.0f%%)", s, n, 100.0 * s / n);
   }
 }

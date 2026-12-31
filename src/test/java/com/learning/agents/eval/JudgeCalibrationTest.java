@@ -14,6 +14,7 @@ import java.io.ByteArrayOutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.HashMap;
 import java.util.List;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
@@ -133,8 +134,19 @@ class JudgeCalibrationTest {
             JudgeCalibration.items(tiny()));
     assertTrue(Double.isNaN(allInvalid.kappa()));
     assertEquals(0, allInvalid.kappaInterval().valid());
-    assertTrue(JudgeCalibration.verdictLine(allInvalid).contains("kappa n/a"));
+    assertTrue(JudgeCalibration.verdictLine(allInvalid).startsWith("not usable"));
     assertFalse(JudgeCalibration.verdictLine(allInvalid).contains("NaN"));
+  }
+
+  @Test
+  void listNotInGroupsOfThreeKeepsEveryItemAndResamplesItsCases() {
+    Judge truth = new HumanLabelJudge(Annotator.ADJUDICATED);
+    Result five = JudgeCalibration.evaluate(truth, ITEMS.subList(0, 5));
+    assertEquals(5, five.confusion().total());
+    assertEquals(2, five.cases());
+    var v1 = ITEMS.stream().filter(i -> i.version().equals("v1")).toList();
+    assertEquals(60, JudgeCalibration.evaluate(truth, v1).cases());
+    assertEquals(60, JudgeCalibration.evaluate(truth, ITEMS).cases());
   }
 
   @Test
@@ -238,6 +250,43 @@ class JudgeCalibrationTest {
     assertTrue(JudgeCalibration.verdictLine(synthetic(17, 3, Double.NaN)).contains("kappa n/a"));
   }
 
+  @Test
+  void judgeSilentOnMostRepliesIsNotUsableAndNeverTheBestJudge() {
+    var answered = new HashMap<String, Integer>();
+    for (int score = 0; score < 3; score++) {
+      int wanted = score;
+      ITEMS.stream()
+          .filter(item -> item.adjudicated() == wanted)
+          .limit(3)
+          .forEach(item -> answered.put(item.c().id() + item.c().output(item.version()), wanted));
+    }
+    Judge quiet =
+        new Judge() {
+          @Override
+          public String name() {
+            return "silent";
+          }
+
+          @Override
+          public Verdict judge(LabCase c, String output) {
+            Integer score = answered.get(c.id() + output);
+            return score == null
+                ? Verdict.invalid("no SCORE line")
+                : Verdict.of(score, "r", Confidence.HIGH);
+          }
+        };
+    Result silent = JudgeCalibration.evaluate(quiet, ITEMS);
+    assertTrue(silent.invalid() > 160, "invalid " + silent.invalid());
+    String line = JudgeCalibration.verdictLine(silent);
+    assertTrue(line.startsWith("not usable: no verdict on " + silent.invalid()), line);
+    assertFalse(line.contains("agrees"), line);
+    Result full = JudgeCalibration.evaluate(new HumanLabelJudge(Annotator.ANNOTATOR1), ITEMS);
+    for (var order : List.of(List.of(silent, full), List.of(full, silent))) {
+      String report = JudgeCalibration.report(order, full, 60, 27, true);
+      assertTrue(report.contains("Disagreements of the best judge (" + full.name() + ")"), report);
+    }
+  }
+
   private static Result synthetic(int zeroHits, int zeroMisses, double kappa) {
     var counts = new int[3][3];
     counts[0][0] = zeroHits;
@@ -245,7 +294,8 @@ class JudgeCalibrationTest {
     return new Result(
         "synthetic",
         zeroHits + zeroMisses + 2,
-        2,
+        1,
+        0,
         new ConfusionMatrix(counts),
         kappa,
         new Stats.Bootstrap(new Stats.Interval(0, 1), 10, 10),

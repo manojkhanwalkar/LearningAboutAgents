@@ -50,8 +50,9 @@ close together, and searches by vector distance. Two extra steps make it work in
   its document id as `source`, for citations.
 - `ask` rewrites the question, falling back to the question itself if the rewrite comes back blank.
 - It searches for `CANDIDATES` (4) chunks with a score of at least `MIN_VECTOR_SCORE` (0.6).
-- The model rates each chunk from 0 to 10. `parseScore` understands "8/10", "9 out of 10" and scale-first replies
-  such as "On a 0-10 scale: 9".
+- The model rates each chunk from 0 to 10. `parseScore` reads only the first non-blank line. A bare number, or a
+  scale-first reply such as "On a 0-10 scale: 9", must be the whole line. A number marked as a score ("Score: 7",
+  "8/10", "9 out of 10") may be followed by the model's reason. A decimal is rounded down. Prose that merely holds a number counts as 0.
 - It keeps the best `TOP_K` (2) chunks that score at least `MIN_RERANK_SCORE` (6). If none survive, it says "I don't
   know" without an answer call.
 - Chunks go into the rerank and answer prompts escaped (`PromptText.escape`) and labelled as data, so a document
@@ -121,7 +122,7 @@ This catches the common failure where the user's words ("PTO") don't match the d
 **How the sample does it.**
 - `retrieve` searches for `CANDIDATES` (3) chunks.
 - `grade` asks a yes/no question per chunk; yes/no is easier for a small model than a score. `isYes` needs an
-  explicit "yes", so an unclear reply means "not relevant". The chunk is fenced and escaped there too, since the
+  explicit "yes" as the first word (not "yes or no"), so an unclear reply means "not relevant". The chunk is fenced and escaped there too, since the
   grade decides what reaches the answer.
 - `afterGrading` routes to `generate` if any chunk passed, to `rewrite` while fewer than `MAX_REWRITES` (2) rewrites
   have been made, and to `give_up` otherwise.
@@ -279,7 +280,7 @@ and repeats until it can answer.
     `NEXT: <next sub-question>` or `DONE`.
   - `answer`: the model answers the original question from all the facts, citing `[doc-id]`.
 - Guards: `MAX_HOPS` = 3; a `NEXT` that repeats an earlier sub-question stops the loop; a reply with neither `NEXT`
-  nor `DONE` counts as done, and so does `NEXT: DONE`; a hop with no hits records "no documents found" without
+  nor `DONE` counts as done, and so does `NEXT: DONE` (also `DONE.` or `DONE (...)`); a hop with no hits records "no documents found" without
   calling the model, and stops.
 - Facts are model output read from untrusted documents, so later prompts carry them in a `<facts>` fence marked as
   data, with the facts and their doc ids escaped: a document can't smuggle an instruction past the fence.
@@ -353,8 +354,10 @@ facts that relate to the new message. This is how assistants "remember you".
 (OWASP ASI06). So:
 - facts are extracted from the **user's** message only, never from the model's reply;
 - a message that looks like it holds a secret stores **nothing**. The check covers a credential keyword, a card
-  number that passes the Luhn check, and an API-key prefix (`AKIA`, `sk-`, `ghp_`);
-- the user can erase facts with "forget <phrase>", which runs without a model call;
+  number that passes the Luhn check (its groups split by spaces, dots or dashes, with or without an expiry or CVV
+  after it), and an API-key prefix (`AKIA`, `sk-`, `ghp_`);
+- the user can erase facts with "forget <phrase>", which runs without a model call. The phrase must match whole words, and a phrase
+  of only words such as "it" or "me" removes nothing, so "Forget it." deletes nothing;
 - the demo keeps its file in a private temp directory, and `AGENT_MEMORY_FILE` keeps memory between runs.
 
 **The flow, step by step.**
@@ -423,14 +426,16 @@ exact fact).
   2. A privacy filter rejects secrets, card numbers (Luhn) and ID numbers (US social-security numbers, dashed,
      spaced or plain, and passport-like codes) by pattern (`REJECTED_SECRET`), before anything is written. It
      checks the fact, the "derived from" phrase and the slot, after folding full-width and other scripts' digits
-     to ASCII; slots keep only letters.
+     to ASCII; slots keep only letters. `main` prints a rejected secret as `(hidden)`.
   3. A candidate whose embedding similarity to a stored fact is at least 0.8 is a duplicate and is merged: nothing
-     is added (`MERGED`). A fact with a "previously" note is compared by its current text alone, so going back to
+     is added (`MERGED`). Two texts that differ in their numbers (in order; "two" is 2), or of which only one is
+     negated ("not", "no longer", "n't" and the like), are never merged, however similar; other changes of meaning can still be merged. A fact with a "previously" note is compared by its current text alone, so going back to
      an old job is a change, not a duplicate of the note.
   4. A candidate in the same slot as a stored fact, with different text, replaces it. The new fact reads
      "... (previously: ...)" and the change is also kept in a bounded history list (`REPLACED`).
   5. Anything else is added (`ADDED`).
-- `forget(phrase)` removes every fact containing the phrase, then every fact recorded as derived from a removed
+- `forget(phrase)` removes every fact that holds the phrase as whole words (never one of only words such as "it"
+  or "me"), then every fact recorded as derived from a removed
   fact (repeatedly), and history entries that mention the phrase or a removed fact. When the phrase matches only
   a fact's "previously" note, the note goes and the fact stays: forgetting the old job keeps the new one (facts
   derived from the old job followed it to the new one when it was replaced, so they stay too).
@@ -468,7 +473,7 @@ Background pass:
   ADDED              The user owns waterproof boots. (derived from: The user enjoys hiking on weekends.)
   ADDED              The user follows a vegetarian diet. (new fact)
   REJECTED_INFERRED  The user is a morning person. (the user did not say it)
-  REJECTED_SECRET    The user's card is 4111 1111 1111 1111. (matches the privacy filter)
+  REJECTED_SECRET    (hidden) (matches the privacy filter)
   REJECTED_TRANSIENT The user is hungry right now. (not lasting)
 Stored facts: [The user works as a teacher., The user enjoys hiking on weekends., The user owns waterproof boots., The user follows a vegetarian diet.]
 History: []

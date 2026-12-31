@@ -342,6 +342,18 @@ class TraceDebuggerTest {
     assertEquals(1, both.get(0).turn());
   }
 
+  @Test
+  void runThatStopsBeforeTheGoldenListEndsIsOffIt() {
+    Trace t = run(true, "TOOL: look {\"q\": \"a\"}", "FINAL: a guess");
+    assertEquals(
+        List.of(
+            new Finding(
+                2, Rule.OFF_GOLDEN, "the run stopped where the golden trajectory has boom")),
+        TraceDebugger.findings(t, List.of("look", "boom")));
+    Trace cut = new Trace(t.events().subList(0, t.events().size() - 1), true);
+    assertEquals(List.of(), TraceDebugger.findings(cut, List.of("look", "boom")));
+  }
+
   // ------------------------------------------------------------ sizes only
 
   @Test
@@ -431,6 +443,32 @@ class TraceDebuggerTest {
     assertFalse(TraceDebugger.passes(original.answer().orElseThrow()));
     assertEquals(failing().toLines(), original.toLines(), "the original trace is never changed");
     assertTrue(fork.run().trace().steps().get(0).result().equals(TraceDebugger.CORRECTED));
+  }
+
+  @Test
+  void forkRefusesTheOverLongReplyTheRecordedRunRefused() {
+    String tooLong = "TOOL: look {\"q\": \"x\"}\n" + "y".repeat(4_500) + "\nFINAL: no";
+    var recorded =
+        TraceDebugger.record(
+            CLEAN_TASK,
+            replies(tooLong, "TOOL: look {\"q\": \"a\"}", "FINAL: one"),
+            lookTools(),
+            true,
+            TraceDebugger.steadyClock());
+    Trace loaded = TraceDebugger.parse(bytes(recorded.trace().toLines()));
+
+    var fork =
+        TraceDebugger.fork(
+            loaded,
+            2,
+            "found CHANGED",
+            p -> "FINAL: after",
+            lookTools(),
+            TraceDebugger.steadyClock());
+
+    assertEquals(2, fork.recordedModelCalls());
+    assertEquals(1, fork.replayedToolRuns());
+    assertEquals(1, fork.run().result().outcomes().get(Outcome.INVALID_REPLY));
   }
 
   @Test

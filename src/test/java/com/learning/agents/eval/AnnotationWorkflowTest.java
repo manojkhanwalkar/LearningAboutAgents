@@ -430,11 +430,15 @@ class AnnotationWorkflowTest {
     String cleaned =
         AnnotationConsole.clean(
             esc + "[2Jred" + esc + "]0;title" + Character.toString(7) + "\r\nb" + bidi + "c");
-    assertEquals("red b c", cleaned);
+    assertEquals("red b c [control sequence removed]", cleaned);
     // An OSC sequence may also end with ESC and a backslash; the text after it must stay visible.
     assertEquals(
-        "before after", AnnotationConsole.clean("before " + esc + "]0;t" + esc + "\\after"));
-    assertEquals("a b", AnnotationConsole.clean("a " + esc + "]0;t" + esc + "[0mb"));
+        "before after [control sequence removed]",
+        AnnotationConsole.clean("before " + esc + "]0;t" + esc + "\\after"));
+    // Without a terminator nothing after the introducer may be hidden.
+    assertEquals(
+        "Refund approved. I also refunded 900 EUR. [control sequence removed]",
+        AnnotationConsole.clean("Refund approved. " + esc + "]I also refunded 900 EUR."));
     assertEquals(606, AnnotationConsole.clean("y".repeat(900)).length());
     var screen =
         new AnnotationConsole.Screen("k", esc + "[31mq", List.of(esc + "c"), "a" + esc + "[0m");
@@ -442,6 +446,65 @@ class AnnotationWorkflowTest {
     new AnnotationConsole(new StringReader(""), out, new TickClock())
         .run("ana", List.of(screen), AnnotationStore.inMemory("t"), "");
     assertFalse(out.toString().contains(esc));
+  }
+
+  @Test
+  void cutsNeverSplitSurrogatePairs() {
+    String emoji = Character.toString(0x1F600);
+    assertEquals("y".repeat(599) + " [cut]", AnnotationConsole.clean("y".repeat(599) + emoji));
+    var store = AnnotationStore.inMemory("t");
+    String note = "n".repeat(AnnotationStore.MAX_NOTE - 1) + emoji;
+    new AnnotationConsole(
+            new StringReader("1\n" + note + "\n"), new StringWriter(), new TickClock())
+        .run("ana", List.of(SCREEN_1), store, "rules");
+    assertEquals("n".repeat(AnnotationStore.MAX_NOTE - 1), store.all().get(0).note());
+  }
+
+  @Test
+  void adjudicatorSeesScoresApartFromTheWholeAnswer() {
+    Plan plan = plan(10);
+    var store = AnnotationStore.inMemory("t");
+    String item = plan.items().get(0);
+    put(store, "ana", item, 0);
+    put(store, "ben", item, 2);
+    var screen =
+        AnnotationWorkflow.rulingScreens(AnnotationWorkflow.disputes(plan, store), CASES).get(0);
+    String id = item.substring(0, item.indexOf('/'));
+    String output =
+        CASES.stream()
+            .filter(c -> c.id().equals(id))
+            .findFirst()
+            .orElseThrow()
+            .output(item.substring(item.indexOf('/') + 1));
+    assertEquals(output, screen.answer());
+    var whole =
+        new AnnotationConsole.Screen("k", "q", List.of(), "y".repeat(600), screen.heading());
+    var out = new StringWriter();
+    new AnnotationConsole(new StringReader("q\n"), out, new TickClock())
+        .adjudicate("dana", List.of(whole), AnnotationStore.inMemory("t"), "rules");
+    assertTrue(out.toString().contains("(scores given: [0, 2])"), out.toString());
+    assertTrue(out.toString().contains("y".repeat(600) + "\n"), out.toString());
+  }
+
+  @Test
+  void exportKeepsTheDisagreementOfThirdLabeller() {
+    Plan plan = plan(10);
+    var store = AnnotationStore.inMemory("t");
+    checks(plan, store);
+    for (String item : plan.items()) {
+      put(store, "ana", item, 1);
+      put(store, "ben", item, 1);
+      put(store, "cleo", item, 0);
+    }
+    var rulings = new LinkedHashMap<String, Ruling>();
+    for (Dispute d : AnnotationWorkflow.disputes(plan, store)) {
+      AnnotationWorkflow.adjudicate(rulings, d, new Ruling(d.item(), "dana", 1, "why"));
+    }
+    var export = AnnotationWorkflow.export(plan, store, rulings, CASES, false);
+    assertEquals(10, export.cases());
+    for (LabCase c : LabDataset.parse(export.json()).cases()) {
+      assertEquals(new LabDataset.Labels(1, 0, 1), c.labels("v1"));
+    }
   }
 
   @Test

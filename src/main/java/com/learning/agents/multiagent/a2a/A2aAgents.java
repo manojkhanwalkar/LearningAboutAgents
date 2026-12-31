@@ -1,5 +1,6 @@
 package com.learning.agents.multiagent.a2a;
 
+import com.learning.agents.OllamaConfig;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
@@ -56,6 +57,11 @@ public class A2aAgents {
     this.client = client;
   }
 
+  /** {@link #TIMEOUT}, or for Ollama one chat call plus a margin. */
+  static Duration timeoutFor(String backend) {
+    return LlmProvider.timeoutFor(backend, TIMEOUT, OllamaConfig.CHAT_TIMEOUT.plusSeconds(30));
+  }
+
   /** Reads the remote agent's card, then lets the model delegate until it answers. */
   Result run(String task, String remoteBaseUrl) throws IOException, InterruptedException {
     AgentCard card = client.fetchCard(remoteBaseUrl);
@@ -63,11 +69,16 @@ public class A2aAgents {
     int delegations = 0;
     for (int step = 1; step <= MAX_STEPS; step++) {
       String reply = llm.apply(prompt(task, card, history));
-      Optional<String> answer = Replies.after(reply, "FINAL:");
+      // The first label decides: a FINAL: written after DELEGATE: was never based on a reply.
+      String labelled = Replies.fromFirstLabel(reply, "FINAL:", "DELEGATE:");
+      Optional<String> answer =
+          Replies.startsWith(labelled, "FINAL:")
+              ? Replies.after(labelled, "FINAL:")
+              : Optional.empty();
       if (answer.isPresent()) {
         return new Result(answer.get(), true, delegations);
       }
-      Optional<String> delegate = Replies.lineAfter(reply, "DELEGATE:");
+      Optional<String> delegate = Replies.lineAfter(labelled, "DELEGATE:");
       if (delegate.isEmpty()) {
         history.add("ERROR: reply had no DELEGATE: or FINAL: line; try again");
         continue;
@@ -154,10 +165,17 @@ public class A2aAgents {
   public static void main(String[] args) throws Exception {
     String task = args.length > 0 ? String.join(" ", args) : DEFAULT_TASK;
     try (var remote =
-        RemoteAgentServer.start(LlmProvider.resolve(RemoteAgentServer.placeholder()))) {
+        RemoteAgentServer.start(
+            LlmProvider.resolve(
+                RemoteAgentServer.placeholder(),
+                () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat))) {
       String base = remote.baseUrl();
-      try (var client = new A2aClient(Set.of(base), TIMEOUT)) {
-        var agent = new A2aAgents(LlmProvider.resolve(placeholder()), client);
+      try (var client = new A2aClient(Set.of(base), timeoutFor(System.getenv(LlmProvider.ENV)))) {
+        var agent =
+            new A2aAgents(
+                LlmProvider.resolve(
+                    placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
+                client);
         var result = agent.run(task, base);
 
         System.out.println("Remote agent at " + base);

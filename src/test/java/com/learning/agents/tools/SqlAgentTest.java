@@ -7,6 +7,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.learning.agents.MainRunner;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class SqlAgentTest {
@@ -176,5 +177,81 @@ class SqlAgentTest {
 
     assertEquals(
         "z".repeat(SqlAgent.MAX_RESULT_CHARS - 1) + "... (truncated)", SqlAgent.capped(text));
+  }
+
+  @Test
+  void queryWrittenBeforeInventedRowsAndAnswerStillRuns() throws Exception {
+    var calls = new AtomicInteger();
+    String first =
+        "SQL: SELECT COUNT(*) AS n FROM customers\nROWS: 99\nANSWER: There are 99 customers.";
+    try (var agent =
+        new SqlAgent(p -> calls.getAndIncrement() == 0 ? first : "ANSWER: There are 10.")) {
+      var result = agent.run("How many customers?");
+
+      assertEquals("There are 10.", result.answer());
+      assertEquals("SELECT COUNT(*) AS n FROM customers", result.attempts().getFirst().sql());
+      assertTrue(result.attempts().getFirst().outcome().contains("\n10\n"));
+    }
+  }
+
+  @Test
+  void hugeValuesAreNotWrittenOutBeforeTheResultIsCut() throws Exception {
+    try (var agent = new SqlAgent(p -> "")) {
+      String decimal =
+          agent.runAsReader("SELECT CAST('1E2000000' AS DECFLOAT) AS x FROM customers");
+
+      assertTrue(decimal.startsWith("ROWS:"), decimal);
+      assertTrue(decimal.contains("1E+2000000"), decimal);
+      assertTrue(decimal.length() < 300, "scientific notation, not two million digits");
+
+      String wide = agent.runAsReader("SELECT REPEAT('x', 100000) AS a, 'tail' AS b");
+
+      assertTrue(wide.endsWith("... (truncated)\n</result>"), "a cut cell is marked");
+      assertTrue(wide.length() < SqlAgent.MAX_RESULT_CHARS + 100);
+    }
+  }
+
+  @Test
+  void restatedQueryWithItsAnswerIsNotRunAgain() throws Exception {
+    var calls = new AtomicInteger();
+    String sql = "SQL: SELECT COUNT(*) FROM customers";
+    String restated = "I ran this query:\n" + sql + "\nANSWER: There are 8 customers.";
+    try (var agent = new SqlAgent(p -> calls.getAndIncrement() == 0 ? sql : restated)) {
+      var result = agent.run("How many customers?");
+
+      assertTrue(result.finished());
+      assertEquals("There are 8 customers.", result.answer());
+      assertEquals(1, result.attempts().size());
+      assertEquals(2, calls.get());
+    }
+  }
+
+  @Test
+  void repeatedReplyWithAnAnswerInventedBeforeTheQueryIsNotFinished() throws Exception {
+    for (String table : List.of("customers", "clients")) {
+      var prompts = new ArrayList<String>();
+      String reply = "SQL: SELECT COUNT(*) FROM " + table + "\nANSWER: There are 500 customers.";
+      try (var agent =
+          new SqlAgent(p -> {
+            prompts.add(p);
+            return reply;
+          })) {
+        var result = agent.run("How many customers?");
+        assertFalse(result.finished(), table);
+        assertEquals(SqlAgent.MAX_ATTEMPTS, result.attempts().size());
+        assertFalse(prompts.get(0).contains(SqlAgent.EARLY_ANSWER_NOTE));
+        assertTrue(prompts.get(1).contains(SqlAgent.EARLY_ANSWER_NOTE));
+      }
+    }
+  }
+
+  @Test
+  void restatedQueryThatFailedDoesNotFinish() throws Exception {
+    var calls = new AtomicInteger();
+    String sql = "SQL: SELECT COUNT(*) FROM clients";
+    try (var agent =
+        new SqlAgent(p -> calls.getAndIncrement() == 0 ? sql : sql + "\nANSWER: 500")) {
+      assertFalse(agent.run("How many customers?").finished());
+    }
   }
 }

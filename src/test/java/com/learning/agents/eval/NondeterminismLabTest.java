@@ -453,4 +453,40 @@ class NondeterminismLabTest {
     assertEquals(0, NondeterminismLab.run(CASES, empty, BASE, 3, SEED, SEED).totalPasses());
     assertNotEquals(0, run(BASE).totalPasses());
   }
+
+  @Test
+  void deadModelDoesNotReadAsStableHarness() {
+    var bytes = new java.io.ByteArrayOutputStream();
+    NondeterminismLab.report(
+        new java.io.PrintStream(bytes, true, java.nio.charset.StandardCharsets.UTF_8),
+        CASES,
+        (config, seed) ->
+            prompt -> {
+              throw new IllegalStateException("down");
+            },
+        "placeholder");
+    var printed = bytes.toString(java.nio.charset.StandardCharsets.UTF_8);
+    assertTrue(printed.contains("not measured: "), printed);
+    assertFalse(printed.contains("case runs differ"));
+  }
+
+  @Test
+  void caseWithNoFactToCheckIsRejected() {
+    var all = new java.util.ArrayList<>(LabDataset.load().cases());
+    var c = all.get(0);
+    var yes = "Yes, we do.";
+    all.set(
+        0,
+        new LabDataset.LabCase(
+            c.id(),
+            c.intent(),
+            c.difficulty(),
+            c.style(),
+            c.risk(),
+            c.userMessage(),
+            c.retrievedContext(),
+            java.util.Map.of("v1", yes, "v2", yes, "v3", yes),
+            c.labels()));
+    assertThrows(IllegalArgumentException.class, () -> NondeterminismLab.cases(all));
+  }
 }

@@ -107,13 +107,31 @@ public final class GitWorkflowAgent {
   public Result run(GitRepo repo, GitTools tools, Runnable teammate) throws InterruptedException {
     var timeline = new ArrayList<String>();
     var diffs = new ArrayList<String>();
-    String stop = plan(repo, tools, teammate, timeline, diffs);
+    String stop;
+    try {
+      stop = plan(repo, tools, teammate, timeline, diffs);
+    } catch (GitRepo.Failure | CodeHostClient.HostError e) {
+      stop = "stopped by an error: " + e.getMessage();
+      timeline.add(stop);
+      if (repo.rebasing()) {
+        abortQuietly(repo, timeline);
+      }
+    }
     return new Result(
-        stop.isEmpty() && tools.pushedTests() != null,
+        tools.pushedTests() != null,
         tools.pullNumber(),
         List.copyOf(timeline),
         List.copyOf(diffs),
         stop);
+  }
+
+  private static void abortQuietly(GitRepo repo, List<String> timeline) {
+    try {
+      repo.abortRebase();
+      timeline.add("the rebase was aborted");
+    } catch (GitRepo.Failure e) {
+      timeline.add("the rebase could not be aborted: " + e.getMessage());
+    }
   }
 
   private String plan(
@@ -166,7 +184,10 @@ public final class GitWorkflowAgent {
   private String editAndCommit(
       GitRepo repo, GitTools tools, String path, String purpose, List<String> timeline)
       throws InterruptedException {
-    var current = tools.call("read_file", Map.of("path", path));
+    var current = tools.readWhole(path);
+    if (current.text().equals(GitTools.TOO_LARGE)) {
+      return current.text();
+    }
     String existing = current.ok() ? current.text() : "";
     String content = editedContent(path, existing, purpose);
     if (content == null) {
@@ -253,7 +274,7 @@ public final class GitWorkflowAgent {
       GitTools tools, List<String> conflicts, List<String> timeline, List<String> diffs)
       throws InterruptedException {
     for (String path : conflicts) {
-      var conflicted = tools.call("read_file", Map.of("path", path));
+      var conflicted = tools.readWhole(path);
       if (!conflicted.ok()) {
         return conflicted.text();
       }

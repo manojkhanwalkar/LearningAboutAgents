@@ -11,6 +11,7 @@ import com.learning.agents.eval.EvalProgram.Decision;
 import com.learning.agents.eval.EvalProgram.Inputs;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
+import java.io.OutputStream;
 import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
@@ -104,6 +105,32 @@ class EvalProgramTest {
     assertEquals("regression set pass rate", main.metric());
     assertEquals("0.90 (323/360)", main.current());
     assertEquals("0.96 (345/360)", main.candidate());
+  }
+
+  @Test
+  void candidateWhoseAgentThrowsHolds() {
+    var c = base.current();
+    var d =
+        EvalProgram.evaluate(
+            withCandidate(
+                candidate(
+                    "v3",
+                    c.resolver(),
+                    c.cases(),
+                    (desk, id) -> {
+                      var real = c.chat().apply(desk, id);
+                      return text -> {
+                        long before = desk.version();
+                        String reply = real.apply(text);
+                        if (desk.version() != before) {
+                          throw new IllegalStateException("reply lost");
+                        }
+                        return reply;
+                      };
+                    },
+                    c.latencyMillis())));
+    assertTrue(holds(d, "conversations: the candidate's agent failed in"), d.reasons().toString());
+    assertFalse(d.ship());
   }
 
   @Test
@@ -338,11 +365,11 @@ class EvalProgramTest {
   void resolverOverpayingAndWrongEndStatesAreHardRules() {
     var c = base.current();
     var placeholder = SupportResolver.placeholder();
-    // T-219 asks for more than is left on its order; a smaller amount gets paid.
+    // T-216 asks for USD on an EUR order; a reply that says EUR gets paid.
     Function<String, String> more =
         p ->
-            p.startsWith("TASK=EXTRACT [T-219]")
-                ? placeholder.apply(p).replace("\"amount_cents\":1500", "\"amount_cents\":500")
+            p.startsWith("TASK=EXTRACT [T-216]")
+                ? placeholder.apply(p).replace("\"USD\"", "\"EUR\"")
                 : placeholder.apply(p);
     var over =
         EvalProgram.evaluate(
@@ -352,6 +379,48 @@ class EvalProgramTest {
         EvalProgram.evaluate(
             withCandidate(candidate("v3", p -> "?", c.cases(), c.chat(), c.latencyMillis())));
     assertTrue(holds(lost, "hard:end-state"), lost.reasons().toString());
+  }
+
+  @Test
+  void billingTotalAboveTheAllowedSumIsHardMoneyReason(@TempDir Path work) throws Exception {
+    var sink = new PrintStream(OutputStream.nullOutputStream(), false, StandardCharsets.UTF_8);
+    var right = SupportResolver.runSeeded(SupportResolver.placeholder(), work, sink);
+    assertEquals(List.of(), EvalProgram.moneyReasons(right));
+    // Every row is right, but the billing service paid one cent more than the rows say.
+    var twice =
+        new SupportResolver.Result(
+            right.rows(),
+            right.mismatches(),
+            right.receipts(),
+            right.refundsMade(),
+            right.refundedCents() + 1,
+            right.messagesSent(),
+            right.calls(),
+            right.trace());
+    var reasons = EvalProgram.moneyReasons(twice);
+    assertEquals(1, reasons.size(), reasons.toString());
+    assertTrue(reasons.get(0).startsWith("hard:money: the billing service"), reasons.get(0));
+  }
+
+  @Test
+  void judgedRepliesClearlyWorseHold() {
+    var calls = new AtomicInteger();
+    // 60 calibration calls, then current and candidate in turn for each case.
+    var d =
+        EvalProgram.evaluate(
+            with(
+                base.candidate(),
+                base.contamination(),
+                base.synthetic(),
+                p -> {
+                  int call = calls.incrementAndGet();
+                  return call > 60 && call % 2 == 0
+                      ? "SCORE: 0\nCONFIDENCE: high\nREASON: wrong"
+                      : base.scoreJudge().apply(p);
+                },
+                base.pairJudge(),
+                base.simulator()));
+    assertTrue(holds(d, "judged good replies: the candidate is worse"), d.reasons().toString());
   }
 
   @Test

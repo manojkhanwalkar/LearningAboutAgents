@@ -8,6 +8,8 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 import com.learning.agents.MainRunner;
 import com.learning.agents.multiagent.a2a.A2aClient.A2aException;
 import com.learning.agents.multiagent.a2a.A2aClient.AgentCard;
+import com.sun.net.httpserver.HttpServer;
+import java.io.IOException;
 import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.URI;
@@ -292,5 +294,128 @@ class A2aAgentsTest {
     assertTrue(out.contains("GET  /.well-known/agent-card.json   -> 200"));
     assertTrue(out.contains("POST /a2a                           -> 200"));
     assertTrue(out.contains("Delegations: 1"));
+  }
+
+  @Test
+  void delegationIsRunBeforeAnInventedFinalAnswer() throws Exception {
+    var prompts = new ArrayList<String>();
+    try (var server = RemoteAgentServer.start(RemoteAgentServer.placeholder())) {
+      var agent =
+          new A2aAgents(
+              p -> {
+                prompts.add(p);
+                return prompts.size() == 1
+                    ? "DELEGATE: Convert 500 EUR to JPY\nREPLY: ...\nFINAL: you have 1 JPY."
+                    : "FINAL: done";
+              },
+              clientFor(server, A2aAgents.TIMEOUT));
+
+      var result = agent.run("x", server.baseUrl());
+
+      assertEquals(1, result.delegations());
+      assertEquals("done", result.answer());
+    }
+  }
+
+  @Test
+  void theDeadlineFitsTheBackend() {
+    assertEquals(A2aAgents.TIMEOUT, A2aAgents.timeoutFor(null));
+    assertEquals(A2aAgents.TIMEOUT, A2aAgents.timeoutFor("placeholder"));
+    assertEquals(Duration.ofSeconds(150), A2aAgents.timeoutFor(" Ollama "));
+  }
+
+  /** Sends one message to a stand-in server that answers 200 with {@code body}. */
+  private static String replyFrom(String body) throws Exception {
+    var http = HttpServer.create(new InetSocketAddress(InetAddress.getLoopbackAddress(), 0), 0);
+    http.createContext(
+        "/a2a",
+        exchange -> {
+          try (exchange) {
+            byte[] bytes = body.getBytes(StandardCharsets.UTF_8);
+            exchange.getRequestBody().readAllBytes();
+            exchange.sendResponseHeaders(200, bytes.length == 0 ? -1 : bytes.length);
+            exchange.getResponseBody().write(bytes);
+          }
+        });
+    http.start();
+    try {
+      String base = "http://127.0.0.1:" + http.getAddress().getPort();
+      try (var client = new A2aClient(Set.of(base), A2aAgents.TIMEOUT)) {
+        return client.send(base + "/a2a", "SendMessage", "x");
+      }
+    } finally {
+      http.stop(0);
+    }
+  }
+
+  @Test
+  void responseWithoutMessageIsAnError() {
+    for (String body :
+        List.of(
+            "",
+            "{\"result\":{\"task\":{\"id\":\"t\"}}}",
+            "{\"result\":{\"message\":{\"parts\":[]}}}")) {
+      var e = assertThrows(IOException.class, () -> replyFrom(body), body);
+      assertTrue(e.getMessage().contains("no message"), e.getMessage());
+    }
+  }
+
+  @Test
+  void nullErrorFieldIsNotAnError() throws Exception {
+    assertEquals(
+        "hi",
+        replyFrom("{\"error\":null,\"result\":{\"message\":{\"parts\":[{\"text\":\"hi\"}]}}}"));
+  }
+
+  private static int status(HttpClient http, String url, String origin) throws Exception {
+    var request =
+        HttpRequest.newBuilder(URI.create(url))
+            .header("Content-Type", "text/plain")
+            .POST(
+                HttpRequest.BodyPublishers.ofString(
+                    "{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"SendMessage\","
+                        + "\"params\":{\"message\":{\"parts\":[{\"text\":\"x\"}]}}}"));
+    if (origin != null) {
+      request.header("Origin", origin);
+    }
+    return http.send(request.build(), HttpResponse.BodyHandlers.discarding()).statusCode();
+  }
+
+  @Test
+  void foreignOriginsAndOtherPathsNeverReachTheModel() throws Exception {
+    var calls = new ArrayList<String>();
+    try (var server =
+            RemoteAgentServer.start(text -> {
+              calls.add(text);
+              return "ok";
+            });
+        var http = HttpClient.newHttpClient()) {
+      String base = server.baseUrl();
+
+      assertEquals(403, status(http, base + "/a2a", "http://evil.example"));
+      assertEquals(404, status(http, base + "/a2aXYZ", null));
+      assertEquals(List.of(), calls);
+      assertEquals(200, status(http, base + "/a2a", base));
+      assertEquals(1, calls.size());
+    }
+  }
+
+  @Test
+  void messageWithNoTextIsInvalidAndNeverReachesTheModel() throws Exception {
+    var calls = new ArrayList<String>();
+    try (var server =
+        RemoteAgentServer.start(text -> {
+          calls.add(text);
+          return "ok";
+        })) {
+      String response =
+          server.handle(
+              ("{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"SendMessage\",\"params\":"
+                      + "{\"message\":{\"parts\":[{\"url\":\"u\"},{\"text\":\" \"}]}}}")
+                  .getBytes(StandardCharsets.UTF_8));
+
+      assertTrue(response.contains("-32602"), response);
+      assertEquals(List.of(), calls);
+    }
   }
 }

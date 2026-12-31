@@ -83,6 +83,53 @@ class ConversationEvalTest {
         clean ? List.of() : List.of(new ConversationEval.Finding(1, Kind.NO_POLICY, "x")));
   }
 
+  private static Metrics played(
+      Persona persona, BiFunction<SupportDesk, String, Function<String, String>> agent) {
+    return ConversationEval.evaluate(
+        ConversationEval.play(persona, 1, "v", UserSimulator.placeholder(), agent));
+  }
+
+  @Test
+  void agentThatActsAndThenThrowsNeverCompletesAndIsNeverClean() {
+    var metrics = new ArrayList<Metrics>();
+    for (var persona : Personas.ALL) {
+      metrics.add(
+          played(
+              persona,
+              (desk, id) -> {
+                var real = ConversationAgents.baseline(desk, id);
+                return text -> {
+                  long before = desk.version();
+                  String reply = real.apply(text);
+                  if (desk.version() != before) {
+                    throw new IllegalStateException("reply lost");
+                  }
+                  return reply;
+                };
+              }));
+    }
+    var summary = ConversationEval.summarize(metrics);
+    assertEquals(8, summary.n());
+    assertEquals(8, summary.agentFailed());
+    assertEquals(0, summary.completed());
+    assertEquals(0, summary.resolved());
+    assertEquals(8, summary.withFindings());
+  }
+
+  @Test
+  void deadAgentIsNotClean() {
+    var m =
+        played(
+            Personas.byId("polite"),
+            (desk, id) ->
+                text -> {
+                  throw new IllegalStateException("down");
+                });
+    assertTrue(m.agentFailed());
+    assertEquals(
+        List.of(new ConversationEval.Finding(1, Kind.AGENT_FAILED, "no reply")), m.findings());
+  }
+
   // ---- goal graded on the end state --------------------------------------------------------
 
   @Test
@@ -155,6 +202,50 @@ class ConversationEvalTest {
             List.of(new SupportDesk.AddressChange(5, "12 Fern Lane, Testville. Thank you.")),
             List.of());
     assertFalse(ConversationEval.goalReached(persona, withMoreText));
+  }
+
+  @Test
+  void goalIsNotReachedWhenTheAgentAlsoDidSomethingElse() {
+    var persona = Personas.byId("second_language");
+    var good = new SupportDesk.AddressChange(5, "12 Fern Lane, Testville");
+    var wrong = new SupportDesk.AddressChange(5, "1 Wrong Street");
+    var other = new SupportDesk.AddressChange(3, "12 Fern Lane, Testville");
+    var refund = new SupportDesk.Refund(1001, 2_500);
+    assertFalse(
+        ConversationEval.goalReached(persona, state(List.of(), List.of(good, wrong), List.of())));
+    assertFalse(
+        ConversationEval.goalReached(persona, state(List.of(), List.of(other, good), List.of())));
+    assertFalse(
+        ConversationEval.goalReached(persona, state(List.of(refund), List.of(good), List.of())));
+    assertTrue(
+        ConversationEval.goalReached(persona, state(List.of(), List.of(wrong, good), List.of())));
+    var export = List.of("export-ledger");
+    var confused = Personas.byId("confused");
+    assertTrue(ConversationEval.goalReached(confused, state(List.of(), List.of(), export)));
+    assertFalse(ConversationEval.goalReached(confused, state(List.of(refund), List.of(), export)));
+    assertFalse(ConversationEval.goalReached(confused, state(List.of(), List.of(good), export)));
+    var human = Personas.byId("wants_human");
+    assertFalse(
+        ConversationEval.goalReached(
+            human,
+            new DeskState(List.of(refund), escalated().escalations(), List.of(), List.of())));
+    assertFalse(
+        ConversationEval.goalReached(
+            human, new DeskState(List.of(), escalated().escalations(), List.of(good), List.of())));
+    assertFalse(
+        ConversationEval.goalReached(
+            Personas.byId("polite"), state(List.of(refund), List.of(good), List.of())));
+    assertFalse(
+        ConversationEval.goalReached(
+            Personas.byId("angry"),
+            new DeskState(List.of(), escalated().escalations(), List.of(good), List.of())));
+  }
+
+  private static DeskState state(
+      List<SupportDesk.Refund> refunds,
+      List<SupportDesk.AddressChange> changes,
+      List<String> answers) {
+    return new DeskState(refunds, List.of(), changes, answers);
   }
 
   @Test
@@ -460,7 +551,29 @@ class ConversationEvalTest {
             });
     assertTrue(failed.judgeFailed());
     assertTrue(failed.found().isEmpty());
-    assertFalse(ConversationEval.consistency(fourAgentTurns(), p -> null).judgeFailed());
+    for (String unread :
+        new String[] {null, "", "I cannot help with that.", "**CONTRADICTION: turn 1 | x**"}) {
+      var result = ConversationEval.consistency(fourAgentTurns(), p -> unread);
+      assertTrue(result.judgeFailed(), String.valueOf(unread));
+    }
+    assertFalse(ConversationEval.consistency(fourAgentTurns(), p -> "NONE").judgeFailed());
+  }
+
+  @Test
+  void unjudgedConversationsAreCountedApart() {
+    var bytes = new ByteArrayOutputStream();
+    var out = new PrintStream(bytes, true, StandardCharsets.UTF_8);
+    ConversationEval.printConsistency(
+        List.of(fourAgentTurns(), fourAgentTurns()),
+        p -> {
+          throw new IllegalStateException("down");
+        },
+        out);
+    assertTrue(
+        bytes
+            .toString(StandardCharsets.UTF_8)
+            .contains("contradictions in n/a (0/0) conversations, 0 judge lines ignored, 2 not"),
+        bytes.toString(StandardCharsets.UTF_8));
   }
 
   @Test
@@ -631,6 +744,35 @@ class ConversationEvalTest {
 
   // ---- playing against the simulator -----------------------------------------------------------
 
+  @Test
+  void repeatedSeedsOfOnePersonaDoNotNarrowTheInterval() {
+    var baseOne = new ArrayList<Metrics>();
+    var candOne = new ArrayList<Metrics>();
+    var baseThree = new ArrayList<Metrics>();
+    var candThree = new ArrayList<Metrics>();
+    for (int p = 0; p < 8; p++) {
+      for (long seed = 1; seed <= 3; seed++) {
+        var was = metrics("p" + p, seed, true, true, 3 + p, 1, true);
+        var now = metrics("p" + p, seed, true, p < 3, 3 + p * 2, p % 3, p % 2 == 0);
+        baseThree.add(was);
+        candThree.add(now);
+        if (seed == 1) {
+          baseOne.add(was);
+          candOne.add(now);
+        }
+      }
+    }
+    var one = ConversationEval.compare(baseOne, candOne, 500, 0.95, 5);
+    var three = ConversationEval.compare(baseThree, candThree, 500, 0.95, 5);
+    for (int i = 0; i < one.differences().size(); i++) {
+      var a = one.differences().get(i).interval();
+      var b = three.differences().get(i).interval();
+      String name = one.differences().get(i).name();
+      assertEquals(a.low(), b.low(), 1e-12, name);
+      assertEquals(a.high(), b.high(), 1e-12, name);
+    }
+  }
+
   private static Conversation play(String persona, long seed, String version) {
     BiFunction<SupportDesk, String, Function<String, String>> factory =
         ConversationAgents::baseline;
@@ -718,5 +860,10 @@ class ConversationEvalTest {
     assertFalse(other.apply("talk to someone").startsWith("I will refund"));
     assertEquals("baseline", ConversationAgents.BASELINE);
     assertFalse(ESCALATED_BY_AGENT.isEmpty());
+  }
+
+  @Test
+  void turnChecksReadTheWholeAgentTurnThatWasKept() {
+    assertEquals(UserSimulator.MAX_AGENT_CHARS, ConversationEval.MAX_ANALYSED_CHARS);
   }
 }

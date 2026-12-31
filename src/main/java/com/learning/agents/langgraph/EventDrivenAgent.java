@@ -124,6 +124,7 @@ public class EventDrivenAgent {
   static final String REFUSED = "refused";
   static final String INVALID = "invalid";
   static final String EFFECTS = "effects";
+  static final String MODEL_FAILED = "modelFailed";
 
   /** The end reason when the caller's interrupt flag stopped the run. */
   static final String INTERRUPTED = "interrupted";
@@ -209,7 +210,8 @@ public class EventDrivenAgent {
    * What the model's reply came to.
    *
    * @param status {@code ok}, {@code refused} (a well-formed action outside the allowlist), {@code
-   *     invalid} (not exactly one well-formed label line), {@code throttled}
+   *     invalid} (not exactly one well-formed label line, or the model call failed), {@code
+   *     throttled}
    * @param name the action name, "" unless ok or refused
    * @param minutes the timer length, 0 unless the action is {@code set_timer}
    */
@@ -582,7 +584,16 @@ public class EventDrivenAgent {
     }
     w.wakes++;
     w.llmCalls++;
-    w.decision = read(env.llm().apply(prompt(w.current, w.nowMs)));
+    try {
+      w.decision = read(env.llm().apply(prompt(w.current, w.nowMs)));
+    } catch (RuntimeException e) {
+      if (env.cancelled()) {
+        return finish(w, INTERRUPTED);
+      }
+      // One event the model always fails on must not stop the run, or every resume of it.
+      w.bump(MODEL_FAILED);
+      w.decision = new Decision(INVALID, "", 0);
+    }
     return w;
   }
 
@@ -877,6 +888,10 @@ public class EventDrivenAgent {
             sink.applied().size(),
             env.source().size() - w.cursor,
             sink.suppressed()));
+    if (w.count(MODEL_FAILED) > 0) {
+      sb.append(
+          String.format(Locale.ROOT, "  model failed %d (also invalid)%n", w.count(MODEL_FAILED)));
+    }
     return sb.toString();
   }
 

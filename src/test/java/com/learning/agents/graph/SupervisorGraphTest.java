@@ -76,4 +76,17 @@ class SupervisorGraphTest {
   void mainPrintsTheAnswer() throws Exception {
     assertTrue(MainRunner.run(SupervisorGraph::main).contains("Answer: You can run open models"));
   }
+
+  @Test
+  void finishThatMentionsAnAgentFinishes() {
+    assertEquals(Optional.empty(), SupervisorGraph.parseNext("NEXT: FINISH. The writer did well"));
+  }
+
+  @Test
+  void wordsBeforeTheAgentNameAreSkipped() {
+    for (String reply :
+        new String[] {"NEXT: agent writer", "NEXT: call the writer", "NEXT: I choose the writer"}) {
+      assertEquals(Optional.of("writer"), SupervisorGraph.parseNext(reply), reply);
+    }
+  }
 }

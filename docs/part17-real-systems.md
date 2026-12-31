@@ -80,8 +80,9 @@ a prompt can come back out.
   stops with "still not allowed", so a tool that declared the wrong scope cannot loop.
 - **Refresh and revocation** (`TokenStore`). An access token that expires within `REFRESH_SKEW = 2 minutes` is
   refreshed before it is used. The server rotates refresh tokens, so the old pair dies at once. After a step-up the store
-  revokes the pair it replaced. When the user revokes access, the next call gets 401; the store forgets the tokens and
-  the layer asks for consent again (once). A 429 or 5xx from the token endpoint says nothing about consent: the refresh
+  revokes the pair it replaced (a revocation the server cannot take now is tried again at a later store or refresh, after a wait that doubles, and an
+  interrupted request keeps the tokens). When the user revokes access, the next call gets 401; the store forgets the
+  tokens and the layer asks for consent again (once). A 429 or 5xx from the token endpoint says nothing about consent: the refresh
   fails with an I/O error and the store keeps the pair for the next try, instead of dropping a live refresh token and
   asking the user again.
 - **Secrets** (`SecretStore`). An environment implementation and a file implementation: one file per secret, refused
@@ -189,8 +190,9 @@ format. A tool layer that handles these keeps the model from seeing the mess, an
 retries a refund after a timeout may refund twice.
 
 **How the sample does it.**
-- **One retry layer, with rules** (`send`). `429` waits exactly the `Retry-After` seconds it was given (one second if
-  the header is missing or not a number) and fails if it asks for more than `MAX_RETRY_AFTER = 60 s`. `5xx`, connection
+- **One retry layer, with rules** (`send`). `429` waits exactly the `Retry-After` it was given, in seconds or as an HTTP
+  date measured from the reply's `date` header (one second if the header is missing) and fails if it asks for more than
+  `MAX_RETRY_AFTER = 60 s` or cannot be read. `5xx`, connection
   errors and timeouts back off with **full jitter**: a random wait between zero and a ceiling of 200 ms that doubles per
   retry up to 5 s, the rule of chapter 30. Other `4xx` answers are never retried. `MAX_ATTEMPTS = 4` per call, the first
   included.
@@ -245,7 +247,7 @@ the format changed, with the details in the warning, not in the prompt.
 - *Why a warning and an error.* The error tells the model to stop using this tool now; the warning tells the operator
   the contract changed. Silently mapping `total_due` to `amount_due` would hide the change until it mattered.
 - *Limits.* The jitter source is seeded, so runs repeat. There is one retry layer: the HTTP client below does not
-  retry. A `Retry-After` given as a date is read as one second. `HttpJson` streams each body and stops reading one
+  retry. `HttpJson` streams each body and stops reading one
   char past `MAX_RESPONSE_CHARS = 100000`; such an answer is a tool error and is not retried.
 
 **What to look for.** `rate-limit waits 1` and `retries 2` in run 1; one tool call in run 2; the warning naming
@@ -299,7 +301,8 @@ wait), handling **each event once**, and coping with events that arrive **out of
   skips a version is **held** until the missing one arrives, then released in order. At most `MAX_HELD = 10` are held per
   ticket; past that the oldest is handled out of turn (the log says so) and the versions right after it follow in
   order. A model failure is logged and the worker goes on to the next event, and the log keeps only the last
-  `MAX_LOG = 1000` outcomes, so a flood of refused deliveries cannot grow memory.
+  `MAX_LOG = 1000` outcomes, so a flood of refused deliveries cannot grow memory. The poller skips and logs a row that is not a
+  ticket event (a new event type, say), so one row cannot hold back the events after it.
 - **The agent.** For each event the model picks tags and writes one note. The subject is cut to 300 characters, its
   line breaks flattened, and escaped inside `<subject>` tags. Tags must come from an allowlist (at most 3), the note is
   cut to 200 characters, and code makes both calls; the note carries `Idempotency-Key: note-<event id>`.

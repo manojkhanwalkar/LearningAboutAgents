@@ -19,6 +19,18 @@ class SecretPatternsTest {
   }
 
   @Test
+  void jsonFormOfAssignedSecretIsFound() {
+    String json = "{\"password\": \"hunter2hunter2hunter2\"}";
+    String escaped = "{\\\"api_key\\\": \\\"hunter2hunter2hunter2\\\"}";
+
+    assertEquals("assigned-secret", SecretPatterns.find(json).orElseThrow());
+    assertEquals("assigned-secret", SecretPatterns.find(escaped).orElseThrow());
+    assertFalse(SecretPatterns.redact(json).contains("hunter2"));
+    assertFalse(SecretPatterns.redact(escaped).contains("hunter2"));
+    assertTrue(SecretPatterns.find("the token count: 12").isEmpty());
+  }
+
+  @Test
   void ordinaryTextIsClean() {
     assertTrue(SecretPatterns.find("rate=0.10 and a task-list item").isEmpty());
     assertTrue(SecretPatterns.find("the sky is blue, task-abcdefghijklmnopqrstuvwxyz").isEmpty());

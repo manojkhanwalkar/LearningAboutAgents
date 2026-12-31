@@ -452,4 +452,111 @@ class GitRepoTest {
       assertNull(f.host.branchSha("x"));
     }
   }
+
+  /** Runs {@code body} with a user-level Git configuration of {@code text}. */
+  private void withUserConfig(String text, org.junit.jupiter.api.function.Executable body)
+      throws Throwable {
+    Path userConfig = tmp.resolve("user.gitconfig");
+    write(userConfig, text);
+    var previous = org.eclipse.jgit.util.SystemReader.getInstance();
+    org.eclipse.jgit.util.SystemReader.setInstance(
+        new org.eclipse.jgit.util.SystemReader.Delegate(previous) {
+          @Override
+          public org.eclipse.jgit.storage.file.FileBasedConfig openUserConfig(
+              org.eclipse.jgit.lib.Config parent, org.eclipse.jgit.util.FS fs) {
+            return new org.eclipse.jgit.storage.file.FileBasedConfig(
+                parent, userConfig.toFile(), fs);
+          }
+        });
+    try {
+      body.execute();
+    } finally {
+      org.eclipse.jgit.util.SystemReader.setInstance(previous);
+    }
+  }
+
+  @Test
+  void globalEditorIsIgnoredAndRepositoryOneRefused() throws Throwable {
+    withUserConfig(
+        "[core]\n\teditor = vim\n",
+        () -> {
+          try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
+            f.repo.createBranch("feature/x");
+            var config = f.repo.repositoryForTest().getConfig();
+            config.setString("core", null, "editor", "vim");
+            config.save();
+            write(f.work.resolve("a.txt"), "a");
+            var e = assertThrows(GitRepo.Failure.class, () -> f.repo.commit("A"));
+            assertEquals("refused: the repository configures a command", e.getMessage());
+          }
+        });
+  }
+
+  @Test
+  void globalHooksPathIsRefusedByName() throws Throwable {
+    withUserConfig(
+        "[core]\n\thooksPath = /nowhere\n",
+        () -> {
+          try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
+            var e = assertThrows(GitRepo.Failure.class, () -> f.repo.createBranch("feature/x"));
+            assertEquals("refused: your Git configuration sets core.hooksPath", e.getMessage());
+          }
+        });
+  }
+
+  @Test
+  void repositoryAliasIsRefused() throws Exception {
+    try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
+      var config = f.repo.repositoryForTest().getConfig();
+      config.setString("alias", null, "st", "!sh evil");
+      config.save();
+      assertThrows(GitRepo.Failure.class, () -> f.repo.createBranch("feature/x"));
+    }
+  }
+
+  @Test
+  void globalAutocrlfDoesNotDirtyTheFreshClone() throws Throwable {
+    withUserConfig(
+        "[core]\n\tautocrlf = true\n",
+        () -> {
+          try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
+            assertTrue(f.repo.clean(), f.repo.status());
+          }
+        });
+  }
+
+  @Test
+  void remoteBranchWithLinkIsRefusedAndNotCheckedOut() throws Exception {
+    try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
+      Path other = tmp.resolve("other");
+      try (var git =
+          Git.cloneRepository().setURI(f.bare.toString()).setDirectory(other.toFile()).call()) {
+        git.checkout().setCreateBranch(true).setName("evil").call();
+        Files.createSymbolicLink(other.resolve("src/Link.java"), Path.of("/etc/passwd"));
+        git.add().addFilepattern(".").call();
+        git.commit().setMessage("link").setSign(false).call();
+        git.push().call();
+      }
+      f.repo.fetch();
+      var e = assertThrows(GitRepo.Failure.class, () -> f.repo.checkoutRemoteBranch("evil"));
+      assertTrue(e.getMessage().contains("symbolic link"), e.getMessage());
+      assertEquals("main", f.repo.branch());
+      assertFalse(
+          Files.exists(f.work.resolve("src/Link.java"), java.nio.file.LinkOption.NOFOLLOW_LINKS));
+      var unknown = assertThrows(GitRepo.Failure.class, () -> f.repo.checkoutRemoteBranch("nope"));
+      assertEquals("unknown remote branch", unknown.getMessage());
+    }
+  }
+
+  @Test
+  void pushToProtectedBranchInAnotherCaseIsRefused() throws Exception {
+    try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
+      f.repo.createBranch("feature/x");
+      write(f.work.resolve("a.txt"), "a");
+      f.repo.commit("A");
+      var outcome = f.repo.push("feature/x", "MAIN");
+      assertFalse(outcome.accepted());
+      assertTrue(outcome.message().contains("protected"), outcome.message());
+    }
+  }
 }

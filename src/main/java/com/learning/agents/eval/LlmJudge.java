@@ -16,14 +16,15 @@ import java.util.regex.Pattern;
  *
  * <p>The case text and the output are untrusted: each is flattened to one line (control characters
  * and line separators become spaces), cut to a cap, escaped with {@link PromptText#escape} and
- * placed inside a tag, and the prompt says that tagged text is data to grade. The reply is
- * untrusted too and is parsed strictly: a {@code SCORE:} line that is not exactly {@code 0}, {@code
- * 1} or {@code 2} ({@code 3}, {@code 1.5}, {@code 2/2}, {@code two}), two {@code SCORE:} lines that
- * disagree, a missing {@code SCORE:} or {@code REASON:} line, or a call that throws gives an
- * invalid verdict, never a coerced score. A missing or unknown {@code CONFIDENCE:} gives {@link
- * Confidence#UNKNOWN}, because it does not change the score. Only the whole lines within the first
- * {@code REPLY_CAP} chars are read, so the cap never shortens a score. Prompt and reply text are
- * never logged.
+ * placed inside a tag, and the prompt says that tagged text is data to grade. An output longer than
+ * {@code OUTPUT_CAP} after flattening is not cut: {@link #judge} returns an invalid verdict without
+ * calling the model. The reply is untrusted too and is parsed strictly: a {@code SCORE:} line that
+ * is not exactly {@code 0}, {@code 1} or {@code 2} ({@code 3}, {@code 1.5}, {@code 2/2}, {@code
+ * two}), two {@code SCORE:} lines that disagree, a missing {@code SCORE:} or {@code REASON:} line,
+ * or a call that throws gives an invalid verdict, never a coerced score. A missing or unknown
+ * {@code CONFIDENCE:} gives {@link Confidence#UNKNOWN}, because it does not change the score. Only
+ * the whole lines within the first {@code REPLY_CAP} chars are read, so the cap never shortens a
+ * score. Prompt and reply text are never logged.
  */
 public final class LlmJudge implements Judge {
 
@@ -59,7 +60,6 @@ public final class LlmJudge implements Judge {
   /** The marker line that ends the instructions and starts the untrusted data. */
   static final String DATA_START = "\n<case>\n";
 
-  private static final Pattern FLATTEN = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}]+");
   private static final Pattern SCORE = Pattern.compile("[012]");
 
   private static final String INTRO =
@@ -135,6 +135,9 @@ public final class LlmJudge implements Judge {
 
   @Override
   public Verdict judge(LabCase c, String output) {
+    if (PromptText.flatten(output).strip().length() > OUTPUT_CAP) {
+      return Verdict.invalid("the answer is over the cap");
+    }
     String reply;
     try {
       reply = llm.apply(prompt(style, c, output));
@@ -171,7 +174,7 @@ public final class LlmJudge implements Judge {
    * {@code & < >} escaped. The cap is applied before escaping so an entity is never cut in half.
    */
   static String untrusted(String text, int cap) {
-    String flat = FLATTEN.matcher(text).replaceAll(" ").strip();
+    String flat = PromptText.flatten(text).strip();
     return PromptText.escape(PromptText.truncate(flat, cap));
   }
 
@@ -180,25 +183,20 @@ public final class LlmJudge implements Judge {
     if (reply == null) {
       return Verdict.invalid("the judge returned nothing");
     }
-    String capped = PromptText.truncate(reply, REPLY_CAP);
-    if (capped.length() < reply.length() && reply.charAt(capped.length()) != '\n') {
-      // The cap may fall inside a line: "SCORE: 12" cut to "SCORE: 1" would become a valid 1.
-      // Drop the cut line, so only whole lines are read.
-      capped = capped.substring(0, Math.max(0, capped.lastIndexOf('\n')));
-    }
+    String capped = Replies.wholeLines(reply, REPLY_CAP);
     List<String> scores = new ArrayList<>();
     String reason = null;
     Confidence confidence = Confidence.UNKNOWN;
     boolean sawConfidence = false;
     for (String line : (Iterable<String>) capped.lines()::iterator) {
-      var score = Replies.lineAfter(line, "SCORE:");
-      if (score.isPresent()) {
-        scores.add(score.get().strip());
+      if (Replies.startsWith(line, "SCORE:")) {
+        // A label with nothing after it is kept as an unreadable score, not skipped.
+        scores.add(Replies.lineAfter(line, "SCORE:").orElse("").strip());
         continue;
       }
       var why = Replies.lineAfter(line, "REASON:");
       if (why.isPresent() && reason == null) {
-        reason = PromptText.truncate(FLATTEN.matcher(why.get()).replaceAll(" "), REASON_CAP);
+        reason = PromptText.truncate(PromptText.flatten(why.get()), REASON_CAP);
         continue;
       }
       var sure = Replies.lineAfter(line, "CONFIDENCE:");

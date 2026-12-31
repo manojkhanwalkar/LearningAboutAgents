@@ -51,6 +51,7 @@ public final class ReActTools {
   static String lookup(String query) {
     String q = query.toLowerCase(Locale.ROOT).trim();
     return FACTS.entrySet().stream()
+        .filter(e -> !q.isEmpty())
         .filter(e -> q.contains(e.getKey()) || e.getKey().contains(q))
         .map(Map.Entry::getValue)
         .findFirst()
@@ -87,9 +88,12 @@ public final class ReActTools {
           default -> a.divide(b, MathContext.DECIMAL128);
         };
     BigDecimal whole = result.stripTrailingZeros();
-    return whole.scale() <= 0
-        ? whole.toPlainString()
-        : result.setScale(4, RoundingMode.HALF_UP).toPlainString();
+    if (whole.scale() <= 0) {
+      return whole.toPlainString();
+    }
+    // Four decimals would turn a small quotient into zero, so show at least 4 significant digits.
+    int decimals = Math.max(4, result.scale() - result.precision() + 4);
+    return result.setScale(decimals, RoundingMode.HALF_UP).toPlainString();
   }
 
   private static int digits(String number) {

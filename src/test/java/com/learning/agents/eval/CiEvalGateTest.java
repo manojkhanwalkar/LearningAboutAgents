@@ -24,6 +24,7 @@ import java.io.ByteArrayInputStream;
 import java.io.ByteArrayOutputStream;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.io.UncheckedIOException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
@@ -169,7 +170,10 @@ class CiEvalGateTest {
           "./",
           "x".repeat(CiEvalGate.MAX_PATH_CHARS + 1),
           "..\\x",
-          "\"prompts/\\303\\251.txt\""
+          "\"prompts/\\303\\251.txt\"",
+          "docs/a.md prompts/x.txt",
+          " prompts/x.txt",
+          "a.txt" + Character.toString(0xA0) + "prompts/x.txt"
         }) {
       assertThrows(
           IllegalArgumentException.class,
@@ -968,6 +972,14 @@ class CiEvalGateTest {
   }
 
   @Test
+  void pathsSeparatedBySpacesAreBadInputNotPass() {
+    for (String changed :
+        new String[] {"--changed=docs/a.md prompts/x.txt", "--changed=a, prompts/x.txt"}) {
+      assertTrue(runMain(2, "--tier=", changed, "--release=false").contains("Bad input"), changed);
+    }
+  }
+
+  @Test
   void releaseIsNeverLoweredByForcedTier() {
     // The -Peval profile always passes a tier (regression by default).
     assertTrue(runMain(0, "--tier=regression", "--release=true").contains("tier full"));
@@ -1014,6 +1026,68 @@ class CiEvalGateTest {
     assertTrue(
         runMain(0, "--changed=src/main/resources/skills/brand-voice/SKILL.md")
             .contains("| hard:contamination | PASS |"));
+  }
+
+  @Test
+  void runThatCannotFinishLeavesNoEarlierOutputBehind() throws IOException {
+    runMain(0, "--tier=regression");
+    Path summary = CiEvalGate.OUTPUT_DIR.resolve("summary-regression.md");
+    Path junit = CiEvalGate.OUTPUT_DIR.resolve("junit-regression.xml");
+    assertTrue(Files.exists(summary) && Files.exists(junit));
+    runMain(2, "--tier=bogus");
+    assertFalse(Files.exists(summary));
+    assertFalse(Files.exists(junit));
+  }
+
+  @Test
+  void unknownArgumentLeavesNoEarlierOutputBehind() {
+    runMain(0, "--tier=regression");
+    Path summary = CiEvalGate.OUTPUT_DIR.resolve("summary-regression.md");
+    assertTrue(Files.exists(summary));
+    runMain(2, "--tier=regression", "--chnged=x");
+    assertFalse(Files.exists(summary));
+  }
+
+  @Test
+  void brokenCassetteDoesNotPassTheRegressionTier(@TempDir Path dir) throws IOException {
+    var broken = Files.writeString(dir.resolve("smoke-cassette.json"), "{not json");
+    var baseline = CiEvalGate.committedBaseline();
+    assertThrows(
+        UncheckedIOException.class,
+        () ->
+            CiEvalGate.run(
+                Tier.REGRESSION,
+                CiEvalGate.ScriptedCandidate.baseline(),
+                baseline,
+                0,
+                OptionalInt.of(0),
+                broken));
+  }
+
+  @Test
+  void blockedContaminationCheckSaysWhy(@TempDir Path empty) {
+    var out = new ByteArrayOutputStream();
+    int code =
+        CiEvalGate.mainRun(
+            new String[] {"--tier=regression"},
+            new PrintStream(out, true, StandardCharsets.UTF_8),
+            CiEvalGate.ScriptedCandidate.baseline(),
+            empty.resolve("missing"),
+            empty);
+    String text = out.toString(StandardCharsets.UTF_8);
+    assertEquals(CiEvalGate.EXIT_BLOCKED, code, text);
+    assertTrue(text.contains("a scan folder is missing"), text);
+  }
+
+  @Test
+  void gateBaselineAndTestSetsChooseRegression() {
+    for (String path :
+        new String[] {
+          "src/main/resources/eval/ci-baseline.json",
+          "src/main/java/com/learning/agents/eval/TestSetDesign.java"
+        }) {
+      assertEquals(Tier.REGRESSION, CiEvalGate.selectTier(List.of(path), false), path);
+    }
   }
 
   @Test

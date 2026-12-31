@@ -261,6 +261,88 @@ class SelfImprovingHarnessTest {
             .isPresent());
   }
 
+  private static Edit longPrompt(int chars) {
+    var lines = new StringBuilder();
+    while (lines.length() < chars) {
+      lines.append("p".repeat(Math.min(100, chars - lines.length()))).append('\n');
+    }
+    return new Edit(SelfImprovingHarness.PROMPT, lines.substring(0, chars), "long");
+  }
+
+  private Result runOnce(List<String> prompts, Edit edit) throws IOException {
+    return new SelfImprovingHarness(
+            p -> {
+              prompts.add(p);
+              return "FINAL: none";
+            },
+            (round, failures, files) -> round == 1 ? Optional.of(edit) : Optional.empty(),
+            List.of(17L),
+            List.of(12L))
+        .run(tmp);
+  }
+
+  @Test
+  void promptEditThatLeavesNoRoomForTheQuestionIsRefused() throws IOException {
+    var prompts = new ArrayList<String>();
+    Result r = runOnce(prompts, longPrompt(1_044));
+    assertEquals(Decision.REFUSED, r.rounds().get(0).decision());
+    assertEquals("the prompt leaves no room for the task", r.rounds().get(0).reason());
+    assertTrue(r.journal().isEmpty());
+  }
+
+  @Test
+  void longPromptEditThatFitsKeepsTheQuestion() throws IOException {
+    var prompts = new ArrayList<String>();
+    Result r = runOnce(prompts, longPrompt(780));
+    assertEquals(Decision.REJECTED, r.rounds().get(0).decision());
+    assertTrue(prompts.get(2).contains("p".repeat(100)));
+    assertTrue(prompts.get(2).contains("Which plan is customer 17 on?"), prompts.get(2));
+  }
+
+  @Test
+  void anEditWithNoSummaryIsStillTested() throws IOException {
+    Result r = run(always(new Edit(SelfImprovingHarness.SETTINGS, "STALE_TURNS=2", null)));
+    assertEquals("", r.rounds().get(0).summary());
+    assertEquals(Decision.REJECTED, r.rounds().get(0).decision());
+  }
+
+  @Test
+  void taskThatFailsToRunRejectsTheEditAndKeepsTheLog() throws IOException {
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    Result r =
+        new SelfImprovingHarness(
+                p -> {
+                  if (calls.incrementAndGet() == 3) {
+                    throw new IllegalStateException("timed out");
+                  }
+                  return "FINAL: none";
+                },
+                (round, failures, files) -> round <= 2 ? Optional.of(GOOD) : Optional.empty(),
+                List.of(17L),
+                List.of(12L))
+            .run(tmp);
+    assertEquals(2, r.rounds().size());
+    assertEquals(Decision.REJECTED, r.rounds().get(0).decision());
+    assertEquals("a task failed to run", r.rounds().get(0).reason());
+    assertEquals("training did not improve", r.rounds().get(1).reason());
+    assertTrue(r.journal().get(0).rewound());
+  }
+
+  @Test
+  void theTrainingBenchIsNotRunAgainForTheFailureLines() throws IOException {
+    var prompts = new ArrayList<String>();
+    new SelfImprovingHarness(
+            p -> {
+              prompts.add(p);
+              return "FINAL: none";
+            },
+            (round, failures, files) -> Optional.empty(),
+            SelfImprovingHarness.TRAINING,
+            SelfImprovingHarness.HELD_OUT)
+        .run(tmp);
+    assertEquals(8, prompts.size());
+  }
+
   @Test
   void heldOutTasksMustBeSeparateFromTraining() {
     Optimizer none = (round, failures, files) -> Optional.empty();

@@ -16,6 +16,9 @@ import java.net.URLEncoder;
 import java.net.http.HttpTimeoutException;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
+import java.time.ZonedDateTime;
+import java.time.format.DateTimeFormatter;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.HashMap;
@@ -310,19 +313,33 @@ public final class ResilientApiClient {
   }
 
   /**
-   * The {@code Retry-After} seconds; a missing or unreadable value means one second. A number too
-   * long to parse is far over {@link #MAX_RETRY_AFTER}, so it reads as just over the cap (the call
-   * fails) rather than as unreadable (a one-second retry the service asked us not to make).
+   * How long {@code Retry-After} asks to wait: seconds, or an HTTP date measured from the reply's
+   * own {@code date} header. A missing value means one second. A value that cannot be read, or a
+   * number too long to parse, reads as just over {@link #MAX_RETRY_AFTER}, so the call fails rather
+   * than coming back sooner than the service asked.
    */
-  static Duration retryAfter(HttpJson.Reply reply) {
+  public static Duration retryAfter(HttpJson.Reply reply) {
     String value = reply.header("retry-after");
-    if (value != null && value.strip().matches("\\d+")) {
+    if (value == null) {
+      return Duration.ofSeconds(1);
+    }
+    if (value.strip().matches("\\d+")) {
       String digits = value.strip().replaceFirst("^0+(?=\\d)", "");
       return digits.length() > 9
           ? MAX_RETRY_AFTER.plusSeconds(1)
           : Duration.ofSeconds(Long.parseLong(digits));
     }
-    return Duration.ofSeconds(1);
+    try {
+      Duration wait = Duration.between(httpDate(reply.header("date")), httpDate(value));
+      return wait.isNegative() ? Duration.ZERO : wait;
+    } catch (DateTimeParseException e) {
+      return MAX_RETRY_AFTER.plusSeconds(1);
+    }
+  }
+
+  private static ZonedDateTime httpDate(String value) {
+    String text = value == null ? "" : value.strip();
+    return ZonedDateTime.parse(text, DateTimeFormatter.RFC_1123_DATE_TIME);
   }
 
   private ToolErrorException surface(String message) {
@@ -640,6 +657,6 @@ public final class ResilientApiClient {
   }
 
   private static String printable(String text) {
-    return PromptText.truncate(text, 200).replaceAll("\\p{Cntrl}", "?");
+    return PromptText.printable(text, 200);
   }
 }

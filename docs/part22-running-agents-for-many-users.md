@@ -56,7 +56,7 @@ never ends. The sample is a small server on the JDK's `HttpServer` that does the
 - **The stream** is server-sent events: lines `event: name` and `data: {...}`, then a blank line. The harness's
   `AgentEvent`s become `turn`, `tool_call`, `tool_result` (the size of the result, never its text), `rejected` and
   `stopped`. The final answer then arrives as `text` events of at most 24 characters, and a `done` event closes the
-  stream. The data is one line of JSON, and JSON escapes every line break, so model text with a newline in it cannot
+  stream, sent only after the history is saved and the session is free, so a client can send its next message at once. The data is one line of JSON, and JSON escapes every line break, so model text with a newline in it cannot
   begin a new field (a test sends exactly that). The loop returns its answer only when the run ends, so the chunks are
   a replay of a finished answer, not live tokens; chapter 24's `llm.StreamingLlm` is the way to get those.
 - **Keys.** Every `/sessions` call needs `X-Api-Key`. The valid keys are secrets in the `SecretStore` of chapter 96,
@@ -245,7 +245,10 @@ tiny              5      219  $0.000438     0     0      2
 - *Limits.* Tenants and their keys live in memory (at most 50). Token counts are an estimate (four characters a token),
   not the model's own count. Documents are ranked by shared words, which is crude. The model's own tool loop is not
   included: `useTool` runs one call. A shared cache is kept as an option only to show the leak. Rate limits and quotas
-  are per process, so several servers need a shared store.
+  are per process, so several servers need a shared store. Memory and the answer cache are per tenant, not per end user:
+  one employee's question can be put in a colleague's prompt or answered from the colleague's cache entry, and memories
+  have no expiry or delete. Where users of one tenant must not see each other's questions, key memory and cache by tenant
+  and user, and give memories a delete.
 
 **What to look for.** Globex receiving Acme's 30 days in step 1 and its own 90 in step 2; "no document" in step 3;
 the rejected counts in the usage table matching the refusals above it.
@@ -437,7 +440,10 @@ notices) and to alert on noise (so that people stop reading alerts).
 - **Alerts with a floor.** A quality alert needs at least 50 judged sessions today and in the baseline, a significant
   difference at the 1% level **and** a fall of at least 10 points; a topic alert needs 50 sampled sessions on each
   side and a distance of at least 0.20. The text names the change and where the failures are: "groundedness fell from
-  92% to 77% on 140 sampled sessions; 75% of failures are about aurora". Numbers use `Locale.ROOT`.
+  92% to 77% on 140 sampled sessions; 75% of failures are about aurora". Numbers use `Locale.ROOT`. A judge that stops
+  answering cleanly must not look like a quiet day: with at least 50 sampled sessions, a judge with a valid verdict for
+  under half of them alerts (`groundedness-coverage` and so on), and `sample-loss` alerts when at least 50 sampled
+  sessions, and most of the sample, were skipped or dropped. A pass rate with nothing judged prints as `n/a`.
 - **Rules you can add.** `addRule(name, rule)` takes a function from today's `DayMetrics` and the baseline to an optional
   alert text. Chapter 114 adds "refunds per ticket over 1" this way.
 - **A file for the dashboard.** `writeMetrics` writes the daily counters as JSON to a plain file name under a folder you
@@ -550,7 +556,8 @@ and escalation rates looked healthy; nothing measured refunds per ticket. In 40 
   one outside is not listed, and a blocked attempt is not counted. The drill's window (`blastRadius`) starts when the bad
   config began serving, at the canary rather than the promotion, because canary sessions can refund twice too, and ends at
   the query rather than at the kill switch, because a refund that passed the switch's check just before the trip is
-  recorded after it. The drill finds exactly the 3 seeded tickets.
+  recorded after it. If the log ever dropped an event, `blastRadius` refuses with an error instead of returning a shorter
+  list that looks complete. The drill finds exactly the 3 seeded tickets.
 - **Remediation only through a person** (`Remediation`). One `ReviewQueue` item per duplicate ticket, with ids and amounts
   and no names. Nothing is reversed at that point (the test checks the ledger). When a reviewer approves, `applyApproved`
   books the reversal; the amount always comes from the trace and never from edited text; a rejected item reverses nothing;

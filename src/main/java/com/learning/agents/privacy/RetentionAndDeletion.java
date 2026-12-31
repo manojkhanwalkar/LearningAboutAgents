@@ -124,7 +124,8 @@ public final class RetentionAndDeletion {
    *
    * @param userId the person
    * @param deleted records deleted per store
-   * @param keptByHold {@code store/record} ids a legal hold kept
+   * @param keptByHold {@code store/record} ids a legal hold kept, including held records that only
+   *     the sweep found (filed under nobody or another user)
    * @param leftovers what the sweep found that is not held
    */
   public record DeletionReport(
@@ -305,8 +306,14 @@ public final class RetentionAndDeletion {
     }
     try {
       Path temp = Files.createTempFile(root, "export-", ".tmp");
-      Files.writeString(temp, Json.write(document), StandardCharsets.UTF_8);
-      Files.move(temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      try {
+        Files.writeString(temp, Json.write(document), StandardCharsets.UTF_8);
+        Files.move(
+            temp, target, StandardCopyOption.ATOMIC_MOVE, StandardCopyOption.REPLACE_EXISTING);
+      } finally {
+        // a half-written export is a full copy of the person's data: never leave it behind
+        Files.deleteIfExists(temp);
+      }
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
@@ -390,6 +397,13 @@ public final class RetentionAndDeletion {
       throw new UncheckedIOException(e);
     }
     var leftovers = sweep(needles, placeholders, extraCopies);
+    // a held copy that only the sweep found still means the person is not gone
+    for (Leftover l : leftovers) {
+      String record = l.store() + "/" + l.recordId();
+      if (l.held() && !kept.contains(record)) {
+        kept.add(record);
+      }
+    }
     return new DeletionReport(
         userId,
         java.util.Collections.unmodifiableMap(deleted),
@@ -433,7 +447,7 @@ public final class RetentionAndDeletion {
     }
     for (DataStore store : sources) {
       for (DataStore.Item item : store.all()) {
-        String raw = item.text();
+        String raw = item.text() == null ? "" : item.text();
         String a = canonA(raw);
         String b = canonB(raw);
         String matched = null;
@@ -465,7 +479,7 @@ public final class RetentionAndDeletion {
 
   // ---- normalisation ---------------------------------------------------------------------
 
-  /** NFKC, lower case, ASCII digits, no format characters or combining marks, spaces collapsed. */
+  /** NFKD, lower case, ASCII digits, no format characters or combining marks, spaces collapsed. */
   static String canonA(String text) {
     var out = new StringBuilder(text.length());
     boolean space = false;
@@ -481,8 +495,7 @@ public final class RetentionAndDeletion {
       String piece =
           type == Character.DECIMAL_DIGIT_NUMBER
               ? Integer.toString(Character.digit(cp, 10))
-              : Normalizer.normalize(new String(Character.toChars(cp)), Normalizer.Form.NFKC)
-                  .toLowerCase(Locale.ROOT);
+              : unmarked(cp).toLowerCase(Locale.ROOT);
       if (piece.isBlank()) {
         if (!space && out.length() > 0) {
           out.append(' ');
@@ -494,6 +507,16 @@ public final class RetentionAndDeletion {
       }
     }
     return out.toString().strip();
+  }
+
+  /** The decomposed form of a code point without its accents, so both spellings of one match. */
+  private static String unmarked(int cp) {
+    var out = new StringBuilder(2);
+    Normalizer.normalize(new String(Character.toChars(cp)), Normalizer.Form.NFKD)
+        .codePoints()
+        .filter(c -> Character.getType(c) != Character.NON_SPACING_MARK)
+        .forEach(out::appendCodePoint);
+    return out.toString();
   }
 
   /** {@link #canonA} reduced to letters and digits, so separators cannot hide a value. */

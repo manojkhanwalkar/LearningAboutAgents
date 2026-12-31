@@ -61,7 +61,8 @@ public record Tool(
 
   /**
    * Strict parsing: a duplicate key is an error, text after the object is an error, and Jackson's
-   * own limits (nesting, string and number length) are set far below its defaults.
+   * own limits (nesting, string and number length) are set far below its defaults (a string's is
+   * the argument-text cap; {@link #validate} applies the lower {@value #MAX_STRING_CHARS}).
    */
   private static final ObjectMapper MAPPER =
       new ObjectMapper(
@@ -70,7 +71,7 @@ public record Tool(
                   .streamReadConstraints(
                       StreamReadConstraints.builder()
                           .maxNestingDepth(MAX_NESTING)
-                          .maxStringLength(MAX_STRING_CHARS)
+                          .maxStringLength(MAX_ARGS_CHARS)
                           .maxNumberLength(MAX_NUMBER_CHARS)
                           .build())
                   .build())
@@ -228,6 +229,11 @@ public record Tool(
         }
         continue;
       }
+      if (p.type() == Type.STRING
+          && value.isTextual()
+          && value.textValue().length() > MAX_STRING_CHARS) {
+        return fail("argument '" + p.name() + "' is over " + MAX_STRING_CHARS + " chars");
+      }
       Object converted = convert(value, p.type());
       if (converted == null) {
         return fail("argument '" + p.name() + "' must be " + p.type().label());
@@ -244,10 +250,7 @@ public record Tool(
   /** Returns the typed value, or {@code null} when the node is not of {@code type}. */
   private static Object convert(JsonNode node, Type type) {
     return switch (type) {
-      case STRING ->
-          node.isTextual() && node.textValue().length() <= MAX_STRING_CHARS
-              ? node.textValue()
-              : null;
+      case STRING -> node.isTextual() ? node.textValue() : null;
       case INTEGER ->
           node.isIntegralNumber() && node.canConvertToLong() ? (Object) node.longValue() : null;
       case NUMBER ->
