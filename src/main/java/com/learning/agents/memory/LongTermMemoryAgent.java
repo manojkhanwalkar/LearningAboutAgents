@@ -12,6 +12,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Long-term memory across sessions. After each user message an extraction call pulls out durable
@@ -39,6 +41,8 @@ public class LongTermMemoryAgent {
   static final int RECALL_K = 3;
   static final double MIN_RECALL_SCORE = 0.1;
   static final String MEMORY_FILE_ENV = "AGENT_MEMORY_FILE";
+
+  private static final Logger log = LoggerFactory.getLogger(LongTermMemoryAgent.class);
 
   private static final String FACT_LABEL = "FACT:";
   private static final Pattern SENSITIVE =
@@ -107,14 +111,21 @@ public class LongTermMemoryAgent {
     }
     // Extraction sees only the user's words, so the model can't plant "facts" in memory through its
     // own reply.
-    String extracted =
-        llm.apply(
-            """
-            List lasting facts about the user stated in this message (preferences, plans, background).
-            Write one per line as "FACT: <fact>", or reply NONE.
-            Message: %s\
-            """
-                .formatted(userMessage));
+    String extracted;
+    try {
+      extracted =
+          llm.apply(
+              """
+              List lasting facts about the user stated in this message (preferences, plans, background).
+              Write one per line as "FACT: <fact>", or reply NONE.
+              Message: %s\
+              """
+                  .formatted(userMessage));
+    } catch (RuntimeException e) {
+      // The answer is ready: losing this message's facts is better than losing it too.
+      log.warn("Fact extraction failed: {}", e.getClass().getSimpleName());
+      return reply.strip();
+    }
     parseFacts(extracted).stream().filter(LongTermMemoryAgent::isStorable).forEach(memory::add);
     return reply.strip();
   }

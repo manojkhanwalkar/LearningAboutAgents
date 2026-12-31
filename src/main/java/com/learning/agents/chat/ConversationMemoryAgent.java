@@ -9,6 +9,8 @@ import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
 import java.util.stream.Collectors;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Conversation memory with summarisation. An LLM is stateless: it only "remembers" what you resend
@@ -39,6 +41,11 @@ public class ConversationMemoryAgent {
     }
   }
 
+  /** The most turns held while summary calls keep failing; the oldest are then dropped. */
+  static final int MAX_HELD_TURNS = 12;
+
+  private static final Logger log = LoggerFactory.getLogger(ConversationMemoryAgent.class);
+
   private final Function<String, String> llm;
   private final Deque<Turn> recent = new ArrayDeque<>();
   private String summary = "";
@@ -52,8 +59,9 @@ public class ConversationMemoryAgent {
    */
   public String chat(String userMessage) {
     String reply = llm.apply(prompt(userMessage));
-    remember(new Turn("User", userMessage));
-    remember(new Turn("Assistant", reply));
+    recent.addLast(new Turn("User", userMessage));
+    recent.addLast(new Turn("Assistant", reply));
+    summarizeOldTurns();
     return reply;
   }
 
@@ -78,13 +86,19 @@ public class ConversationMemoryAgent {
   }
 
   /**
-   * Adds a turn; once more than {@link #RECENT_TURNS} are held, the oldest two are summarised away.
+   * Once more than {@link #RECENT_TURNS} turns are held, summarises the oldest ones away. They are
+   * removed only when the call returns text: if it fails or returns nothing they stay, to be tried
+   * again after the next message, and at most {@link #MAX_HELD_TURNS} are held.
    */
-  private void remember(Turn turn) {
-    recent.addLast(turn);
-    if (recent.size() > RECENT_TURNS) {
-      var evicted = List.of(recent.removeFirst(), recent.removeFirst());
-      summary =
+  private void summarizeOldTurns() {
+    int excess = recent.size() - RECENT_TURNS;
+    if (excess <= 0) {
+      return;
+    }
+    var oldest = recent.stream().limit(excess).toList();
+    String updated = "";
+    try {
+      updated =
           llm.apply(
                   """
                   Update the running summary of a conversation with the new messages.
@@ -93,9 +107,17 @@ public class ConversationMemoryAgent {
                   New messages:
                   %s\
                   """
-                      .formatted(summary.isBlank() ? "(none)" : summary, render(evicted)))
+                      .formatted(summary.isBlank() ? "(none)" : summary, render(oldest)))
               .strip();
-      summary = PromptText.truncate(summary, MAX_SUMMARY_CHARS);
+    } catch (RuntimeException e) {
+      log.warn("Summary call failed: {}", e.getClass().getSimpleName());
+    }
+    if (!updated.isEmpty()) {
+      summary = PromptText.truncate(updated, MAX_SUMMARY_CHARS);
+      oldest.forEach(turn -> recent.removeFirst());
+    }
+    while (recent.size() > MAX_HELD_TURNS) {
+      recent.removeFirst();
     }
   }
 

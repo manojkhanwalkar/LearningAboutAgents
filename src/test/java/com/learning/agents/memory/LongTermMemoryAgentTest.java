@@ -267,4 +267,21 @@ class LongTermMemoryAgentTest {
       assertTrue(store.all().isEmpty(), text);
     }
   }
+
+  @Test
+  void aFailedExtractionCallStillReturnsTheReply() {
+    var store = new FactStore(dir.resolve("m.json"), embeddings);
+    var agent =
+        new LongTermMemoryAgent(
+            prompt -> {
+              if (prompt.startsWith("List lasting facts")) {
+                throw new IllegalStateException("timeout");
+              }
+              return "hello";
+            },
+            store);
+
+    assertEquals("hello", agent.chat("hi"));
+    assertTrue(store.all().isEmpty());
+  }
 }
