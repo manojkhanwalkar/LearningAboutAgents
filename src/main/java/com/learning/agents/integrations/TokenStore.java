@@ -101,8 +101,8 @@ public final class TokenStore {
   /**
    * A live access token, refreshed first if it expires within {@link #REFRESH_SKEW}.
    *
-   * @throws ConsentNeededException if there are no tokens, the refresh was refused, or the token
-   *     is due and there is no refresh token
+   * @throws ConsentNeededException if there are no tokens, the refresh was refused, or the token is
+   *     due and there is no refresh token
    */
   public synchronized String accessToken() {
     retryRevocation();

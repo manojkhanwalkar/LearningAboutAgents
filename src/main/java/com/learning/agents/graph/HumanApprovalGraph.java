@@ -56,8 +56,8 @@ public class HumanApprovalGraph {
   static final String NO_PROPOSAL = "No valid proposal: the reply was not one ACTION: line";
 
   /**
-   * Builds the graph around a pluggable LLM. The returned graph pauses before {@value
-   * #REVIEW_NODE} when the reply is a valid proposal, and ends without pausing otherwise.
+   * Builds the graph around a pluggable LLM. The returned graph pauses before {@value #REVIEW_NODE}
+   * when the reply is a valid proposal, and ends without pausing otherwise.
    *
    * @param llm maps a prompt to a model reply
    */
@@ -119,8 +119,8 @@ public class HumanApprovalGraph {
   }
 
   /**
-   * Runs the whole approval flow: start, pause, ask {@code reviewer}, record the answer, resume. For
-   * an invalid proposal the reviewer is not asked.
+   * Runs the whole approval flow: start, pause, ask {@code reviewer}, record the answer, resume.
+   * For an invalid proposal the reviewer is not asked.
    *
    * @param reviewer shown the proposal; returns {@code true} to approve
    * @return the final state

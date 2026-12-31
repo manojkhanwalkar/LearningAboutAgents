@@ -18,14 +18,13 @@ import java.util.regex.Pattern;
  * and line separators become spaces), cut to a cap, escaped with {@link PromptText#escape} and
  * placed inside a tag, and the prompt says that tagged text is data to grade. An output longer than
  * {@code OUTPUT_CAP} after flattening is not cut: {@link #judge} returns an invalid verdict without
- * calling the model. The reply is
- * untrusted too and is parsed strictly: a {@code SCORE:} line that is not exactly {@code 0}, {@code
- * 1} or {@code 2} ({@code 3}, {@code 1.5}, {@code 2/2}, {@code two}), two {@code SCORE:} lines that
- * disagree, a missing {@code SCORE:} or {@code REASON:} line, or a call that throws gives an
- * invalid verdict, never a coerced score. A missing or unknown {@code CONFIDENCE:} gives {@link
- * Confidence#UNKNOWN}, because it does not change the score. Only the whole lines within the first
- * {@code REPLY_CAP} chars are read, so the cap never shortens a score. Prompt and reply text are
- * never logged.
+ * calling the model. The reply is untrusted too and is parsed strictly: a {@code SCORE:} line that
+ * is not exactly {@code 0}, {@code 1} or {@code 2} ({@code 3}, {@code 1.5}, {@code 2/2}, {@code
+ * two}), two {@code SCORE:} lines that disagree, a missing {@code SCORE:} or {@code REASON:} line,
+ * or a call that throws gives an invalid verdict, never a coerced score. A missing or unknown
+ * {@code CONFIDENCE:} gives {@link Confidence#UNKNOWN}, because it does not change the score. Only
+ * the whole lines within the first {@code REPLY_CAP} chars are read, so the cap never shortens a
+ * score. Prompt and reply text are never logged.
  */
 public final class LlmJudge implements Judge {
 

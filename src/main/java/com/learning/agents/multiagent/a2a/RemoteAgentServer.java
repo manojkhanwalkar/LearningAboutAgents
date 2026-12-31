@@ -136,8 +136,8 @@ public final class RemoteAgentServer implements AutoCloseable {
   }
 
   /**
-   * Serves {@code POST /a2a}: 404 for another path, 403 for a foreign {@code Origin}, 405 for
-   * other verbs, 413 for an oversized body, else 200 JSON-RPC.
+   * Serves {@code POST /a2a}: 404 for another path, 403 for a foreign {@code Origin}, 405 for other
+   * verbs, 413 for an oversized body, else 200 JSON-RPC.
    */
   private void rpc(HttpExchange exchange) throws IOException {
     try (exchange) {
