@@ -856,7 +856,8 @@ there is information, not a violation.
   differ. A case id counts only as a whole token (`pool-00031` is not found inside `pool-000310`), and a canary only in
   its exact shape. This detector has no false positives, and nothing to tune. Its hit carries the marker itself as
   the excerpt, because the marker is not test content.
-- *Detector 2, word overlap.* The text is normalised (NFKC, lower case, punctuation and symbols stripped, whitespace
+- *Detector 2, word overlap.* The text is normalised (NFKC, lower case, format characters such as the zero-width space removed,
+  punctuation and symbols turned into spaces so that compact JSON or CSV cannot glue words together, whitespace
   collapsed) and cut into 8-word runs; the runs of every case's question and expected text go into a hash map, and each
   target is slid over once, so the work is linear in the text, with no pairwise scan. A case text of 4 to 7 words (the
   shortest frozen questions have 7) is matched as one whole phrase; a text under 4 words cannot be checked and is counted
@@ -864,13 +865,16 @@ there is information, not a violation.
   counts them); a hit's `evidenceSize` is the number of matching runs. A case whose matching runs are all explained
   by a case of the same set that matches strictly more of them is not listed, so a leaked question is not reported
   along with the other questions of the same template. When only a template is shared, a better match of any set hides
-  the case, so a leaked regression question does not count as a leak of a frozen question of the same template (the
-  embedding detector, which reports only the closest case, still blames a frozen one for 2 of the 120). A frozen question that sits whole inside a longer regression question is still listed: only a case of its own set can
+  the case, so a leaked regression question does not count as a leak of a frozen question of the same template. A frozen
+  question that sits whole inside a longer regression question is still listed: only a case of its own set can
   hide it.
 - *Detector 3, embedding similarity.* Targets are cut into passages of 12 words with a step of 6, at most 400 per
   target (a longer target is cut and counted), each passage is embedded, and the closest case text is taken; a score
   of 0.80 or more, on the `(cosine + 1) / 2` scale where 0.5 means unrelated, is a hit, one per target and case.
-  The threshold is a measured choice, not a standard (below).
+  Cases that tie for closest are all reported, so a regression twin cannot hide a frozen case. A tie is settled by
+  the word-overlap detector when it can: a tied case is dropped if the word runs do not name it in this target and
+  every passage that does name it also ties a case they found there. When 120 regression questions are each planted
+  in the few-shot example below, the embedding detector still blames a frozen case for 1 of them. The threshold is a measured choice, not a standard (below).
 - *Output and exit code.* `run(frozen, others, targets, embeddings, out)` stamps the canaries, scans, prints a table
   with a sanitised, capped target name, the case id, the set of the case and the evidence size, and returns 0 (clean),
   1 (a frozen case leaked) or 2 (nothing to check, duplicate ids across sets, an id with odd characters, over a cap,
@@ -885,12 +889,12 @@ any agent. The real output:
 
 ```
 == Real targets, read only ==
-Scanned 41 targets for 60 frozen and 120 other cases (468 passages embedded, 27 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
+Scanned 41 targets for 60 frozen and 120 other cases (505 passages embedded, 32 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
 No hits.
 exit code 0
 
 == Three leaks planted in in-memory copies ==
-Scanned 44 targets for 60 frozen and 120 other cases (479 passages embedded, 27 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
+Scanned 44 targets for 60 frozen and 120 other cases (516 passages embedded, 32 shared word runs ignored, 0 case texts too short for word runs, 0 targets cut)
 detector       kind              target                        case        set      evidence
 ID_OR_CANARY   OPTIMIZER_OUTPUT  optimizer-round-3             pool-00071  frozen   10 chars
 WORD_OVERLAP   FEW_SHOT          few-shot-refund               pool-00004  frozen   1 matching word runs
@@ -919,12 +923,12 @@ Read it like this.
   the optimizer's text shares no 8-word run and no meaning with the case, just its name. This is the case canaries are
   for. The three planted leaks give three exit-1 reasons from three different detectors, and the planted run exits 1.
 - *The threshold.* The highest embedding score on the clean targets is 0.78: the cassette's "Where is the parcel for
-  order 77?" is close to a frozen question of the same shape. The skill and corpus files stay at 0.72 or below, and the
-  two planted leaks score 0.93. The threshold 0.80 is therefore only just above the clean maximum, and it does not
-  separate leaks from clean text by itself: when each of the 60 frozen questions is planted in the same few-shot
-  example, 3 of 60 score below 0.80 (the lowest 0.77). The word-overlap detector names all 60, so no copied question
-  is missed, and an edited copy near the threshold may be. This is a choice on 41 clean targets, not a calibration: a
-  different corpus needs its own clean maximum, and a real embedding model has a different scale.
+  order 77?" is close to a frozen question of the same shape. The skill and corpus files stay at 0.73 or below, and the
+  two planted leaks score 0.93. The threshold 0.80 is therefore only just above the clean maximum. When each of the 60
+  frozen questions is planted in the same few-shot example, the lowest scores 0.86, so no verbatim copy falls below
+  it here, but the margin over the clean maximum is small and an edited copy may score under the threshold. The
+  word-overlap detector names all 60. This is a choice on 41 clean targets, not a calibration: a different corpus
+  needs its own clean maximum, and a real embedding model has a different scale.
 
 **Limits, said plainly.**
 - The embedding model of the placeholder run is the hashing model of the repository (shared words, no meaning), so the
@@ -937,7 +941,7 @@ Read it like this.
   no file, so there is nothing to load from disk. A project that stores optimizer output as files loads it with
   `loadDirectory(Kind.OPTIMIZER_OUTPUT, ...)`.
 - A word run shared by more than three cases is ignored and a case text under four words cannot be matched; both are
-  counted in the report so a reader can see how much was left out (27 runs and 0 texts here).
+  counted in the report so a reader can see how much was left out (32 runs and 0 texts here).
 - The id detector reads tokens made of letters, digits, `_` and `-`; an id with other characters is refused with exit
   code 2 rather than half checked.
 
@@ -1786,8 +1790,8 @@ Chapter 125:
 - Why is the overlap detector linear in the text, and what would a pairwise scan cost on 200,000 characters?
 - A leaked question is reported next to the other questions of its template. What rule keeps the list short, and when
   does it keep two cases that tie?
-- The highest clean score was 0.78 and one leaked frozen question scored 0.77. Why can no threshold separate them, and which
-  detector covers the gap?
+- The highest clean score was 0.78 and the lowest verbatim leak 0.86. Why is that margin not proof that 0.80 catches an
+  edited copy, and which detector needs no threshold?
 - A regression-set question appears in a few-shot example. What does `run` return, and why?
 
 Chapter 126:

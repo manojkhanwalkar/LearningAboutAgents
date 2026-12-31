@@ -486,6 +486,22 @@ class ContaminationCheckTest {
   }
 
   @Test
+  void embeddingTieIsSettledByWordRunsWhenTheyNameAnotherCase() {
+    var frozen = caseWith("zz-1", "I cannot sign in to my account (confused, order 1554)", "x");
+    var other = caseWith("aa-1", "I cannot sign in to my account (confused, order 1388)", "x");
+    var leak =
+        List.of(
+            target(
+                Kind.FEW_SHOT,
+                "fs",
+                "Example 1\nCustomer: " + other.question() + "\nAgent: Thanks, I will help."));
+    var report = ContaminationCheck.scan(List.of(frozen, other), leak, MODEL, THRESHOLD);
+    assertEquals(
+        List.of("aa-1"),
+        report.hitsOn(Detector.EMBEDDING, "fs").stream().map(h -> h.caseId()).toList());
+  }
+
+  @Test
   void printedNamesAreFlattenedAndCapped() {
     var out = new ByteArrayOutputStream();
     var ps = new PrintStream(out, true, StandardCharsets.UTF_8);

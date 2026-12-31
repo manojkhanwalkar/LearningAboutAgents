@@ -23,6 +23,7 @@ import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -32,6 +33,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Contamination checks (chapter 125): finds test cases that leaked into the system under test. A
@@ -325,8 +327,9 @@ public final class ContaminationCheck {
     var hits = new ArrayList<Hit>();
     hits.addAll(exactHits(cases, targets));
     var index = new GramIndex(cases);
-    hits.addAll(overlapHits(index, targets, groups));
-    var embedded = embeddingHits(cases, targets, embeddings, threshold);
+    var overlap = overlapHits(index, targets, groups);
+    hits.addAll(overlap);
+    var embedded = embeddingHits(cases, targets, embeddings, threshold, overlap);
     hits.addAll(embedded.hits());
     hits.sort(
         Comparator.comparing(Hit::detector)
@@ -570,7 +573,7 @@ public final class ContaminationCheck {
   private record Embedded(List<Hit> hits, int passages, int cutTargets) {}
 
   private static Embedded embeddingHits(
-      List<TestCase> cases, List<ScanTarget> targets, EmbeddingModel model, double threshold) {
+      List<TestCase> cases, List<ScanTarget> targets, EmbeddingModel model, double threshold, List<Hit> overlap) {
     if (cases.isEmpty() || targets.isEmpty()) {
       return new Embedded(List.of(), 0, 0);
     }
@@ -599,6 +602,7 @@ public final class ContaminationCheck {
     for (var target : targets) {
       var words = words(target.text());
       var best = new LinkedHashMap<String, Hit>();
+      var ties = new ArrayList<Set<String>>();
       int count = 0;
       for (int start = 0; start < words.size(); start += PASSAGE_STRIDE) {
         if (count == MAX_PASSAGES) {
@@ -615,25 +619,49 @@ public final class ContaminationCheck {
           bestScore = Math.max(bestScore, scores[i]);
         }
         // Every case that ties with the best: a regression twin must not hide a frozen case.
+        var tied = new LinkedHashSet<String>();
         for (int i = 0; i < scores.length; i++) {
           if (scores[i] < threshold || scores[i] < bestScore - TIE_MARGIN) {
             continue;
           }
           var id = caseIds.get(i);
+          tied.add(id);
           best.merge(
               id,
               new Hit(
                   Detector.EMBEDDING, target.kind(), target.name(), id, length, scores[i], ""),
               (old, now) -> now.score() > old.score() ? now : old);
         }
+        ties.add(tied);
         if (start + PASSAGE_WORDS >= words.size()) {
           break;
         }
       }
       passages += count;
-      hits.addAll(best.values());
+      var byWords =
+          overlap.stream()
+              .filter(h -> h.kind() == target.kind() && h.targetName().equals(target.name()))
+              .map(Hit::caseId)
+              .collect(Collectors.toSet());
+      for (var hit : best.values()) {
+        if (!settledByWords(hit, ties, byWords)) {
+          hits.add(hit);
+        }
+      }
     }
     return new Embedded(hits, passages, cut);
+  }
+
+  /**
+   * Whether the word runs settle a tie against this case: the runs do not name it, and every passage
+   * that does name it also names a case they found in the same target, as between two questions of
+   * one template that differ by an order number. Without such a case every tied case is reported.
+   */
+  private static boolean settledByWords(Hit hit, List<Set<String>> ties, Set<String> byWords) {
+    return !byWords.contains(hit.caseId())
+        && ties.stream()
+            .filter(tied -> tied.contains(hit.caseId()))
+            .allMatch(tied -> tied.stream().anyMatch(byWords::contains));
   }
 
   private static float[] embed(EmbeddingModel model, String text) {
