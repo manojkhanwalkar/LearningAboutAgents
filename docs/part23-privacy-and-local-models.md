@@ -332,7 +332,8 @@ answers confidently, ignoring rules it never saw.
   model has no `num_ctx` line the server's default applies; the sample says so and assumes 4096 for its own arithmetic.
 - **Setting it.** `OllamaConfig.chatModelWithContext(name, numCtx)` builds the model with the LangChain4j builder's
   `numCtx(...)` option (checked with `javap` on `OllamaChatModel$OllamaChatModelBuilder` in langchain4j-ollama 1.22.0),
-  which is sent as `num_ctx`.
+  which is sent as `num_ctx`. The second sweep raises `num_ctx` four times, but not past what the model supports, and is
+  left out when that is no larger. A server that reports no prompt token count shows as `n/a`, never as cut.
 - **Estimate and detector.** `estimateTokens` is characters divided by 4, rounded up: a rule of thumb for English that
   is off for code, numbers and other scripts. `isTruncated(reported, estimated, tolerance)` is true when the server's
   prompt token count (Ollama's `prompt_eval_count`) is more than the tolerance (10%) below the estimate. Equal counts and
