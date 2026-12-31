@@ -241,7 +241,7 @@ query can't change anything. A query check in code is a useful second layer, nev
   many wrong guesses.
 - The question: "Which 3 customers spent the most in 2025, and how much did each spend?" The model replies
   `SQL: <one query>` or `ANSWER:`, with at most `MAX_ATTEMPTS` (4) queries.
-- The first label in a reply decides, so an answer written after new query is ignored. A reply that restates a query already
+- The first label in a reply decides, so an answer written after a new query is ignored. A reply that restates a query already
   run and then answers is accepted.
 - Before running, code checks the query: after stripping comments, it must be one statement starting with `SELECT`
   or `WITH`. Anything else comes back as `REFUSED: <reason>`. The check reads quotes and comments left to right, as
