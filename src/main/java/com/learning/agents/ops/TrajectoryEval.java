@@ -69,7 +69,7 @@ public class TrajectoryEval {
    * @param redundant how many calls repeat an earlier one
    * @param forbidden how many calls use a forbidden tool
    * @param answerPass the answer passed the {@link Case#mustContain()} check
-   * @param error the run failed with an exception, so the answer does not pass
+   * @param error the run failed with an exception, so neither the answer nor the path passes
    */
   record Score(
       String caseId,
@@ -99,10 +99,10 @@ public class TrajectoryEval {
 
     /**
      * A trajectory passes when the expected calls appear in order, with no repeats or forbidden
-     * calls.
+     * calls, in a run that did not fail.
      */
     boolean trajectoryPass() {
-      return inOrder && redundant == 0 && forbidden == 0;
+      return !error && inOrder && redundant == 0 && forbidden == 0;
     }
   }
 
@@ -358,9 +358,9 @@ public class TrajectoryEval {
             Locale.ROOT,
             "%-8s %-6s %-9s %-10s %-10d %-10d %-7s%n",
             "total",
-            countOf(scores, Score::exact) + "/" + n,
-            countOf(scores, Score::inOrder) + "/" + n,
-            countOf(scores, Score::anyOrder) + "/" + n,
+            countOf(scores, s -> !s.error() && s.exact()) + "/" + n,
+            countOf(scores, s -> !s.error() && s.inOrder()) + "/" + n,
+            countOf(scores, s -> !s.error() && s.anyOrder()) + "/" + n,
             scores.stream().mapToInt(Score::redundant).sum(),
             scores.stream().mapToInt(Score::forbidden).sum(),
             countOf(scores, Score::answerPass) + "/" + n));

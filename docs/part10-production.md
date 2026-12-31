@@ -118,7 +118,8 @@ see that. *Trajectory evaluation* scores the sequence of tool calls too.
   action" observation from the graph but is not part of the trajectory.
 - Two candidates run. "Careful" makes exactly the expected calls. "Sloppy" reaches the same answers, but looks up the
   Burj Khalifa twice and uses the calculator on the Everest question, which forbids it.
-- A trajectory passes when the expected calls appear in order with no redundant or forbidden calls. The last line
+- A trajectory passes when the expected calls appear in order with no redundant or forbidden calls, in a run that did
+  not fail: a run that threw shows `error` and counts in no total, whatever calls it made first. The last line
   names the cases where the answer passed but the trajectory failed.
 
 **The flow, step by step.**

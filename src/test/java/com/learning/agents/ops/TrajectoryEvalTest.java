@@ -184,4 +184,18 @@ class TrajectoryEvalTest {
     assertTrue(TrajectoryEval.table("x", scores).contains("error"));
     assertTrue(scores.get(1).answerPass());
   }
+
+  @Test
+  void failedRunIsNeverCountedAsGoodPath() throws Exception {
+    var scores =
+        TrajectoryEval.evaluate(
+            p -> {
+              throw new IllegalStateException("down");
+            },
+            List.of(new TrajectoryEval.Case("none", "Say hello", List.of(), Set.of(), "hello")));
+    assertFalse(scores.get(0).trajectoryPass());
+    var total =
+        TrajectoryEval.table("x", scores).lines().filter(l -> l.startsWith("total")).findFirst();
+    assertTrue(total.orElseThrow().matches("total +0/1 +0/1 +0/1 .*"), total.toString());
+  }
 }
