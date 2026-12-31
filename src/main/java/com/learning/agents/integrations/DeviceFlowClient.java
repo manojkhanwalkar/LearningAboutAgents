@@ -125,7 +125,8 @@ public final class DeviceFlowClient {
    *
    * @return the tokens once the user approves
    * @throws ConsentDeclinedException if the user declines, the code expires or polling runs out
-   * @throws UncheckedIOException if the server cannot be reached or answers 429 or 5xx
+   * @throws UncheckedIOException if the server cannot be reached or answers 429 or 5xx, the token
+   *     reply has no access token, or the thread is interrupted during a request
    */
   public Tokens authorize(Set<String> scopes, ConsentPrompt prompt) {
     var form = new LinkedHashMap<String, String>();
