@@ -20,7 +20,8 @@ it is fixed.
    clean" claim from a narrower command has been wrong.
 9. **A fix that adds logic is read again** (delta review of that commit) before merge.
 10. **Wait, don't poll.** A long build or test run is one foreground call with the Bash `timeout` at 600000, never a
-    background call checked with `sleep`; if the call times out, run it again once, then report it. The token review counted about 800 polling commands across the example build.
+    background call checked with `sleep`; a build that cannot finish inside that limit is one background call that
+    reports once on exit. The token review counted about 800 polling commands across the example build.
 
 ## Bug classes reviewers keep finding here
 
@@ -41,3 +42,7 @@ it is fixed.
    shut executors down on every path.
 9. **Arithmetic.** Overflow, zero denominators (`n/a`, never a number), cents and sign, extreme quantiles.
 10. **Regex cost and reach.** A pattern over a long reply must not be quadratic; a broad pattern matches innocent text.
+11. **A join that merges items.** Joining sentences or list items must split back into the same items; anything past a
+    cap is treated as unsupported, not silently dropped.
+12. **Parallel pull requests editing one shared table.** Use one file per unit plus an index, or `merge=union` for
+    append-only tables; on a conflict keep both sides' rows.
