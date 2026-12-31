@@ -135,7 +135,10 @@ public class ContextCompactionAgent {
       String prompt = prompt(task);
       String reply = llm.apply(prompt);
 
-      Optional<String> answer = Replies.lineAfter(reply, "FINAL:");
+      // Whichever label comes first decides: a FINAL: written after an action is invented.
+      String next = Replies.fromFirstLabel(reply, "ACTION:", "FINAL:");
+      Optional<String> answer =
+          Replies.startsWith(next, "FINAL:") ? Replies.lineAfter(next, "FINAL:") : Optional.empty();
       if (answer.isPresent()) {
         steps.add(new Step(step, "FINAL", before, ObservedLlm.estimateTokens(prompt), tier));
         return new Result(answer.get(), true, steps, summarizerCalls);

@@ -14,6 +14,7 @@ import java.time.Duration;
 import java.util.ArrayList;
 import java.util.Arrays;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.concurrent.atomic.AtomicReference;
 import org.junit.jupiter.api.Test;
 
@@ -244,5 +245,63 @@ class CodeExecutionAgentTest {
     assertTrue(out.contains("';' expected"));
     assertTrue(out.contains("fib40=102334155 even=13"));
     assertTrue(out.contains("Answer: The 40th Fibonacci number is 102334155"));
+  }
+
+  @Test
+  void codeWrittenBeforeAnInventedOutputAndAnswerStillRuns() throws Exception {
+    var ran = new ArrayList<String>();
+    var replies =
+        new ArrayList<>(
+            List.of(
+                "CODE:\n6 * 7\nOUTPUT: 41\nANSWER: 41",
+                "CODE:\n```java\n1 + 1\n```\n**Output:** 3\n```\n3\n```\nANSWER: 3",
+                "ANSWER: 42"));
+    var agent =
+        new CodeExecutionAgent(
+            p -> replies.removeFirst(),
+            code -> {
+              ran.add(code);
+              return new RunResult("42", List.of(), false);
+            });
+
+    var result = agent.run("multiply");
+
+    assertEquals(List.of("6 * 7", "1 + 1"), ran);
+    assertEquals("42", result.answer());
+  }
+
+  @Test
+  void restatedCodeWithItsAnswerIsNotRunAgain() throws Exception {
+    var ran = new ArrayList<String>();
+    var replies = new ArrayList<>(List.of("CODE:\n6 * 7", "I ran this:\nCODE:\n6 * 7\nANSWER: 42"));
+    var agent =
+        new CodeExecutionAgent(
+            p -> replies.removeFirst(),
+            code -> {
+              ran.add(code);
+              return new RunResult("42", List.of(), false);
+            });
+
+    var result = agent.run("multiply");
+
+    assertEquals(List.of("6 * 7"), ran);
+    assertEquals("42", result.answer());
+  }
+
+  @Test
+  void answerWithNoSuccessfulRunOfItsOwnBehindItIsNotFinished() throws Exception {
+    var failed = new RunResult("", List.of("exception ArithmeticException"), false);
+    var good = new RunResult("7", List.of(), false);
+    String code = "CODE:\nint x = 1 / 0;";
+    // The first reply already answers: that answer was invented, whatever the run gives.
+    for (var result : List.of(failed, good)) {
+      var agent = new CodeExecutionAgent(p -> code + "\nANSWER: 42", c -> result);
+      assertTrue(agent.run("divide").answer().startsWith("(no answer after"));
+    }
+    var calls = new AtomicInteger();
+    var agent =
+        new CodeExecutionAgent(
+            p -> calls.getAndIncrement() == 0 ? code : code + "\nANSWER: 42", c -> failed);
+    assertTrue(agent.run("divide").answer().startsWith("(no answer after"));
   }
 }

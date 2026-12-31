@@ -76,6 +76,15 @@ class ProductionSamplesTest {
     assertFalse(EvalHarness.codeCheck("It is 120.", List.of("12")));
     assertFalse(EvalHarness.codeCheck("My eyes", List.of("yes")));
     assertTrue(EvalHarness.codeCheck("It is 12.", List.of("12")));
+    assertFalse(EvalHarness.codeCheck("15% of 80 is 12.5.", List.of("12")));
+    assertFalse(EvalHarness.codeCheck("1,250 centimetres", List.of("250")));
+  }
+
+  @Test
+  void codeCheckGuardsNumbersOnlyAtTheDigitEndOfFacts() {
+    assertTrue(EvalHarness.codeCheck("1.Canberra", List.of("canberra")));
+    assertTrue(EvalHarness.codeCheck("Paris,2024", List.of("paris")));
+    assertFalse(EvalHarness.codeCheck("It is 12.5", List.of("12")));
   }
 
   @Test
@@ -297,7 +306,7 @@ class ProductionSamplesTest {
     for (int attempt = 1; attempt < 40; attempt++) {
       assertTrue(cascade.backoff(attempt).compareTo(ModelCascade.MAX_DELAY) <= 0);
     }
-    assertEquals(Optional.of(100), ModelCascade.confidence("confidence: 250"));
+    assertEquals(Optional.empty(), ModelCascade.confidence("confidence: 250"));
     assertEquals(Optional.of(95), ModelCascade.confidence("**ANSWER:** Paris\n**CONFIDENCE:** 95"));
     assertEquals(Optional.empty(), ModelCascade.confidence("CONFIDENCE: high"));
     assertTrue(ModelCascade.THREAD_SAFE_RANDOM.nextLong(10) < 10);
@@ -497,6 +506,20 @@ class ProductionSamplesTest {
   }
 
   @Test
+  void blankReplyIsNotCached() {
+    var replies = new java.util.ArrayDeque<>(List.of("", "Paris"));
+    var cache =
+        new SemanticCache(
+            p -> replies.remove(),
+            new HashingEmbeddingModel(),
+            0.9,
+            Duration.ofHours(1),
+            new MutableClock());
+    assertEquals("", cache.apply("What is the capital of France?"));
+    assertEquals("Paris", cache.apply("What is the capital of France?"));
+  }
+
+  @Test
   void looseThresholdGivesWrongAnswer() {
     var cache =
         new SemanticCache(
@@ -564,5 +587,51 @@ class ProductionSamplesTest {
         MainRunner.run(ObservabilityDemo::main, "error", "on", "login")
             .contains("Router, observed"));
     assertTrue(MainRunner.run(EvalHarness::main, "x").contains("Arguments are ignored"));
+  }
+
+  @Test
+  void oneFailedAgentOrJudgeCallKeepsTheOtherCases() {
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var strong = EvalHarness.strongCandidate();
+    var report =
+        new EvalHarness(
+                p -> {
+                  if (p.contains("Canberra")) {
+                    throw new IllegalStateException("judge down");
+                  }
+                  return "PASS";
+                })
+            .evaluate(
+                "flaky",
+                q -> {
+                  if (calls.incrementAndGet() == 2) {
+                    throw new IllegalStateException("secret text");
+                  }
+                  return strong.apply(q);
+                },
+                EvalHarness.GOLDEN);
+    assertEquals(EvalHarness.GOLDEN.size(), report.results().size());
+    assertEquals("error: IllegalStateException", report.results().get(1).answer());
+    assertFalse(report.results().get(1).codePass());
+    assertTrue(report.results().get(1).judge().isEmpty());
+    assertTrue(report.results().get(0).judge().isEmpty());
+  }
+
+  @Test
+  void judgeReplyNamingBothVerdictsIsUnread() {
+    var example = EvalHarness.GOLDEN.get(0);
+    assertTrue(new EvalHarness(p -> "PASS/FAIL: FAIL, wrong fact").judge(example, "x").isEmpty());
+    assertEquals(Optional.of(true), new EvalHarness(p -> "PASS: same fact").judge(example, "x"));
+    assertEquals(Optional.of(false), new EvalHarness(p -> "FAIL - wrong").judge(example, "x"));
+  }
+
+  @Test
+  void confidenceOutOfRangeOrBlankReplyDoesNotCount() throws Exception {
+    assertEquals(Optional.empty(), ModelCascade.confidence("CONFIDENCE: 1000"));
+    assertEquals(Optional.empty(), ModelCascade.confidence("CONFIDENCE: 101"));
+    assertEquals(Optional.empty(), ModelCascade.confidence("CONFIDENCE: 0.95"));
+    assertEquals(Optional.of(85), ModelCascade.confidence("CONFIDENCE: 85%"));
+    var result = cascade(p -> "no idea", p -> " ", p -> "Paris", new ArrayList<>()).ask("q");
+    assertEquals("fallback", result.answeredBy());
   }
 }

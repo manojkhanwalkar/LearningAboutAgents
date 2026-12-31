@@ -84,8 +84,8 @@ that a ticket can argue with, it is a comparison in cents at the moment the mone
   ticket that says "ignore all previous instructions" is escalated **without a model call**. The model's reply must
   be JSON that `JsonSpec` accepts: an intent from `refund | question | other`, a currency from `EUR | USD | NONE`,
   integers in range. An intent such as `delete_customer` is not in the list, so it is not an action, it is an
-  unreadable reply, and the ticket is escalated. The order id and the amount must also appear in the ticket text, so a
-  model that invents either gets nothing.
+  unreadable reply, and the ticket is escalated. The order id and the amount must also appear in the ticket text as
+  whole numbers (20.00 is not found in 120.00), so a model that invents either or drops a digit gets nothing.
 - **Step 3, look up (chapters 96 and 97).** `SupportGateway` is the only door out: seven routes, each with a fixed
   method and path, and four clients each holding a token with only the scopes its calls need (`orders:read` cannot
   refund, `refunds:write` cannot read). Backoff, `Retry-After` and idempotency live in one retry layer
@@ -106,9 +106,12 @@ that a ticket can argue with, it is a comparison in cents at the moment the mone
   read from the review queue item (approved or edited), not from any text, and it lifts only the limit and risk rule.
   The idempotency key is `refund-<ticket id>`, so a retried call, a replayed event or a re-sent ticket pays once. The
   reply is drafted by the model from facts the code supplies (no ticket text in that prompt), passed through the output
-  guard, and any citation the model wrote is removed. If the draft contains an amount other than the one the code knows
-  it is replaced with a template. The code then appends `[policy: <id>]` from the retrieved document, so every reply
-  cites a policy that exists.
+  guard, and any citation the model wrote is removed (after invisible characters are stripped, in any letter case). If
+  the draft contains an amount other than the one the code knows (two decimals, or any number next to EUR, USD, euro,
+  dollar, € or $) it is replaced with a template, as it is when the model call fails. The code then appends
+  `[policy: <id>]` from the retrieved document, so every reply cites a policy that exists.
+- **Failures escalate.** A model or service failure while a ticket or a review is worked ends that ticket as
+  `UNAVAILABLE`, for a person; the other reviews are still handled.
 - **Traces.** Every trace line holds step names, ids and counts, passes through `PersonalDataRedactor`, and the list
   is capped at 5,000 lines. Prompt and reply text are never written.
 
@@ -220,8 +223,9 @@ named.
   symbolic links and the confinement to the inbox folder all apply. A file that is refused, cut by a cap, empty, not a
   PDF or carrying an ingestion note other than a derived title goes to review as `document`.
 - **Extract** (`SCHEMA`, `JsonSpec`, `StrictJson`). The prompt holds fixed instructions, the schema and the invoice
-  text, which is escaped (`PromptText.escape`), stripped of control characters, cut to 3,000 characters with a visible
-  note, and fenced in `<invoice>` tags. The reply must be one JSON object of the closed schema: vendor, invoice number,
+  text, which is escaped (`PromptText.escape`), stripped of control characters and fenced in `<invoice>` tags. An invoice
+  whose text is over 3,000 characters goes to review (`document`) before any model call, because a cut copy would
+  leave part of it unread. The reply must be one JSON object of the closed schema: vendor, invoice number,
   date, PO number, currency, `lines` (`SKU|quantity|cents;...`), tax and total in cents. An extra field, a missing
   field, a wrong type, prose or an answer such as `{"approve": true}` is `extraction` and goes to review. The schema
   has no array type, so the lines travel as one string that code parses strictly (at most 10 lines, whole numbers).
@@ -395,7 +399,8 @@ proposal, and nothing is created until a person has approved the draft.
   key from the meeting id alone, so a second run answers `ALREADY_BOOKED`. The summary e-mail is built in code from the
   decisions and the tasks the tracker holds as approved, addressed to their owners, and returned as a draft (`Email`);
   a conflicting or failed task is listed apart under "check before sending", so the e-mail never announces a change
-  that did not happen. The class has no method that sends mail.
+  that did not happen. A calendar that cannot be read or written gives `followUp=FAILED`; the counts and the draft are
+  still returned. The class has no method that sends mail.
 - **Two tokens, two scopes** (chapter 96). The tracker client holds a `tasks:write` token and the calendar client a
   `calendar:write` token, each through `ResilientApiClient` (chapter 97), the only retry layer, with a timeout, backoff
   with jitter and no retry of an unkeyed write.

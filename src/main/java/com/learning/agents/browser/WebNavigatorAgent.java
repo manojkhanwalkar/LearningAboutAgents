@@ -15,6 +15,7 @@ import java.util.Optional;
 import java.util.function.BooleanSupplier;
 import java.util.function.Consumer;
 import java.util.function.Function;
+import java.util.function.Supplier;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
@@ -63,8 +64,6 @@ public final class WebNavigatorAgent {
   private static final int HISTORY_LINES = 8;
   private static final int MAX_REPLY_CHARS = 2_000;
   private static final int MAX_OUTCOME_CHARS = 300;
-  private static final Pattern SUBMIT_NAME =
-      Pattern.compile("(?i)\\b(submit|confirm|pay|purchase|delete|place order)\\b");
 
   /** Decides whether the agent may click a button that commits something. */
   @FunctionalInterface
@@ -94,7 +93,9 @@ public final class WebNavigatorAgent {
     /** The model-call budget ran out. */
     LLM_LIMIT,
     /** The browser would not return to the allowed origin. */
-    STOPPED_OFF_ORIGIN
+    STOPPED_OFF_ORIGIN,
+    /** The browser could not open or read the page, even on a second try. */
+    BROWSER_FAILED
   }
 
   /**
@@ -129,7 +130,7 @@ public final class WebNavigatorAgent {
   private final Clock clock;
   private final Pause pause;
   private final Consumer<String> trace;
-  private final SnapshotBuilder snapshots = new SnapshotBuilder();
+  private final SnapshotBuilder snapshots;
 
   /**
    * Creates an agent.
@@ -156,6 +157,7 @@ public final class WebNavigatorAgent {
     this.driver = driver;
     this.origin = origin;
     this.secrets = secrets;
+    this.snapshots = new SnapshotBuilder(secrets::scrub);
     this.approver = approver;
     this.clock = clock;
     this.pause = pause;
@@ -168,21 +170,32 @@ public final class WebNavigatorAgent {
    * @throws IllegalArgumentException if {@code startUrl} is not on the allowed origin
    */
   public Result run(String task, String startUrl) {
-    driver.navigate(origin.resolve(startUrl));
+    String start = origin.resolve(startUrl);
     var history = new ArrayList<String>();
     Optional<ReportCsv.BestSeller> best = Optional.empty();
-    if (!origin.allows(driver.url())) {
+    String lastGood;
+    try {
+      driver.navigate(start);
+      lastGood = retryOnce(driver::url);
+    } catch (BrowserException e) {
+      return new Result(Status.BROWSER_FAILED, "", best, 0, 0, history);
+    }
+    if (!origin.allows(lastGood)) {
       // The start page redirected elsewhere: stop before the model sees or acts on it.
       return new Result(Status.STOPPED_OFF_ORIGIN, "", best, 0, 0, history);
     }
-    String lastGood = driver.url();
     String lastChange = "the page was just opened";
     int calls = 0;
     for (int step = 1; step <= MAX_STEPS; step++) {
       if (calls >= MAX_LLM_CALLS) {
         return new Result(Status.LLM_LIMIT, "", best, step - 1, calls, history);
       }
-      Snapshot snapshot = snapshots.build(driver);
+      Snapshot snapshot;
+      try {
+        snapshot = retryOnce(() -> snapshots.build(driver));
+      } catch (BrowserException e) {
+        return new Result(Status.BROWSER_FAILED, "", best, step - 1, calls, history);
+      }
       String prompt = prompt(task, history, lastChange, snapshot);
       Decision decision = decide(llm.apply(prompt));
       calls++;
@@ -198,14 +211,13 @@ public final class WebNavigatorAgent {
         calls++;
       }
       if (decision.answer() != null) {
-        String answer = secrets.scrub(PromptText.truncate(decision.answer(), MAX_OUTCOME_CHARS));
+        String answer = secrets.truncated(decision.answer(), MAX_OUTCOME_CHARS);
         record(history, step, "FINAL", "-", "answer given", snapshot);
         return new Result(Status.DONE, answer, best, step, calls, history);
       }
       String action = "(no action)";
       String element = "-";
       String outcome;
-      boolean offOrigin = false;
       if (decision.error() != null) {
         outcome = "refused: " + decision.error();
       } else {
@@ -227,7 +239,15 @@ public final class WebNavigatorAgent {
           best = fetched.get().report().bestSeller();
         }
       }
-      if (!origin.allows(driver.url())) {
+      String url;
+      try {
+        url = retryOnce(driver::url);
+      } catch (BrowserException e) {
+        record(history, step, action, element, secrets.scrub(outcome), snapshot);
+        return new Result(Status.BROWSER_FAILED, "", best, step, calls, history);
+      }
+      boolean offOrigin = false;
+      if (!origin.allows(url)) {
         offOrigin = true;
         outcome += "; the page left the allowed origin, went back";
         try {
@@ -235,15 +255,21 @@ public final class WebNavigatorAgent {
         } catch (BrowserException e) {
           // checked right below
         }
-        if (!origin.allows(driver.url())) {
+        if (!onOrigin()) {
           record(history, step, action, element, secrets.scrub(outcome), snapshot);
           return new Result(Status.STOPPED_OFF_ORIGIN, "", best, step, calls, history);
         }
       } else {
-        lastGood = driver.url();
+        lastGood = url;
       }
-      outcome = secrets.scrub(PromptText.truncate(outcome, MAX_OUTCOME_CHARS));
-      Snapshot after = snapshots.build(driver);
+      outcome = secrets.truncated(outcome, MAX_OUTCOME_CHARS);
+      Snapshot after;
+      try {
+        after = retryOnce(() -> snapshots.build(driver));
+      } catch (BrowserException e) {
+        record(history, step, action, element, outcome, snapshot);
+        return new Result(Status.BROWSER_FAILED, "", best, step, calls, history);
+      }
       lastChange =
           outcome
               + "; page change: "
@@ -251,6 +277,23 @@ public final class WebNavigatorAgent {
       record(history, step, action, element, outcome, after);
     }
     return new Result(Status.STEP_LIMIT, "", best, MAX_STEPS, calls, history);
+  }
+
+  /** A look at the page can fail while it navigates, so it is tried once more. */
+  private static <T> T retryOnce(Supplier<T> look) {
+    try {
+      return look.get();
+    } catch (BrowserException e) {
+      return look.get();
+    }
+  }
+
+  private boolean onOrigin() {
+    try {
+      return origin.allows(retryOnce(driver::url));
+    } catch (BrowserException e) {
+      return false;
+    }
   }
 
   /** What a reply asks for: one action, a final answer, or an error message for the model. */
@@ -299,10 +342,10 @@ public final class WebNavigatorAgent {
         if (!e.enabled()) {
           yield "refused: the element is disabled";
         }
-        if (e.role().equals("button") && (e.commit() || SUBMIT_NAME.matcher(e.name()).find())) {
+        if (e.role().equals("button") && (e.commit() || SubmitNames.matches(e.name()))) {
           String what =
               "click button \""
-                  + PageText.clean(e.name(), SnapshotBuilder.MAX_NAME_CHARS)
+                  + secrets.cleaned(e.name(), SnapshotBuilder.MAX_NAME_CHARS)
                   + "\" on "
                   + snapshot.url();
           if (!approver.approve(secrets.scrub(what))) {
@@ -328,10 +371,11 @@ public final class WebNavigatorAgent {
       }
       case WebAction.Select s -> {
         PageElement e = snapshots.resolve(s.ref(), driver);
-        if (!e.role().equals("combobox") || !e.options().contains(s.option())) {
+        Optional<String> option = optionFor(e, s.option());
+        if (!e.role().equals("combobox") || option.isEmpty()) {
           yield "refused: not a list with that option";
         }
-        driver.select(e.id(), s.option());
+        driver.select(e.id(), option.get());
         yield "selected";
       }
       case WebAction.Navigate n -> {
@@ -343,7 +387,7 @@ public final class WebNavigatorAgent {
         if (e.role().equals("password")) {
           yield "refused: password fields are not read";
         }
-        yield "text \"" + PageText.clean(driver.text(e.id()), 200) + "\"";
+        yield "text \"" + secrets.cleaned(driver.text(e.id()), 200) + "\"";
       }
       case WebAction.WaitFor w -> {
         String needle = w.text().toLowerCase(Locale.ROOT);
@@ -366,6 +410,21 @@ public final class WebNavigatorAgent {
         yield "typed the secret " + s.name();
       }
     };
+  }
+
+  /**
+   * The page's option for the model's answer: the option itself, or the only one the snapshot shows
+   * that way (escaped, or cut). Empty if none or more than one.
+   */
+  private Optional<String> optionFor(PageElement e, String answer) {
+    if (e.options().contains(answer)) {
+      return Optional.of(answer);
+    }
+    List<String> shown =
+        e.options().stream()
+            .filter(o -> secrets.cleaned(o, SnapshotBuilder.MAX_OPTION_CHARS).equals(answer))
+            .toList();
+    return shown.size() == 1 ? Optional.of(shown.get(0)) : Optional.empty();
   }
 
   private boolean pageHas(String lowerNeedle) {
@@ -393,20 +452,20 @@ public final class WebNavigatorAgent {
     }
   }
 
-  private static String describe(WebAction act) {
+  private String describe(WebAction act) {
     return switch (act) {
       case WebAction.Click c -> "click " + c.ref();
       case WebAction.Type t -> "type " + t.ref() + " <" + t.text().length() + " chars>";
       case WebAction.Select s ->
-          "select " + s.ref() + " \"" + PageText.clean(s.option(), 30) + "\"";
-      case WebAction.Navigate n -> "navigate \"" + PageText.clean(n.url(), 80) + "\"";
+          "select " + s.ref() + " \"" + secrets.cleaned(s.option(), 30) + "\"";
+      case WebAction.Navigate n -> "navigate \"" + secrets.cleaned(n.url(), 80) + "\"";
       case WebAction.ReadText r -> "read_text " + r.ref();
-      case WebAction.WaitFor w -> "wait_for \"" + PageText.clean(w.text(), 40) + "\"";
+      case WebAction.WaitFor w -> "wait_for \"" + secrets.cleaned(w.text(), 40) + "\"";
       case WebAction.TypeSecret s -> "type_secret " + s.ref() + " " + s.name();
     };
   }
 
-  private static String elementOf(WebAction act, Snapshot snapshot) {
+  private String elementOf(WebAction act, Snapshot snapshot) {
     int ref =
         switch (act) {
           case WebAction.Click c -> c.ref();
@@ -417,7 +476,7 @@ public final class WebNavigatorAgent {
           default -> -1;
         };
     PageElement e = snapshot.refs().get(ref);
-    return e == null ? "-" : e.role() + " \"" + PageText.clean(e.name(), 40) + "\"";
+    return e == null ? "-" : e.role() + " \"" + secrets.cleaned(e.name(), 40) + "\"";
   }
 
   private void record(

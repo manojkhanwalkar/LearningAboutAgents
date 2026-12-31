@@ -9,7 +9,10 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
+import java.util.ArrayList;
 import java.util.List;
+import java.util.Locale;
+import java.util.Random;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
@@ -159,14 +162,97 @@ class PiiRedactionTest {
 
   @Test
   void runTogetherNumbersLeaveNoDigitsInClearText() {
-    for (String text :
-        List.of(
-            "call 2026-03-02 07700900123",
-            "020 7946 0321 07700 900123",
-            "Call 020 7946 0321 - 07700 900123")) {
+    assertEquals(
+        "call 2026-03-02 <PHONE_UNSTORED>", rules.redact("z", "call 2026-03-02 07700900123"));
+    for (String text : List.of("020 7946 0321 07700 900123", "Call 020 7946 0321 - 07700 900123")) {
       assertEquals("", digitsOutsideTokens(rules.redact("z", text)), text);
     }
     assertEquals(List.of(), types("The number 4111 1111 1111 1112 was mistyped."));
+  }
+
+  @Test
+  void listsOfPhoneNumbersLeaveNoDigitsInClearText() {
+    var random = new Random(115);
+    for (int size : new int[] {2, 3, 5, 8}) {
+      for (String between : List.of("\n", " ")) {
+        for (int trial = 0; trial < 500; trial++) {
+          var list = new ArrayList<String>();
+          for (int i = 0; i < size; i++) {
+            list.add(
+                String.format(
+                    Locale.ROOT, "020 7%03d %04d", random.nextInt(1_000), random.nextInt(10_000)));
+          }
+          String text = String.join(between, list);
+          String masked = rules.mask(text);
+          assertTrue(masked.chars().noneMatch(Character::isDigit), () -> text + " -> " + masked);
+        }
+      }
+    }
+  }
+
+  @Test
+  void localNumberBesideMobileLeavesAtMostThreeDigits() {
+    assertEquals("[PHONE] [CARD]", rules.mask("07277 793614\n785 6882").replace('\n', ' '));
+    var random = new Random(436);
+    for (int trial = 0; trial < 5_000; trial++) {
+      String local =
+          String.format(
+              Locale.ROOT, "%03d %04d", 200 + random.nextInt(800), random.nextInt(10_000));
+      String mobile =
+          String.format(
+              Locale.ROOT, "07%03d %06d", random.nextInt(1_000), random.nextInt(1_000_000));
+      String text = trial % 2 == 0 ? local + "\n" + mobile : mobile + "\n" + local;
+      String masked = rules.mask(text);
+      assertTrue(
+          masked.chars().filter(Character::isDigit).count() <= 3, () -> text + " -> " + masked);
+    }
+    assertEquals("CVV 123 [CARD]", rules.mask("CVV 123 4111 1111 1111 1111"));
+  }
+
+  @Test
+  void everyCardInLongRunIsFoundAndTheRestRedacted() {
+    assertEquals(
+        "[PHONE] [CARD] [CARD] [PHONE]",
+        rules.mask("888888 4111 1111 1111 1111 5500 0000 0000 0004 98765"));
+  }
+
+  @Test
+  void isoDatesAreLeftAloneBeforeShortNumbers() {
+    for (String text :
+        List.of("Shipped 2026-03-02 14:05 today", "Shipped 2026-03-02 14 boxes", "on 2026-03-02")) {
+      assertEquals(text, rules.mask(text));
+    }
+    assertEquals("2026-03-02 [PHONE]", rules.mask("2026-03-02 7946 0321"));
+    assertEquals("id [PHONE]", rules.mask("id 2026-03-02-1234"));
+  }
+
+  @Test
+  void shortPhoneNumbersOnConsecutiveLinesAreNotTakenForMistypedCard() {
+    assertEquals("[PHONE]", rules.mask("9123 4567\n9876 5432"));
+    assertEquals("9123 4567 9876 5432", rules.mask("9123 4567 9876 5432"));
+  }
+
+  @Test
+  void modelValueOverlappingRuleSpanStillRedactsTheRest() {
+    var redaction = withModel(prompt -> "ADDRESS|14 Elm Street, Springfield 62704-1234");
+    assertEquals(
+        "I live at [ADDRESS] [PHONE].",
+        redaction.mask("I live at 14 Elm Street, Springfield 62704-1234."));
+  }
+
+  @Test
+  void theLongerModelNameIsNotCutByTheShorterOne() {
+    var redaction = withModel(prompt -> "PERSON|Priya\nPERSON|Priya Raman");
+    assertEquals(
+        "I am [PERSON]. Regards, [PERSON]", redaction.mask("I am Priya Raman. Regards, Priya"));
+  }
+
+  @Test
+  void everyOccurrenceOfModelValueIsRedacted() {
+    var redaction = withModel(prompt -> "PERSON|Priya");
+    assertEquals("[PERSON] ".repeat(25), redaction.mask("Priya ".repeat(25)));
+    var shortName = withModel(prompt -> "PERSON|al");
+    assertEquals("balance ".repeat(25) + "[PERSON]", shortName.mask("balance ".repeat(25) + "al"));
   }
 
   @Test

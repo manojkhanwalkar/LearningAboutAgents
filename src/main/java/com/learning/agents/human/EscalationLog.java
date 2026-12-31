@@ -2,6 +2,7 @@ package com.learning.agents.human;
 
 import com.learning.agents.fakes.Json;
 import com.learning.agents.human.EscalationAgent.Trigger;
+import com.learning.agents.llm.PromptText;
 import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
@@ -94,10 +95,8 @@ public final class EscalationLog {
     if (all.size() >= MAX_OUTCOMES) {
       throw new IllegalStateException("escalation log is full: " + MAX_OUTCOMES);
     }
-    String text = resolution == null ? "" : resolution.replaceAll("\\p{Cc}+", " ").strip();
-    if (text.length() > MAX_RESOLUTION) {
-      text = text.substring(0, MAX_RESOLUTION);
-    }
+    String text = resolution == null ? "" : PromptText.flatten(resolution).strip();
+    text = PromptText.truncate(text, MAX_RESOLUTION);
     all.add(
         new Outcome(
             caseId, trigger.name(), text, LocalDate.ofInstant(clock.instant(), ZoneOffset.UTC)));
@@ -128,16 +127,20 @@ public final class EscalationLog {
       }
       Object raw = Json.readObject(new String(bytes, StandardCharsets.UTF_8)).get("outcomes");
       var result = new ArrayList<Outcome>();
-      if (raw instanceof List<?> items) {
-        for (Object item : items) {
-          if (result.size() < MAX_OUTCOMES && item instanceof Map<?, ?> m) {
-            result.add(
-                new Outcome(
-                    String.valueOf(m.get("caseId")),
-                    String.valueOf(m.get("trigger")),
-                    String.valueOf(m.get("resolution")),
-                    LocalDate.parse(String.valueOf(m.get("date")))));
-          }
+      if (!(raw instanceof List<?> items)) {
+        throw new IllegalArgumentException("no list of outcomes");
+      }
+      for (Object item : items) {
+        if (!(item instanceof Map<?, ?> m)) {
+          throw new IllegalArgumentException("an outcome is not an object");
+        }
+        if (result.size() < MAX_OUTCOMES) {
+          result.add(
+              new Outcome(
+                  string(m, "caseId"),
+                  string(m, "trigger"),
+                  string(m, "resolution"),
+                  LocalDate.parse(string(m, "date"))));
         }
       }
       return result;
@@ -145,6 +148,13 @@ public final class EscalationLog {
       problem = "unreadable file: " + e.getClass().getSimpleName();
       return List.of();
     }
+  }
+
+  private static String string(Map<?, ?> m, String key) {
+    if (m.get(key) instanceof String value) {
+      return value;
+    }
+    throw new IllegalArgumentException("missing " + key);
   }
 
   private void write(List<Outcome> all) throws IOException {

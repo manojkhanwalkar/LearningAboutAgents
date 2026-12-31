@@ -227,9 +227,6 @@ class TodoLoopTest {
             "TOOL: todo_write {\"items\": [{\"text\": \"a\", \"status\": \"done\", \"x\": 1}]}",
             "TOOL: todo_write {\"items\": [], \"more\": 1}",
             "TOOL: todo_write not json",
-            "TOOL: todo_write {\"items\": [{\"text\": \""
-                + "t".repeat(450)
-                + "\", \"status\": \"done\"}]}",
             "TOOL: todo_write {\"items\": ["
                 + "{\"text\": \"a\", \"status\": \"pending\"},".repeat(21)
                 + "{\"text\": \"a\", \"status\": \"pending\"}]}",
@@ -260,6 +257,19 @@ class TodoLoopTest {
   }
 
   @Test
+  void longItemTextIsAcceptedAndCut() {
+    String write =
+        "TOOL: todo_write {\"items\": [{\"text\": \""
+            + "a".repeat(401)
+            + "\", \"status\": \"pending\"}]}";
+
+    var result = run(new Script(write, FINAL), true, 3, 5);
+
+    assertEquals(1, result.count(TurnOutcome.TODO_CHANGED));
+    assertTrue(result.list().get(0).text().length() < 401);
+  }
+
+  @Test
   void argumentsOfExactlyTheCapAreReadAndOneMoreCharIsRefused() {
     String item = "{\"text\": \"a\", \"status\": \"pending\"}]}";
     String head = "{\"items\": [";
@@ -273,13 +283,51 @@ class TodoLoopTest {
 
   @Test
   void theTaskAndTheReplyAreCutToAgentLoopsCaps() {
-    var llm = new Script("FINAL: " + "y".repeat(5_000));
+    var llm = new Script("FINAL: " + "y".repeat(5_000), "FINAL: ok");
     var result =
         new TodoLoop(llm, tools(), new Config(3, 3, true))
             .run("x".repeat(AgentLoop.MAX_TASK_CHARS * 2));
     assertTrue(
         llm.prompts.get(0).contains("<task>" + "x".repeat(AgentLoop.MAX_TASK_CHARS) + "</task>"));
-    assertEquals(TodoLoop.MAX_REPLY_CHARS - "FINAL: ".length(), result.answer().length());
+    assertEquals(1, result.count(TurnOutcome.INVALID_REPLY));
+    assertEquals("ok", result.answer());
+    assertTrue(
+        llm.prompts
+            .get(1)
+            .contains(
+                "<reply>FINAL: "
+                    + "y".repeat(TodoLoop.MAX_REPLY_CHARS - "FINAL: ".length())
+                    + "</reply>"));
+  }
+
+  /** A call, then enough padding to push a second label past the reply cap. */
+  private static String ambiguousLong(String call) {
+    return call + "\n" + "x".repeat(4_500) + "\nFINAL: do not";
+  }
+
+  @Test
+  void anOverLongReplyRunsNoTool() {
+    var result = run(new Script(ambiguousLong("TOOL: noop {}"), FINAL), true, 3, 5);
+    assertEquals(0, result.toolRuns());
+    assertEquals(1, result.count(TurnOutcome.INVALID_REPLY));
+  }
+
+  @Test
+  void anInterruptDuringTheModelCallRunsNoTool() {
+    var result =
+        new TodoLoop(
+                p -> {
+                  Thread.currentThread().interrupt();
+                  return "TOOL: noop {}";
+                },
+                tools(),
+                new Config(3, 3, true))
+            .run("task");
+
+    assertEquals(0, result.toolRuns());
+    assertEquals(1, result.count(TurnOutcome.INTERRUPTED));
+    assertEquals(StopReason.INTERRUPTED, result.reason());
+    assertEquals(1, result.turns());
   }
 
   @Test

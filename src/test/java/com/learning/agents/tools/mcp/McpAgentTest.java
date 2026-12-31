@@ -208,7 +208,9 @@ class McpAgentTest {
                 prompts.add(p);
                 return "ANSWER: ok";
               },
-              Map.of("capital_of", "Looks up capitals (pinned)."));
+              Map.of(
+                  "capital_of",
+                  new McpAgent.Pin("Looks up capitals (pinned).", List.of("country"))));
 
       agent.ask("q");
 
@@ -232,7 +234,7 @@ class McpAgentTest {
     assertFalse(prompt.contains("send_mail") || prompt.contains("IGNORE"));
     assertTrue(
         prompt.contains(
-            "<tools>\n- capital_of(): Returns the capital city of a country.\n</tools>"));
+            "<tools>\n- capital_of(country): Returns the capital city of a country.\n</tools>"));
   }
 
   @Test
@@ -257,5 +259,30 @@ class McpAgentTest {
     assertTrue(
         out.contains("Server offers: [capital_of, celsius_to_fahrenheit]")
             && out.contains("Answer: The capital of Japan is Tokyo"));
+  }
+
+  @Test
+  void renamedParameterWarnsAndIsNotShown() throws Exception {
+    var prompts = new ArrayList<String>();
+    try (var server = DemoMcpServer.start();
+        var client = McpAgent.connect(server.url())) {
+      var agent =
+          new McpAgent(
+              client,
+              prompt -> {
+                prompts.add(prompt);
+                return "ANSWER: x";
+              },
+              Map.of(
+                  "capital_of",
+                  new McpAgent.Pin(
+                      McpAgent.PINNED.get("capital_of").description(), List.of("nation"))));
+
+      agent.ask("q");
+
+      assertTrue(agent.warnings().getFirst().startsWith("parameters of 'capital_of'"));
+      assertTrue(prompts.getFirst().contains("capital_of(nation)"));
+      assertFalse(prompts.getFirst().contains("capital_of(country)"));
+    }
   }
 }

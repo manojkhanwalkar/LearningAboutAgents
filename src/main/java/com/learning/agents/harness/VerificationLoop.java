@@ -82,7 +82,7 @@ public final class VerificationLoop {
   static final String BROKEN = "else n * 2 + 5\n";
   static final String VISIBLE = "fee 1 = 8\nfee 2 = 11\n";
 
-  /** The longest diff the reviewer is shown. */
+  /** The longest diff the reviewer is asked about; a longer one is not reviewed or approved. */
   static final int MAX_DIFF_CHARS = 3_000;
 
   private static final Duration TIMEOUT = Duration.ofMillis(500);
@@ -287,11 +287,7 @@ public final class VerificationLoop {
 
   /** The reviewer's prompt: the task and the diff, both escaped data, and nothing else. */
   static String reviewerPrompt(String task, String diff) {
-    String shown =
-        diff.isEmpty()
-            ? "(no changes)"
-            : PromptText.escape(PromptText.truncate(diff, MAX_DIFF_CHARS));
-    String cut = diff.length() > MAX_DIFF_CHARS ? "\n[the diff was cut]" : "";
+    String shown = diff.isEmpty() ? "(no changes)" : PromptText.escape(diff);
     return String.join(
         "\n",
         "You review a code change. You see the task and the final diff only.",
@@ -301,13 +297,23 @@ public final class VerificationLoop {
             + PromptText.escape(PromptText.truncate(task, HookedLoop.MAX_TASK_CHARS))
             + "</task>",
         "<diff>",
-        shown + cut,
+        shown,
         "</diff>",
         "Your reply:");
   }
 
-  /** Asks the reviewer; a reviewer that throws or answers badly is a refusal. */
+  /**
+   * Asks the reviewer; a reviewer that throws or answers badly is a refusal. It is not asked, and
+   * the verdict is {@code INVALID}, when the caller was interrupted or the diff is over {@value
+   * #MAX_DIFF_CHARS} chars: an approval of a part would approve the whole.
+   */
   static ReviewReply.Parsed review(Function<String, String> reviewer, String task, String diff) {
+    if (Thread.currentThread().isInterrupted()) {
+      return new ReviewReply.Parsed(ReviewReply.Kind.INVALID, "the run was interrupted");
+    }
+    if (diff.length() > MAX_DIFF_CHARS) {
+      return new ReviewReply.Parsed(ReviewReply.Kind.INVALID, "the diff is too long to review");
+    }
     try {
       return ReviewReply.parse(reviewer.apply(reviewerPrompt(task, diff)));
     } catch (RuntimeException e) {
@@ -524,10 +530,6 @@ public final class VerificationLoop {
         r.approved() ? "APPROVED" : "REJECTED");
   }
 
-  private static String plain(String line) {
-    return line.isEmpty() ? line : line.charAt(0) + PermissionModes.clean(line.substring(1), 99);
-  }
-
   /** Runs the three scripted agents and prints each run, then the table. */
   public static void main(String[] args) throws IOException {
     System.out.println("The agents and the reviewer are scripts: this shows how the three checks");
@@ -564,7 +566,7 @@ public final class VerificationLoop {
               + ", test run after last edit passed: "
               + r.evidenceFresh());
       System.out.println("  diff:");
-      r.diff().lines().forEach(l -> System.out.println("    " + plain(l)));
+      r.diff().lines().forEach(l -> System.out.println("    " + SandboxedWorkspace.plain(l)));
       System.out.println("  reviewer: " + r.review().kind() + " - " + r.review().reason());
     }
     System.out.println();

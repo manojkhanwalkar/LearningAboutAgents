@@ -179,25 +179,37 @@ final class ShapedTools {
   private String listFiles(Map<String, Object> args) throws Exception {
     Path dir = files.resolveAbsolute((String) args.get("dir"), Kind.DIRECTORY);
     var items = new ArrayList<String>();
-    for (Path p : files.files(dir)) {
+    var listing = files.files(dir);
+    String note = listing.complete() ? "" : "\n" + WorkspaceFiles.INCOMPLETE;
+    for (Path p : listing.files()) {
       items.add(files.root().relativize(p) + " (" + size(p) + " bytes)");
     }
     if (mode == Mode.RAW) {
-      return String.join("\n", items);
+      return String.join("\n", items) + note;
     }
     long size =
         args.get("page_size") == null ? ResultShaper.MAX_PAGE_ITEMS : (Long) args.get("page_size");
     String token = (String) args.get("page_token");
+    var limits = shaper.limits();
+    var pages = // leaves room for the note
+        new ResultShaper(
+            new ResultShaper.Limits(
+                limits.maxChars() - note.length(),
+                limits.maxLines(),
+                limits.maxLineChars(),
+                limits.headLines(),
+                limits.tailLines()));
     try {
       return finish(
-          shaper.page(
-              tokens,
-              "list_files",
-              dir.toString(),
-              "files",
-              items,
-              token,
-              (int) Math.max(1, Math.min(size, ResultShaper.MAX_PAGE_ITEMS))));
+              pages.page(
+                  tokens,
+                  "list_files",
+                  dir.toString(),
+                  "files",
+                  items,
+                  token,
+                  (int) Math.max(1, Math.min(size, ResultShaper.MAX_PAGE_ITEMS))))
+          + note;
     } catch (PageException e) {
       throw new ToolFailure(e.getMessage());
     }

@@ -129,4 +129,10 @@ class SelfConsistencyAgentTest {
     assertTrue(MainRunner.run(SelfConsistencyAgent::main).contains("4 of 5 samples agree"));
     assertTrue(MainRunner.run(SelfConsistencyAgent::main, "q?").contains("Question: q?"));
   }
+
+  @Test
+  void nullReplyAbstainsAndSpacedPunctuationDoesNotSplitTheVote() {
+    assertEquals(Optional.empty(), SelfConsistencyAgent.extractAnswer(null));
+    assertEquals(Optional.of("paris"), SelfConsistencyAgent.extractAnswer("ANSWER: Paris !"));
+  }
 }

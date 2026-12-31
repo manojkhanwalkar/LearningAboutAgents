@@ -303,4 +303,21 @@ class ContextCompactionAgentTest {
     }
     assertEquals(summarizerPrompts.size(), result.summarizerCalls());
   }
+
+  @Test
+  void anActionWrittenBeforeAnInventedFinalStillRuns() {
+    var calls = new AtomicInteger();
+    var agent =
+        agent(
+            p ->
+                calls.getAndIncrement() == 0
+                    ? "ACTION: read_log(web)\nFINAL: made up"
+                    : "FINAL: real",
+            ContextCompactionAgent.BUDGET_TOKENS);
+
+    var result = agent.run(TASK);
+
+    assertEquals("real", result.answer());
+    assertEquals("read_log(web)", result.steps().getFirst().action());
+  }
 }

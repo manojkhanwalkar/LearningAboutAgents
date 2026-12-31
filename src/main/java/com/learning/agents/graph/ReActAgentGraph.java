@@ -8,9 +8,11 @@ import static org.bsc.langgraph4j.action.AsyncNodeAction.node_async;
 import com.learning.agents.OllamaConfig;
 import com.learning.agents.graph.ReActTools.ReActTool;
 import dev.langchain4j.model.chat.ChatModel;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 import java.util.stream.Collectors;
@@ -38,6 +40,11 @@ import org.bsc.langgraph4j.StateGraph;
 public class ReActAgentGraph {
 
   static final int MAX_STEPS = 6;
+
+  /** Added to an observation when the reply that asked for it already held an answer. */
+  static final String EARLY_ANSWER_NOTE =
+      "\n(The answer written before this observation was ignored. If you are done, reply with the"
+          + " answer only, without an Action.)";
 
   /**
    * No {@code \s*} around the lazy group (it is stripped instead), which would make a long
@@ -89,7 +96,7 @@ public class ReActAgentGraph {
             node_async(state -> {
               String reply = truncateAtObservation(llm.apply(prompt(state, tools)));
               int steps = state.steps() + 1;
-              return switch (parse(reply)) {
+              return switch (parse(reply, Past.of(state.transcript()))) {
                 case Step.FinalAnswer(_, var answer) ->
                     Map.of(
                         ReActState.TRANSCRIPT, reply,
@@ -114,7 +121,9 @@ public class ReActAgentGraph {
                               + "or give a 'Final Answer:'.")
                           .formatted(String.join(", ", byName.keySet()))
                       : tool.fn().apply(state.actionInput());
-              return Map.of(ReActState.TRANSCRIPT, "Observation: " + observation);
+              String last = state.transcript().isEmpty() ? "" : state.transcript().getLast();
+              String note = FINAL_ANSWER.matcher(last).find() ? EARLY_ANSWER_NOTE : "";
+              return Map.of(ReActState.TRANSCRIPT, "Observation: " + observation + note);
             }))
         .addEdge(START, "reason")
         .addConditionalEdges(
@@ -170,22 +179,68 @@ public class ReActAgentGraph {
     return (i >= 0 ? reply.substring(0, i) : reply).strip();
   }
 
-  /**
-   * Parses a model reply into a {@link Step}; a final answer wins over an action, and a reply with
-   * neither becomes an action with a blank tool.
-   */
+  /** {@link #parse(String, Past)} for a reply before which no action has run. */
   static Step parse(String reply) {
+    return parse(reply, new Past());
+  }
+
+  /**
+   * Parses a model reply into a {@link Step}. Whichever of the action and the final answer comes
+   * first wins, because an answer written after an action is invented. The exception is an action
+   * that already ran without an error: restated before a final answer, it leaves the answer, unless
+   * that is the very answer written before the action had run. A reply with neither becomes an
+   * action with a blank tool.
+   */
+  private static Step parse(String reply, Past past) {
     var thought = THOUGHT.matcher(reply);
     String t = thought.find() ? thought.group(1).strip() : "";
     var answer = FINAL_ANSWER.matcher(reply);
-    if (answer.find()) {
+    var action = ACTION.matcher(reply);
+    boolean answers = answer.find();
+    boolean late = answers && !past.invented.contains(answer.group(1).strip());
+    while (action.find()) {
+      if (answers && action.start() > answer.start()) {
+        break;
+      }
+      var call = List.of(action.group(1).strip(), action.group(2).strip());
+      if (!late || !past.ran.contains(call)) {
+        return new Step.Action(t, call.get(0), call.get(1));
+      }
+    }
+    if (answers) {
       return new Step.FinalAnswer(t, answer.group(1).strip());
     }
-    var action = ACTION.matcher(reply);
-    if (action.find()) {
-      return new Step.Action(t, action.group(1).strip(), action.group(2).strip());
-    }
     return new Step.Action(t, "", ""); // no readable action: the act node answers "Invalid action"
+  }
+
+  /** What the transcript says about earlier steps, for {@link #parse(String, Past)}. */
+  private static final class Past {
+    /** The actions that ran without an error, each a tool and its input. */
+    final Set<List<String>> ran = new HashSet<>();
+
+    /** Final answers written before the action in the same reply had run. */
+    final Set<String> invented = new HashSet<>();
+
+    static Past of(List<String> transcript) {
+      var past = new Past();
+      for (int i = 0; i + 1 < transcript.size(); i++) {
+        String reply = transcript.get(i);
+        String observation = transcript.get(i + 1);
+        if (reply.startsWith("Observation:") || !observation.startsWith("Observation:")) {
+          continue;
+        }
+        if (parse(reply, past) instanceof Step.Action(_, var tool, var input)
+            && !observation.startsWith("Observation: Error:")
+            && !observation.startsWith("Observation: Invalid action")) {
+          past.ran.add(List.of(tool, input));
+        }
+        var answer = FINAL_ANSWER.matcher(reply);
+        if (answer.find()) {
+          past.invented.add(answer.group(1).strip());
+        }
+      }
+      return past;
+    }
   }
 
   /**

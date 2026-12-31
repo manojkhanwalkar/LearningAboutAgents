@@ -10,6 +10,7 @@ import com.learning.agents.fakes.FakeServices;
 import com.learning.agents.fakes.Json;
 import com.learning.agents.fakes.ManualClock;
 import com.learning.agents.integrations.HttpJson;
+import com.learning.agents.integrations.ResilientApiClient;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
@@ -175,7 +176,7 @@ public final class HybridWorkflow {
     graph.addEdge("draft_plan", "manager_review");
     graph.addConditionalEdges(
         "manager_review",
-        edge_async(state -> state.review().isEmpty() ? "wait" : "next"),
+        edge_async(state -> validDecision(state.review()) ? "next" : "wait"),
         Map.of("wait", "manager_review", "next", "answer_questions"));
     graph.addEdge("answer_questions", END);
     return graph.compile(
@@ -248,11 +249,16 @@ public final class HybridWorkflow {
    * key with a different body, which a service refuses.
    */
   private static String json(String... namesAndValues) {
+    return Json.write(fields((Object[]) namesAndValues));
+  }
+
+  /** Request fields in the order given, for {@link #json} and {@link SagaWorkflow}. */
+  static Map<String, Object> fields(Object... namesAndValues) {
     var fields = new LinkedHashMap<String, Object>();
     for (int i = 0; i < namesAndValues.length; i += 2) {
-      fields.put(namesAndValues[i], namesAndValues[i + 1]);
+      fields.put((String) namesAndValues[i], namesAndValues[i + 1]);
     }
-    return Json.write(fields);
+    return fields;
   }
 
   // ---- code steps ----
@@ -293,13 +299,28 @@ public final class HybridWorkflow {
             json("name", name, "email", email),
             "user-" + email,
             Set.of(409));
-    return new Created((String) Json.readObject(reply.reply().body()).get("id"), reply.retries());
+    return new Created(id(reply, "/users"), reply.retries());
+  }
+
+  /** The {@code id} in a reply; a reply without one stops the process with a reason. */
+  private static String id(Sent sent, String path) throws StepFailedException {
+    try {
+      if (Json.readObject(sent.reply().body()).get("id") instanceof String id && !id.isBlank()) {
+        return id;
+      }
+    } catch (IllegalArgumentException e) {
+      // Not JSON: the same answer as no id.
+    }
+    throw new StepFailedException(
+        path + " answered " + sent.reply().status() + " and gave no id", sent.retries());
   }
 
   private record Sent(HttpJson.Reply reply, int retries) {}
 
   /**
-   * POSTs with an idempotency key, retrying 5xx and network errors with full-jitter backoff.
+   * POSTs with an idempotency key, retrying 5xx and network errors with full-jitter backoff. A 429
+   * is retried after its {@code Retry-After} when that is within {@link
+   * ResilientApiClient#MAX_RETRY_AFTER}.
    *
    * @param okToo statuses that count as success besides 2xx
    */
@@ -323,6 +344,15 @@ public final class HybridWorkflow {
           return new Sent(reply, attempt - 1);
         }
         last = uri.getPath() + " answered " + reply.status();
+        if (reply.status() == 429) {
+          Duration wait = ResilientApiClient.retryAfter(reply);
+          if (wait.compareTo(ResilientApiClient.MAX_RETRY_AFTER) <= 0) {
+            if (attempt < CODE_ATTEMPTS) {
+              s.sleeper().accept(wait);
+            }
+            continue;
+          }
+        }
         if (reply.status() < 500) {
           throw new StepFailedException(last, attempt - 1);
         }
@@ -359,7 +389,7 @@ public final class HybridWorkflow {
               Set.of());
       return Map.of(
           OnboardingState.EQUIPMENT_ID,
-          Json.readObject(sent.reply().body()).get("id"),
+          id(sent, "/equipment-orders"),
           OnboardingState.ORDERED_AT,
           s.clock().instant().getEpochSecond(),
           OnboardingState.STEPS,
@@ -631,8 +661,7 @@ public final class HybridWorkflow {
   }
 
   private static String oneParagraph(String text, int max) {
-    return PromptText.truncate(
-        text == null ? "" : text.replaceAll("[\\p{Cntrl}\\p{Zl}\\p{Zp}]+", " ").strip(), max);
+    return PromptText.truncate(text == null ? "" : PromptText.flatten(text).strip(), max);
   }
 
   /** Scripted replies for the plan, the escalation message and the three questions. */

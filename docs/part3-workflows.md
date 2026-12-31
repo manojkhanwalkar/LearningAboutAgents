@@ -155,7 +155,8 @@ the results.
 
 **How the sample does it.**
 - The orchestrator's reply is parsed by `parsePlan`, which strips list markers, drops preamble lines such as "Here
-  are the subtasks:", and keeps at most `MAX_SUBTASKS` (4).
+  are the subtasks:", and keeps at most `MAX_SUBTASKS` (4). A plan with no usable line falls back to one subtask, the
+  task itself, so the synthesizer is never asked to combine nothing.
 - `NEXT_INDEX` in the state points at the next subtask. The `worker` node handles one subtask and advances the index.
 - The conditional edge loops back to `worker` until all subtasks are done, then goes to `synthesizer`.
 - `RESULTS` uses `appenderWithDuplicate`, so two workers that return the same text don't leave the results shorter
@@ -214,8 +215,8 @@ always returns to the supervisor, so the order is decided at run time, not fixed
 **How the sample does it.**
 - `AGENTS` is an ordered list of `Agent(name, persona)` records. The graph adds one node per agent, each with an edge
   back to `supervisor`.
-- The supervisor replies "NEXT: writer" or "FINISH". `parseNext` takes the first known agent name after `NEXT:`, so
-  "NEXT: the writer" and "**NEXT:** writer" both work. Anything else means finish.
+- The supervisor replies "NEXT: writer" or "FINISH". `parseNext` takes the first agent name or `finish` after `NEXT:`, so
+  "NEXT: call the writer" and "**NEXT:** writer" both work. Anything else means finish.
 - `MAX_TURNS` (6) stops a supervisor that never finishes.
 - `WORK` keeps every contribution as "agent: output", duplicates included.
 
@@ -278,6 +279,11 @@ The LLM is never asked to *say* the action succeeded.
 START → propose → ⏸ human_review ─┬─ approved → execute → END
                                   └─ rejected → cancel ──→ END
 ```
+
+A person can only approve what they can see. The proposal is the reply's one `ACTION:` line, read with
+`llm.Replies` and normalised; text around it is dropped. With no such line, two of them or a blank one, the run ends
+with "No valid proposal" and nobody is asked. The console prints the proposal with control and format characters replaced,
+so it cannot erase or redraw the line, and rejects one over `MAX_PROPOSAL_CHARS` (500) instead of showing it cut.
 
 **The flow, step by step.**
 For "The staging site is slow, fix it":

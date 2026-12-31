@@ -81,6 +81,9 @@ public record RecordedStep(
     if (needsArg && arg.isEmpty()) {
       throw new IllegalArgumentException("this kind of step needs an argument");
     }
+    if (kind == Kind.TYPE_SECRET && !role.equals("password")) {
+      throw new IllegalArgumentException("a secret is typed only into a password field");
+    }
     if (expect == Expect.DOWNLOAD && kind != Kind.CLICK) {
       throw new IllegalArgumentException("only a click can download");
     }

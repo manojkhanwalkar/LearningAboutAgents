@@ -117,4 +117,12 @@ class StructuredOutputAgentTest {
     assertTrue(out.contains("Attempt 2") && out.contains("rating=4"));
     assertTrue(MainRunner.run(StructuredOutputAgent::main, "x").contains("Parsed"));
   }
+
+  @Test
+  void bareNullReplyIsAnInvalidAttempt() {
+    var result = StructuredOutputAgent.extract(prompt -> "null", "great");
+
+    assertTrue(result.value().isEmpty());
+    assertEquals(3, result.attempts().size());
+  }
 }

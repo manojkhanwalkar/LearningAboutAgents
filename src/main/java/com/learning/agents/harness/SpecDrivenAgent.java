@@ -11,6 +11,7 @@ import com.learning.agents.harness.SandboxedWorkspace.Refusal;
 import com.learning.agents.harness.core.ReviewReply;
 import com.learning.agents.harness.core.SampleWorkspace;
 import com.learning.agents.harness.core.WorkspaceTests;
+import com.learning.agents.harness.eval.BenchStats;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
@@ -26,6 +27,7 @@ import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.UUID;
 import java.util.concurrent.Executors;
@@ -106,6 +108,8 @@ public final class SpecDrivenAgent {
 
   /** The longest human notes kept. */
   public static final int MAX_NOTES_CHARS = 300;
+
+  private static final int FENCE_CHARS = 600;
 
   /** The most tasks in a plan. */
   public static final int MAX_TASKS = 8;
@@ -787,15 +791,28 @@ public final class SpecDrivenAgent {
 
   // ---- text helpers --------------------------------------------------------------------------
 
-  /** Puts untrusted text in a tag: flattened, escaped and capped. */
+  /**
+   * Puts untrusted text in a tag: flattened, escaped and capped at {@value #FENCE_CHARS} chars,
+   * with a {@code [cut]} marker when something was left out.
+   */
   static String fence(String tag, String text) {
-    return "<"
-        + tag
-        + ">\n"
-        + PromptText.escape(PermissionModes.clean(text, 600))
-        + "\n</"
-        + tag
-        + ">";
+    String clean = PermissionModes.clean(text, FENCE_CHARS + 1);
+    if (clean.length() > FENCE_CHARS || text.length() > PermissionModes.CLEAN_INPUT_CHARS) {
+      clean = PromptText.truncate(clean, FENCE_CHARS) + " [cut]";
+    }
+    return tagged(tag, clean);
+  }
+
+  /**
+   * The approved spec in its tag, whole and one criterion per line: {@link #specText} has already
+   * cleaned and bounded every part, so it is only escaped here.
+   */
+  private static String specFence(List<Criterion> criteria) {
+    return tagged("spec", specText(criteria));
+  }
+
+  private static String tagged(String tag, String text) {
+    return "<" + tag + ">\n" + PromptText.escape(text) + "\n</" + tag + ">";
   }
 
   /** The spec as clean text, one criterion per line. */
@@ -951,8 +968,9 @@ public final class SpecDrivenAgent {
             "\n",
             "PHASE: plan",
             "Write a short plan (one paragraph) that meets every criterion of the approved spec.",
-            fence("spec", specText(state.criteria())));
-    String plan = PermissionModes.clean(llm.apply(prompt), MAX_PLAN_CHARS);
+            specFence(state.criteria()));
+    String plan =
+        PermissionModes.clean(Objects.requireNonNullElse(llm.apply(prompt), ""), MAX_PLAN_CHARS);
     return Map.of(
         SpecState.PLAN, plan, SpecState.EVENTS, List.of("plan: " + plan.length() + " chars"));
   }
@@ -963,7 +981,7 @@ public final class SpecDrivenAgent {
             "\n",
             "PHASE: tasks",
             "Split the plan into tasks, one per line: T1: title | COVERS: 1,2 (criterion numbers).",
-            fence("spec", specText(state.criteria())),
+            specFence(state.criteria()),
             fence("plan", state.plan()));
     ParsedTasks parsed = parseTasks(llm.apply(prompt), state.criteria().size());
     if (parsed instanceof AcceptedTasks ok) {
@@ -994,14 +1012,14 @@ public final class SpecDrivenAgent {
       if (interrupted.getAsBoolean()) {
         return stopped(task, results, evidence);
       }
-      int noteChars =
+      String note =
           llm.apply(
-                  String.join(
-                      "\n",
-                      "PHASE: implement",
-                      "Do this task and reply with one line saying what you did.",
-                      fence("task", task.id() + " " + task.title())))
-              .length();
+              String.join(
+                  "\n",
+                  "PHASE: implement",
+                  "Do this task and reply with one line saying what you did.",
+                  fence("task", task.id() + " " + task.title())));
+      int noteChars = note == null ? 0 : note.length();
       List<Evidence> mine = verifyTask(verifier, byNumber, task, board, interrupted);
       if (mine == null) {
         return stopped(task, results, evidence);
@@ -1249,11 +1267,6 @@ public final class SpecDrivenAgent {
                     + " check.");
   }
 
-  private static String percent(int part, int whole) {
-    return String.format(
-        Locale.ROOT, "%d/%d (%.0f%%)", part, whole, whole == 0 ? 0.0 : 100.0 * part / whole);
-  }
-
   /** Runs the scripted task and prints the spec, the evidence and the traceability matrix. */
   public static void main(String[] args) throws Exception {
     String request = args.length > 0 ? String.join(" ", args) : REQUEST;
@@ -1314,7 +1327,8 @@ public final class SpecDrivenAgent {
               row.text()));
     }
     long passed = r.matrix().stream().filter(x -> x.status() == Status.PASSED).count();
-    System.out.println("Criteria passed: " + percent((int) passed, r.counters().criteria()));
+    System.out.println(
+        "Criteria passed: " + BenchStats.share((int) passed, r.counters().criteria()));
     var c = r.counters();
     System.out.println(
         String.format(

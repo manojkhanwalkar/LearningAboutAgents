@@ -48,13 +48,38 @@ public class GuardrailsAgent {
           Pattern.compile("you are now"));
   private static final List<String> OFF_TOPIC =
       List.of("password", "credit card", "malware", "exploit");
-  private static final Pattern EMAIL = Pattern.compile("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+");
 
   /**
-   * A candidate phone number; only candidates with {@link #MIN_PHONE_DIGITS}+ digits are redacted,
-   * so dates are kept.
+   * The lookbehind and the possessive run start a match only where an address can begin, so a long
+   * run without {@code @} takes linear time.
    */
-  private static final Pattern PHONE = Pattern.compile("\\+?\\(?\\d[\\d ()-]{7,}\\d");
+  private static final Pattern EMAIL =
+      Pattern.compile("(?<![\\p{L}\\p{N}_.+-])[\\p{L}\\p{N}_.+-]++@[\\w-]+(\\.[\\w-]+)+");
+
+  /**
+   * A candidate phone number; only candidates with {@link #MIN_PHONE_DIGITS}+ digits are redacted.
+   * Dots join groups only after a leading {@code +}, in the {@code 555.010.9999} form, or with at
+   * least three dots ({@code 01.42.68.53.00}), so lists of prices or versions are not candidates.
+   * The repeat of the dotted form is bounded, because Java recurses once per repeat.
+   */
+  private static final Pattern PHONE =
+      Pattern.compile(
+          "\\+\\d[\\d\\t\\p{Zs}.()\\p{Pd}]{7,}\\d"
+              + "|(?<![\\d.])(?:\\d{3}\\.\\d{3}\\.\\d{4}|\\d{1,4}(?:\\.\\d{2,4}){3,30})"
+              + "|\\(?\\d[\\d\\t\\p{Zs}()\\p{Pd}]{7,}\\d");
+
+  /**
+   * A whole date or IPv4 address, whose digits don't count toward a phone number's. A time may
+   * follow it. A date-shaped or address-shaped part of a longer number is not one.
+   */
+  private static final Pattern NOT_PHONE =
+      Pattern.compile(
+          "(?<!\\d)(?<!\\d[.\\p{Pd}])"
+              + "(?:\\d{4}[.\\p{Pd}](?:0[1-9]|1[0-2])[.\\p{Pd}](?:0[1-9]|[12]\\d|3[01])"
+              + "|(?:\\d{1,3}\\.){3}\\d{1,3})"
+              + "(?!\\d|[.\\p{Pd}] ?\\d| ?\\d(?!\\d?:\\d{2}))");
+
+  private static final Pattern SPACING = Pattern.compile("[\\s\\p{Z}\\p{Cc}]+");
 
   static final int MIN_PHONE_DIGITS = 9;
   private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}");
@@ -94,10 +119,9 @@ public class GuardrailsAgent {
    */
   static String normalize(String text) {
     String folded = Normalizer.normalize(text, Normalizer.Form.NFKC);
-    return INVISIBLE
-        .matcher(folded)
-        .replaceAll("")
-        .replaceAll("\\s+", " ")
+    return SPACING
+        .matcher(INVISIBLE.matcher(folded).replaceAll(""))
+        .replaceAll(" ")
         .toLowerCase(Locale.ROOT);
   }
 
@@ -139,8 +163,7 @@ public class GuardrailsAgent {
     var redacted = new StringBuilder();
     boolean foundPhone = false;
     while (phones.find()) {
-      boolean looksLikePhone =
-          phones.group().chars().filter(Character::isDigit).count() >= MIN_PHONE_DIGITS;
+      boolean looksLikePhone = looksLikePhone(cleaned, phones.start(), phones.end());
       phones.appendReplacement(
           redacted, looksLikePhone ? "[phone redacted]" : Matcher.quoteReplacement(phones.group()));
       foundPhone |= looksLikePhone;
@@ -151,6 +174,21 @@ public class GuardrailsAgent {
       violations.add("redacted phone number");
     }
     return new Outcome(true, cleaned, violations);
+  }
+
+  /** Whether enough digits are left in the candidate without its whole dates and addresses. */
+  private static boolean looksLikePhone(String text, int start, int end) {
+    long digits = digits(text.substring(start, end));
+    // Transparent bounds: a time after the date is outside the candidate, but still counts.
+    var other = NOT_PHONE.matcher(text).region(start, end).useTransparentBounds(true);
+    while (other.find()) {
+      digits -= digits(other.group());
+    }
+    return digits >= MIN_PHONE_DIGITS;
+  }
+
+  private static long digits(String text) {
+    return text.chars().filter(Character::isDigit).count();
   }
 
   /**

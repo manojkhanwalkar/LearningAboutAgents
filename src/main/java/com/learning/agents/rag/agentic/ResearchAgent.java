@@ -1,5 +1,6 @@
 package com.learning.agents.rag.agentic;
 
+import com.learning.agents.OllamaConfig;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
@@ -147,6 +148,8 @@ public class ResearchAgent {
    * @param invalidCitations citations removed because the id is in no note
    * @param phases calls and tokens per phase: plan, research, gap_check, write
    * @param trace a readable account of the run
+   * @param interrupted true if the caller was interrupted: no further model call was started and
+   *     {@code report} is usually empty
    */
   record Run(
       String question,
@@ -160,7 +163,8 @@ public class ResearchAgent {
       int uncitedClaims,
       int invalidCitations,
       List<Phase> phases,
-      List<String> trace) {}
+      List<String> trace,
+      boolean interrupted) {}
 
   private record Worker(String question, List<Note> notes, Map<String, Hit> seen, boolean failed) {}
 
@@ -176,6 +180,16 @@ public class ResearchAgent {
     this.llm = llm;
     this.sources = List.copyOf(sources);
     this.workerTimeout = workerTimeout;
+  }
+
+  /**
+   * {@link #DEFAULT_WORKER_TIMEOUT}, or for Ollama time for every call of a round, one at a time.
+   */
+  static Duration timeoutFor(String backend) {
+    return LlmProvider.timeoutFor(
+        backend,
+        DEFAULT_WORKER_TIMEOUT,
+        OllamaConfig.CHAT_TIMEOUT.multipliedBy(MAX_SUB_QUESTIONS * MAX_WORKER_STEPS));
   }
 
   // ---- sources
@@ -326,7 +340,10 @@ public class ResearchAgent {
 
   // ---- the run
 
-  /** Runs the whole pipeline for {@code question}. */
+  /**
+   * Runs the whole pipeline for {@code question}. If the calling thread is interrupted, the run
+   * ends with what was gathered and the interrupt flag stays set.
+   */
   Run research(String question) {
     var trace = new ArrayList<String>();
     var plan = new ObservedLlm(llm, Integer.MAX_VALUE);
@@ -334,8 +351,11 @@ public class ResearchAgent {
     var check = new ObservedLlm(llm, Integer.MAX_VALUE);
     var write = new ObservedLlm(llm, Integer.MAX_VALUE);
 
-    var asked = new ArrayList<>(parseQuestions(plan.apply(planPrompt(question)), question));
-    trace.add("plan: " + asked.size() + " sub-questions");
+    var asked = new ArrayList<String>();
+    if (!Thread.currentThread().isInterrupted()) {
+      asked.addAll(parseQuestions(plan.apply(planPrompt(question)), question));
+      trace.add("plan: " + asked.size() + " sub-questions");
+    }
     var notes = new ArrayList<Note>();
     var evidence = new LinkedHashMap<String, Hit>();
     var contradictions = new LinkedHashMap<String, Contradiction>();
@@ -346,7 +366,7 @@ public class ResearchAgent {
     int rounds = 0;
     int firstOfRound = 0;
     var gaps = List.<String>of();
-    while (true) {
+    while (!Thread.currentThread().isInterrupted()) {
       var batch = List.copyOf(asked.subList(firstOfRound, asked.size()));
       var results = researchAll(batch, firstOfRound, work, registry);
       for (Worker w : results) {
@@ -363,6 +383,9 @@ public class ResearchAgent {
               results.stream().mapToInt(w -> w.notes().size()).sum(),
               results.stream().filter(Worker::failed).count()));
 
+      if (Thread.currentThread().isInterrupted()) {
+        break;
+      }
       String verdict = check.apply(gapPrompt(asked, notes, evidence));
       for (Contradiction c : parseContradictions(verdict, notes)) {
         if (contradictions.size() < MAX_CONTRADICTIONS) {
@@ -372,7 +395,7 @@ public class ResearchAgent {
       gaps = parseGaps(verdict, asked);
       trace.add(
           "gap_check: " + gaps.size() + " gaps, " + contradictions.size() + " contradictions");
-      if (gaps.isEmpty() || rounds >= MAX_ROUNDS) {
+      if (gaps.isEmpty() || rounds >= MAX_ROUNDS || Thread.currentThread().isInterrupted()) {
         break;
       }
       rounds++;
@@ -380,16 +403,23 @@ public class ResearchAgent {
       asked.addAll(gaps);
     }
 
-    String raw = write.apply(writePrompt(question, notes, evidence, contradictions.values()));
-    var checked = checkReport(raw, notes, evidence, List.copyOf(contradictions.values()));
-    trace.add(
-        "write: "
-            + checked.claims()
-            + " claims kept, "
-            + checked.uncited()
-            + " uncited dropped, "
-            + checked.invalid()
-            + " invalid citations removed");
+    var checked = new Checked("", 0, 0, 0);
+    if (!Thread.currentThread().isInterrupted()) {
+      String raw = write.apply(writePrompt(question, notes, evidence, contradictions.values()));
+      checked = checkReport(raw, notes, evidence, List.copyOf(contradictions.values()));
+      trace.add(
+          "write: "
+              + checked.claims()
+              + " claims kept, "
+              + checked.uncited()
+              + " uncited dropped, "
+              + checked.invalid()
+              + " invalid citations removed");
+    }
+    boolean interrupted = Thread.currentThread().isInterrupted();
+    if (interrupted) {
+      trace.add("interrupted");
+    }
     return new Run(
         question,
         List.copyOf(asked),
@@ -406,7 +436,8 @@ public class ResearchAgent {
             phase("research", work),
             phase("gap_check", check),
             phase("write", write)),
-        List.copyOf(trace));
+        List.copyOf(trace),
+        interrupted);
   }
 
   private static Phase phase(String name, ObservedLlm observed) {
@@ -700,8 +731,9 @@ public class ResearchAgent {
     var notes = new ArrayList<Note>();
     for (String line : Replies.after(reply, "NOTES:").orElse("").lines().toList()) {
       String body = LEADING_MARK.matcher(line.strip()).replaceFirst("");
-      var ids = RagEvaluator.citations(body).stream().filter(seen::containsKey).toList();
-      String text = CITATION.matcher(body).replaceAll("").replaceAll("\\s+", " ").strip();
+      String cited = RagEvaluator.keepCitations(body, seen.keySet()).text();
+      var ids = RagEvaluator.citations(cited).stream().filter(seen::containsKey).toList();
+      String text = CITATION.matcher(cited).replaceAll("").replaceAll("\\s+", " ").strip();
       if (!ids.isEmpty() && !text.isEmpty() && notes.size() < MAX_NOTES) {
         notes.add(new Note(question, PromptText.truncate(text, MAX_NOTE_CHARS), ids));
       }
@@ -782,14 +814,9 @@ public class ResearchAgent {
       }
       var sentences = new ArrayList<String>();
       for (String sentence : SENTENCE_BREAK.splitAsStream(line).toList()) {
-        String s = sentence;
-        for (String id : RagEvaluator.citations(sentence)) {
-          if (!valid.contains(id)) {
-            s = s.replace("[" + id + "]", "");
-            invalid++;
-          }
-        }
-        s = s.replaceAll("\\s+", " ").replace(" .", ".").strip();
+        var filtered = RagEvaluator.keepCitations(sentence, valid);
+        invalid += filtered.removed();
+        String s = filtered.text().replaceAll("\\s+", " ").replace(" .", ".").strip();
         if (RagEvaluator.citations(s).isEmpty()) {
           uncited++;
         } else {
@@ -964,13 +991,17 @@ public class ResearchAgent {
   public static void main(String[] args) {
     var agent =
         new ResearchAgent(
-            LlmProvider.resolve(placeholder()),
+            LlmProvider.resolve(
+                placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
             defaultSources(Corpus.load(), LlmProvider.resolveEmbeddings(Corpus.embeddingModel())),
-            DEFAULT_WORKER_TIMEOUT);
+            timeoutFor(System.getenv(LlmProvider.ENV)));
     String question = args.length > 0 ? String.join(" ", args) : DEFAULT_QUESTION;
     Run run = agent.research(question);
 
     System.out.println("Question: " + question);
+    if (run.interrupted()) {
+      System.out.println("Interrupted: the run ended early");
+    }
     System.out.println("Sub-questions:");
     for (int i = 0; i < run.subQuestions().size(); i++) {
       System.out.println("  " + (i + 1) + ". " + run.subQuestions().get(i));

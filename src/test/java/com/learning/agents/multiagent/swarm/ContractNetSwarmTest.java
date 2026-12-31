@@ -675,4 +675,11 @@ class ContractNetSwarmTest {
     assertTrue(out.contains("CUSTOM: no valid bid"));
     assertTrue(out.contains("GENERALIST=decline"));
   }
+
+  @Test
+  void theDeadlineFitsTheBackend() {
+    assertEquals(ContractNetSwarm.DEFAULT_TIMEOUT, ContractNetSwarm.timeoutFor(null));
+    assertEquals(ContractNetSwarm.DEFAULT_TIMEOUT, ContractNetSwarm.timeoutFor("placeholder"));
+    assertEquals(Duration.ofMinutes(8), ContractNetSwarm.timeoutFor(" Ollama "));
+  }
 }

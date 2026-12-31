@@ -192,6 +192,13 @@ class PermissionRulesTest {
   }
 
   @Test
+  void theStarRuleWithPathThatCouldNeverMatchIsProblem() {
+    assertTrue(onlyProblem("deny *(./secrets/**)").startsWith("1: a path pattern must be"));
+    assertTrue(onlyProblem("ask *(/etc/**)").startsWith("1: a path pattern must be"));
+    assertFalse(parse("deny *(secrets/**)").rejected());
+  }
+
+  @Test
   void theCommandPatternIsNotCheckedAsThePath() {
     assertFalse(parse("deny run_command(./build.sh *)").rejected());
     assertFalse(parse("deny run_command(git status)").rejected());

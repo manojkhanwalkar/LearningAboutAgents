@@ -56,6 +56,17 @@ class ErrorRecoveryHarnessTest {
   }
 
   @Test
+  void everyReadToolOfTheSampleIsIdempotent() {
+    for (var tool :
+        java.util.List.of(
+            ErrorRecoveryHarness.getPrice(),
+            ErrorRecoveryHarness.lookupStock(),
+            ErrorRecoveryHarness.fetchReport())) {
+      assertTrue(tool.idempotent(), tool.name());
+    }
+  }
+
+  @Test
   void everyFailureHasHandlerName() {
     for (Failure f : Failure.values()) {
       assertFalse(ErrorRecoveryHarness.handler(f).isBlank());

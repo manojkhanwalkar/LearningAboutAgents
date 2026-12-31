@@ -1,5 +1,6 @@
 package com.learning.agents.eval;
 
+import java.util.Collections;
 import java.util.EnumMap;
 import java.util.EnumSet;
 import java.util.Locale;
@@ -125,7 +126,8 @@ public record Persona(
         throw new IllegalArgumentException("a hidden fact cannot be blank: " + fact.getKey());
       }
     }
-    facts = facts.isEmpty() ? Map.of() : Map.copyOf(new EnumMap<>(facts));
+    // In FactKind order: Map.copyOf would change the prompt's line order from one JVM to the next.
+    facts = facts.isEmpty() ? Map.of() : Collections.unmodifiableMap(new EnumMap<>(facts));
   }
 
   /** The persona's id: its style's lower-case name. */

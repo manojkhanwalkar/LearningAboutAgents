@@ -227,4 +227,18 @@ class LlmJudgeTest {
     }
     return n;
   }
+
+  @Test
+  void emptyScoreLabelIsNotSkipped() {
+    assertFalse(LlmJudge.parse("SCORE:\nSCORE: 2\nREASON: ok").valid());
+    assertTrue(PairJudge.parse("WINNER:\nWINNER: A").isEmpty());
+  }
+
+  @Test
+  void overlongAnswerIsNotGraded() {
+    var judge = new LlmJudge(LlmJudge.PromptStyle.RUBRIC, p -> "SCORE: 2\nREASON: ok");
+    var c = LabDataset.load().cases().get(0);
+    assertTrue(judge.judge(c, "x".repeat(LlmJudge.OUTPUT_CAP)).valid());
+    assertFalse(judge.judge(c, "x".repeat(LlmJudge.OUTPUT_CAP + 1)).valid());
+  }
 }

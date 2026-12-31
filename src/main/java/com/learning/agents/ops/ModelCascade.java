@@ -51,7 +51,7 @@ public class ModelCascade {
   static final Duration MAX_DELAY = Duration.ofSeconds(2);
   static final Duration CALL_TIMEOUT = Duration.ofSeconds(60);
 
-  private static final Pattern LEADING_NUMBER = Pattern.compile("^(\\d{1,3})");
+  private static final Pattern LEADING_NUMBER = Pattern.compile("^(\\d{1,3})(?![.,]?\\d)");
 
   /** A thread-safe random source: each call draws from the calling thread's own generator. */
   static final RandomGenerator THREAD_SAFE_RANDOM =
@@ -154,7 +154,12 @@ public class ModelCascade {
       throws InterruptedException {
     for (int attempt = 1; attempt <= MAX_ATTEMPTS; attempt++) {
       try {
-        return Optional.of(callWithTimeout(model, prompt));
+        String reply = callWithTimeout(model, prompt);
+        if (reply == null || reply.isBlank()) {
+          trace.add("%s: failed (blank reply)".formatted(name));
+          return Optional.empty();
+        }
+        return Optional.of(reply);
       } catch (RuntimeException | TimeoutException e) {
         if (!isRetryable(e)) {
           trace.add("%s: failed permanently (%s), not retrying".formatted(name, describe(e)));
@@ -227,14 +232,15 @@ public class ModelCascade {
   }
 
   /**
-   * The number on the {@code CONFIDENCE:} line, capped at 100; decorated labels such as {@code
-   * **CONFIDENCE:**} work.
+   * The number from 0 to 100 on the {@code CONFIDENCE:} line, or empty when there is none, or it is
+   * larger or a fraction; decorated labels such as {@code **CONFIDENCE:**} work.
    */
   static Optional<Integer> confidence(String reply) {
     return Replies.lineAfter(reply, "CONFIDENCE:")
         .map(LEADING_NUMBER::matcher)
         .filter(Matcher::find)
-        .map(m -> Math.min(100, Integer.parseInt(m.group(1))));
+        .map(m -> Integer.parseInt(m.group(1)))
+        .filter(value -> value <= 100);
   }
 
   /**

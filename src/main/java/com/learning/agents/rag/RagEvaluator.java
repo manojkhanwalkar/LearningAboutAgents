@@ -69,6 +69,29 @@ public class RagEvaluator {
   static final String REFUSAL = RagAgent.NO_ANSWER;
 
   private static final Pattern CITATION = Pattern.compile("\\[([^\\[\\]\\s]{1,80})]");
+  private static final Pattern GROUP = Pattern.compile("\\[([^\\[\\]]*)]");
+  private static final Pattern ID_SEPARATOR = Pattern.compile("[,;\\s]+");
+  private static final Pattern LIST_MARK = Pattern.compile("[,;]");
+
+  /** A token that looks like a document id: a letter, then a hyphen, underscore or digit inside. */
+  private static final Pattern ID_SHAPE =
+      Pattern.compile("\\p{L}[\\p{L}.:/]*+[-_\\p{N}][\\p{L}\\p{N}._:/-]*+");
+
+  /** Words models write before an id inside the brackets. */
+  private static final Set<String> CITATION_WORDS =
+      Set.of("doc", "document", "id", "policy", "ref", "reference", "see", "source");
+
+  /** An id at the start of a group, alone or before a comma, with or without a citation word. */
+  private static final Pattern LEADING_ID =
+      Pattern.compile(
+          "\\s*(?:("
+              + String.join("|", CITATION_WORDS)
+              + ")(?::\\s*|\\s+))?([^\\s,;]++)\\s*(?:[,;].*)?",
+          Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+
+  /** Passes of {@link #keepCitations}: enough for the nesting models write, and a fixed cost. */
+  private static final int MAX_CITATION_PASSES = 4;
+
   private static final Pattern SENTENCE_END = Pattern.compile("(?<=[.!?])\\s+|\\R+");
   private static final Pattern SCORE = Pattern.compile("^([0-2])(?!\\.?[0-9])");
 
@@ -93,7 +116,8 @@ public class RagEvaluator {
   /**
    * One question's scores. Retrieval fields are null when the question has no labelled documents
    * (there is nothing to measure against); triad and citation fields are null when the pipeline
-   * refused (there was no answer to judge).
+   * refused (there was no answer to judge). A case whose pipeline or judge threw has the
+   * exception's class name in {@code failure} and no scores.
    */
   public record CaseReport(
       String question,
@@ -107,7 +131,14 @@ public class RagEvaluator {
       Double answerRelevance,
       Double citationPrecision,
       int judgeCalls,
-      int unreadable) {}
+      int unreadable,
+      String failure) {
+
+    private static CaseReport failed(String question, String failure) {
+      return new CaseReport(
+          question, List.of(), null, null, false, null, null, List.of(), null, null, 0, 0, failure);
+    }
+  }
 
   /** One pipeline's report: every question, and the means. */
   public record Report(String name, List<CaseReport> cases) {
@@ -123,7 +154,12 @@ public class RagEvaluator {
 
     /** Cases the pipeline answered rather than refused. */
     public long answered() {
-      return cases.stream().filter(c -> !c.refused()).count();
+      return cases.stream().filter(c -> !c.refused() && c.failure() == null).count();
+    }
+
+    /** Cases that did not fail: the sample size behind the means. */
+    public long scored() {
+      return cases.stream().filter(c -> c.failure() == null).count();
     }
 
     /** Mean of a score over the answered questions, or null when there were none. */
@@ -155,6 +191,116 @@ public class RagEvaluator {
    */
   public RagEvaluator(Function<String, String> judge) {
     this.judge = judge;
+  }
+
+  /**
+   * A text with its bracketed citations filtered.
+   *
+   * @param text each {@code [...]} group rewritten as one {@code [id]} per allowed id
+   * @param removed the ids dropped
+   */
+  public record Filtered(String text, int removed) {}
+
+  /**
+   * Keeps only citations of {@code allowedIds}. A {@code [...]} group is a citation when it holds
+   * an allowed id, one single token, a list of single tokens split by commas or semicolons, only
+   * tokens shaped like ids ({@code p-leave}, {@code web1}), an id-shaped token after a word such as
+   * {@code source} or {@code see}, or a token with the prefix of an allowed id ({@code p-}). It is
+   * then checked id by id, and removed when no id is allowed. Any other group is the writer's own
+   * words, such as {@code [but not contractors]} or the text of a Markdown link, and stays as it
+   * is. In a group with other words, only the id-shaped tokens are counted as removed. Unlike
+   * {@link #citations}, which is strict and so fails closed when scoring, this is for cleaning a
+   * model's text.
+   */
+  public static Filtered keepCitations(String text, Set<String> allowedIds) {
+    var result = new Filtered(text, 0);
+    // Removing an inner group can uncover an outer one ("[p-fake [x]]").
+    for (int pass = 0; pass < MAX_CITATION_PASSES; pass++) {
+      var next = keepCitationsOnce(result.text(), allowedIds);
+      if (next.text().equals(result.text())) {
+        break;
+      }
+      result = new Filtered(next.text(), result.removed() + next.removed());
+    }
+    return result;
+  }
+
+  private static Filtered keepCitationsOnce(String text, Set<String> allowedIds) {
+    var out = new StringBuilder();
+    int removed = 0;
+    Set<String> prefixes =
+        allowedIds.stream()
+            .map(RagEvaluator::prefix)
+            .filter(p -> !p.isEmpty())
+            .collect(Collectors.toSet());
+    Matcher group = GROUP.matcher(text);
+    while (group.find()) {
+      List<String> tokens =
+          ID_SEPARATOR.splitAsStream(group.group(1)).filter(id -> !id.isEmpty()).toList();
+      List<String> ids =
+          tokens.size() == 1
+              ? tokens
+              : tokens.stream()
+                  .filter(id -> allowedIds.contains(id) || !isCitationWord(id))
+                  .toList();
+      boolean link = group.end() < text.length() && text.charAt(group.end()) == '(';
+      boolean list = isIdList(group.group(1), ids, link);
+      if (!list
+          && !citesInWords(group.group(1), prefixes)
+          && ids.stream().noneMatch(allowedIds::contains)) {
+        group.appendReplacement(out, Matcher.quoteReplacement(group.group()));
+        continue;
+      }
+      var kept = new StringBuilder();
+      for (String id : ids) {
+        if (allowedIds.contains(id)) {
+          kept.append(kept.isEmpty() ? "[" : " [").append(id).append(']');
+        } else if (list || isIdShaped(id)) {
+          removed++;
+        }
+      }
+      if (kept.isEmpty() && insideOpenBracket(text, group.start())) {
+        kept.append(' '); // so the two halves of "[p-fa[x]ke]" do not join into a new id
+      }
+      group.appendReplacement(out, Matcher.quoteReplacement(kept.toString()));
+    }
+    group.appendTail(out);
+    return new Filtered(out.toString(), removed);
+  }
+
+  /** Whether the group holds nothing but ids: all id-shaped, or single tokens in a list. */
+  private static boolean isIdList(String group, List<String> ids, boolean link) {
+    if (!ids.isEmpty() && ids.stream().allMatch(RagEvaluator::isIdShaped)) {
+      return true;
+    }
+    return !link
+        && LIST_MARK.splitAsStream(group).map(String::strip).noneMatch(p -> p.matches(".*\\s.*"));
+  }
+
+  /** Whether the group starts by citing an id, as in {@code [source: p-1, section 2]}. */
+  private static boolean citesInWords(String group, Set<String> prefixes) {
+    Matcher m = LEADING_ID.matcher(group);
+    return m.matches()
+        && isIdShaped(m.group(2))
+        && (m.group(1) != null || prefixes.contains(prefix(m.group(2))));
+  }
+
+  private static boolean isCitationWord(String token) {
+    String word = token.endsWith(":") ? token.substring(0, token.length() - 1) : token;
+    return CITATION_WORDS.contains(word.toLowerCase(Locale.ROOT));
+  }
+
+  private static boolean isIdShaped(String token) {
+    return ID_SHAPE.matcher(token).matches();
+  }
+
+  /** The part of an id up to its first hyphen, with it, or "" when there is none. */
+  private static String prefix(String id) {
+    return id.substring(0, id.indexOf('-') + 1);
+  }
+
+  private static boolean insideOpenBracket(String text, int start) {
+    return start > 0 && text.lastIndexOf('[', start - 1) > text.lastIndexOf(']', start - 1);
   }
 
   /** The document ids cited as {@code [id]} in {@code answer}, in order, without repeats. */
@@ -310,11 +456,22 @@ public class RagEvaluator {
         PromptText.escape(PromptText.truncate(answer, MAX_CONTEXT_CHARS)));
   }
 
-  /** Evaluates {@code pipeline} on every case. */
+  /**
+   * Evaluates {@code pipeline} on every case. A case whose pipeline or judge throws is reported as
+   * failed and left out of the means, unless the thread is interrupted, when the exception is
+   * rethrown.
+   */
   public Report evaluate(String name, Function<String, RagResult> pipeline, List<Case> cases) {
     var reports = new ArrayList<CaseReport>();
     for (Case c : cases) {
-      reports.add(evaluateCase(pipeline.apply(c.question()), c));
+      try {
+        reports.add(evaluateCase(pipeline.apply(c.question()), c));
+      } catch (RuntimeException e) {
+        if (Thread.currentThread().isInterrupted()) {
+          throw e;
+        }
+        reports.add(CaseReport.failed(c.question(), e.getClass().getSimpleName()));
+      }
     }
     return new Report(name, reports);
   }
@@ -327,7 +484,7 @@ public class RagEvaluator {
     Double rr = labelled ? RetrievalMetrics.reciprocalRank(retrieved, c.relevant()) : null;
     if (refused(result.answer())) {
       return new CaseReport(
-          c.question(), retrieved, recall, rr, true, null, null, List.of(), null, null, 0, 0);
+          c.question(), retrieved, recall, rr, true, null, null, List.of(), null, null, 0, 0, null);
     }
 
     int calls = 0;
@@ -376,7 +533,8 @@ public class RagEvaluator {
         answerRelevance.score() / 2.0,
         citationPrecision(result.cited(), result.chunks()),
         calls,
-        unreadable);
+        unreadable,
+        null);
   }
 
   // ---- the sample: chapter 12 and chapter 15 pipelines on the same four questions
@@ -460,6 +618,10 @@ public class RagEvaluator {
   public static void print(Report r) {
     System.out.println("== " + r.name() + " ==");
     for (CaseReport c : r.cases()) {
+      if (c.failure() != null) {
+        System.out.println(c.question() + "\n  FAILED (" + c.failure() + ")");
+        continue;
+      }
       System.out.printf(
           Locale.ROOT,
           "%s%n  retrieved %s  recall@%d %s  rr %s%n",
@@ -483,6 +645,9 @@ public class RagEvaluator {
       for (String s : c.unsupported()) {
         System.out.println("  UNSUPPORTED: " + s);
       }
+    }
+    if (r.scored() < r.cases().size()) {
+      System.out.println("scored " + r.scored() + " of " + r.cases().size() + " cases");
     }
     System.out.println();
   }

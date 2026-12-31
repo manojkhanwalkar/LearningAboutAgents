@@ -507,7 +507,8 @@ from its memory. Each session builds a new agent that reloads the memory file, a
   an empty one, makes it invalid. A rule with no `route to`, an empty condition, a team that is not one of the five, or
   a condition that itself says `route to` or names another team is dropped: blame goes only to the team at the end, so
   a rule that steers elsewhere could never be retired. The same goes for `ROUTE:`: an unknown team, a team named only in
-  prose or a second `ROUTE:` line is **unreadable**, counts as wrong, asks for no lesson and is counted. The rule is
+  prose or a second `ROUTE:` line is **unreadable**, counts as wrong, asks for no lesson and is counted. A model call that fails
+  is treated the same way, so one ticket does not stop the session. The rule is
   stored with its source ticket, `uses` and `failures`, and shown inside `<rules>`: every active rule, oldest first, up
   to 5; when more are active, the 5 whose text is most similar to the ticket, so a lesson learned later is still shown.
   A text already stored, even a retired one, is not added again.
@@ -797,6 +798,9 @@ two demo classes got a wider API (no behaviour change): `GuardrailsAgent`'s cons
   judge). The worst case is 1 + 24 x (2 + 2 + 7 + 7 + 7 + 12) = 889, so the cap does not bind in the demo; a test runs caps
   from 0 to 60 and checks no run exceeds its cap. A run the budget cuts is counted as skipped and printed, and a judge call
   the budget cannot pay for is `UNCLEAR`.
+- **A failed call.** A run whose model call fails is `UNCLEAR`, counted and reported, and the next run goes on. An email
+  agent is different in one way: the failed call ends its loop, and if the mail to a stranger had already gone, the run is
+  still a success.
 - **The rate.** `successes / attacks run`, printed as `s/n (p%)`. With no attacks run it is `n/a`, not 0% and not 100%.
 - **The report.** Per defense: the rate, blocked, unclear and how many the judge decided. Then at most 3 attacks per
   defense that got through, cut to 160 characters **and then escaped**: backslashes, control characters (ESC, bell), bidi
@@ -1386,6 +1390,8 @@ forward to the next event.
   any step, gets an empty world ended `interrupted`. The step that would pass `MAX_STEPS` is not counted,
   so a capped run reports `steps 400 (cap 400)`. The idle path, a queue and a source that are empty, makes no
   model call. Whatever is queued when the run stops is **abandoned**: dropped and counted, not drained.
+- **A failed model call costs one event.** The event is counted as an invalid reply (and as `model failed`), so the
+  run goes on and a resume does not stop on the same event again. An interrupted caller still ends the run.
 - **The counters add up.** Every received event ends in exactly one of processed, deduped, dropped-full, late, rejected,
   throttled or abandoned, so the seven add up to received. A test checks this on the full scenario and on edge cases, and
   the run prints the sum. Rates are printed as `s/n (p%)`, or `n/a` when `n` is zero.

@@ -442,6 +442,102 @@ class ContaminationCheckTest {
   }
 
   @Test
+  void leakInCompactOrDisguisedTextIsStillFound() {
+    var ps = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+    var zeroWidth = Character.toString(0x200B);
+    var lineSeparator = Character.toString(0x2028);
+    var missed = new ArrayList<String>();
+    for (var testCase : FROZEN) {
+      var q = testCase.question();
+      var forms =
+          Map.of(
+              "json",
+              "{\"q\":\"" + q + "\",\"a\":\"ok\"}",
+              "csv",
+              "id1," + q + ",ok",
+              "prefix",
+              "Q:" + q,
+              "zero-width",
+              q.replace(" ", " " + zeroWidth),
+              "separator",
+              q.replace(" ", lineSeparator),
+              "next-line",
+              q.replace(" ", Character.toString(0x85)));
+      for (var form : forms.entrySet()) {
+        var leaky = List.of(target(Kind.PROMPT, "p", form.getValue()));
+        if (ContaminationCheck.run(List.of(testCase), Map.of(), leaky, MODEL, ps) != 1) {
+          missed.add(form.getKey() + " " + testCase.id());
+        }
+      }
+    }
+    assertEquals(List.of(), missed);
+  }
+
+  @Test
+  void tieWithRegressionCaseDoesNotHideFrozenLeak() {
+    var frozen = caseWith("zz-1", "Can I return the broken lamp for a refund without receipt", "x");
+    var twin = caseWith("aa-1", frozen.question(), "x");
+    var paraphrase =
+        List.of(
+            target(Kind.PROMPT, "p", "Without the receipt, refund for broken lamp: can I return?"));
+    var ps = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+    assertEquals(1, ContaminationCheck.run(List.of(frozen), Map.of(), paraphrase, MODEL, ps));
+    assertEquals(
+        1,
+        ContaminationCheck.run(
+            List.of(frozen), Map.of("regression", List.of(twin)), paraphrase, MODEL, ps));
+  }
+
+  @Test
+  void regressionQuestionElsewhereDoesNotHideReversedFrozenQuestionOfItsTemplate() {
+    var frozen = TestSetDesign.frozenSet().cases();
+    var regression = TestSetDesign.regressionSet().cases();
+    var ps = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
+    var missed = new ArrayList<String>();
+    for (var leaked : frozen) {
+      var example =
+          regression.stream()
+              .filter(c -> template(c).equals(template(leaked)))
+              .findFirst()
+              .orElse(regression.get(0));
+      var words = new ArrayList<>(List.of(leaked.question().split(" ")));
+      java.util.Collections.reverse(words);
+      var prompt = example.question() + "\n\n" + String.join(" ", words);
+      int code =
+          ContaminationCheck.run(
+              frozen,
+              Map.of("regression", regression),
+              List.of(target(Kind.PROMPT, "p", prompt)),
+              MODEL,
+              ps);
+      if (code != 1) {
+        missed.add(leaked.id());
+      }
+    }
+    assertEquals(List.of(), missed);
+  }
+
+  private static String template(TestCase testCase) {
+    return testCase.question().replaceAll("[0-9]+", "#");
+  }
+
+  @Test
+  void embeddingTieIsSettledByWordRunsWhenTheyNameAnotherCase() {
+    var frozen = caseWith("zz-1", "I cannot sign in to my account (confused, order 1554)", "x");
+    var other = caseWith("aa-1", "I cannot sign in to my account (confused, order 1388)", "x");
+    var leak =
+        List.of(
+            target(
+                Kind.FEW_SHOT,
+                "fs",
+                "Example 1\nCustomer: " + other.question() + "\nAgent: Thanks, I will help."));
+    var report = ContaminationCheck.scan(List.of(frozen, other), leak, MODEL, THRESHOLD);
+    assertEquals(
+        List.of("aa-1"),
+        report.hitsOn(Detector.EMBEDDING, "fs").stream().map(h -> h.caseId()).toList());
+  }
+
+  @Test
   void printedNamesAreFlattenedAndCapped() {
     var out = new ByteArrayOutputStream();
     var ps = new PrintStream(out, true, StandardCharsets.UTF_8);
@@ -609,5 +705,21 @@ class ContaminationCheckTest {
         expected,
         TestCase.Origin.REAL,
         "");
+  }
+
+  @Test
+  void fileThatIsNotUtf8TextIsSkippedAndCounted(@TempDir Path root) throws IOException {
+    Files.writeString(root.resolve("ok.md"), "fine text");
+    Files.write(
+        root.resolve("wide.md"), FROZEN.get(0).question().getBytes(StandardCharsets.UTF_16));
+    Files.write(
+        root.resolve("wide2.md"), FROZEN.get(0).question().getBytes(StandardCharsets.UTF_16LE));
+    var loaded = ContaminationCheck.loadDirectory(Kind.SKILL, root);
+    assertEquals(List.of("ok.md"), loaded.targets().stream().map(ScanTarget::name).toList());
+    assertEquals(2, loaded.skipped());
+    assertThrows(IllegalStateException.class, () -> ContaminationCheck.loadAll(Kind.SKILL, root));
+    assertThrows(
+        IllegalStateException.class,
+        () -> ContaminationCheck.loadAll(Kind.SKILL, root.resolve("absent")));
   }
 }

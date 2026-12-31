@@ -9,6 +9,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.time.Duration;
 import java.util.ArrayList;
+import java.util.HashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Optional;
@@ -230,6 +231,11 @@ public class CodeExecutionAgent {
     RunResult run(String code) throws InterruptedException;
   }
 
+  /** Told to the model when it wrote an answer before the result it depends on. */
+  static final String EARLY_ANSWER_NOTE =
+      "NOTE: the ANSWER: written before this result was ignored. If you are done, reply with"
+          + " ANSWER: only.";
+
   private final Function<String, String> llm;
   private final Runner runner;
 
@@ -249,16 +255,34 @@ public class CodeExecutionAgent {
   Result run(String task) throws InterruptedException {
     var attempts = new ArrayList<Attempt>();
     var history = new ArrayList<String>();
+    var invented = new HashSet<String>();
     for (int step = 0; step <= MAX_ATTEMPTS; step++) {
       String reply = llm.apply(prompt(task, history));
-      Optional<String> answer = Replies.after(reply, "ANSWER:");
-      if (answer.isPresent()) {
-        return new Result(answer.get(), true, List.copyOf(attempts));
+      // The first label decides (but see below): an ANSWER: written after a CODE: block is
+      // invented.
+      String next = Replies.fromFirstLabel(reply, "CODE:", "ANSWER:");
+      if (Replies.startsWith(next, "ANSWER:")) {
+        Optional<String> answer = Replies.after(next, "ANSWER:");
+        if (answer.isPresent()) {
+          return new Result(answer.get(), true, List.copyOf(attempts));
+        }
+      }
+      Optional<String> code =
+          Replies.after(next, "CODE:")
+              .map(block -> Replies.upToLabel(block, "ROWS:", "OUTPUT:", "ANSWER:"))
+              .map(CodeExecutionAgent::unfence);
+      // Code that already ran without an error, restated with an answer, is not an invented answer,
+      // unless it is the very answer written before the code had run.
+      Optional<String> late = Replies.after(next, "ANSWER:");
+      if (late.isPresent()
+          && !invented.contains(late.get())
+          && attempts.stream()
+              .anyMatch(a -> code.equals(Optional.of(a.code())) && a.result().ok())) {
+        return new Result(late.get(), true, List.copyOf(attempts));
       }
       if (attempts.size() == MAX_ATTEMPTS) {
         break;
       }
-      Optional<String> code = Replies.after(reply, "CODE:").map(CodeExecutionAgent::unfence);
       if (code.isEmpty() || code.get().isBlank()) {
         history.add("ERROR: reply had no CODE: block or ANSWER: line; try again");
         continue;
@@ -267,6 +291,10 @@ public class CodeExecutionAgent {
       attempts.add(new Attempt(code.get(), result));
       history.add("CODE:\n" + PromptText.escape(code.get()));
       history.add(feedback(result));
+      if (late.isPresent()) {
+        invented.add(late.get());
+        history.add(EARLY_ANSWER_NOTE);
+      }
     }
     return new Result(
         "(no answer after " + attempts.size() + " code runs)", false, List.copyOf(attempts));

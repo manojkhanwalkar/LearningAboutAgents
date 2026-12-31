@@ -325,29 +325,32 @@ public final class WorkQueueSwarm {
   }
 
   private void process(String worker, WorkQueue queue, Claim claim) {
-    String reply;
     try {
-      reply = llm.apply(prompt(claim.ticket()));
+      // Reading the reply is inside the try too: an exception here would end the worker thread.
+      String reply = llm.apply(prompt(claim.ticket()));
+      if (reply == null) {
+        queue.fail(claim, "bad reply");
+        return;
+      }
+      String category = Replies.lineAfter(reply, "CATEGORY:").map(String::strip).orElse("");
+      String text = Replies.after(reply, "REPLY:").map(String::strip).orElse("");
+      if (!CATEGORIES.contains(category) || text.isEmpty() || !oneLabelEach(reply, text)) {
+        queue.fail(claim, "bad reply");
+        return;
+      }
+      queue.complete(
+          claim,
+          new Result(
+              claim.ticket().id(),
+              category,
+              BlackboardSwarm.clean(text, MAX_REPLY_CHARS),
+              claim.attempt(),
+              worker));
     } catch (RuntimeException e) {
       if (!Thread.currentThread().isInterrupted()) {
         queue.fail(claim, e.getClass().getSimpleName());
       }
-      return;
     }
-    String category = Replies.lineAfter(reply, "CATEGORY:").map(String::strip).orElse("");
-    String text = Replies.after(reply, "REPLY:").map(String::strip).orElse("");
-    if (!CATEGORIES.contains(category) || text.isEmpty() || !oneLabelEach(reply, text)) {
-      queue.fail(claim, "bad reply");
-      return;
-    }
-    queue.complete(
-        claim,
-        new Result(
-            claim.ticket().id(),
-            category,
-            BlackboardSwarm.clean(text, MAX_REPLY_CHARS),
-            claim.attempt(),
-            worker));
   }
 
   /**

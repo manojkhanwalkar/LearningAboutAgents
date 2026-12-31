@@ -1,5 +1,6 @@
 package com.learning.agents.multiagent.swarm;
 
+import com.learning.agents.OllamaConfig;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
@@ -596,9 +597,21 @@ public final class BlackboardSwarm {
         + (revision ? SEVERITY_REVISION : FIRST_WRITE.get(field));
   }
 
+  /** {@link #DEFAULT_TIMEOUT}, or for Ollama time for a round's calls, one at a time. */
+  static Duration timeoutFor(String backend) {
+    return LlmProvider.timeoutFor(
+        backend, DEFAULT_TIMEOUT, OllamaConfig.CHAT_TIMEOUT.multipliedBy(Field.values().length));
+  }
+
   /** Triages the bug report in {@code args} (or a default one) and prints the run. */
   public static void main(String[] args) {
-    var swarm = new BlackboardSwarm(LlmProvider.resolve(placeholder()));
+    var swarm =
+        new BlackboardSwarm(
+            LlmProvider.resolve(
+                placeholder(), () -> OllamaConfig.chatModel(OllamaConfig.modelName(), 0)::chat),
+            MAX_ROUNDS,
+            DEFAULT_MAX_LLM_CALLS,
+            timeoutFor(System.getenv(LlmProvider.ENV)));
     String report = args.length > 0 ? String.join(" ", args) : DEFAULT_REPORT;
     Run run = swarm.run(report);
 

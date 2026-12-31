@@ -57,8 +57,9 @@ The changes are the useful part: an edit shows where the agent falls short.
 - **Order.** Overdue items first, then priority, then deadline, then age, from an injected `Clock`.
 - **Persistence.** One JSON file (`REVIEW_QUEUE_FILE`, default `target/review-queue.json`) written to a temp file and
   moved into place atomically, saved *before* the change becomes visible, so a failed write leaves the queue as it was.
-  Load reads at most 1 MiB, and a change whose file would be larger is refused (`TOO_LARGE`), so the queue never writes
-  a file it cannot read back. A file that is too large, does not parse or breaks a rule (item count, draft size, revision
+  Load reads at most 16 MiB, and a change whose file would be larger is refused (`TOO_LARGE`), so the queue never writes
+  a file it cannot read back. A submission or a revision is refused above 2 MiB, which keeps room for the decisions: a
+  queue that is full can still be worked down. A file that is too large, does not parse or breaks a rule (item count, draft size, revision
   count, risk, confidence or priority out of range, an id at or above `nextId`, a decision on a pending item) is
   **moved aside** to `<file>.corrupt` (`.corrupt.1` and so on if that exists) and the queue starts empty, with a report.
   The alternative, refusing to start, would make one bad byte stop all review; moving the file aside keeps the evidence
@@ -129,7 +130,7 @@ R-6 is now REJECTED (v2) by maria
 > approve R-6
 refused (ALREADY_DECIDED): R-6 is already decided
 > metrics
-pending 0, decided 6 (approved 5, edited 1, rejected 1); approval rate 83%, share edited 20%, average edit 90 chars, average time in queue 13800 s
+pending 0, decided 6 (approved 5, edited 1, rejected 1); approval rate 83% (5/6), share edited 20% (1/5), average edit 90 chars, average time in queue 13800 s
 ```
 
 **Going deeper.**
@@ -195,11 +196,14 @@ and when, with no word about the outcome. After the handoff the agent does nothi
   person label, unsure counts as not triggered: the keyword rule and the other triggers still cover them. A model
   that throws is treated as all labels unsure. The model never acts: it can only choose a label.
 - **Frustration needs two turns.** Two consecutive `high` labels fire it; one `high` followed by a calm turn does not.
-- **Customer text is untrusted.** Each turn is flattened (control characters become spaces), cut to 500 characters,
-  escaped with `PromptText.escape` and placed inside `<customer>` tags that the prompt calls data. A case holds at most
+- **Customer text is untrusted.** Each turn is flattened (control characters become spaces), a long one is shown to the
+  model as its first and last 500 characters, escaped with `PromptText.escape` and placed inside `<customer>` tags that
+  the prompt calls data. The keyword rule reads up to 20,000 characters; a message the model could not see whole is
+  handed over (`LOW_CONFIDENCE`) rather than answered. A case holds at most
   20 turns (the next one escalates as `TURN_LIMIT`) and the agent at most 1,000 cases.
 - **The handoff package** (`Handoff`): a one-paragraph summary, the customer's and the order's facts from the company
-  records, what the agent tried, why it stopped, a suggested next step per trigger, and the time from the injected clock.
+  records, what the agent tried, why it stopped, a suggested next step per trigger, the time from the injected clock and
+  what the customer wrote in each turn.
   The summary quotes only the first 120 characters of the last message.
 - **The customer's message is a fixed template**, not model text: "A member of our team will take over your case and
   get in touch by 2026-03-02 11:00 UTC (within 2 hours)...", with the time from the clock plus the SLA. A test checks
@@ -208,12 +212,12 @@ and when, with no word about the outcome. After the handoff the agent does nothi
   (`refusedCount`, `refusedTotal`). Resolving the case later does not unlock it.
 - **The outcome is recorded** by `EscalationLog` for chapter 109: case id, trigger, resolution text and date, in the
   JSON file named by `ESCALATION_FILE` (default `target/escalations.json`). It is written atomically, loaded with a
-  size cap, read as empty when corrupt or oversized (`loadProblem()` says why) but never overwritten (recording into
+  size cap, read as empty when corrupt, of another shape or oversized (`loadProblem()` says why) but never overwritten (recording into
   it fails), a record that would take the file over the cap is refused, and recording a case twice keeps the first
   outcome.
 
 **Run it** (scripted labels and conversations, not a measurement; no Ollama is needed; the output below leaves out the
-customer, order and next-step lines of each package):
+messages, customer, order and next-step lines of each package):
 
 ```bash
 ./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.human.EscalationAgent
@@ -336,14 +340,16 @@ change. A mistake someone already paid to find then stays fixed.
   escaped with `PromptText.escape` and placed inside `<input>`, `<answer>` and `<feedback>` tags that the prompt calls
   data. The labels are read with `Replies` and checked against the list, so text inside a comment cannot make a label up.
 - **Properties are checks, not strings.** A case holds phrases the answer must contain and phrases it must not, matched as
-  whole words, any case ("refund" does not match "refunded"). A case passes when the code check holds <em>and</em> the
+  whole words, any case ("refund" does not match "refunded"). The two lists err in opposite directions on numbers: a
+  required "49" is missing from "49.00", while a forbidden "49" is found in it. A case passes when the code check holds <em>and</em> the
   strict `PASS`/`FAIL` judge of `EvalHarness` agrees; a judge reply that cannot be read counts as a fail and is counted.
 - **Deduplication.** Two cases of the same kind are duplicates when the mean of the overlap of their property sets and of
   their input word pairs is at least 0.6. Cases are numbered `C-1`, `C-2` and so on; running the same feedback twice adds
   nothing, because a source that already has a case is skipped. The suite holds at most 100 cases, a call handles at most
   200 items, and everything over a limit is counted, never silently lost.
 - **The suite file.** It lives under a fixed root, is written atomically (temporary file, then move), is read with a size
-  cap, and a corrupt file is moved aside and reported. A symbolic link in place of the file is refused.
+  cap, and a corrupt file (or one that is not a suite) is moved aside to `cases.json.bad`, then `.bad.1` and so on, and
+  reported. A suite with no cases prints "no cases: nothing was checked". A symbolic link in place of the file is refused.
 - **Running it.** `compare` runs every case under two prompts through `EvalHarness` (made public for this chapter, with
   no change in behaviour) and prints which cases each passes; a case that passed before the change and fails after is
   reported as a regression, by name.

@@ -6,6 +6,7 @@ import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.ScriptedLlm;
+import com.learning.agents.llm.Sha256;
 import com.learning.agents.memory.LongTermMemoryAgent;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.model.embedding.EmbeddingModel;
@@ -17,8 +18,6 @@ import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.EnumMap;
@@ -320,18 +319,8 @@ public class DistillationDataset {
   }
 
   private static long hash(String id) {
-    try {
-      byte[] digest =
-          MessageDigest.getInstance("SHA-256").digest(id.getBytes(StandardCharsets.UTF_8));
-      long h = 0;
-      for (int i = 0; i < 8; i++) {
-        h = (h << 8) | (digest[i] & 0xFF);
-      }
-      // Unsigned order: flip the sign bit so the signed comparison matches it.
-      return h ^ Long.MIN_VALUE;
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is always available", e);
-    }
+    // Unsigned order: flip the sign bit so the signed comparison matches it.
+    return Sha256.firstLong(id) ^ Long.MIN_VALUE;
   }
 
   /**

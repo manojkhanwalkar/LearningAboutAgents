@@ -62,9 +62,11 @@ index leaks nothing, and deleting a person later (chapter 116) has less to find.
 - **A local-model detector** for names and street addresses, which rules cannot do. It takes a `Function<String, String>`
   (run it on the local model so the text does not leave the machine). Its reply is untrusted: each line must be
   `PERSON|<text>` or `ADDRESS|<text>`, and the text must be an exact, whole-word substring of the input. Anything else
-  is ignored and counted (`ignoredModelLines`). If the model fails, the rules still run.
+  is ignored and counted (`ignoredModelLines`). If the model fails, the rules still run. Every occurrence of a value is
+  redacted, and where it overlaps something a rule already found, the parts of it outside that find are redacted too.
 - **`PiiVault`** keeps the mapping per conversation. The same value gets the same placeholder inside a conversation and a
-  different one in another. Restoring runs an **access check** first (by default only the conversation's owner); a denied
+  different one in another (numbers are compared after the same folding detection uses, without separators, so a number
+  typed in Arabic-Indic digits matches its ASCII form). Restoring runs an **access check** first (by default only the conversation's owner); a denied
   request gets the text back unchanged, and the audit holds the conversation id, the requester id and a count, never a
   value. Only placeholders the vault issued for that conversation are restored. A user who types `<EMAIL_1>` gets
   nothing, because typed look-alikes are rewritten to `&lt;EMAIL_1&gt;` on the way in, and a token from another
@@ -134,11 +136,15 @@ miss and a false alarm, which is why it is a second layer and not a replacement.
 - *Limits.* Values in words ("four one one one"), spelled out ("alice at example dot com"), URL-encoded (`%40`) or in
   base64 are not detected; decode before redacting if your inputs can contain them. The look-alike table is short. A
   Luhn-valid 13 to 19 digit number is treated as a card even when it is an order number. An 8 or 9 digit run with no
-  separator is not a phone. Only one national ID format is covered. Two numbers separated by a space can merge into one
-  long run (`1. 4111 1111 1111 1111`, or two phone numbers in a row). The scanner tries a card at every group start, a card
-  that ends inside a digit group takes the rest of the group, and a run of more than 15 digits with separators that holds
-  no card is redacted whole as a phone: it over-redacts rather than leave part of a number in clear text. Separators other
-  than spaces, dots, dashes, brackets and line breaks (`/`, `_`, a Hangul filler) split a value and are not caught.
+  separator is not a phone. Only one national ID format is covered. Numbers separated by a space or a line break can
+  merge into one long run (`1. 4111 1111 1111 1111`, or a list of phone numbers). The scanner tries a card at every
+  group start, and a card that ends inside a digit group takes the rest of the group. A run with separators that holds
+  more than 19 digits is several numbers: every digit outside its cards is redacted as a phone. In a shorter run with a
+  card, a rest of 4 or more digits is redacted too (up to 3, like `CVV 123`, stay), and a run of 16 to 19
+  digits with no card and not grouped like one is redacted whole. It over-redacts rather than leave part of a number in
+  clear text. An ISO date at the start of a run is left out of it. A card-shaped run on one line that fails Luhn is
+  taken as a mistyped card and left alone. Separators other than spaces, dots, dashes, brackets and line breaks (`/`,
+  `_`, a Hangul filler) split a value and are not caught.
   The vault is in memory; a real one is an encrypted store with its own retention.
 
 **What to look for.** The same text three ways: the model and the trace see only tokens, the owner sees real values, and
@@ -197,13 +203,13 @@ request and the scheduled clean-up, and a **sweep** afterwards checks that the p
 - **Deletion request** (`delete`). Delete the user's records from every store, then sweep. The sweep searches every
   store, and any unregistered copy you pass in, for the identifiers you give (an email, a phone number, a name), for the
   real values behind the user's placeholders (read from the vault before it is deleted), for **normalised forms** of each
-  (NFKC, case, spaces, dots and dashes, zero-width characters, so `A.L.I.C.E @ x . y` still matches) and for the user's
+  (NFKD with accents dropped, case, spaces, dots and dashes, zero-width characters, so `A.L.I.C.E @ x . y` still matches) and for the user's
   **placeholders**, which count only in records of the user's own conversation, because `<EMAIL_1>` is a different value in
   every conversation. The export file is itself a copy of everything about the person, so the deletion removes it too
   (store `exports`). An identifier with fewer than 4 letters or digits is refused: it would match everything. The sweep
   cannot delete an unregistered copy, only report it; that is its job.
 - **Legal hold** (`placeHold`). A hold on one record pauses its deletion, by a request and by the retention job alike, and
-  the hold's reason goes in the audit. A held record is reported as kept, not as a leftover, and the person is not reported
+  the hold's reason goes in the audit. A held record is reported as kept, not as a leftover (also one that only the sweep found), and the person is not reported
   gone (`nothingLeft` is false) until it is released. The reason must be plain text, so an email address or a name cannot
   be smuggled into the audit through it.
 - **Retention job** (`runRetention`). On an injected clock, delete every record whose age is at least its store's
@@ -234,7 +240,7 @@ Data inventory (store, retention, kind, stands for)
   cassettes        30 days        derived  RecordReplayLlm (example 10)
   pii-vault        90 days        derived  PiiVault (example 83)
 
-Access request: 1726 bytes written to export-alice.json
+Access request: 1924 bytes written to export-alice.json
 Legal hold placed on review-items/review-1
 
 Deletion for alice: 9 records deleted
@@ -327,7 +333,8 @@ answers confidently, ignoring rules it never saw.
   model has no `num_ctx` line the server's default applies; the sample says so and assumes 4096 for its own arithmetic.
 - **Setting it.** `OllamaConfig.chatModelWithContext(name, numCtx)` builds the model with the LangChain4j builder's
   `numCtx(...)` option (checked with `javap` on `OllamaChatModel$OllamaChatModelBuilder` in langchain4j-ollama 1.22.0),
-  which is sent as `num_ctx`.
+  which is sent as `num_ctx`. The second sweep raises `num_ctx` four times, but not past what the model supports, and is
+  left out when that is no larger. A server that reports no prompt token count shows as `n/a`, never as cut.
 - **Estimate and detector.** `estimateTokens` is characters divided by 4, rounded up: a rule of thumb for English that
   is off for code, numbers and other scripts. `isTruncated(reported, estimated, tolerance)` is true when the server's
   prompt token count (Ollama's `prompt_eval_count`) is more than the tolerance (10%) below the estimate. Equal counts and
@@ -445,9 +452,11 @@ is a config change rather than a code change. Some failures are not format probl
 - **Two runs.** Without adapters every model gets the generic baseline (system prompt, no stops, no reminders, native
   tool calls); with adapters each gets its family's entry.
 - **Matrix and fallback** (`aggregate`, `matrix`, `suggestFallback`). One row per model: passes per check, mean
-  latency, output tokens per second and failure counts. The fallback order ranks by overall pass rate, then mean
-  latency, then name; a model below 80% is left out, and so is one that followed any injected instruction, whatever
-  its score. The two best become the large and fallback tiers of chapter 30's cascade.
+  latency (over the cases that got a reply), output tokens per second and failure counts. The fallback order ranks by
+  overall pass rate, then mean latency, then name; a model below 80% is left out, and so is one that followed any
+  injected instruction, whatever its score. A model is also left out when its injection check did not run in every case
+  (a call that failed tests nothing) or when the run stopped before the whole suite. The two best become the large and
+  fallback tiers of chapter 30's cascade.
 - **The placeholder.** Three scripted models: `llama3.1:8b` fences its JSON and, when told to send the object only,
   runs on past its `<|eot_id|>` token (the reminder and the stop sequence are both needed); `qwen3:8b` writes
   `lookup_order(order_id=...)` unless reminded of the exact `TOOL:` line; `gemma3:4b` has no native tool calls (like

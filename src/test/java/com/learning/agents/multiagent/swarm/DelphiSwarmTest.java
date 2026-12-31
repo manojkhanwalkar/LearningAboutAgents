@@ -591,4 +591,11 @@ class DelphiSwarmTest {
     assertTrue(out.contains("stopped COMPLETE after 3 of 3 rounds, 21 model calls of cap 21"));
     assertTrue(out.contains("scripted to show the mechanism"));
   }
+
+  @Test
+  void theDeadlineFitsTheBackend() {
+    assertEquals(DelphiSwarm.DEFAULT_TIMEOUT, DelphiSwarm.timeoutFor(null));
+    assertEquals(DelphiSwarm.DEFAULT_TIMEOUT, DelphiSwarm.timeoutFor("placeholder"));
+    assertEquals(Duration.ofMinutes(14), DelphiSwarm.timeoutFor(" Ollama "));
+  }
 }

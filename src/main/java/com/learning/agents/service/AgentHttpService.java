@@ -824,6 +824,10 @@ public final class AgentHttpService implements AutoCloseable {
     return Optional.ofNullable(run.cause.get());
   }
 
+  /**
+   * Saves the turns, frees the session and the run slot, and only then sends the closing frames, so
+   * a client that reacts to {@code done} can send its next message and read the history at once.
+   */
   private void finish(
       SessionStore.Session s,
       String text,
@@ -832,10 +836,6 @@ public final class AgentHttpService implements AutoCloseable {
       ActiveRun run,
       BlockingQueue<Frame> frames) {
     try {
-      if (status != Status.COMPLETED) {
-        frames.offer(new Frame(sse("error", Map.of("message", errorText(status)))));
-      }
-      frames.offer(new Frame(sse("done", Map.of("status", name(status)))));
       String reply = status == Status.COMPLETED ? answer : "(no answer: " + name(status) + ")";
       sessions
           .find(s.id())
@@ -853,6 +853,10 @@ public final class AgentHttpService implements AutoCloseable {
       ended.get(status).incrementAndGet();
       active.remove(s.id(), run);
       runSlots.release();
+      if (status != Status.COMPLETED) {
+        frames.offer(new Frame(sse("error", Map.of("message", errorText(status)))));
+      }
+      frames.offer(new Frame(sse("done", Map.of("status", name(status)))));
       frames.offer(END);
       onRunEnd.accept(new RunEnd(s.id(), status));
     }

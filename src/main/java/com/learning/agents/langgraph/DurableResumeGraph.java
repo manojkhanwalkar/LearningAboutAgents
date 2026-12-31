@@ -10,13 +10,16 @@ import com.learning.agents.llm.ScriptedLlm;
 import com.learning.agents.ops.ObservedLlm;
 import java.io.IOException;
 import java.io.UncheckedIOException;
+import java.nio.channels.FileChannel;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardOpenOption;
+import java.util.Arrays;
 import java.util.List;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import org.bsc.langgraph4j.CompileConfig;
 import org.bsc.langgraph4j.CompiledGraph;
 import org.bsc.langgraph4j.GraphInput;
@@ -143,8 +146,11 @@ public class DurableResumeGraph {
     });
   }
 
+  /** The start of a published line, whatever its key. */
+  private static final Pattern MARKER = Pattern.compile("\\[[^\\]]++] ");
+
   /**
-   * Appends {@code text} to {@code output} once per {@code key}: a line already starting with the
+   * Appends {@code text} to {@code output} once per {@code key}: a complete line starting with the
    * key means an earlier attempt published, so this one doesn't write again. Line breaks in {@code
    * text} become spaces, so the record stays on one line and can't fake another key's marker.
    *
@@ -155,14 +161,18 @@ public class DurableResumeGraph {
     String marker = "[" + key + "] ";
     try {
       Files.createDirectories(output.toAbsolutePath().getParent());
-      if (Files.exists(output)
-          && Files.readAllLines(output, StandardCharsets.UTF_8).stream()
-              .anyMatch(line -> line.startsWith(marker))) {
-        return "already published (" + key + ")";
+      String record = marker + text.replaceAll("\\R", " ");
+      String lineBreak = "";
+      if (Files.exists(output)) {
+        String content = completeLines(output, record);
+        if (content.lines().anyMatch(line -> line.startsWith(marker))) {
+          return "already published (" + key + ")";
+        }
+        lineBreak = content.isEmpty() || content.endsWith("\n") ? "" : "\n";
       }
       Files.writeString(
           output,
-          marker + text.replaceAll("\\R", " ") + "\n",
+          lineBreak + record + "\n",
           StandardCharsets.UTF_8,
           StandardOpenOption.CREATE,
           StandardOpenOption.APPEND);
@@ -170,6 +180,33 @@ public class DurableResumeGraph {
     } catch (IOException e) {
       throw new UncheckedIOException(e);
     }
+  }
+
+  /**
+   * The file's text, after removing a last line that has no line break and is a piece of {@code
+   * record}, or starts with any key's marker: a crash cut it off, and its own resume publishes it
+   * again. Any other unfinished line was written by someone else and stays.
+   */
+  private static String completeLines(Path output, String record) throws IOException {
+    byte[] bytes = Files.readAllBytes(output);
+    int end = bytes.length;
+    while (end > 0 && bytes[end - 1] != '\n') {
+      end--;
+    }
+    // Compared as bytes: the cut may fall inside a character.
+    byte[] tail = Arrays.copyOfRange(bytes, end, bytes.length);
+    byte[] ours = record.getBytes(StandardCharsets.UTF_8);
+    boolean cut =
+        tail.length > 0
+            && (Arrays.equals(tail, 0, tail.length, ours, 0, Math.min(tail.length, ours.length))
+                || MARKER.matcher(new String(tail, StandardCharsets.UTF_8)).lookingAt());
+    if (!cut) {
+      return new String(bytes, StandardCharsets.UTF_8);
+    }
+    try (var channel = FileChannel.open(output, StandardOpenOption.WRITE)) {
+      channel.truncate(end);
+    }
+    return new String(bytes, 0, end, StandardCharsets.UTF_8);
   }
 
   static String extractPrompt(PipelineState state) {

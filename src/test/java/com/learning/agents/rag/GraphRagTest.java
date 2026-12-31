@@ -415,11 +415,13 @@ class GraphRagTest {
 
     for (var q : questions) {
       assertEquals(
-          1.0, GraphRag.recall(PLACEHOLDER.ask(q.question()).cited(), q.relevant()), q.question());
+          1.0,
+          RetrievalMetrics.recallAt(100, PLACEHOLDER.ask(q.question()).cited(), q.relevant()),
+          q.question());
     }
     for (var q : questions.subList(0, 2)) {
       var v = PLACEHOLDER.askVector(q.question());
-      assertTrue(GraphRag.recall(v.docs(), q.relevant()) < 1.0, q.question());
+      assertTrue(RetrievalMetrics.recallAt(100, v.docs(), q.relevant()) < 1.0, q.question());
       assertEquals(RagAgent.NO_ANSWER, v.reply(), q.question());
       assertFalse(PLACEHOLDER.ask(q.question()).reply().startsWith("I don't know"));
     }
@@ -433,12 +435,6 @@ class GraphRagTest {
   void globalQuestionsNeedTheSummaries() {
     assertTrue(PLACEHOLDER.ask(GraphRag.GLOBAL_QUESTION).reply().contains("[group-2]"));
     assertEquals(RagAgent.NO_ANSWER, PLACEHOLDER.askVector(GraphRag.GLOBAL_QUESTION).reply());
-  }
-
-  @Test
-  void recallOfNothingRelevantIsZero() {
-    assertEquals(0.0, GraphRag.recall(List.of("a"), List.of()));
-    assertEquals(0.5, GraphRag.recall(List.of("a"), List.of("a", "b")));
   }
 
   @Test
@@ -457,5 +453,21 @@ class GraphRagTest {
 
     assertTrue(out.contains("Question: Who leads Payments?"), out);
     assertFalse(out.contains("group summaries"), out);
+  }
+
+  @Test
+  void globalQuestionOverAnEmptyGraphCallsNoModel() {
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var rag =
+        rag(p -> {
+          calls.incrementAndGet();
+          return "from memory";
+        });
+    int extraction = calls.get();
+
+    var answer = rag.ask(GraphRag.GLOBAL_QUESTION);
+
+    assertEquals(RagAgent.NO_ANSWER, answer.reply());
+    assertEquals(extraction, calls.get());
   }
 }

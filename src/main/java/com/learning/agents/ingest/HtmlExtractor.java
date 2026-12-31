@@ -19,6 +19,9 @@ public final class HtmlExtractor implements Extractor {
       Set.of("p", "div", "br", "li", "ul", "ol", "tr", "table", "section", "article", "pre");
   private static final Set<String> HEADINGS = Set.of("h1", "h2", "h3", "h4", "h5", "h6");
 
+  /** A block tag after this much heading or title text means its end tag is missing. */
+  private static final int MAX_HEADING_CHARS = 200;
+
   @Override
   public ParsedDocument extract(String name, byte[] bytes, Limits limits) {
     String html = new String(bytes, StandardCharsets.UTF_8);
@@ -31,6 +34,8 @@ public final class HtmlExtractor implements Extractor {
     int tables = 0;
     boolean inTitle = false;
     boolean inHeading = false;
+    String open = "";
+    var issues = new ArrayList<String>();
     var headingText = new StringBuilder();
     int i = 0;
     while (i < html.length()) {
@@ -54,6 +59,15 @@ public final class HtmlExtractor implements Extractor {
       String tag = raw.toLowerCase(Locale.ROOT);
       String tagName = tagName(tag);
       i = close + 1;
+      boolean heads = HEADINGS.contains(tagName);
+      boolean block = BLOCKS.contains(tagName.replace("/", ""));
+      // An unclosed title or heading would swallow the text: put it back in the section.
+      if (inHeading && (heads || (block && headingText.length() > MAX_HEADING_CHARS))) {
+        inHeading = unclosed(open, headingText, text, issues);
+      }
+      if (inTitle && (heads || (block && titleText.length() > MAX_HEADING_CHARS))) {
+        inTitle = unclosed("title", titleText, text, issues);
+      }
       if (tagName.equals("script") || tagName.equals("style")) {
         int end = indexOfIgnoreCase(html, "</" + tagName, i);
         int endClose = end < 0 ? -1 : html.indexOf('>', end);
@@ -65,6 +79,7 @@ public final class HtmlExtractor implements Extractor {
       } else if (HEADINGS.contains(tagName)) {
         flush(sections, heading, text);
         inHeading = true;
+        open = tagName;
         headingText.setLength(0);
       } else if (tagName.startsWith("/") && HEADINGS.contains(tagName.substring(1))) {
         inHeading = false;
@@ -85,9 +100,24 @@ public final class HtmlExtractor implements Extractor {
         text.append('\n');
       }
     }
+    if (inHeading) {
+      unclosed(open, headingText, text, issues);
+    }
+    if (inTitle) {
+      unclosed("title", titleText, text, issues);
+    }
     flush(sections, heading, text);
     String title = Text.flattenAndCap(decode(titleText.toString()), 120);
-    return new ParsedDocument(name, Kind.HTML, title, author, date, 0, sections, tables, List.of());
+    return new ParsedDocument(name, Kind.HTML, title, author, date, 0, sections, tables, issues);
+  }
+
+  /** Moves a heading or title that never ended into the text; returns false (no longer inside). */
+  private static boolean unclosed(
+      String tag, StringBuilder held, StringBuilder text, List<String> issues) {
+    text.append(held);
+    held.setLength(0);
+    issues.add("unclosed " + tag);
+    return false;
   }
 
   /** A {@code <} starts a tag only before a letter, {@code /} or {@code !}; else it is text. */

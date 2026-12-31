@@ -476,8 +476,10 @@ class ReviewQueueTest {
     assertEquals(0.5, m.editedShare(), 1e-9);
     assertEquals(16.0, m.averageEditSize(), 1e-9);
     assertEquals(600, m.averageSecondsInQueue());
-    assertTrue(ReviewQueue.formatMetrics(m).contains("approval rate 67%"));
-    assertEquals(0, new ReviewQueue(dir.resolve("n.json"), clock, reviser).metrics().decided());
+    assertTrue(ReviewQueue.formatMetrics(m).contains("approval rate 67% (2/3)"));
+    var none = new ReviewQueue(dir.resolve("n.json"), clock, reviser).metrics();
+    assertTrue(Double.isNaN(none.approvalRate()) && Double.isNaN(none.editedShare()));
+    assertTrue(ReviewQueue.formatMetrics(none).contains("approval rate n/a (0/0)"));
   }
 
   @Test
@@ -568,5 +570,32 @@ class ReviewQueueTest {
     assertTrue(out.contains("R-6 is now REJECTED"));
     assertTrue(out.contains("approval rate 83%"));
     assertTrue(ReviewQueue.samples(clock.instant()).size() == 6);
+  }
+
+  @Test
+  void queueFilledBySubmissionsCanStillBeDecided() {
+    String wide = Character.toString(0x4E2D).repeat(ReviewQueue.MAX_TEXT_CHARS);
+    String other = Character.toString(0x6587).repeat(ReviewQueue.MAX_TEXT_CHARS);
+    var sources = java.util.Collections.nCopies(ReviewQueue.MAX_SOURCES, wide.substring(0, 500));
+    ReviewException full = null;
+    for (int i = 0; i < ReviewQueue.MAX_ITEMS && full == null; i++) {
+      try {
+        queue.submit(new Submission("k", wide, sources, 0.5, "c", 1, 0.1, clock.instant()));
+      } catch (ReviewException e) {
+        full = e;
+      }
+    }
+    assertEquals(Reason.TOO_LARGE, full == null ? null : full.reason());
+    int n = 0;
+    for (ReviewItem item : queue.pending()) {
+      if (n++ % 2 == 0) {
+        queue.editAndApprove(item.id(), 1, "m", other);
+      } else {
+        queue.reject(item.id(), 1, "m", "no");
+      }
+    }
+    var again = new ReviewQueue(file, clock, reviser);
+    assertEquals("", again.loadReport());
+    assertTrue(again.pending().isEmpty());
   }
 }

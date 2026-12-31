@@ -67,9 +67,12 @@ the model sees and has to work with.
   (which is counted neither as a read nor as a denial, even at the read limit) and a reply with neither `ACTION:` nor `FINAL:` (which costs a step). A very long
   argument is cut at 200 characters.
 - **Citations are checked in code.** The final answer may cite only documents the agent actually read; a `[doc-id]`
-  citation of any other id is removed and counted (`droppedCitations`). The model cannot cite a document it only saw in
-  a snippet or made up. Only the `[doc-id]` form is checked, the same form chapter 53 counts: a list such as
-  `[p-leave, p-refunds]` is neither checked nor scored, so a stricter version would reject it.
+  citation of any other id is removed and counted (`droppedCitations`), also inside a list such as `[a, b]`
+  or at the start of a longer note such as `[source: a-1, section 2]`.
+  Words in brackets that are not a citation, such as `[but not contractors]` or the text of a link, stay as they are.
+  The model cannot cite a document it only saw in a snippet or made up. An answer that is blank after this check
+  is not accepted and the loop goes on. Chapter 53's scorer still counts only the single `[doc-id]` form, and the
+  check rewrites a list as separate citations (`[a] [b]`), so they are scored too.
 - The step limit ends a run that never answers (`finished=false`), so a model that loops costs a bounded amount.
 - The baseline is always-retrieve: top three chunks from the same embedding index, one search, one model call, using
   chapter 12's answer prompt.
@@ -418,13 +421,17 @@ flowchart TD
 **How the sample does it.**
 - **Workers run on virtual threads** (`Executors.newVirtualThreadPerTaskExecutor`, as in chapter 14). The
   number of workers is the number of sub-questions, so the concurrency cap is at most 5. Every worker has the same
-  deadline (`DEFAULT_WORKER_TIMEOUT`, 30 seconds); a worker that throws or runs out of time is cancelled and becomes a
+  deadline (`DEFAULT_WORKER_TIMEOUT`, 30 seconds; with
+  `LLM_BACKEND=ollama`, 40 minutes, one 2-minute chat timeout for each of a round's 20 possible calls, and no model
+  retries); a worker that throws or runs out of time is cancelled and becomes a
   sub-question with **no notes**, counted in `failedWorkers`, and the run goes on. A worker checks for interruption
   and the deadline before each model call, so a timed-out one makes no further call; the round still waits for a
   call already in flight (the model's own timeout bounds it), so no thread outlives the run and every call is counted.
   Futures are read in submission order, so notes always follow sub-question order, whichever worker finishes first.
   The step is decided by the first line that starts with `NOTES:` or `ACTION:` (any case, after Markdown), not by
   the word anywhere in the reply.
+- **An interrupt ends the run.** If the calling thread is interrupted, no further model call starts: the run returns
+  the notes it has, a trace line `interrupted` and `interrupted=true`, and the interrupt flag stays set.
 - **No shared mutable state.** Each worker has its own result map and note list; the agent merges them on one thread.
   The sources are read-only after they are built, and `ops.ObservedLlm` is already thread-safe (it reserves tokens
   under a lock), so a phase's workers share one. The one shared map is the run's id registry, a `ConcurrentHashMap`.

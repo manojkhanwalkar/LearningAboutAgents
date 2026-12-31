@@ -1,5 +1,6 @@
 package com.learning.agents.browser;
 
+import com.learning.agents.llm.PromptText;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
 import java.util.Comparator;
@@ -17,7 +18,8 @@ import java.util.regex.Pattern;
  * trace. Besides the value itself it removes the forms page text takes on its way into a prompt:
  * the value as {@link PageText#clean} writes it (quotes and brackets replaced, markup escaped) and
  * as it appears URL-encoded in an address, so a password with {@code <} or {@code "} in it is
- * scrubbed after cleaning too.
+ * scrubbed after cleaning too. Text that is cut is scrubbed before the cut ({@code cleaned} and
+ * {@code truncated}), because a secret cut in two is no longer recognised.
  */
 public final class Secrets {
 
@@ -46,6 +48,10 @@ public final class Secrets {
       String encoded = URLEncoder.encode(value, StandardCharsets.UTF_8);
       for (String form : List.of(value, encoded)) {
         all.add(form);
+        String flat = PageText.flat(form);
+        if (!flat.isBlank()) {
+          all.add(flat);
+        }
         String cleaned = PageText.clean(form, form.length());
         if (!cleaned.isBlank()) {
           all.add(cleaned);
@@ -76,6 +82,16 @@ public final class Secrets {
       out = out.replace(form, "[secret]");
     }
     return out;
+  }
+
+  /** {@link PageText#clean} with the secrets removed before the cut. */
+  String cleaned(String text, int maxChars) {
+    return PageText.clean(text, maxChars, this::scrub);
+  }
+
+  /** {@link PromptText#truncate} with the secrets removed before the cut. */
+  String truncated(String text, int maxChars) {
+    return PromptText.truncate(scrub(String.valueOf(text)), maxChars);
   }
 
   @Override

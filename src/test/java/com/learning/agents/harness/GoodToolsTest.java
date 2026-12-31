@@ -62,6 +62,51 @@ class GoodToolsTest {
   }
 
   @Test
+  void readFileKeepsItsFooterWhateverThePathLength() throws Exception {
+    String line = "y".repeat(65);
+    String text = (line + "\n").repeat(120);
+    for (int length = 60; length <= 200; length += 10) {
+      String name = "d".repeat(length - 2) + "/f";
+      write(name, text);
+      int offset = 1;
+      int seen = 0;
+      while (offset > 0) {
+        String out = call("read_file", "path", root + "/" + name, "offset", (long) offset);
+        seen += (int) out.lines().filter(l -> l.endsWith(line)).count();
+        assertFalse(out.contains("[output cut"), out);
+        var footer =
+            java.util.regex.Pattern.compile("call again with offset=(\\d+)]$").matcher(out);
+        offset = footer.find() ? Integer.parseInt(footer.group(1)) : 0;
+      }
+      assertEquals(120, seen, "path length " + length);
+    }
+  }
+
+  @Test
+  void searchSaysWhenItDidNotLookEverywhere() throws Exception {
+    for (int i = 0; i <= WorkspaceFiles.MAX_FILES; i++) {
+      write("many/f" + i, "a");
+    }
+
+    String out = call("search_files", "pattern", "zzz", "path", root);
+
+    assertTrue(out.contains(WorkspaceFiles.INCOMPLETE), out);
+  }
+
+  @Test
+  void cutsNeverSplitTheSurrogatePair() throws Exception {
+    String emoji = Character.toString(0x1F600);
+    String echoed = WorkspaceFiles.echo("a".repeat(59) + emoji);
+    write("e.txt", "b".repeat(99) + emoji + "\n");
+
+    String out = call("read_file", "path", root + "/e.txt");
+
+    for (String s : List.of(echoed, out)) {
+      assertTrue(s.codePoints().noneMatch(cp -> cp >= 0xD800 && cp <= 0xDFFF), s);
+    }
+  }
+
+  @Test
   void theToolsAreNamedAndDescribedForTheModel() {
     assertEquals(List.of("search_files", "read_file", "replace_in_file"), registry.names());
     for (String name : registry.names()) {
@@ -167,7 +212,7 @@ class GoodToolsTest {
 
     String out = call("search_files", "pattern", "hit", "path", root);
 
-    assertTrue(out.contains("(1 files searched, 1 skipped)"));
+    assertTrue(out.contains("(1 files searched, 1 skipped: over 20000 bytes or not UTF-8 text"));
   }
 
   @Test

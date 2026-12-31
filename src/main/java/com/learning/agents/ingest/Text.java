@@ -1,12 +1,13 @@
 package com.learning.agents.ingest;
 
+import com.learning.agents.llm.PromptText;
 import java.util.Locale;
 import java.util.regex.Pattern;
 
 /** Small text helpers shared by the extractors. */
 final class Text {
 
-  private static final Pattern CONTROL_OR_SPACE = Pattern.compile("[\\p{Cc}\\s]+");
+  private static final Pattern CONTROL_OR_SPACE = Pattern.compile("[\\p{Cc}\\p{Zl}\\p{Zp}\\s]+");
   private static final Pattern DIGITS = Pattern.compile("\\d+");
   private static final Pattern SPACES = Pattern.compile("\\s+");
 
@@ -19,8 +20,7 @@ final class Text {
 
   /** Flattens, then cuts to {@code max} characters. */
   static String flattenAndCap(String text, int max) {
-    String flat = flatten(text);
-    return flat.length() <= max ? flat : flat.substring(0, max).strip();
+    return PromptText.truncate(flatten(text), max).strip();
   }
 
   /** A key for "the same line on another page": lower case, digits as {@code #}, spaces folded. */

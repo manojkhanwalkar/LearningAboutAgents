@@ -57,9 +57,9 @@ import org.eclipse.jgit.util.FS;
  * <p><b>Nothing from the repository runs.</b> A commit is made with {@code noVerify} (no hook
  * runs), signing is off, and the clone's own configuration is the one JGit writes: no {@code
  * core.hooksPath}, no filter drivers. A tree that brings its own {@code .gitattributes} with a
- * {@code filter=} rule, a {@code .gitmodules} file or a symbolic link is refused when it is cloned
- * and again before a rebase checks out new upstream commits, because a filter driver is a command
- * the repository would choose.
+ * {@code filter=} rule, a {@code .gitmodules} file or a symbolic link is refused when it is cloned,
+ * before a remote branch is checked out and before a rebase checks out new upstream commits,
+ * because a filter driver is a command the repository would choose.
  *
  * <p>Errors are {@link Failure}s whose messages say what happened without file system paths.
  */
@@ -177,11 +177,12 @@ public final class GitRepo implements AutoCloseable {
         throw new Failure("the remote has no commits");
       }
       checkTree(repo, head);
-      git.reset().setMode(ResetType.HARD).setRef("HEAD").call();
+      // Before the checkout: a user's core.autocrlf would otherwise rewrite every line ending.
       var config = repo.getConfig();
       config.setBoolean("commit", null, "gpgsign", false);
       config.setString("core", null, "autocrlf", "false");
       config.save();
+      git.reset().setMode(ResetType.HARD).setRef("HEAD").call();
       return new GitRepo(git, dir.toRealPath(), realBare, host, token, name, email, clock);
     } catch (GitAPIException | IOException | RuntimeException e) {
       if (git != null) {
@@ -205,6 +206,9 @@ public final class GitRepo implements AutoCloseable {
           new String[] {"include", "path"},
           new String[] {"includeIf", "path"});
 
+  /** The settings JGit itself acts on, so they are refused wherever they are defined. */
+  private static final List<String> EFFECTIVE_CONFIG = List.of("hooksPath", "attributesFile");
+
   /**
    * Refuses to go on when the repository could make Git run a command: a hook file in {@code
    * .git/hooks}, a filter driver or another command-running setting in its configuration. A clone
@@ -227,25 +231,30 @@ public final class GitRepo implements AutoCloseable {
     if (Files.exists(gitDir.resolve("info").resolve("attributes"), LinkOption.NOFOLLOW_LINKS)) {
       throw new Failure("refused: the repository has its own attributes file");
     }
-    // Filter drivers and aliases count only when the repository's own file defines them. A user's
-    // global filter (git-lfs installs one in ~/.gitconfig) runs only for a path an attributes rule
-    // selects, and every attributes source is refused: the tree (checkTree), info/attributes and
-    // core.attributesFile below.
+    // Command settings count when the repository's own file defines them. A user's global editor,
+    // signing program or filter (git-lfs installs one in ~/.gitconfig) is not used here: JGit runs
+    // a filter only for a path an attributes rule selects, and every attributes source is refused:
+    // the tree (checkTree), info/attributes and core.attributesFile below.
     var own = new FileBasedConfig(gitDir.resolve("config").toFile(), FS.DETECTED);
     try {
       own.load();
     } catch (IOException | ConfigInvalidException e) {
       throw new Failure("cannot read the repository configuration");
     }
-    if (!own.getSubsections("filter").isEmpty() || !own.getSubsections("alias").isEmpty()) {
+    if (!own.getSubsections("filter").isEmpty() || !own.getNames("alias").isEmpty()) {
       throw new Failure("refused: the repository configures a command");
     }
-    var config = git.getRepository().getConfig();
     for (String[] key : RISKY_CONFIG) {
-      if (config.getString(key[0], null, key[1]) != null
-          || config.getSubsections(key[0]).stream()
-              .anyMatch(sub -> config.getString(key[0], sub, key[1]) != null)) {
+      if (own.getString(key[0], null, key[1]) != null
+          || own.getSubsections(key[0]).stream()
+              .anyMatch(sub -> own.getString(key[0], sub, key[1]) != null)) {
         throw new Failure("refused: the repository configures a command");
+      }
+    }
+    var config = git.getRepository().getConfig();
+    for (String name : EFFECTIVE_CONFIG) {
+      if (config.getString("core", null, name) != null) {
+        throw new Failure("refused: your Git configuration sets core." + name);
       }
     }
   }
@@ -499,13 +508,16 @@ public final class GitRepo implements AutoCloseable {
     if (!validBranch(name)) {
       throw new Failure("not a valid branch name");
     }
+    String remote = Constants.R_REMOTES + REMOTE + "/" + name;
     try {
-      git.checkout()
-          .setCreateBranch(true)
-          .setName(name)
-          .setStartPoint(Constants.R_REMOTES + REMOTE + "/" + name)
-          .call();
-    } catch (GitAPIException e) {
+      Repository repo = git.getRepository();
+      ObjectId tip = repo.resolve(remote);
+      if (tip == null) {
+        throw new Failure("unknown remote branch");
+      }
+      checkTree(repo, tip);
+      git.checkout().setCreateBranch(true).setName(name).setStartPoint(remote).call();
+    } catch (GitAPIException | IOException e) {
       throw new Failure("checking out the branch failed");
     }
   }

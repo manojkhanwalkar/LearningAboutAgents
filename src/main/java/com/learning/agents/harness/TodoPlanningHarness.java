@@ -9,6 +9,7 @@ import com.learning.agents.harness.core.Tool.Param;
 import com.learning.agents.harness.core.Tool.Tier;
 import com.learning.agents.harness.core.ToolRegistry;
 import com.learning.agents.llm.LlmProvider;
+import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import java.util.ArrayList;
 import java.util.List;
@@ -474,6 +475,11 @@ public final class TodoPlanningHarness {
     return String.format(Locale.ROOT, "%-24s%s%s", name, cell(with), without);
   }
 
+  /** The model's answer as one line that is safe to print. */
+  static String modelSaid(Outcome o) {
+    return "  model said: " + PromptText.printable(o.result().answer(), 200);
+  }
+
   private static void report(String name, Outcome o) {
     var r = o.result();
     int sum = r.outcomes().values().stream().mapToInt(Integer::intValue).sum();
@@ -513,12 +519,12 @@ public final class TodoPlanningHarness {
     with.result().log().forEach(t -> System.out.println("  " + formatTurn(t)));
     System.out.println();
     report("WITH the todo tool", with);
-    System.out.println("  model said: " + with.result().answer());
+    System.out.println(modelSaid(with));
     System.out.println();
     Function<String, String> withoutLlm = LlmProvider.resolve(placeholderWithoutTodo());
     var without = run(withoutLlm, false, MAX_TURNS, STALE_TURNS);
     report("WITHOUT the todo tool", without);
-    System.out.println("  model said: " + without.result().answer());
+    System.out.println(modelSaid(without));
     System.out.println();
     table(with, without).forEach(System.out::println);
   }

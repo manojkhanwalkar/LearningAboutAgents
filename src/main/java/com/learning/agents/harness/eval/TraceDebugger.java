@@ -18,6 +18,7 @@ import com.learning.agents.harness.core.ToolRegistry;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
+import com.learning.agents.llm.Sha256;
 import com.learning.agents.ops.RecordReplayLlm;
 import java.io.IOException;
 import java.io.InputStream;
@@ -28,11 +29,8 @@ import java.nio.charset.CodingErrorAction;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
 import java.util.Comparator;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Locale;
@@ -76,10 +74,10 @@ import java.util.regex.Pattern;
  * and threw (a rejected reply, such as an unknown tool, is shown in the list but is not a tool
  * error). {@link Rule#REPEATED_CALL}: a tool ran with the same arguments hash as an earlier step,
  * or the loop stopped a third identical call. {@link Rule#OFF_GOLDEN}: the tools that ran, in
- * order, stop matching a golden list of tool names; this is the exact-order mode of {@code
- * ops.TrajectoryEval} on tool names (that class's matcher is package-private and compares inputs
- * too, so this is a small matcher of the same idea). When several fire, the earliest step wins, and
- * a tie goes to the earlier rule.
+ * order, stop matching a golden list of tool names, or the run stops before the list ends; this is
+ * the exact-order mode of {@code ops.TrajectoryEval} on tool names (that class's matcher is
+ * package-private and compares inputs too, so this is a small matcher of the same idea). When
+ * several fire, the earliest step wins, and a tie goes to the earlier rule.
  *
  * <p><b>Fork.</b> {@link #fork} runs the loop again with the recorded model replies of steps 1 to N
  * served by {@link RecordReplayLlm} in replay mode from a cassette built from the trace, the
@@ -105,6 +103,11 @@ public final class TraceDebugger {
   /** The longest recorded text field, in chars; a longer result is not recorded. */
   public static final int MAX_CONTENT_CHARS = 4_000;
 
+  private static final String OVER_LONG_MARK = Character.toString(0x1F4CF);
+
+  /** A recorded reply may be this long: {@link #MAX_CONTENT_CHARS} and the mark of a cut one. */
+  private static final int MAX_RECORDED_REPLY_CHARS = MAX_CONTENT_CHARS + 2;
+
   /** The most chars of recorded text printed. */
   public static final int SHOWN_CHARS = 60;
 
@@ -119,7 +122,7 @@ public final class TraceDebugger {
                   .streamReadConstraints(
                       StreamReadConstraints.builder()
                           .maxNestingDepth(2)
-                          .maxStringLength(MAX_CONTENT_CHARS)
+                          .maxStringLength(MAX_RECORDED_REPLY_CHARS)
                           .build())
                   .build())
           .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -386,13 +389,7 @@ public final class TraceDebugger {
   }
 
   private static String sha256(String text) {
-    try {
-      return HexFormat.of()
-          .formatHex(
-              MessageDigest.getInstance("SHA-256").digest(text.getBytes(StandardCharsets.UTF_8)));
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("every JDK has SHA-256", e);
-    }
+    return Sha256.hex(text);
   }
 
   /**
@@ -416,7 +413,7 @@ public final class TraceDebugger {
           data.promptSha = promptKey(prompt);
           turns.add(data);
           String reply = llm.apply(prompt);
-          data.reply = PromptText.truncate(reply == null ? "" : reply, AgentLoop.MAX_REPLY_CHARS);
+          data.reply = recordedReply(reply == null ? "" : reply);
           return reply;
         };
     var wrapped = new ArrayList<Tool>();
@@ -439,6 +436,16 @@ public final class TraceDebugger {
       out.add(toEvent(e, d, task, result, content));
     }
     return new RecordedRun(result, new Trace(out, false));
+  }
+
+  /**
+   * The copy of a reply a trace keeps. One the loop refused as too long stays over the loop's
+   * limit, so a replay refuses it too. The mark is a surrogate pair: the loop's cut for the
+   * transcript then gives the same text in the replay as in the recording.
+   */
+  private static String recordedReply(String reply) {
+    String cut = PromptText.truncate(reply, AgentLoop.MAX_REPLY_CHARS);
+    return reply.length() > AgentLoop.MAX_REPLY_CHARS ? cut + OVER_LONG_MARK : cut;
   }
 
   private static String runRecorded(Tool tool, Map<String, Object> args, TurnData data)
@@ -604,7 +611,7 @@ public final class TraceDebugger {
         enumField(n, "reason", StopReason.class, lineNo),
         stringField(n, "task", lineNo),
         hashField(n, "promptSha", SHA, lineNo),
-        stringField(n, "reply", lineNo),
+        replyField(n, lineNo),
         hashField(n, "argsHash", SHORT_HASH, lineNo),
         stringField(n, "args", lineNo),
         stringField(n, "result", lineNo),
@@ -625,6 +632,17 @@ public final class TraceDebugger {
       throw fail(lineNo, name + " is missing or not a count");
     }
     return v.longValue();
+  }
+
+  /** A reply: a short string, or one the loop refused as too long, which ends in the mark. */
+  private static String replyField(JsonNode n, int lineNo) {
+    JsonNode v = n.get("reply");
+    if (v != null && v.isTextual() && v.textValue().endsWith(OVER_LONG_MARK)) {
+      return v.textValue().length() <= MAX_RECORDED_REPLY_CHARS
+          ? v.textValue()
+          : stringField(n, "reply", lineNo);
+    }
+    return stringField(n, "reply", lineNo);
   }
 
   private static String stringField(JsonNode n, String name, int lineNo) {
@@ -717,7 +735,7 @@ public final class TraceDebugger {
     TOOL_ERROR,
     /** A call repeated an earlier call's tool and arguments. */
     REPEATED_CALL,
-    /** The tools that ran stopped matching the golden list. */
+    /** The tools that ran stopped matching the golden list, or the run stopped before its end. */
     OFF_GOLDEN
   }
 
@@ -790,6 +808,21 @@ public final class TraceDebugger {
         break;
       }
       next++;
+    }
+    boolean offAlready = found.stream().anyMatch(f -> f.rule() == Rule.OFF_GOLDEN);
+    int missingFrom = next;
+    if (!offAlready && missingFrom < golden.size()) {
+      // A trace with no STOPPED line was cut off: the missing calls may simply not be in it.
+      trace.events().stream()
+          .filter(e -> e.kind() == Kind.STOPPED)
+          .findFirst()
+          .ifPresent(stop ->
+              found.add(
+                  new Finding(
+                      stop.turn(),
+                      Rule.OFF_GOLDEN,
+                      "the run stopped where the golden trajectory has "
+                          + golden.get(missingFrom))));
     }
     found.sort(Comparator.comparingInt(Finding::turn).thenComparing(Finding::rule));
     return List.copyOf(found);

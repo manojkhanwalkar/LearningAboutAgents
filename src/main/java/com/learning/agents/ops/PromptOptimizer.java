@@ -4,9 +4,7 @@ import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.ScriptedLlm;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
+import com.learning.agents.llm.Sha256;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
@@ -200,18 +198,8 @@ public class PromptOptimizer {
   }
 
   private static long hash(String id) {
-    try {
-      byte[] digest =
-          MessageDigest.getInstance("SHA-256").digest(id.getBytes(StandardCharsets.UTF_8));
-      long h = 0;
-      for (int i = 0; i < 8; i++) {
-        h = (h << 8) | (digest[i] & 0xFF);
-      }
-      // Unsigned order: flip the sign bit so the signed comparison matches it.
-      return h ^ Long.MIN_VALUE;
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is always available", e);
-    }
+    // Unsigned order: flip the sign bit so the signed comparison matches it.
+    return Sha256.firstLong(id) ^ Long.MIN_VALUE;
   }
 
   // ------------------------------------------------------------------ scoring
@@ -222,7 +210,14 @@ public class PromptOptimizer {
       return Optional.empty();
     }
     calls++;
-    String reply = llm.apply(prompt);
+    String reply;
+    try {
+      reply = llm.apply(prompt);
+    } catch (RuntimeException e) {
+      // Counted as unreadable by the scorer; one failed call must not lose the whole run.
+      EvalHarness.failure(e);
+      reply = "";
+    }
     return Optional.of(reply == null ? "" : reply);
   }
 
@@ -735,6 +730,10 @@ public class PromptOptimizer {
           round.callsAfter());
     }
     r.stopped().ifPresent(why -> System.out.println("Stopped: " + why));
+    int unreadable = r.finalTrain().unreadable() + r.finalHeldOut().unreadable();
+    if (unreadable > 0) {
+      System.out.println("Unreadable or failed replies under the final prompt: " + unreadable);
+    }
     System.out.printf(
         Locale.ROOT,
         "Final: train %d/%d, held-out %d/%d, model calls used %d of %d%n",

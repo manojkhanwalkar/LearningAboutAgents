@@ -6,11 +6,14 @@ import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Locale;
 import java.util.function.Function;
 import java.util.regex.Pattern;
+import org.slf4j.Logger;
+import org.slf4j.LoggerFactory;
 
 /**
  * Long-term memory across sessions. After each user message an extraction call pulls out durable
@@ -39,6 +42,8 @@ public class LongTermMemoryAgent {
   static final double MIN_RECALL_SCORE = 0.1;
   static final String MEMORY_FILE_ENV = "AGENT_MEMORY_FILE";
 
+  private static final Logger log = LoggerFactory.getLogger(LongTermMemoryAgent.class);
+
   private static final String FACT_LABEL = "FACT:";
   private static final Pattern SENSITIVE =
       Pattern.compile(
@@ -50,10 +55,23 @@ public class LongTermMemoryAgent {
   private static final Pattern KEY_LIKE =
       Pattern.compile("\\bAKIA[0-9A-Z]{16}\\b|\\bsk-[A-Za-z0-9_-]{16,}|\\bghp_[A-Za-z0-9]{20,}");
 
+  private static final Pattern DIGIT_GROUP = Pattern.compile("\\d+");
+
+  /** What may stand between two digit groups of one card number: spaces, dots or dashes. */
+  private static final Pattern GROUP_GAP = Pattern.compile("[\\s\\p{Z}.\\p{Pd}]{1,3}");
+
   /**
-   * A run of 13 to 19 digits, optionally split by spaces or dashes, as card numbers are written.
+   * A real ISO date that no digit group continues. It splits groups, so a date range that happens
+   * to pass the Luhn check is not a card.
    */
-  private static final Pattern DIGIT_RUN = Pattern.compile("(?<!\\d)\\d(?:[ -]?\\d){12,18}(?!\\d)");
+  private static final Pattern DATE =
+      Pattern.compile(
+          "(?<![\\d\\p{Pd}.])(?:19|20)\\d{2}\\p{Pd}(?:0[1-9]|1[0-2])\\p{Pd}(?:0[1-9]|[12]\\d|3[01])"
+              + "(?![\\p{Pd}.]?\\d)");
+
+  private static final int MIN_CARD_DIGITS = 13;
+  private static final int MAX_CARD_DIGITS = 19;
+  private static final Pattern FORMAT_CHARS = Pattern.compile("\\p{Cf}");
 
   private static final Pattern FORGET =
       Pattern.compile("(?i)^\\s*forget\\s+(?:that\\s+)?(.+?)[.!]?\\s*$");
@@ -102,14 +120,21 @@ public class LongTermMemoryAgent {
     }
     // Extraction sees only the user's words, so the model can't plant "facts" in memory through its
     // own reply.
-    String extracted =
-        llm.apply(
-            """
-            List lasting facts about the user stated in this message (preferences, plans, background).
-            Write one per line as "FACT: <fact>", or reply NONE.
-            Message: %s\
-            """
-                .formatted(userMessage));
+    String extracted;
+    try {
+      extracted =
+          llm.apply(
+              """
+              List lasting facts about the user stated in this message (preferences, plans, background).
+              Write one per line as "FACT: <fact>", or reply NONE.
+              Message: %s\
+              """
+                  .formatted(userMessage));
+    } catch (RuntimeException e) {
+      // The answer is ready: losing this message's facts is better than losing it too.
+      log.warn("Fact extraction failed: {}", e.getClass().getSimpleName());
+      return reply.strip();
+    }
     parseFacts(extracted).stream().filter(LongTermMemoryAgent::isStorable).forEach(memory::add);
     return reply.strip();
   }
@@ -145,20 +170,67 @@ public class LongTermMemoryAgent {
   }
 
   /**
-   * True if the text has a credential keyword, an API-key-shaped value, or a digit run that passes
-   * the Luhn check.
+   * True if the text has a credential keyword, an API-key-shaped value, or a card number: a run of
+   * whole digit groups, 13 to 19 digits in all, that passes the Luhn check. Groups may be split by
+   * spaces, dots or dashes, so an expiry date or CVV written after the number does not hide it. A
+   * real ISO date standing alone is not part of a number. The text is {@linkplain #fold folded}
+   * first.
    */
   public static boolean containsSecret(String text) {
-    if (SENSITIVE.matcher(text).find() || KEY_LIKE.matcher(text).find()) {
+    String folded = fold(text);
+    if (SENSITIVE.matcher(folded).find() || KEY_LIKE.matcher(folded).find()) {
       return true;
     }
-    var digits = DIGIT_RUN.matcher(text);
+    String undated = DATE.matcher(folded).replaceAll("|");
+    var digits = DIGIT_GROUP.matcher(undated);
+    var gap = GROUP_GAP.matcher(undated);
+    var groups = new ArrayList<String>();
+    int end = 0;
     while (digits.find()) {
-      if (passesLuhn(digits.group().replaceAll("[ -]", ""))) {
+      if (!groups.isEmpty() && !gap.region(end, digits.start()).matches()) {
+        groups.clear();
+      }
+      end = digits.end();
+      groups.add(digits.group());
+      if (groups.size() > MAX_CARD_DIGITS) {
+        groups.removeFirst();
+      }
+      if (endsCardNumber(groups)) {
         return true;
       }
     }
     return false;
+  }
+
+  /** Whether a run of the last whole groups has a card number's length and checksum. */
+  private static boolean endsCardNumber(List<String> groups) {
+    var number = new StringBuilder();
+    for (int i = groups.size() - 1; i >= 0; i--) {
+      number.insert(0, groups.get(i));
+      if (number.length() > MAX_CARD_DIGITS) {
+        return false;
+      }
+      if (number.length() >= MIN_CARD_DIGITS && passesLuhn(number.toString())) {
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /**
+   * NFKC, every Unicode decimal digit as its ASCII digit, and no invisible format characters, so
+   * full-width or other scripts' characters cannot slip past the patterns.
+   */
+  static String fold(String text) {
+    String normal = Normalizer.normalize(text, Normalizer.Form.NFKC);
+    var out = new StringBuilder(normal.length());
+    FORMAT_CHARS
+        .matcher(normal)
+        .replaceAll("")
+        .codePoints()
+        .forEach(
+            cp -> out.appendCodePoint(Character.isDigit(cp) ? '0' + Character.digit(cp, 10) : cp));
+    return out.toString();
   }
 
   /**

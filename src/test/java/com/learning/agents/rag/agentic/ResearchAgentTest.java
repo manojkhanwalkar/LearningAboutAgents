@@ -630,4 +630,93 @@ class ResearchAgentTest {
 
     assertTrue(out.contains("Question: What about refunds?"), out);
   }
+
+  @Test
+  void citationListsAreCheckedIdByIdInReportsAndNotes() {
+    var checked =
+        ResearchAgent.checkReport(
+            "- Refunds are unlimited [p-refunds] [p-fake-1, p-fake-2].",
+            NOTES,
+            EVIDENCE,
+            List.of());
+
+    assertEquals("- Refunds are unlimited [p-refunds].", checked.text());
+    assertEquals(2, checked.invalid());
+
+    var notes =
+        ResearchAgent.parseNotes(
+            "NOTES:\n- claim [p-refunds, p-fake]",
+            1,
+            Map.of("p-refunds", EVIDENCE.get("p-refunds")));
+    assertEquals(List.of("p-refunds"), notes.getFirst().ids());
+    assertEquals("claim", notes.getFirst().text());
+  }
+
+  @Test
+  void anInterruptStopsTheRunWithNoFurtherModelCalls() {
+    var caller = Thread.currentThread();
+    var interruptedAt = new AtomicInteger(-1);
+    var calls = new AtomicInteger();
+    Function<String, String> llm =
+        p -> {
+          int n = calls.incrementAndGet();
+          if (isWorker(p) && interruptedAt.compareAndSet(-1, n)) {
+            caller.interrupt();
+          }
+          return PLACEHOLDER.apply(p);
+        };
+
+    Run run;
+    boolean stillSet;
+    try {
+      run = agent(llm).research("q");
+    } finally {
+      stillSet = Thread.interrupted();
+    }
+
+    assertTrue(stillSet);
+    assertTrue(run.interrupted());
+    assertEquals("", run.report());
+    assertEquals("interrupted", run.trace().getLast());
+    assertEquals(0, run.followUpRounds());
+    assertEquals(0, run.phases().get(2).calls() + run.phases().get(3).calls());
+  }
+
+  @Test
+  void anInterruptedCallerMakesNoModelCall() {
+    var calls = new AtomicInteger();
+    Thread.currentThread().interrupt();
+    Run run;
+    try {
+      run =
+          agent(
+                  p -> {
+                    calls.incrementAndGet();
+                    return PLACEHOLDER.apply(p);
+                  })
+              .research("q");
+    } finally {
+      Thread.interrupted();
+    }
+
+    assertEquals(0, calls.get());
+    assertTrue(run.interrupted());
+  }
+
+  @Test
+  void theDeadlineFitsTheBackend() {
+    assertEquals(ResearchAgent.DEFAULT_WORKER_TIMEOUT, ResearchAgent.timeoutFor(null));
+    assertEquals(ResearchAgent.DEFAULT_WORKER_TIMEOUT, ResearchAgent.timeoutFor("placeholder"));
+    assertEquals(Duration.ofMinutes(40), ResearchAgent.timeoutFor(" Ollama "));
+  }
+
+  @Test
+  void idBuiltFromNestedBracketsIsNotNote() {
+    var seen = Map.of("p-refunds", EVIDENCE.get("p-refunds"));
+    var notes =
+        ResearchAgent.parseNotes(
+            "NOTES:\n- delivered [order[1]-9999]\n- in time [p-refunds]", 1, seen);
+    assertEquals(1, notes.size(), notes.toString());
+    assertEquals(List.of("p-refunds"), notes.getFirst().ids());
+  }
 }

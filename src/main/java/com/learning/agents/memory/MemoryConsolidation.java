@@ -14,7 +14,6 @@ import java.io.UncheckedIOException;
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
-import java.text.Normalizer;
 import java.util.ArrayList;
 import java.util.HashSet;
 import java.util.List;
@@ -22,6 +21,7 @@ import java.util.Locale;
 import java.util.Optional;
 import java.util.Set;
 import java.util.function.Function;
+import java.util.regex.MatchResult;
 import java.util.regex.Pattern;
 
 /**
@@ -41,10 +41,11 @@ import java.util.regex.Pattern;
  * </ol>
  *
  * <p>Every candidate gets a {@link Decision}, so nothing is dropped silently. {@link #forget}
- * removes the matching facts and every fact recorded as derived from one of them, and the history
- * entries that mention the phrase or a removed fact; a match only in a "previously" note removes
- * just the note. The next session reads only the facts whose similarity to its first message
- * reaches {@link #MIN_RELEVANCE}, with the score and shared words as the reason.
+ * removes the facts that hold the phrase as whole words and every fact recorded as derived from one
+ * of them, and the history entries that mention the phrase or a removed fact; a match only in a
+ * "previously" note removes just the note. The next session reads only the facts whose similarity
+ * to its first message reaches {@link #MIN_RELEVANCE}, with the score and shared words as the
+ * reason.
  *
  * <p>The facts live in a {@link FactStore} file (chapter 17); slots, derivations and history live
  * in a second file next to it. Only the user's messages go to the model, never its replies, and
@@ -62,6 +63,18 @@ public final class MemoryConsolidation {
   static final int MAX_SLOT_CHARS = 30;
   static final long MAX_META_BYTES = 1024 * 1024;
 
+  /** U+2019, which phones and word processors write in "doesn't". */
+  private static final char CURLY_APOSTROPHE = 0x2019;
+
+  private static final List<String> NUMBER_WORDS =
+      List.of(
+          "zero", "one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten",
+          "eleven", "twelve");
+  private static final Pattern NUMBER =
+      Pattern.compile("\\d+(?:[.,]\\d+)*|\\b(?:" + String.join("|", NUMBER_WORDS) + ")\\b");
+  private static final Pattern THOUSANDS = Pattern.compile("(?<=\\d),(?=\\d{3}(?!\\d))");
+  private static final Pattern NEGATION =
+      Pattern.compile("\\b(?:no longer|no|not|never|cannot|stopped|quit)\\b|n't\\b");
   private static final String CANDIDATE_LABEL = "CANDIDATE:";
   private static final String NOTE = " (previously: ";
   private static final ObjectMapper JSON = new ObjectMapper();
@@ -169,10 +182,11 @@ public final class MemoryConsolidation {
   }
 
   /**
-   * Removes every fact containing {@code phrase} (case-insensitive), then every fact recorded as
-   * derived from a removed fact, repeatedly, and the history entries that mention the phrase or a
-   * removed fact. A fact whose current text does not match but whose "previously" note does loses
-   * only the note: forgetting an old job keeps the new one. A blank phrase removes nothing.
+   * Removes every fact that holds {@code phrase} as whole words (any case), then every fact
+   * recorded as derived from a removed fact, repeatedly, and the history entries that mention the
+   * phrase or a removed fact. A fact whose current text does not match but whose "previously" note
+   * does loses only the note: forgetting an old job keeps the new one. A blank phrase, or one of
+   * only words such as "it" or "me", removes nothing.
    *
    * @return how many facts were removed
    */
@@ -180,12 +194,13 @@ public final class MemoryConsolidation {
     if (phrase == null || phrase.isBlank()) {
       return 0;
     }
-    String needle = lower(phrase.strip());
     // A fact whose own text does not match but whose "previously" note does keeps its current
     // text: only the note (the old value) is forgotten.
     for (String fact : store.all()) {
       String base = stripNote(fact);
-      if (!base.equals(fact) && !lower(base).contains(needle) && lower(fact).contains(needle)) {
+      if (!base.equals(fact)
+          && !FactStore.mentions(base, phrase)
+          && FactStore.mentions(fact, phrase)) {
         dropNote(fact, base);
       }
     }
@@ -216,8 +231,8 @@ public final class MemoryConsolidation {
         gone.add(lower(stripNote(meta.text())));
       }
     }
-    history.removeIf(
-        entry -> lower(entry).contains(needle) || gone.stream().anyMatch(lower(entry)::contains));
+    history.removeIf(entry ->
+        FactStore.mentions(entry, phrase) || gone.stream().anyMatch(lower(entry)::contains));
     syncMeta();
     saveMeta();
     return removed;
@@ -314,21 +329,12 @@ public final class MemoryConsolidation {
   }
 
   /**
-   * True if the text looks like a secret, card number or ID number. The text is first folded to
-   * ASCII (NFKC, then every Unicode decimal digit to its ASCII digit), so full-width or other
-   * scripts' digits cannot slip past the patterns.
+   * True if the text looks like a secret, card number or ID number, once {@linkplain
+   * LongTermMemoryAgent#fold folded}.
    */
   static boolean isPrivate(String text) {
-    String folded = asciiDigits(Normalizer.normalize(text, Normalizer.Form.NFKC));
+    String folded = LongTermMemoryAgent.fold(text);
     return LongTermMemoryAgent.containsSecret(folded) || ID_NUMBER.matcher(folded).find();
-  }
-
-  private static String asciiDigits(String text) {
-    var out = new StringBuilder(text.length());
-    text.codePoints()
-        .forEach(
-            cp -> out.appendCodePoint(Character.isDigit(cp) ? '0' + Character.digit(cp, 10) : cp));
-    return out.toString();
   }
 
   private Decision apply(Candidate c) {
@@ -399,15 +405,20 @@ public final class MemoryConsolidation {
   }
 
   /**
-   * The stored fact {@code text} duplicates, if any. A stored fact with a "previously" note is
-   * compared by its current text alone, so a candidate that repeats the old value (a return to an
-   * earlier job) is not mistaken for the fact that replaced it.
+   * The stored fact {@code text} duplicates, if any. Similarity is highest for exactly the changes
+   * that matter, so two texts with different numbers or negation words are never duplicates; such a
+   * candidate goes on to the slot rule. A stored fact with a "previously" note is compared by its
+   * current text alone, so a candidate that repeats the old value (a return to an earlier job) is
+   * not mistaken for the fact that replaced it.
    */
   private Optional<FactStore.Match> nearDuplicate(String text) {
     List<FactStore.Match> matches = store.search(text, RECALL_K, DUPLICATE_SIMILARITY);
     Embedding query = null;
     for (FactStore.Match match : matches) {
       String base = stripNote(match.text());
+      if (contradicts(text, base)) {
+        continue;
+      }
       if (base.equals(match.text())) {
         return Optional.of(match);
       }
@@ -421,6 +432,28 @@ public final class MemoryConsolidation {
       }
     }
     return Optional.empty();
+  }
+
+  /** Whether one text is negated and the other is not, or their numbers differ in order. */
+  private static boolean contradicts(String a, String b) {
+    return !numbers(a).equals(numbers(b)) || negated(a) != negated(b);
+  }
+
+  private static boolean negated(String text) {
+    return NEGATION.matcher(lower(text).replace(CURLY_APOSTROPHE, '\'')).find();
+  }
+
+  /** The numbers in order, number words as digits and without thousands separators. */
+  private static List<String> numbers(String text) {
+    return NUMBER
+        .matcher(THOUSANDS.matcher(lower(text)).replaceAll(""))
+        .results()
+        .map(MatchResult::group)
+        .map(n -> {
+          int word = NUMBER_WORDS.indexOf(n);
+          return word < 0 ? n : Integer.toString(word);
+        })
+        .toList();
   }
 
   /** Replaces {@code fact} with {@code base} (its text without the note), keeping its metadata. */
@@ -588,7 +621,11 @@ public final class MemoryConsolidation {
       System.out.println("Background pass:");
       for (var d : memory.consolidate(candidates)) {
         System.out.printf(
-            Locale.ROOT, "  %-18s %s (%s)%n", d.outcome(), d.candidate().text(), d.reason());
+            Locale.ROOT,
+            "  %-18s %s (%s)%n",
+            d.outcome(),
+            d.outcome() == Outcome.REJECTED_SECRET ? "(hidden)" : d.candidate().text(),
+            d.reason());
       }
     }
     System.out.println("Stored facts: " + memory.facts());

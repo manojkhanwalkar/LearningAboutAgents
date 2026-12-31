@@ -1,5 +1,6 @@
 package com.learning.agents.eval;
 
+import com.learning.agents.llm.PromptText;
 import java.io.IOException;
 import java.io.Reader;
 import java.io.UncheckedIOException;
@@ -31,7 +32,8 @@ public final class AnnotationConsole {
               + Character.toString(7)
               + "|"
               + Character.toString(27)
-              + "\\\\)?|.)");
+              + "\\\\)|.)");
+  private static final String REMOVED = " [control sequence removed]";
   private static final Pattern CONTROLS = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]+");
 
   private final Reader in;
@@ -52,8 +54,17 @@ public final class AnnotationConsole {
    * @param question the customer's message (untrusted)
    * @param context the passages the agent saw (untrusted)
    * @param answer the answer to score (untrusted)
+   * @param heading a line of the program's own shown before the answer, or empty; kept apart so it
+   *     does not use up the answer's cap
    */
-  public record Screen(String key, String question, List<String> context, String answer) {}
+  public record Screen(
+      String key, String question, List<String> context, String answer, String heading) {
+
+    /** A screen with no heading. */
+    public Screen(String key, String question, List<String> context, String answer) {
+      this(key, question, context, answer, "");
+    }
+  }
 
   /**
    * Shows every screen {@code labeller} has not yet answered and saves each reply. It ends at
@@ -97,6 +108,9 @@ public final class AnnotationConsole {
       print("Question: " + clean(screen.question()) + "\n");
       for (String passage : screen.context()) {
         print("Context:  " + clean(passage) + "\n");
+      }
+      if (!screen.heading().isEmpty()) {
+        print("Scores:   " + clean(screen.heading()) + "\n");
       }
       print("Answer:   " + clean(screen.answer()) + "\n");
       if (!(ruling ? rule(labeller, screen.key(), store) : ask(labeller, screen.key(), store))) {
@@ -173,19 +187,23 @@ public final class AnnotationConsole {
 
   private static String note(String raw) {
     String clean = flatten(raw);
-    return clean.length() > AnnotationStore.MAX_NOTE
-        ? clean.substring(0, AnnotationStore.MAX_NOTE)
-        : clean;
+    return PromptText.truncate(clean, AnnotationStore.MAX_NOTE);
   }
 
   private static String flatten(String text) {
     return CONTROLS.matcher(ESCAPES.matcher(text).replaceAll("")).replaceAll(" ").strip();
   }
 
-  /** Returns {@code text} safe to print: one line, no escape sequences, capped. */
+  /**
+   * Returns {@code text} safe to print: one line, no escape sequences, capped. A marker says when a
+   * sequence was removed, so text cannot vanish unnoticed; an operating system command with no
+   * terminator loses only its introducer, and the rest stays visible.
+   */
   static String clean(String text) {
     String flat = flatten(text);
-    return flat.length() > MAX_SHOWN ? flat.substring(0, MAX_SHOWN) + " [cut]" : flat;
+    String shown =
+        flat.length() > MAX_SHOWN ? PromptText.truncate(flat, MAX_SHOWN) + " [cut]" : flat;
+    return ESCAPES.matcher(text).find() ? shown + REMOVED : shown;
   }
 
   private String readLine() {

@@ -572,7 +572,8 @@ public final class TriggeredAgent {
     }
 
     /**
-     * Reads every page after the saved cursor.
+     * Reads every page after the saved cursor. A row that is not a ticket event (a new event type,
+     * say) is noted and skipped, so it cannot hold back the ones after it.
      *
      * @return events read
      */
@@ -594,8 +595,18 @@ public final class TriggeredAgent {
           throw new IOException("the event log answered " + reply.status());
         }
         Map<String, Object> body = Json.readObject(reply.body());
-        for (Object row : (List<?>) body.get("data")) {
-          processor.accept(TicketEvent.parse(Json.write(row)));
+        if (!(body.get("data") instanceof List<?> rows)) {
+          throw new IOException("the event log sent no list of events");
+        }
+        for (Object row : rows) {
+          TicketEvent event;
+          try {
+            event = TicketEvent.parse(Json.write(row));
+          } catch (IllegalArgumentException e) {
+            processor.note(rowId(row), "malformed event: skipped");
+            continue;
+          }
+          processor.accept(event);
           read++;
         }
         // The server chooses next_cursor: save only a well-formed one, so a bad page cannot leave a
@@ -609,6 +620,14 @@ public final class TriggeredAgent {
         }
       }
       return read;
+    }
+
+    private static String rowId(Object row) {
+      return row instanceof Map<?, ?> m
+              && m.get("id") instanceof String id
+              && ID.matcher(id).matches()
+          ? id
+          : "?";
     }
   }
 
@@ -744,6 +763,6 @@ public final class TriggeredAgent {
   }
 
   private static String printable(String text) {
-    return PromptText.truncate(text, 200).replaceAll("\\p{Cntrl}", "?");
+    return PromptText.printable(text, 200);
   }
 }

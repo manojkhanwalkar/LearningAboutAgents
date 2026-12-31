@@ -11,6 +11,7 @@ import com.learning.agents.tools.ToolPermissionsAgent.Tracker;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
+import java.util.concurrent.atomic.AtomicInteger;
 import org.junit.jupiter.api.Test;
 
 class ToolPermissionsAgentTest {
@@ -226,5 +227,24 @@ class ToolPermissionsAgentTest {
 
     assertTrue(out.contains("approved"));
     assertTrue(out.contains("deleted the Q1-launch project"));
+  }
+
+  @Test
+  void anActionWrittenBeforeAnInventedFinalStillRuns() {
+    var tracker = new Tracker(false);
+    var policy = policy(tracker, false, new ArrayList<>());
+    var calls = new AtomicInteger();
+    var agent =
+        new ToolPermissionsAgent(
+            p ->
+                calls.getAndIncrement() == 0
+                    ? "ACTION: close_task(T-1)\nRESULT ...\nFINAL: Closed T-1."
+                    : "FINAL: done",
+            policy);
+
+    String answer = agent.run("close T-1");
+
+    assertEquals("done", answer);
+    assertEquals(1, tracker.applied);
   }
 }

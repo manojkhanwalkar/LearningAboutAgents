@@ -2,6 +2,7 @@ package com.learning.agents.llm;
 
 import com.learning.agents.OllamaConfig;
 import dev.langchain4j.model.embedding.EmbeddingModel;
+import java.time.Duration;
 import java.util.Locale;
 import java.util.function.Function;
 import java.util.function.Supplier;
@@ -28,6 +29,15 @@ public final class LlmProvider {
   private static final Logger log = LoggerFactory.getLogger(LlmProvider.class);
 
   private LlmProvider() {}
+
+  /**
+   * A sample's deadline for model calls: {@code ollama} when {@code backend} (the value of {@value
+   * #ENV}) names Ollama, where a call takes far longer than a scripted reply, else {@code
+   * placeholder}.
+   */
+  public static Duration timeoutFor(String backend, Duration placeholder, Duration ollama) {
+    return backend != null && backend.strip().equalsIgnoreCase("ollama") ? ollama : placeholder;
+  }
 
   /** Returns the backend named by {@value #ENV}, falling back to {@code placeholder}. */
   public static Function<String, String> resolve(Function<String, String> placeholder) {

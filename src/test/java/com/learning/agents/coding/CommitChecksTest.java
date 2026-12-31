@@ -140,4 +140,16 @@ class CommitChecksTest {
     var timedOut = new TestResult(false, 0, 0, 0, true, List.of());
     assertTrue(timedOut.evidence().endsWith(", timed out"));
   }
+
+  @Test
+  void titleWithHiddenCharacterOrFalseClaimIsRefused() throws Exception {
+    var failed = CodingFixture.FAILING.run(null);
+    String body = failed.evidence();
+    assertTrue(
+        CommitChecks.pullRequest("Fix " + Character.toString(0x202E) + "rounding", body, failed)
+            .contains("it holds a control or invisible character"));
+    assertTrue(
+        CommitChecks.pullRequest("All tests pass", body, failed)
+            .contains("it says the tests pass, but the real run failed"));
+  }
 }

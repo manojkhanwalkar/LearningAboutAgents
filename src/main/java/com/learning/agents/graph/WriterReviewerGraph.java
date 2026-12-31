@@ -7,9 +7,9 @@ import static org.bsc.langgraph4j.action.AsyncNodeAction.node_async;
 
 import com.learning.agents.OllamaConfig;
 import dev.langchain4j.model.chat.ChatModel;
-import java.util.Locale;
 import java.util.Map;
 import java.util.function.Function;
+import java.util.regex.Pattern;
 import org.bsc.langgraph4j.CompiledGraph;
 import org.bsc.langgraph4j.GraphInput;
 import org.bsc.langgraph4j.GraphStateException;
@@ -31,6 +31,13 @@ public class WriterReviewerGraph {
 
   static final int MAX_REVISIONS = 2;
   static final String APPROVED = "APPROVED";
+
+  /** A first line that opens with the word; the group is what follows it. */
+  private static final Pattern VERDICT =
+      Pattern.compile("(?i)[^\\p{L}\\p{N}]*+approved(?![\\p{L}\\p{N}])[*_`\"')\\]\\s]*+(.*)");
+
+  private static final Pattern CONDITION =
+      Pattern.compile("(?i)\\b(?:but|with|if|after|once|except|however)\\b");
 
   /**
    * Builds the graph around two pluggable functions so it can be tested without an LLM.
@@ -80,12 +87,25 @@ public class WriterReviewerGraph {
         .compile();
   }
 
+  /**
+   * Whether the loop ends: the revision limit is reached, or the feedback's first line is {@code
+   * APPROVED}, alone or followed by {@code .} or {@code !} and a remark that sets no condition.
+   * "Approved with changes" is not an approval.
+   */
   static boolean isDone(WriterState state) {
-    return state
-            .feedback()
-            .map(fb -> fb.toUpperCase(Locale.ROOT).startsWith(APPROVED))
-            .orElse(false)
+    return state.feedback().map(WriterReviewerGraph::approves).orElse(false)
         || state.revisions() >= MAX_REVISIONS;
+  }
+
+  private static boolean approves(String feedback) {
+    String first = feedback.strip().lines().findFirst().orElse("");
+    var verdict = VERDICT.matcher(first);
+    if (!verdict.matches()) {
+      return false;
+    }
+    String rest = verdict.group(1);
+    return rest.isEmpty()
+        || ((rest.startsWith(".") || rest.startsWith("!")) && !CONDITION.matcher(rest).find());
   }
 
   /**

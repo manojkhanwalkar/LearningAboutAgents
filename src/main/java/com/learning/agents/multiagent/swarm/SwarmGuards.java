@@ -4,17 +4,14 @@ import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.ScriptedLlm;
+import com.learning.agents.llm.Sha256;
 import com.learning.agents.multiagent.swarm.SwarmGuard.Escalation;
 import com.learning.agents.multiagent.swarm.SwarmGuard.Hop;
 import com.learning.agents.multiagent.swarm.SwarmGuard.Stop;
 import com.learning.agents.multiagent.swarm.SwarmGuard.Verdict;
 import com.learning.agents.ops.ObservedLlm;
 import com.learning.agents.ops.ObservedLlm.BudgetExceededException;
-import java.nio.charset.StandardCharsets;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.util.ArrayList;
-import java.util.HexFormat;
 import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
@@ -119,7 +116,6 @@ public final class SwarmGuards {
    */
   private static final Pattern TARGET = Pattern.compile("^(\\w[\\w-]*)[.,;:!?*_]*(?:\\s+(.*))?$");
 
-  private static final Pattern CONTROL = Pattern.compile("\\p{Cntrl}+");
   private static final Pattern WHITESPACE = Pattern.compile("\\s+");
 
   private SwarmGuards() {}
@@ -252,14 +248,7 @@ public final class SwarmGuards {
     for (String note : notes) {
       text.append('\n').append(normalize(note));
     }
-    try {
-      byte[] digest =
-          MessageDigest.getInstance("SHA-256")
-              .digest(text.toString().getBytes(StandardCharsets.UTF_8));
-      return HexFormat.of().formatHex(digest, 0, 8);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("SHA-256 is required on every Java platform", e);
-    }
+    return Sha256.hex(text.toString()).substring(0, 16);
   }
 
   private static String normalize(String text) {
@@ -320,8 +309,7 @@ public final class SwarmGuards {
     String rest = found.get();
     String note =
         Replies.lineAfter(reply, "NOTE:")
-            .map(n ->
-                PromptText.truncate(CONTROL.matcher(n).replaceAll(" ").strip(), MAX_NOTE_CHARS))
+            .map(n -> PromptText.truncate(PromptText.flatten(n).strip(), MAX_NOTE_CHARS))
             .orElse("");
     return switch (label) {
       case "ANSWER:" -> new Decision.Answer(rest);

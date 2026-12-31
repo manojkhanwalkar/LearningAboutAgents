@@ -5,14 +5,21 @@ import com.learning.agents.ingest.ParsedDocument.Section;
 import java.awt.image.BufferedImage;
 import java.io.IOException;
 import java.io.InputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Calendar;
+import java.util.Collections;
 import java.util.HashMap;
 import java.util.HashSet;
+import java.util.IdentityHashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.Optional;
 import java.util.Set;
+import java.util.regex.Matcher;
 import java.util.regex.Pattern;
+import java.util.zip.DataFormatException;
+import java.util.zip.Inflater;
 import java.util.zip.InflaterInputStream;
 import org.apache.pdfbox.Loader;
 import org.apache.pdfbox.cos.COSArray;
@@ -26,6 +33,7 @@ import org.apache.pdfbox.pdmodel.PDDocument;
 import org.apache.pdfbox.pdmodel.PDPage;
 import org.apache.pdfbox.pdmodel.PDResources;
 import org.apache.pdfbox.pdmodel.common.PDRectangle;
+import org.apache.pdfbox.pdmodel.common.PDStream;
 import org.apache.pdfbox.pdmodel.graphics.PDXObject;
 import org.apache.pdfbox.pdmodel.graphics.image.PDImageXObject;
 import org.apache.pdfbox.rendering.ImageType;
@@ -38,8 +46,10 @@ import org.apache.pdfbox.text.TextPosition;
  * removed, a table becomes Markdown rows and a table split across pages gets its header row again
  * on the next page, and a page with an image but no text layer is flagged as needing OCR (read
  * through {@link Ocr} when an engine is present). A file whose streams decode to more than {@link
- * #MAX_DECODED_BYTES} is refused, and a page is rendered for OCR only when an engine is present and
- * only within {@link #MAX_RENDER_PIXELS}.
+ * #MAX_DECODED_BYTES}, or use a filter chain that cannot be measured (anything but Flate, with or
+ * without an ASCII layer before it), is refused. One limit is known: a cross-reference or object
+ * stream behind several filters is decoded while the file loads, before it can be measured. A page
+ * is rendered for OCR only when an engine is present and only within {@link #MAX_RENDER_PIXELS}.
  */
 public final class PdfExtractor implements Extractor {
 
@@ -61,6 +71,18 @@ public final class PdfExtractor implements Extractor {
    */
   static final long MAX_DECODED_BYTES = 64L * 1024 * 1024;
 
+  /**
+   * How many times {@link #MAX_DECODED_BYTES} the streams that claim to be images may decode to.
+   * The claim is read from the raw file and can be faked, so it raises the limit but does not lift
+   * it.
+   */
+  private static final int IMAGE_FACTOR = 4;
+
+  /** How often the raw scan may read the whole file, in all its streams together. */
+  private static final int MAX_RAW_READS = 4;
+
+  private static final Pattern IMAGE_SUBTYPE = Pattern.compile("/Subtype\\s*/Image");
+  private static final Pattern NAME_ESCAPE = Pattern.compile("#([0-9A-Fa-f]{2})");
   private static final Pattern CELL_SPLIT = Pattern.compile("\\s*\\t\\s*");
   private static final int RENDER_DPI = 150;
 
@@ -73,12 +95,16 @@ public final class PdfExtractor implements Extractor {
 
   @Override
   public ParsedDocument extract(String name, byte[] bytes, Limits limits) throws IOException {
+    // The parser itself decodes cross-reference and object streams, so measure before it runs.
+    if (rawDecodedBytesOver(bytes, MAX_DECODED_BYTES)) {
+      return refusal(name, "refused: streams decode to over " + MAX_DECODED_BYTES + " bytes");
+    }
     var memory = MemoryUsageSetting.setupMainMemoryOnly(limits.pdfMemoryBytes());
     try (PDDocument doc = Loader.loadPDF(bytes, "", null, null, memory.streamCache)) {
       var issues = new ArrayList<String>();
-      if (decodedBytesOver(doc, MAX_DECODED_BYTES)) {
-        issues.add("refused: streams decode to over " + MAX_DECODED_BYTES + " bytes");
-        return new ParsedDocument(name, Kind.PDF, "", "", "", 0, List.of(), 0, issues);
+      Optional<String> refused = measure(doc, MAX_DECODED_BYTES);
+      if (refused.isPresent()) {
+        return refusal(name, refused.get());
       }
       int total = doc.getNumberOfPages();
       int count = Math.min(total, limits.maxPages());
@@ -176,48 +202,233 @@ public final class PdfExtractor implements Extractor {
     return (float) scale;
   }
 
+  private static ParsedDocument refusal(String name, String issue) {
+    return new ParsedDocument(name, Kind.PDF, "", "", "", 0, List.of(), 0, List.of(issue));
+  }
+
   /**
-   * Whether the file's non-image streams decode to more than {@code cap} bytes in all. Each stream
-   * is read once, however many pages use it. A {@code FlateDecode} stream is inflated here in
-   * chunks (PDFBox's own decoder buffers the whole result in memory, so it cannot be used to
-   * measure a bomb); a stream with no filter counts its length; other filters are left to PDFBox. A
-   * stream that fails to inflate counts what it gave.
+   * Why the file's non-image streams cannot be read within {@code cap} decoded bytes in all, if
+   * they cannot. Each stream is read once, however many pages use it. A {@code FlateDecode} stream,
+   * alone or behind an ASCII layer, is inflated here in chunks (PDFBox's own decoder buffers the
+   * whole result in memory, so it cannot be used to measure a bomb); a stream with no filter counts
+   * its length; any other chain is refused. A page's content is measured even if it claims to be an
+   * image.
    */
-  static boolean decodedBytesOver(PDDocument doc, long cap) {
+  static Optional<String> measure(PDDocument doc, long cap) {
     long total = 0;
-    byte[] buffer = new byte[8192];
+    Set<COSBase> contents = pageContents(doc);
     for (COSObjectKey key : List.copyOf(doc.getDocument().getXrefTable().keySet())) {
       COSObject object = doc.getDocument().getObjectFromPool(key);
       COSBase base = object == null ? null : object.getObject();
       if (!(base instanceof COSStream stream)
-          || COSName.IMAGE.equals(stream.getCOSName(COSName.SUBTYPE))) {
+          || (COSName.IMAGE.equals(stream.getCOSName(COSName.SUBTYPE))
+              && !contents.contains(stream))) {
         continue;
       }
-      COSBase filters = stream.getFilters();
-      if (filters == null) {
+      List<String> filters = filterNames(stream.getFilters());
+      if (filters.isEmpty()) {
         total += Math.max(0, stream.getLength());
-      } else if (isFlateOnly(filters)) {
-        try (InputStream in = new InflaterInputStream(stream.createRawInputStream())) {
-          int read;
-          while (total <= cap && (read = in.read(buffer, 0, buffer.length)) > 0) {
-            total += read;
-          }
+      } else if (isMeasurable(filters)) {
+        try (InputStream in =
+            filters.size() == 1
+                ? stream.createRawInputStream()
+                : new PDStream(stream)
+                    .createInputStream(List.of(filters.get(filters.size() - 1)))) {
+          total = inflatedTotal(in, total, cap);
         } catch (IOException e) {
           // A broken stream is left to the text extraction, which reports it.
         }
+      } else {
+        return Optional.of("refused: unsupported stream filter " + filters);
       }
       if (total > cap) {
-        return true;
+        return Optional.of("refused: streams decode to over " + cap + " bytes");
       }
     }
-    return false;
+    return Optional.empty();
   }
 
-  private static boolean isFlateOnly(COSBase filters) {
-    if (filters instanceof COSArray array) {
-      return array.size() == 1 && COSName.FLATE_DECODE.equals(array.getObject(0));
+  private static Set<COSBase> pageContents(PDDocument doc) {
+    Set<COSBase> contents = Collections.newSetFromMap(new IdentityHashMap<>());
+    for (PDPage page : doc.getPages()) {
+      COSBase entry = page.getCOSObject().getDictionaryObject(COSName.CONTENTS);
+      if (entry instanceof COSArray array) {
+        for (int i = 0; i < array.size(); i++) {
+          contents.add(array.getObject(i));
+        }
+      } else if (entry != null) {
+        contents.add(entry);
+      }
     }
-    return COSName.FLATE_DECODE.equals(filters);
+    return contents;
+  }
+
+  private static List<String> filterNames(COSBase filters) {
+    var names = new ArrayList<String>();
+    if (filters instanceof COSArray array) {
+      for (int i = 0; i < array.size(); i++) {
+        names.add(array.getObject(i) instanceof COSName name ? name.getName() : "?");
+      }
+    } else if (filters != null) {
+      names.add(filters instanceof COSName name ? name.getName() : "?");
+    }
+    return names;
+  }
+
+  private static boolean isMeasurable(List<String> filters) {
+    String last = filters.get(filters.size() - 1);
+    boolean flate = last.equals("FlateDecode") || last.equals("Fl");
+    return flate
+        && (filters.size() == 1
+            || (filters.size() == 2
+                && Set.of("ASCII85Decode", "A85", "ASCIIHexDecode", "AHx")
+                    .contains(filters.get(0))));
+  }
+
+  /**
+   * {@code total} plus the inflated size of one Flate stream, read in chunks until it passes {@code
+   * cap}. Like PDFBox, the two header bytes are skipped unchecked, so a wrong header hides nothing.
+   * A stream that fails to inflate counts what it gave.
+   */
+  private static long inflatedTotal(InputStream in, long total, long cap) {
+    var inflater = new Inflater(true);
+    long sum = total;
+    byte[] buffer = new byte[8192];
+    try (var inflated = new InflaterInputStream(in, inflater)) {
+      in.skipNBytes(2);
+      int read;
+      while (sum <= cap && (read = inflated.read(buffer, 0, buffer.length)) > 0) {
+        sum += read;
+      }
+    } catch (IOException e) {
+      // Not (or no longer) a deflate stream: keep what it gave.
+    } finally {
+      inflater.end();
+    }
+    return sum;
+  }
+
+  /**
+   * Like {@link #inflatedTotal}, for the body at {@code from} in the raw file. The inflater and the
+   * buffer are shared and nothing is copied. The caller reads {@link Inflater#getBytesRead} for the
+   * input it cost.
+   */
+  private static long rawInflatedTotal(
+      Inflater inflater, byte[] buffer, byte[] bytes, int from, long total, long cap) {
+    int start = Math.min(from + 2, bytes.length);
+    long sum = total;
+    inflater.reset();
+    inflater.setInput(bytes, start, bytes.length - start);
+    try {
+      int read;
+      while (sum <= cap && (read = inflater.inflate(buffer)) > 0) {
+        sum += read;
+      }
+    } catch (DataFormatException e) {
+      // Not (or no longer) a deflate stream: keep what it gave.
+    }
+    return sum;
+  }
+
+  /**
+   * Whether the zlib bodies found in the raw file inflate to more than {@code cap} bytes in all, or
+   * those that claim to be images to more than {@link #IMAGE_FACTOR} times that. This runs before
+   * the parser, which decodes some streams as it loads. The header is not checked, because PDFBox
+   * ignores it too. An honest file has each body read about once, so a file whose bodies overlap
+   * until {@link #MAX_RAW_READS} times its size was read is refused as well: empty blocks give no
+   * output, and only this limit stops them.
+   */
+  static boolean rawDecodedBytesOver(byte[] bytes, long cap) {
+    String text = new String(bytes, StandardCharsets.ISO_8859_1);
+    long total = 0;
+    long images = 0;
+    long imageCap = IMAGE_FACTOR * cap;
+    long inputLeft = (long) MAX_RAW_READS * bytes.length + (1 << 20);
+    var inflater = new Inflater(true);
+    var buffer = new byte[8192];
+    try {
+      for (int at = text.indexOf("stream"); at >= 0; at = text.indexOf("stream", at + 6)) {
+        if (text.startsWith("end", at - 3)) {
+          continue;
+        }
+        int body = at + 6;
+        // As PDFBox reads it: spaces, then CR, LF or both. More would be part of the body.
+        while (body < bytes.length && bytes[body] == ' ') {
+          body++;
+        }
+        if (body < bytes.length && bytes[body] == '\r') {
+          body++;
+        }
+        if (body < bytes.length && bytes[body] == '\n') {
+          body++;
+        }
+        if (body >= bytes.length) {
+          continue;
+        }
+        if (isImage(text, at)) {
+          images = rawInflatedTotal(inflater, buffer, bytes, body, images, imageCap);
+        } else {
+          total = rawInflatedTotal(inflater, buffer, bytes, body, total, cap);
+        }
+        inputLeft -= inflater.getBytesRead();
+        if (total > cap || images > imageCap || inputLeft < 0) {
+          return true;
+        }
+      }
+      return false;
+    } finally {
+      inflater.end();
+    }
+  }
+
+  /**
+   * Whether the dictionary before the {@code stream} keyword at {@code at} is an image's. Only the
+   * text since the keyword before is read, so the whole file is read once; a dictionary not found
+   * there is not an image's. A cross-reference or object stream, which the parser decodes, is never
+   * one.
+   */
+  private static boolean isImage(String text, int at) {
+    int previous = text.lastIndexOf("stream", at - 1);
+    String raw = text.substring(previous < 0 ? 0 : previous + 6, at);
+    if (!raw.contains("obj")) {
+      return false;
+    }
+    String before =
+        NAME_ESCAPE
+            .matcher(raw)
+            .replaceAll(m ->
+                Matcher.quoteReplacement(Character.toString(Integer.parseInt(m.group(1), 16))));
+    int from = objectStartEnd(before);
+    return from >= 0
+        && IMAGE_SUBTYPE.matcher(before).region(from, before.length()).find()
+        && !before.contains("/XRef")
+        && !before.contains("/ObjStm");
+  }
+
+  /** The end of the last {@code <number> <number> obj} in {@code text}, or -1. */
+  private static int objectStartEnd(String text) {
+    for (int obj = text.lastIndexOf("obj"); obj >= 0; obj = text.lastIndexOf("obj", obj - 1)) {
+      int i = skipBack(text, obj, false);
+      int generation = skipBack(text, i, true);
+      int gap = skipBack(text, generation, false);
+      if (i < obj && generation < i && gap < generation && skipBack(text, gap, true) < gap) {
+        return obj + 3;
+      }
+    }
+    return -1;
+  }
+
+  /** Where the run of digits (or else of white space) that ends at {@code end} starts. */
+  private static int skipBack(String text, int end, boolean digits) {
+    int i = end;
+    while (i > 0) {
+      char c = text.charAt(i - 1);
+      if (digits ? c < '0' || c > '9' : " \t\n\f\r".indexOf(c) < 0) {
+        break;
+      }
+      i--;
+    }
+    return i;
   }
 
   private static String meta(String value) {

@@ -15,6 +15,7 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
+import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.StandardCopyOption;
 import java.time.Duration;
@@ -93,7 +94,6 @@ public final class FeedbackToEvals {
   /** The suite file's name under the root. */
   public static final String FILE_NAME = "cases.json";
 
-  private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
   private static final Pattern NEWLINE = Pattern.compile("\n");
   private static final Pattern SEMICOLON = Pattern.compile(";");
   private static final Pattern NON_ALNUM = Pattern.compile("[^\\p{L}\\p{N}]+");
@@ -228,6 +228,11 @@ public final class FeedbackToEvals {
     /** Cases that pass under the new prompt. */
     public long passAfter() {
       return outcomes.stream().filter(CaseOutcome::after).count();
+    }
+
+    /** Whether any case was compared; without one, "no regressions" would mean nothing. */
+    public boolean checked() {
+      return !outcomes.isEmpty();
     }
 
     /** The cases the change broke. */
@@ -446,7 +451,7 @@ public final class FeedbackToEvals {
       return out;
     }
     for (String raw : (Iterable<String>) SEMICOLON.splitAsStream(line.get())::iterator) {
-      String flat = CONTROL.matcher(raw).replaceAll(" ").strip();
+      String flat = PromptText.flatten(raw).strip();
       boolean personal = !flat.isEmpty() && redactor.containsPersonalData(flat);
       if (!flat.isEmpty()
           && flat.length() <= MAX_PHRASE
@@ -460,11 +465,10 @@ public final class FeedbackToEvals {
   }
 
   private String clean(String text, int max) {
-    String redacted =
-        redactor.redact(
-            // cut first, with room to spare, so redaction never scans a huge input
-            PromptText.truncate(text == null ? "" : text, 4 * max));
-    return PromptText.truncate(CONTROL.matcher(redacted).replaceAll(" ").strip(), max);
+    // Cut first, with room to spare, so redaction never scans a huge input; flatten before
+    // redacting, so a number split by control characters is seen as it will be shown.
+    String flat = PromptText.flatten(PromptText.truncate(text == null ? "" : text, 4 * max));
+    return PromptText.truncate(redactor.redact(flat).strip(), max);
   }
 
   private static String kindList() {
@@ -533,10 +537,13 @@ public final class FeedbackToEvals {
 
   // ---- running the suite ----
 
-  /** True when the answer contains any phrase the case forbids (whole words, any case). */
+  /**
+   * True when the answer contains any phrase the case forbids (whole words, any case); see {@link
+   * EvalHarness#mentionsForbidden}.
+   */
   public static boolean violatesForbidden(Properties p, String answer) {
     return p.mustNotContain().stream()
-        .anyMatch(phrase -> EvalHarness.codeCheck(answer, List.of(phrase)));
+        .anyMatch(phrase -> EvalHarness.mentionsForbidden(answer, phrase));
   }
 
   /** The code half of a property check: every required phrase present, no forbidden one. */
@@ -627,12 +634,16 @@ public final class FeedbackToEvals {
         throw new IOException("too large");
       }
       var result = new ArrayList<EvalCase>();
-      if (Json.readObject(new String(bytes, StandardCharsets.UTF_8)).get("cases")
-          instanceof List<?> items) {
-        for (Object item : items) {
-          if (result.size() < MAX_CASES && item instanceof Map<?, ?> m) {
-            result.add(fromMap(m));
-          }
+      if (!(Json.readObject(new String(bytes, StandardCharsets.UTF_8)).get("cases")
+          instanceof List<?> items)) {
+        throw new IOException("no list of cases");
+      }
+      for (Object item : items) {
+        if (!(item instanceof Map<?, ?> m)) {
+          throw new IOException("a case is not an object");
+        }
+        if (result.size() < MAX_CASES) {
+          result.add(fromMap(m));
         }
       }
       return result;
@@ -644,9 +655,12 @@ public final class FeedbackToEvals {
 
   private void quarantine(Path file, Exception cause) {
     problem = "unreadable suite (" + cause.getClass().getSimpleName() + "), moved aside";
+    Path aside = file.resolveSibling(FILE_NAME + ".bad");
+    for (int n = 1; Files.exists(aside, LinkOption.NOFOLLOW_LINKS); n++) {
+      aside = file.resolveSibling(FILE_NAME + ".bad." + n);
+    }
     try {
-      Files.move(
-          file, file.resolveSibling(FILE_NAME + ".bad"), StandardCopyOption.REPLACE_EXISTING);
+      Files.move(file, aside);
     } catch (IOException e) {
       problem = problem + "; could not move it";
     }
@@ -654,21 +668,29 @@ public final class FeedbackToEvals {
 
   private EvalCase fromMap(Map<?, ?> m) {
     return new EvalCase(
-        String.valueOf(m.get("id")),
-        FailureKind.valueOf(String.valueOf(m.get("kind"))),
-        PromptText.truncate(String.valueOf(m.get("input")), MAX_TEXT),
+        string(m, "id"),
+        FailureKind.valueOf(string(m, "kind")),
+        PromptText.truncate(string(m, "input"), MAX_TEXT),
         new Properties(strings(m.get("mustContain")), strings(m.get("mustNotContain"))),
-        String.valueOf(m.get("source")),
-        LocalDate.parse(String.valueOf(m.get("date"))));
+        string(m, "source"),
+        LocalDate.parse(string(m, "date")));
+  }
+
+  private static String string(Map<?, ?> m, String key) {
+    if (m.get(key) instanceof String value) {
+      return value;
+    }
+    throw new IllegalArgumentException("missing " + key);
   }
 
   private static List<String> strings(Object raw) {
     var out = new ArrayList<String>();
-    if (raw instanceof List<?> list) {
-      for (Object o : list) {
-        if (out.size() < MAX_PHRASES) {
-          out.add(PromptText.truncate(String.valueOf(o), MAX_PHRASE));
-        }
+    if (!(raw instanceof List<?> list)) {
+      throw new IllegalArgumentException("not a list");
+    }
+    for (Object o : list) {
+      if (out.size() < MAX_PHRASES) {
+        out.add(PromptText.truncate(String.valueOf(o), MAX_PHRASE));
       }
     }
     return out;
@@ -783,6 +805,10 @@ public final class FeedbackToEvals {
   }
 
   static void print(Comparison cmp, List<EvalCase> cases) {
+    if (!cmp.checked()) {
+      System.out.println("no cases: nothing was checked");
+      return;
+    }
     System.out.printf(
         Locale.ROOT,
         "prompt v1 passes %d/%d, prompt v2 passes %d/%d%n",

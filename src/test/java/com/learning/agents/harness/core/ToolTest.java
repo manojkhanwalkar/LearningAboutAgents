@@ -143,7 +143,7 @@ class ToolTest {
   void longStringValueIsRefused() {
     String ok = "x".repeat(Tool.MAX_STRING_CHARS);
     assertTrue(MIXED.validate("{\"s\":\"" + ok + "\",\"i\":1,\"n\":1}").ok());
-    assertRefused(MIXED, "{\"s\":\"" + ok + "x\",\"i\":1,\"n\":1}", "not one valid JSON");
+    assertRefused(MIXED, "{\"s\":\"" + ok + "x\",\"i\":1,\"n\":1}", "'s' is over 500 chars");
   }
 
   @Test

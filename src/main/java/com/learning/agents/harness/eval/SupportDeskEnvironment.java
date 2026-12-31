@@ -168,7 +168,7 @@ public final class SupportDeskEnvironment extends BaseEnvironment {
   @Override
   protected String apply(Action action) {
     return switch (action.tool()) {
-      case "list_charges" -> list((int) integer(action, "customer"));
+      case "list_charges" -> list(integer(action, "customer"));
       case "refund" -> refund(string(action, "charge"));
       case "submit" -> {
         ticket = Ticket.RESOLVED;
@@ -179,7 +179,7 @@ public final class SupportDeskEnvironment extends BaseEnvironment {
     };
   }
 
-  private String list(int customer) {
+  private String list(long customer) {
     var lines = new ArrayList<String>();
     for (Charge c : byId.values()) {
       if (c.customer() == customer) {

@@ -1,5 +1,6 @@
 package com.learning.agents.browser;
 
+import java.util.ArrayList;
 import java.util.List;
 import java.util.Optional;
 import java.util.function.Function;
@@ -12,8 +13,12 @@ final class TestDriver implements BrowserDriver {
   Function<String, String> urlHook = u -> u;
   Function<Long, Optional<DownloadedFile>> downloadHook;
   Runnable onType = () -> {};
+  Runnable onNavigate = () -> {};
   boolean ignoreNavigate;
   boolean throwOnType;
+  boolean ignoreSelect;
+  final List<String> selected = new ArrayList<>();
+  final List<String> typed = new ArrayList<>();
   long generationBump;
 
   TestDriver(BrowserDriver inner) {
@@ -50,16 +55,21 @@ final class TestDriver implements BrowserDriver {
     if (throwOnType) {
       throw new BrowserException("could not type " + text);
     }
+    typed.add(text);
     inner.type(id, text);
   }
 
   @Override
   public void select(String id, String option) {
-    inner.select(id, option);
+    selected.add(option);
+    if (!ignoreSelect) {
+      inner.select(id, option);
+    }
   }
 
   @Override
   public void navigate(String url) {
+    onNavigate.run();
     if (!ignoreNavigate) {
       inner.navigate(url);
     }

@@ -69,7 +69,10 @@ public final class CommitChecks {
    */
   public static List<String> pullRequest(String title, String body, TestResult tests) {
     var problems = new ArrayList<String>();
-    subject(title == null ? "" : title, "title", problems);
+    String head = title == null ? "" : title;
+    subject(head, "title", problems);
+    hidden(head, problems);
+    claim(head, tests, problems);
     if (body == null || body.isBlank()) {
       problems.add("the description is empty");
       return problems;
@@ -92,10 +95,20 @@ public final class CommitChecks {
     }
   }
 
-  private static void text(String text, TestResult tests, List<String> problems) {
+  private static void hidden(String text, List<String> problems) {
     if (BAD.matcher(text).find()) {
       problems.add("it holds a control or invisible character");
     }
+  }
+
+  private static void claim(String text, TestResult tests, List<String> problems) {
+    if (!tests.passed() && CLAIM.matcher(text).find()) {
+      problems.add("it says the tests pass, but the real run failed");
+    }
+  }
+
+  private static void text(String text, TestResult tests, List<String> problems) {
+    hidden(text, problems);
     boolean named = text.contains(tests.evidence());
     if (!named) {
       problems.add("it must contain this line exactly: " + tests.evidence());
@@ -105,8 +118,6 @@ public final class CommitChecks {
     if (named && rest.contains(TestResult.COMMAND)) {
       problems.add("it holds a second test result line; only the real run may be named");
     }
-    if (!tests.passed() && CLAIM.matcher(rest).find()) {
-      problems.add("it says the tests pass, but the real run failed");
-    }
+    claim(rest, tests, problems);
   }
 }

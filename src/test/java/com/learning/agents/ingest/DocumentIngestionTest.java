@@ -79,6 +79,21 @@ class DocumentIngestionTest {
   }
 
   @Test
+  void fileThatExhaustsMemoryDoesNotEndTheBatch() throws IOException {
+    write("a.html", "<p>x</p>");
+    write("b.md", "# B\nThe second file is still read.");
+    var pipeline = pipeline();
+    pipeline.extractWith(
+        Kind.HTML,
+        (name, bytes, limits) -> {
+          throw new OutOfMemoryError("test");
+        });
+    var result = pipeline.ingest(dir);
+    assertFalse(result.entry("a.html").orElseThrow().indexed());
+    assertTrue(result.entry("b.md").orElseThrow().indexed());
+  }
+
+  @Test
   void anIdenticalFileIsAnExactDuplicate() throws IOException {
     write("a.md", "# A\nThe same words in the same order for both files.");
     write("b.md", "# A\nthe SAME words, in the same order -- for both files!");

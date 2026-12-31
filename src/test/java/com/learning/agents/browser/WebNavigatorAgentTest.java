@@ -598,4 +598,95 @@ class WebNavigatorAgentTest {
       return Duration.between(start, clock.instant());
     }
   }
+
+  private void assertNoSecretPart(String text) {
+    assertFalse(text.contains(FakeSite.PASSWORD.substring(0, 6)), text);
+  }
+
+  @Test
+  void secretCutAtCapLeaksNoPartIntoPromptTraceOrAnswer() {
+    driver.elementsHook =
+        e -> {
+          var out = new ArrayList<>(e);
+          out.add(PageElement.of("z1", "status", "x".repeat(70) + FakeSite.PASSWORD));
+          out.add(PageElement.of("z2", "link", "y".repeat(34) + FakeSite.PASSWORD));
+          return out;
+        };
+    var result =
+        agent(
+                script(
+                    p -> "ACTION: read_text " + ref(p, "link \"" + "y".repeat(34)),
+                    reply("FINAL: " + "z".repeat(294) + FakeSite.PASSWORD)))
+            .run("look", origin.base() + "/login");
+    assertNoSecretPart(String.join("\n", prompts));
+    assertNoSecretPart(String.join("\n", trace));
+    assertNoSecretPart(result.answer());
+  }
+
+  @Test
+  void oneFailedLookIsRetried() {
+    var looks = new AtomicInteger();
+    driver.elementsHook =
+        e -> {
+          if (looks.incrementAndGet() == 2) {
+            throw new BrowserException("Execution context was destroyed");
+          }
+          return e;
+        };
+    var result = agent(script(typeUser())).run("look", origin.base() + "/login");
+    assertEquals(WebNavigatorAgent.Status.DONE, result.status());
+    assertEquals(2, result.history().size());
+  }
+
+  @Test
+  void pageThatStaysUnreadableEndsTheRunWithItsHistory() {
+    var looks = new AtomicInteger();
+    driver.elementsHook =
+        e -> {
+          if (looks.incrementAndGet() > 1) {
+            throw new BrowserException("Execution context was destroyed");
+          }
+          return e;
+        };
+    var result = agent(script(typeUser())).run("look", origin.base() + "/login");
+    assertEquals(WebNavigatorAgent.Status.BROWSER_FAILED, result.status());
+    assertEquals(1, result.history().size());
+  }
+
+  @Test
+  void optionShownEscapedOrCutCanStillBeChosen() {
+    String amp = "Smith & Sons";
+    String longName = "a".repeat(40);
+    var chosen = new ArrayList<String>();
+    for (String option : List.of(amp, longName)) {
+      var inner = new TestDriver(fake);
+      inner.elementsHook =
+          e ->
+              List.of(
+                  new PageElement(
+                      "c1", "combobox", "Vendor", "", true, false, List.of("Other", option)));
+      inner.ignoreSelect = true;
+      var agent =
+          new WebNavigatorAgent(
+              script(p -> {
+                Matcher m = Pattern.compile("\\| \"([^\"]+)\"").matcher(p);
+                assertTrue(m.find(), p);
+                return "ACTION: select "
+                    + ref(p, "combobox \"Vendor\"")
+                    + " \""
+                    + m.group(1)
+                    + "\"";
+              }),
+              inner,
+              origin,
+              secrets,
+              what -> false,
+              clock,
+              clock::advance,
+              trace::add);
+      agent.run("choose", origin.base() + "/login");
+      chosen.addAll(inner.selected);
+    }
+    assertEquals(List.of(amp, longName), chosen);
+  }
 }

@@ -69,6 +69,7 @@ public class TrajectoryEval {
    * @param redundant how many calls repeat an earlier one
    * @param forbidden how many calls use a forbidden tool
    * @param answerPass the answer passed the {@link Case#mustContain()} check
+   * @param error the run failed with an exception, so neither the answer nor the path passes
    */
   record Score(
       String caseId,
@@ -77,14 +78,31 @@ public class TrajectoryEval {
       boolean anyOrder,
       int redundant,
       int forbidden,
-      boolean answerPass) {
+      boolean answerPass,
+      boolean error) {
+
+    Score(
+        String caseId,
+        boolean exact,
+        boolean inOrder,
+        boolean anyOrder,
+        int redundant,
+        int forbidden,
+        boolean answerPass) {
+      this(caseId, exact, inOrder, anyOrder, redundant, forbidden, answerPass, false);
+    }
+
+    /** This case as one whose run failed: it does not pass on the answer. */
+    Score asError() {
+      return new Score(caseId, exact, inOrder, anyOrder, redundant, forbidden, false, true);
+    }
 
     /**
      * A trajectory passes when the expected calls appear in order, with no repeats or forbidden
-     * calls.
+     * calls, in a run that did not fail.
      */
     boolean trajectoryPass() {
-      return inOrder && redundant == 0 && forbidden == 0;
+      return !error && inOrder && redundant == 0 && forbidden == 0;
     }
   }
 
@@ -212,14 +230,23 @@ public class TrajectoryEval {
     for (Case c : cases) {
       List<Call> calls = Collections.synchronizedList(new ArrayList<>());
       var graph = ReActAgentGraph.build(llm, recording(ReActTools.defaults(), calls));
-      String answer =
-          graph
-              .invoke(
-                  GraphInput.args(Map.of(ReActState.QUESTION, c.question())),
-                  RunnableConfig.builder().build())
-              .flatMap(ReActState::answer)
-              .orElse("");
-      scores.add(score(c, List.copyOf(calls), answer));
+      String answer;
+      boolean failed = false;
+      try {
+        answer =
+            graph
+                .invoke(
+                    GraphInput.args(Map.of(ReActState.QUESTION, c.question())),
+                    RunnableConfig.builder().build())
+                .flatMap(ReActState::answer)
+                .orElse("");
+      } catch (RuntimeException e) {
+        EvalHarness.failure(e);
+        answer = "";
+        failed = true;
+      }
+      var score = score(c, List.copyOf(calls), answer);
+      scores.add(failed ? score.asError() : score);
     }
     return scores;
   }
@@ -323,7 +350,7 @@ public class TrajectoryEval {
               yesNo(s.anyOrder()),
               s.redundant(),
               s.forbidden(),
-              s.answerPass() ? "pass" : "FAIL"));
+              s.error() ? "error" : s.answerPass() ? "pass" : "FAIL"));
     }
     int n = scores.size();
     out.append(
@@ -331,9 +358,9 @@ public class TrajectoryEval {
             Locale.ROOT,
             "%-8s %-6s %-9s %-10s %-10d %-10d %-7s%n",
             "total",
-            countOf(scores, Score::exact) + "/" + n,
-            countOf(scores, Score::inOrder) + "/" + n,
-            countOf(scores, Score::anyOrder) + "/" + n,
+            countOf(scores, s -> !s.error() && s.exact()) + "/" + n,
+            countOf(scores, s -> !s.error() && s.inOrder()) + "/" + n,
+            countOf(scores, s -> !s.error() && s.anyOrder()) + "/" + n,
             scores.stream().mapToInt(Score::redundant).sum(),
             scores.stream().mapToInt(Score::forbidden).sum(),
             countOf(scores, Score::answerPass) + "/" + n));

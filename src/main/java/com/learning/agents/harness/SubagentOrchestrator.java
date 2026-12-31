@@ -48,7 +48,7 @@ import java.util.function.Function;
  * fenced, because a definition is untrusted text) and the transcript. It replies with one {@code
  * SPAWN:}, {@code SPAWN_ALL:} or {@code FINAL:} (see {@link SpawnReply}). Only a subagent's final
  * summary comes back, cleaned, cut to {@value #SUMMARY_CHARS} chars and escaped: its tool calls,
- * tool results and replies never reach the lead's prompt, the run tree or the events.
+ * tool results and replies never reach the lead's prompt or the run tree.
  *
  * <p><b>What the code enforces, whatever a model says.</b>
  *
@@ -62,7 +62,8 @@ import java.util.function.Function;
  *   <li><b>Budgets.</b> Each subagent has its own turn budget ({@code max_turns}, at most {@value
  *       AgentDefinition#HARD_MAX_TURNS}): the call after the last one is refused before it reaches
  *       the model. Each run has a timeout; at most {@value #MAX_RUNS} subagent runs and {@value
- *       #MAX_MAIN_TURNS} lead turns per task, and at most {@value #MAX_PARALLEL} subagents at once.
+ *       #MAX_MAIN_TURNS} lead turns per task, and at most {@value #MAX_PARALLEL} subagents started
+ *       at once; a timed-out run that ignores its interrupt may still be running beside the next.
  *   <li><b>Parallel, in order.</b> The runs of a {@code SPAWN_ALL:} run at the same time on virtual
  *       threads; the results are put in the order of the request, not of completion. A subagent
  *       that fails or times out is reported (outcome and a fixed message) and the others still
@@ -80,7 +81,7 @@ import java.util.function.Function;
  */
 public final class SubagentOrchestrator {
 
-  /** The most subagents running at once (and in one {@code SPAWN_ALL:}). */
+  /** The most subagents started at once (and in one {@code SPAWN_ALL:}). */
   public static final int MAX_PARALLEL = SpawnReply.MAX_ITEMS;
 
   /** The most subagent runs, refused ones included, for one task. */
@@ -751,6 +752,6 @@ public final class SubagentOrchestrator {
     System.out.println();
     System.out.println("Lead's answer: " + PermissionModes.clean(r.answer(), 120));
     System.out.println("Final diff of the workspace:");
-    demo.finalDiff().lines().forEach(l -> System.out.println("  " + l));
+    demo.finalDiff().lines().forEach(l -> System.out.println("  " + SandboxedWorkspace.plain(l)));
   }
 }

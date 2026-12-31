@@ -3,12 +3,15 @@ package com.learning.agents.eval;
 import com.learning.agents.llm.HashingEmbeddingModel;
 import com.learning.agents.llm.LlmProvider;
 import com.learning.agents.llm.PromptText;
+import com.learning.agents.llm.Sha256;
 import com.learning.agents.ops.RecordReplayLlm;
 import dev.langchain4j.data.embedding.Embedding;
 import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -16,15 +19,14 @@ import java.nio.file.LinkOption;
 import java.nio.file.Path;
 import java.nio.file.SimpleFileVisitor;
 import java.nio.file.attribute.BasicFileAttributes;
-import java.security.MessageDigest;
-import java.security.NoSuchAlgorithmException;
 import java.text.Normalizer;
 import java.util.ArrayList;
+import java.util.BitSet;
 import java.util.Comparator;
 import java.util.HashMap;
 import java.util.HashSet;
-import java.util.HexFormat;
 import java.util.LinkedHashMap;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
@@ -34,6 +36,7 @@ import java.util.TreeMap;
 import java.util.TreeSet;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Collectors;
 
 /**
  * Contamination checks (chapter 125): finds test cases that leaked into the system under test. A
@@ -158,9 +161,11 @@ public final class ContaminationCheck {
   private static final int EXCERPT_NAME = 60;
   private static final Pattern CANARY_SHAPE = Pattern.compile("CANARY-[0-9a-f]{16}");
   private static final Pattern ID_SHAPE = Pattern.compile("[\\p{L}\\p{N}_-]+");
-  private static final Pattern WHITESPACE = Pattern.compile("\\s+");
+  private static final double TIE_MARGIN = 1e-6;
+  private static final Pattern WHITESPACE = Pattern.compile("[\\s\\p{Z}\\x85]+");
+  private static final Pattern FORMAT = Pattern.compile("\\p{Cf}");
   private static final Pattern PUNCTUATION = Pattern.compile("[\\p{P}\\p{S}]");
-  private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}]");
+  private static final Pattern CONTROL = Pattern.compile("[\\p{Cc}\\p{Cf}\\p{Zl}\\p{Zp}]");
 
   private ContaminationCheck() {}
 
@@ -290,14 +295,7 @@ public final class ContaminationCheck {
 
   /** The canary string for a case id under a seed. */
   public static String canary(long seed, String caseId) {
-    try {
-      var digest =
-          MessageDigest.getInstance("SHA-256")
-              .digest((seed + ":" + caseId).getBytes(StandardCharsets.UTF_8));
-      return CANARY_PREFIX + HexFormat.of().formatHex(digest).substring(0, CANARY_HEX);
-    } catch (NoSuchAlgorithmException e) {
-      throw new IllegalStateException("every JDK has SHA-256", e);
-    }
+    return CANARY_PREFIX + Sha256.hex(seed + ":" + caseId).substring(0, CANARY_HEX);
   }
 
   // ---------------------------------------------------------------- scanning
@@ -332,8 +330,9 @@ public final class ContaminationCheck {
     var hits = new ArrayList<Hit>();
     hits.addAll(exactHits(cases, targets));
     var index = new GramIndex(cases);
-    hits.addAll(overlapHits(index, targets, groups));
-    var embedded = embeddingHits(cases, targets, embeddings, threshold);
+    var overlap = overlapHits(index, targets, groups);
+    hits.addAll(overlap);
+    var embedded = embeddingHits(cases, targets, embeddings, threshold, index, overlap);
     hits.addAll(embedded.hits());
     hits.sort(
         Comparator.comparing(Hit::detector)
@@ -422,12 +421,14 @@ public final class ContaminationCheck {
   }
 
   /**
-   * Lower-cases (root locale), applies NFKC, strips punctuation and symbols, collapses whitespace
-   * and returns the words. Linear in the text length.
+   * Lower-cases (root locale), applies NFKC, removes format characters such as the zero-width
+   * space, turns punctuation and symbols into spaces, so that compact JSON or CSV does not glue
+   * words together, and returns the words between Unicode white space and separators. Linear in the
+   * text length.
    */
   static List<String> words(String text) {
     var folded = Normalizer.normalize(text, Normalizer.Form.NFKC).toLowerCase(Locale.ROOT);
-    var stripped = PUNCTUATION.matcher(folded).replaceAll("");
+    var stripped = PUNCTUATION.matcher(FORMAT.matcher(folded).replaceAll("")).replaceAll(" ");
     var words = new ArrayList<String>();
     WHITESPACE.splitAsStream(stripped.strip()).filter(w -> !w.isEmpty()).forEach(words::add);
     return words;
@@ -494,6 +495,19 @@ public final class ContaminationCheck {
     /** Returns whether a whole question or expected text of the case is in the padded target. */
     boolean wholeTextIn(String caseId, String paddedTarget) {
       return tellingTexts.getOrDefault(caseId, List.of()).stream().anyMatch(paddedTarget::contains);
+    }
+
+    /** For each case with an indexed word run in {@code words}, the positions its runs cover. */
+    Map<String, BitSet> coveredWords(List<String> words) {
+      var covered = new HashMap<String, BitSet>();
+      byLength.forEach((length, grams) -> {
+        for (int i = 0; i + length <= words.size(); i++) {
+          for (var id : grams.getOrDefault(join(words, i, length), List.of())) {
+            covered.computeIfAbsent(id, k -> new BitSet()).set(i, i + length);
+          }
+        }
+      });
+      return covered;
     }
 
     int boilerplate() {
@@ -574,8 +588,16 @@ public final class ContaminationCheck {
 
   private record Embedded(List<Hit> hits, int passages, int cutTargets) {}
 
+  /** The cases one passage ties, and the passage's words: {@code length} from {@code start}. */
+  private record Tie(Set<String> tied, int start, int length) {}
+
   private static Embedded embeddingHits(
-      List<TestCase> cases, List<ScanTarget> targets, EmbeddingModel model, double threshold) {
+      List<TestCase> cases,
+      List<ScanTarget> targets,
+      EmbeddingModel model,
+      double threshold,
+      GramIndex index,
+      List<Hit> overlap) {
     if (cases.isEmpty() || targets.isEmpty()) {
       return new Embedded(List.of(), 0, 0);
     }
@@ -604,6 +626,7 @@ public final class ContaminationCheck {
     for (var target : targets) {
       var words = words(target.text());
       var best = new LinkedHashMap<String, Hit>();
+      var ties = new ArrayList<Tie>();
       int count = 0;
       for (int start = 0; start < words.size(); start += PASSAGE_STRIDE) {
         if (count == MAX_PASSAGES) {
@@ -613,32 +636,69 @@ public final class ContaminationCheck {
         int length = Math.min(PASSAGE_WORDS, words.size() - start);
         var vector = unit(embed(model, join(words, start, length)));
         count++;
-        int bestAt = -1;
+        var scores = new double[caseVectors.size()];
         double bestScore = -1;
-        for (int i = 0; i < caseVectors.size(); i++) {
-          double score = (dot(vector, caseVectors.get(i)) + 1) / 2;
-          if (score > bestScore) {
-            bestScore = score;
-            bestAt = i;
-          }
+        for (int i = 0; i < scores.length; i++) {
+          scores[i] = (dot(vector, caseVectors.get(i)) + 1) / 2;
+          bestScore = Math.max(bestScore, scores[i]);
         }
-        if (bestAt >= 0 && bestScore >= threshold) {
-          var id = caseIds.get(bestAt);
-          final double finalScore = bestScore;
-          final int size = length;
+        // Every case that ties with the best: a regression twin must not hide a frozen case.
+        var tied = new LinkedHashSet<String>();
+        for (int i = 0; i < scores.length; i++) {
+          if (scores[i] < threshold || scores[i] < bestScore - TIE_MARGIN) {
+            continue;
+          }
+          var id = caseIds.get(i);
+          tied.add(id);
           best.merge(
               id,
-              new Hit(Detector.EMBEDDING, target.kind(), target.name(), id, size, finalScore, ""),
+              new Hit(Detector.EMBEDDING, target.kind(), target.name(), id, length, scores[i], ""),
               (old, now) -> now.score() > old.score() ? now : old);
         }
+        ties.add(new Tie(tied, start, length));
         if (start + PASSAGE_WORDS >= words.size()) {
           break;
         }
       }
       passages += count;
-      hits.addAll(best.values());
+      var byWords =
+          overlap.stream()
+              .filter(h -> h.kind() == target.kind() && h.targetName().equals(target.name()))
+              .map(Hit::caseId)
+              .collect(Collectors.toSet());
+      var covered = index.coveredWords(words);
+      for (var hit : best.values()) {
+        if (!settledByWords(hit, ties, byWords, covered)) {
+          hits.add(hit);
+        }
+      }
     }
     return new Embedded(hits, passages, cut);
+  }
+
+  /**
+   * Whether the word runs settle a tie against this case: the runs do not name it, and every
+   * passage that does name it is mostly (more than half of its words) a word-for-word copy of cases
+   * it also ties and the runs named, as between two questions of one template that differ by an
+   * order number. A run elsewhere in the target says nothing about the passage, so then every tied
+   * case is reported.
+   */
+  private static boolean settledByWords(
+      Hit hit, List<Tie> ties, Set<String> byWords, Map<String, BitSet> covered) {
+    return !byWords.contains(hit.caseId())
+        && ties.stream()
+            .filter(tie -> tie.tied().contains(hit.caseId()))
+            .allMatch(tie -> mostlyCopied(tie, byWords, covered));
+  }
+
+  private static boolean mostlyCopied(Tie tie, Set<String> byWords, Map<String, BitSet> covered) {
+    var copied = new BitSet();
+    for (var id : tie.tied()) {
+      if (byWords.contains(id) && covered.containsKey(id)) {
+        copied.or(covered.get(id));
+      }
+    }
+    return 2 * copied.get(tie.start(), tie.start() + tie.length()).cardinality() > tie.length();
   }
 
   private static float[] embed(EmbeddingModel model, String text) {
@@ -796,8 +856,9 @@ public final class ContaminationCheck {
    * Reads the {@code .md} and {@code .txt} files under {@code root} as targets of one kind. The
    * root is resolved to its real path; symbolic links (files and directories) are not followed; a
    * file whose real path is outside the root is skipped; a file over {@value #MAX_FILE_BYTES} bytes
-   * is skipped; after {@value #MAX_FILES} files the rest are skipped. Skipped files are counted,
-   * never silent. A missing root gives no targets and no error.
+   * is skipped; after {@value #MAX_FILES} files the rest are skipped. A file that is not UTF-8 text
+   * is skipped. Skipped {@code .md} and {@code .txt} files are counted; other files are not looked
+   * at. A missing root gives no targets and no error.
    */
   public static Loaded loadDirectory(Kind kind, Path root) throws IOException {
     if (!Files.isDirectory(root)) {
@@ -867,7 +928,20 @@ public final class ContaminationCheck {
     if (!file.toRealPath().startsWith(real)) {
       return null;
     }
-    var text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+    String text;
+    try {
+      // Strict: a UTF-16 or binary file must be counted as skipped, not scanned as garbage.
+      text =
+          StandardCharsets.UTF_8
+              .newDecoder()
+              .decode(ByteBuffer.wrap(Files.readAllBytes(file)))
+              .toString();
+    } catch (CharacterCodingException e) {
+      return null;
+    }
+    if (text.indexOf(0) >= 0) {
+      return null;
+    }
     if (kind == Kind.CASSETTE) {
       text = text.replace("\\n", " ").replace("\\t", " ").replace("\\r", " ").replace("\\\"", "\"");
     }
@@ -885,7 +959,14 @@ public final class ContaminationCheck {
     var frozen = TestSetDesign.frozenSet().cases();
     var other = Map.of("regression", TestSetDesign.regressionSet().cases());
     var embeddings = LlmProvider.resolveEmbeddings(new HashingEmbeddingModel());
-    var clean = cleanTargets();
+    List<ScanTarget> clean;
+    try {
+      clean = cleanTargets();
+    } catch (IllegalStateException e) {
+      System.out.println("Contamination check: " + e.getMessage() + ": exit 2");
+      System.exit(EXIT_BAD_INPUT);
+      return;
+    }
     System.out.println("== Real targets, read only ==");
     final int cleanCode = run(frozen, other, clean, embeddings, System.out);
     var stamped = stampCanaries(frozen, SEED);
@@ -927,10 +1008,20 @@ public final class ContaminationCheck {
     }
   }
 
+  /** Loads a folder the demo relies on: a missing one or a skipped file must not read as clean. */
+  static List<ScanTarget> loadAll(Kind kind, Path root) throws IOException {
+    var loaded = loadDirectory(kind, root);
+    if (loaded.targets().isEmpty() || loaded.skipped() > 0) {
+      throw new IllegalStateException(
+          "cannot check " + root + ": missing, empty or " + loaded.skipped() + " files skipped");
+    }
+    return loaded.targets();
+  }
+
   private static List<ScanTarget> cleanTargets() throws IOException {
     var targets = new ArrayList<ScanTarget>();
-    targets.addAll(loadDirectory(Kind.SKILL, Path.of("src/main/resources/skills")).targets());
-    targets.addAll(loadDirectory(Kind.CORPUS, Path.of("src/main/resources/corpus")).targets());
+    targets.addAll(loadAll(Kind.SKILL, Path.of("src/main/resources/skills")));
+    targets.addAll(loadAll(Kind.CORPUS, Path.of("src/main/resources/corpus")));
     targets.add(
         new ScanTarget(
             Kind.PROMPT,

@@ -240,6 +240,25 @@ public final class GitTools {
         : content.substring(0, MAX_READ_CHARS) + "\n[cut at " + MAX_READ_CHARS + " chars]";
   }
 
+  /** The refusal of {@link #readWhole} for a file over the cap. */
+  public static final String TOO_LARGE = "refused: the file is too large to rewrite whole";
+
+  /**
+   * Reads a file that will be written back whole. A file over {@value #MAX_READ_CHARS} characters
+   * is refused ({@link #TOO_LARGE}) instead of cut, so its unseen tail cannot be deleted.
+   */
+  public Result readWhole(String path) {
+    try {
+      checkPath(path);
+      String content = workspace.read(path);
+      return content.length() <= MAX_READ_CHARS
+          ? new Result(true, content)
+          : new Result(false, TOO_LARGE);
+    } catch (Refused | SandboxedWorkspace.Refusal e) {
+      return new Result(false, "refused: " + e.getMessage());
+    }
+  }
+
   private String write(String path, String content) {
     checkPath(path);
     return workspace.write(path, content);

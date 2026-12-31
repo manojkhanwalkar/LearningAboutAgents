@@ -40,8 +40,9 @@ visible: every step is typed as code, LLM, human or wait, in its Javadoc and in 
   carries an idempotency key built from the hire's email, so a retry or a rerun after a crash creates nothing twice.
   Bodies are written with their fields in a fixed order: `Map.of` iterates differently in each JVM, and a service
   refuses a known key sent with a different body.
-  A `5xx` or network error is retried with full-jitter backoff, at most `CODE_ATTEMPTS = 3`; a `4xx` stops at once. A
-  step that runs out of attempts **stops the process** with its reason (`stopped: create_accounts failed: ...`).
+  A `5xx` or network error is retried with full-jitter backoff, at most `CODE_ATTEMPTS = 3`; a `429` is retried after
+  its `Retry-After` (up to 60 s); any other `4xx` stops at once. A step that runs out of attempts, or a service that
+  answers without an id, **stops the process** with its reason (`stopped: create_accounts failed: ...`).
 - **The wait and its deadline.** Each tick resumes `await_laptop`, which asks the warehouse whether the laptop shipped.
   At `LAPTOP_DEADLINE = 3 days` after the order, and not a minute before, it escalates to IT, once: the LLM drafts the
   message (a template if the draft is empty or the call fails), cut to the task tracker's 200-character title limit,
@@ -159,8 +160,14 @@ recovery (another carrier), chosen from a list the code allows.
 - **A step that may have happened.** A timeout, a dropped connection, a 5xx other than 503 or a reply that cannot be
   read does not prove the step failed: the charge may have gone through. The step is logged `UNKNOWN`, the saga tries
   no other option (that could book twice) and compensates; compensation first replays the step with the same key, so
-  the service returns the first outcome (or does it now), and then undoes it. If the outcome stays unknown after three
-  attempts, the saga stops in `NEEDS_ATTENTION` with the step as an open item.
+  the service returns the first outcome (or does it now), and then undoes it. A replay that is turned away before the
+  service looks at its key (401, 403, 408, 425, 429, 503, or a key reused with another body) proves nothing about the
+  first run, so it is retried too; only the service's own answer (404, 409, 400 ...) says the step did not happen.
+  The same holds for a step rerun after a crash. If the outcome stays unknown after three attempts, the saga stops in
+  `NEEDS_ATTENTION` with the step as an open item. The request bodies keep their field order, so a rerun by a new
+  process sends the same body under the same key. A step with no undo (the confirmation email) is replayed at once
+  instead: if that answers, the saga carries on, and if it still cannot be told, the compensated saga lists it as an
+  open item.
 - **Bounded recovery by the agent.** When a step with options fails, the model sees the step, the allowed options, what
   was tried and the failure message (flattened to one line, escaped, cut to 200 characters, fenced) and replies `TRY: <option>` or `GIVE UP`. Code
   accepts only an untried option from the list; anything else is **refused** and logged. Each proposal, refused or not,
@@ -294,9 +301,11 @@ the structure that gives it meaning (pages, headings, tables, thread order) and 
   the input folder are read: a symbolic link, a directory or a name with a separator is refused, never followed. The
   file count, the size per file (checked before parsing, and the read stops one byte past the cap), the PDF page count
   and the extracted characters are all capped, and each cap shows up in the report instead of silently dropping data.
-  A PDF is a compression format too: before any page is read, its streams are inflated in small chunks and a file
-  whose streams decode to more than 64 MB is refused, so a 2 MB file cannot expand into gigabytes and minutes of
-  parsing (PDFBox's own decoder keeps the whole result in memory, so it cannot be the one to measure).
+  A PDF is a compression format too: its streams are inflated in small chunks, once from the raw bytes before the
+  parser runs (it decodes some streams while loading) and again before any page is read, and a file whose streams
+  decode to more than 64 MB is refused, as is one with a filter chain that cannot be measured (only Flate, with or
+  without an ASCII layer before it, can). Streams that claim to be images may decode to four times that. PDFBox's own decoder keeps the whole result in memory, so it cannot be the
+  one to measure. An extractor that still runs out of memory or stack refuses that one file, not the batch.
 - **One extractor per type** (`Extractor`, `ParsedDocument`). A PDF, an email, a Markdown file and an HTML page each have
   an extractor that returns sections (with page numbers), a table count, metadata (title, author, date) and issues.
 - **PDF** (`PdfExtractor`). Text is read page by page. A line among the first or last two lines of more than half the
@@ -312,10 +321,11 @@ the structure that gives it meaning (pages, headings, tables, thread order) and 
   difference between "scan" and "blank page" is whether the page holds an image.
 - **Email** (`EmailExtractor`). Headers are parsed (folded lines too); quoted lines, the "On ... wrote:" line, the
   signature after `-- ` and "Sent from my phone" are dropped. The subject minus `Re:` and `Fwd:` is the thread key, and
-  the thread's files are ordered by their `Date` header, not their file names.
+  the thread's files are ordered by their `Date` header, not their file names. At most 500 header lines are read; the
+  rest are skipped and reported.
 - **Markdown and HTML.** Markdown keeps its front matter and headings (a `#` inside a code fence is not a heading) and
   counts tables. HTML is read as text: tags are stripped, `script`, `style` and comments are dropped with their content
-  and links are never fetched.
+  and links are never fetched. A heading or title that never ends keeps its text and is reported.
 - **Where the LLM is used** (`classify`, `title`). Only where rules fail. A file whose type the name and content do not
   show goes to the model with an escaped, fenced, capped one-line excerpt, and its answer must be one of `EMAIL`,
   `MARKDOWN`, `HTML`, else the rules decide. A document with no title gets a model title, flattened and cut to 80
@@ -431,7 +441,7 @@ document and a hash and id for each chunk, and on each run do only the work the 
 - **All embedding happens before anything is changed.** If the model fails halfway the store and manifest stay as they
   were, and the next run repeats the work.
 - **Consistency check** (`check()`). Orphan chunks are in the store but not in the manifest; missing chunks are in the
-  manifest but not the store; documents missing from the index exist only in the source; documents missing from the
+  manifest but not the store, or stored with another text or hash (those are not served, and the next run repairs them); documents missing from the index exist only in the source; documents missing from the
   source are indexed but gone. Answers retrieve only chunks the manifest lists, so an orphan can never be served.
 - **Freshness** (`staleFor`). For each document whose source differs from the index, the time since a check first saw
   the difference, from an injected `Clock` (the tests advance a `ManualClock`; nothing sleeps).

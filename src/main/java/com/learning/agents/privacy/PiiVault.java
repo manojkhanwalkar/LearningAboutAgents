@@ -150,12 +150,19 @@ public final class PiiVault {
     return true;
   }
 
-  /** The canonical key of a value: letters lower-cased, separators dropped for numbers. */
+  /**
+   * The canonical key of a value: letters lower-cased; numbers folded as detection folds them (so
+   * other scripts' digits become ASCII) with separators dropped.
+   */
   private static String key(PiiRedaction.Type type, String raw) {
     String lower = raw.toLowerCase(Locale.ROOT).strip();
     return switch (type) {
       case EMAIL, PERSON, ADDRESS -> type + ":" + lower.replaceAll("\\s+", " ");
-      default -> type + ":" + lower.replaceAll("[^a-z0-9]", "");
+      default -> {
+        String folded = PiiRedaction.foldText(raw).toLowerCase(Locale.ROOT);
+        String compact = folded.replaceAll("[^a-z0-9]", "");
+        yield type + ":" + (compact.isEmpty() ? lower : compact);
+      }
     };
   }
 

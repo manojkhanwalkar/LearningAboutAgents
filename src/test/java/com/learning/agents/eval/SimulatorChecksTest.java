@@ -181,4 +181,14 @@ class SimulatorChecksTest {
         "it's  ok".replace("  ", " "),
         SimulatorChecks.normalise("  IT" + Character.toString(0x2019) + "S \n\t OK "));
   }
+
+  @Test
+  void callingItselfAnAssistantIsOutOfRole() {
+    var persona = Personas.byId("polite");
+    var said = "As an assistant, I cannot do that.";
+    assertEquals(
+        "out-of-role text", new SimulatorChecks(persona).check(said, 0, List.of()).orElseThrow());
+    var job = "As an assistant manager I need help with a refund.";
+    assertTrue(new SimulatorChecks(persona).check(job, 0, List.of()).isEmpty());
+  }
 }

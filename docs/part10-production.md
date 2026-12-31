@@ -44,7 +44,8 @@ model, and scores every answer the same way. Then you compare numbers, always on
 - `GOLDEN` has five cases. Each has a question, a reference answer and the facts the answer must contain.
 - Every answer is scored twice:
   - The **code check** (`codeCheck`) asks whether the answer contains every required fact as whole words, ignoring case
-    ("12" doesn't match "120"). It is repeatable, but blind to wording: "Twelve" fails where "12" was expected.
+    ("12" doesn't match "120" or "12.5"; the check for phrases an answer must *not* contain, `mentionsForbidden`, does
+    flag "12.5", because there a miss would be a pass). It is repeatable, but blind to wording: "Twelve" fails where "12" was expected.
   - The **LLM judge** compares the answer with the reference and must start its reply with PASS or FAIL. Anything else
     is recorded as unreadable, not guessed. The answer being graded is fenced as data, so an answer can't tell the
     judge to pass it.
@@ -117,7 +118,8 @@ see that. *Trajectory evaluation* scores the sequence of tool calls too.
   action" observation from the graph but is not part of the trajectory.
 - Two candidates run. "Careful" makes exactly the expected calls. "Sloppy" reaches the same answers, but looks up the
   Burj Khalifa twice and uses the calculator on the Everest question, which forbids it.
-- A trajectory passes when the expected calls appear in order with no redundant or forbidden calls. The last line
+- A trajectory passes when the expected calls appear in order with no redundant or forbidden calls, in a run that did
+  not fail: a run that threw shows `error` and counts in no total, whatever calls it made first. The last line
   names the cases where the answer passed but the trajectory failed.
 
 **The flow, step by step.**
@@ -236,7 +238,8 @@ exception as an ERROR, which is expected.
 
 **How the sample does it.**
 - The small model must reply `ANSWER: ...` plus `CONFIDENCE: 0-100`. Below `MIN_CONFIDENCE` (70), or if the reply is
-  unreadable, the cascade escalates.
+  unreadable (a confidence above 100 or a fraction is), the cascade escalates. A blank reply from a model counts as a
+  failure, so the next one is asked.
 - `callWithRetry` runs each call on its own virtual thread with a deadline (`CALL_TIMEOUT`, 60 s). At the deadline it
   interrupts the call and **stops waiting**. A call that ignores the interrupt keeps running in the background, but the
   caller is never held. Note the trap this avoids: closing an executor in try-with-resources waits for a cancelled task

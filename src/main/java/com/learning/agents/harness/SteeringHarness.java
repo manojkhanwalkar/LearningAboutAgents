@@ -10,6 +10,7 @@ import com.learning.agents.harness.core.Tool;
 import com.learning.agents.harness.core.Tool.Param;
 import com.learning.agents.harness.core.Tool.Tier;
 import com.learning.agents.llm.LlmProvider;
+import com.learning.agents.llm.PromptText;
 import com.learning.agents.llm.ScriptedLlm;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -224,12 +225,16 @@ public final class SteeringHarness {
 
   // ---- running and printing ------------------------------------------------------------------
 
-  /** Both runs of the scripted session. */
+  /**
+   * Both runs of the scripted session; {@code second} is {@code null} when the first run ended
+   * before the interrupt, so there was nothing to continue.
+   */
   record Session(
       SteeringLoop.Result first, SteeringLoop.Result second, List<String> calls, long endMs) {}
 
   /**
-   * Runs the scripted timeline: the first run until the interrupt, then a continuation.
+   * Runs the scripted timeline: the first run until the interrupt, then, if it did stop without
+   * finishing, a continuation.
    *
    * @param llm the model
    * @param listener receives every event of both runs
@@ -289,7 +294,10 @@ public final class SteeringHarness {
             });
     var first = loop.run(TASK, steering);
     person.interrupt();
-    var second = loop.continueRun(first, CONTINUE_INSTRUCTION, new Steering());
+    boolean unfinished =
+        first.stop() == SteeringLoop.Stop.INTERRUPTED
+            || first.stop() == SteeringLoop.Stop.PAUSE_TIMEOUT;
+    var second = unfinished ? loop.continueRun(first, CONTINUE_INSTRUCTION, new Steering()) : null;
     return new Session(first, second, List.copyOf(calls), clock.getAsLong());
   }
 
@@ -368,8 +376,21 @@ public final class SteeringHarness {
     System.out.println("what the tools were asked, in order:");
     session.calls().forEach(c -> System.out.println("  " + c));
     System.out.println();
-    summary("run 1 (interrupted)", session.first());
-    summary("run 2 (continued from the kept transcript)", session.second());
-    System.out.println("answer: " + session.second().answer());
+    report(session);
+  }
+
+  /** Prints the counters of the runs and the last answer, which is untrusted model text. */
+  static void report(Session session) {
+    var last = session.second();
+    if (last == null) {
+      last = session.first();
+      summary("run 1", last);
+      System.out.println(
+          "run 1 ended with " + last.stop() + " before the interrupt; nothing to continue");
+    } else {
+      summary("run 1 (interrupted)", session.first());
+      summary("run 2 (continued from the kept transcript)", last);
+    }
+    System.out.println("answer: " + PromptText.printable(last.answer(), 200));
   }
 }

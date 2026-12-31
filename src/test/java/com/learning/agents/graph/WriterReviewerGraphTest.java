@@ -1,6 +1,8 @@
 package com.learning.agents.graph;
 
 import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
@@ -47,5 +49,32 @@ class WriterReviewerGraphTest {
     // writer, reviewer, writer, reviewer: the repeated feedback line is logged both times.
     assertEquals(2 * WriterReviewerGraph.MAX_REVISIONS, result.log().size());
     assertEquals("reviewer: Needs more detail.", result.log().getLast());
+  }
+
+  @Test
+  void onlyPlainApprovalEndsTheLoop() {
+    for (String feedback :
+        new String[] {
+          "APPROVED",
+          "APPROVED.",
+          "**APPROVED**\nNice work",
+          "APPROVED. The paragraph is clear and accurate.",
+          "**APPROVED!** Good."
+        }) {
+      assertTrue(WriterReviewerGraph.isDone(reviewed(feedback)), feedback);
+    }
+    for (String feedback :
+        new String[] {
+          "Approved with changes: fix the date",
+          "NOT APPROVED",
+          "APPROVED. But fix the date.",
+          "Approved, once the date is fixed."
+        }) {
+      assertFalse(WriterReviewerGraph.isDone(reviewed(feedback)), feedback);
+    }
+  }
+
+  private static WriterState reviewed(String feedback) {
+    return new WriterState(Map.of(WriterState.FEEDBACK, feedback));
   }
 }

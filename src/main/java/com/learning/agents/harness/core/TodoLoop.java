@@ -51,8 +51,9 @@ import java.util.function.Function;
  *
  * <p><b>Privacy and threads.</b> The loop never logs prompts, replies, arguments, results or item
  * text; the turn log holds names, numbers and enum values. The thread's interrupt flag is read at
- * the start of each turn on the caller's thread: if set the run stops with {@link
- * StopReason#INTERRUPTED} and the flag stays set. An instance keeps no state between runs.
+ * the start of each turn and before a workspace tool runs, on the caller's thread: if set the tool
+ * is not run, the run stops with {@link StopReason#INTERRUPTED} and the flag stays set. An instance
+ * keeps no state between runs.
  */
 public final class TodoLoop {
 
@@ -65,13 +66,14 @@ public final class TodoLoop {
   /** The name of the built-in tool. */
   public static final String TODO_TOOL = "todo_write";
 
-  /** A reply is cut to this many chars before it is parsed. */
+  /**
+   * A longer reply is rejected without being parsed; the transcript keeps its first chars, this
+   * many.
+   */
   public static final int MAX_REPLY_CHARS = AgentLoop.MAX_REPLY_CHARS;
 
   /** A tool's result is cut to this many chars before the model sees it. */
   public static final int MAX_RESULT_CHARS = AgentLoop.MAX_RESULT_CHARS;
-
-  private static final int MAX_TODO_STRING = 400;
 
   private static final ObjectMapper MAPPER =
       new ObjectMapper(
@@ -80,7 +82,7 @@ public final class TodoLoop {
                   .streamReadConstraints(
                       StreamReadConstraints.builder()
                           .maxNestingDepth(4)
-                          .maxStringLength(MAX_TODO_STRING)
+                          .maxStringLength(MAX_TODO_ARGS_CHARS)
                           .build())
                   .build())
           .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -125,7 +127,9 @@ public final class TodoLoop {
     /** The turn produced the final answer. */
     FINAL,
     /** The token budget refused the model call ({@link ObservedLlm}); the run stops. */
-    BUDGET
+    BUDGET,
+    /** An interrupt arrived before the tool; it was not run and the run stops. */
+    INTERRUPTED
   }
 
   /**
@@ -255,12 +259,12 @@ public final class TodoLoop {
         return Optional.of(StopReason.TOKEN_BUDGET);
       }
       modelCalls++;
-      reply = PromptText.truncate(reply == null ? "" : reply, MAX_REPLY_CHARS);
-      history.add(new Message(Role.ASSISTANT, reply));
+      String raw = reply == null ? "" : reply;
+      history.add(new Message(Role.ASSISTANT, PromptText.truncate(raw, MAX_REPLY_CHARS)));
       String tool = "";
       TurnOutcome outcome;
       Optional<StopReason> stop = Optional.empty();
-      switch (ReplyParser.parse(reply)) {
+      switch (ReplyParser.parseWhole(raw, MAX_REPLY_CHARS)) {
         case ReplyParser.Final f -> {
           answer = f.answer();
           outcome = TurnOutcome.FINAL;
@@ -294,6 +298,9 @@ public final class TodoLoop {
       Tool.Validated validated = tool.validate(call.argsText());
       if (!validated.ok()) {
         return rejectReply(TurnOutcome.INVALID_ARGS, validated.error());
+      }
+      if (Thread.currentThread().isInterrupted()) {
+        return TurnOutcome.INTERRUPTED; // the loop stops before the next turn
       }
       toolRuns++;
       TurnOutcome outcome = TurnOutcome.TOOL_OK;

@@ -12,6 +12,7 @@ import com.learning.agents.rag.RagEvaluator.Chunk;
 import com.learning.agents.rag.RagEvaluator.RagResult;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.Set;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
@@ -484,5 +485,114 @@ class RagEvaluatorTest {
     assertFalse(counting.isGrounded("q", new RagResult(many, chunks, List.of())));
     assertFalse(counting.isGrounded("q", new RagResult(longSentence, chunks, List.of())));
     assertTrue(calls.isEmpty(), "capped answers are refused without a judge call");
+  }
+
+  @Test
+  void failingCaseLosesOnlyItself() throws Exception {
+    var evaluator =
+        new RagEvaluator(p -> {
+          if (p.contains("boom")) {
+            throw new IllegalStateException("judge down");
+          }
+          return "SCORE: 2\nREASON: ok";
+        });
+    var result = new RagResult("Yes it is so [a].", List.of(chunk("a")), List.of("a"));
+    var cases = List.of(new Case("fine", List.of("a")), new Case("boom", List.of("a")));
+
+    var report = evaluator.evaluate("p", fixed(result), cases);
+
+    assertEquals(2, report.cases().size());
+    assertEquals("IllegalStateException", report.cases().get(1).failure());
+    assertNull(report.cases().getFirst().failure());
+    assertEquals(1.0, report.meanRecall());
+    assertEquals(1.0, report.mean(RagEvaluator.CaseReport::groundedness));
+    assertEquals(1, report.answered());
+    assertEquals(1, report.scored());
+    var bytes = new java.io.ByteArrayOutputStream();
+    var old = System.out;
+    System.setOut(new java.io.PrintStream(bytes, true, java.nio.charset.StandardCharsets.UTF_8));
+    try {
+      RagEvaluator.print(report);
+    } finally {
+      System.setOut(old);
+    }
+    String out = bytes.toString(java.nio.charset.StandardCharsets.UTF_8);
+    assertTrue(out.contains("FAILED (IllegalStateException)"), out);
+    assertTrue(out.contains("scored 1 of 2 cases"), out);
+  }
+
+  @Test
+  void anInterruptedEvaluationIsNotSwallowed() {
+    var evaluator = new RagEvaluator(p -> "SCORE: 2");
+    Function<String, RagResult> interrupted =
+        q -> {
+          Thread.currentThread().interrupt();
+          throw new IllegalStateException("cancelled");
+        };
+    try {
+      org.junit.jupiter.api.Assertions.assertThrows(
+          IllegalStateException.class,
+          () -> evaluator.evaluate("p", interrupted, List.of(new Case("q", List.of()))));
+    } finally {
+      Thread.interrupted();
+    }
+  }
+
+  @Test
+  void bracketedWordsAreNotCitations() {
+    var allowed = Set.of("p-leave");
+    for (String text :
+        List.of(
+            "Employees [but not contractors] get 25 days [p-leave].",
+            "See [the leave policy](https://x/y) [p-leave].",
+            "See [policy](https://x/y) [p-leave].")) {
+      assertEquals(new RagEvaluator.Filtered(text, 0), RagEvaluator.keepCitations(text, allowed));
+    }
+    assertEquals(
+        new RagEvaluator.Filtered("25 days [p-leave] .", 2),
+        RagEvaluator.keepCitations("25 days [see p-leave] [p-fake-1 p-fake-2].", allowed));
+    assertEquals(
+        new RagEvaluator.Filtered("25 days (https://x/y).", 1),
+        RagEvaluator.keepCitations("25 days [p-fake](https://x/y).", allowed));
+  }
+
+  @Test
+  void removedInnerGroupDoesNotBuildNewCitation() {
+    var allowed = Set.of("p-leave");
+    for (String text : List.of("[p-fa[zz]ke] ok", "[order[1]-9999] ok", "[p-fake [x]] ok")) {
+      String kept = RagEvaluator.keepCitations(text, allowed).text();
+      assertEquals(List.of(), RagEvaluator.citations(kept), kept);
+    }
+  }
+
+  @Test
+  void unknownIdAmongOtherWordsIsRemovedAndCounted() {
+    var allowed = Set.of("p-leave");
+    for (String group :
+        List.of(
+            "[policy p-fake]",
+            "[ref: p-fake]",
+            "[ref:p-fake, section 2]",
+            "[document p-fake]",
+            "[p-fake, section 2]",
+            "[Source: p-fake, section 2]")) {
+      assertEquals(
+          new RagEvaluator.Filtered("25 days .", 1),
+          RagEvaluator.keepCitations("25 days " + group + ".", allowed),
+          group);
+    }
+    assertEquals(
+        new RagEvaluator.Filtered("[p-leave]", 0),
+        RagEvaluator.keepCitations("[see p-leave for details]", allowed));
+    for (String words :
+        List.of(
+            "[but not part-time staff]",
+            "[see the table below]",
+            "[except for p-wide events]",
+            "[the p-value was low]",
+            "[see part-time rules below]",
+            "[policy for part-time staff differs]")) {
+      assertEquals(new RagEvaluator.Filtered(words, 0), RagEvaluator.keepCitations(words, allowed));
+    }
   }
 }

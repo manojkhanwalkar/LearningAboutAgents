@@ -120,7 +120,8 @@ public final class ContextWindowLimits {
    * One model reply with what the server reported.
    *
    * @param text the reply text
-   * @param promptTokens the prompt token count the server says it processed (the truncated count)
+   * @param promptTokens the prompt token count the server says it processed (the truncated count),
+   *     or -1 when it reports none
    * @param firstTokenMs time to the first token in milliseconds (scripted for the placeholder; the
    *     total time for the real non-streaming path)
    * @param tokensPerSecond generation speed (scripted for the placeholder)
@@ -190,9 +191,10 @@ public final class ContextWindowLimits {
           model.chat(ChatRequest.builder().messages(UserMessage.from(prompt)).build());
       long millis = Math.max(1, (System.nanoTime() - start) / 1_000_000);
       var usage = response.tokenUsage();
-      int in = usage == null || usage.inputTokenCount() == null ? 0 : usage.inputTokenCount();
+      int in = usage == null || usage.inputTokenCount() == null ? -1 : usage.inputTokenCount();
       int out = usage == null || usage.outputTokenCount() == null ? 0 : usage.outputTokenCount();
-      return new Reply(response.aiMessage().text(), in, millis, out * 1000.0 / millis);
+      String text = response.aiMessage().text();
+      return new Reply(text == null ? "" : text, in, millis, out * 1000.0 / millis);
     }
   }
 
@@ -346,7 +348,7 @@ public final class ContextWindowLimits {
   }
 
   private static String flatten(String text) {
-    return text.replaceAll("\\p{Cc}+", " ");
+    return PromptText.flatten(text);
   }
 
   /** Returns {@code index}th filler document: a short numbered paragraph, about 330 characters. */
@@ -401,7 +403,7 @@ public final class ContextWindowLimits {
    *
    * @param docCount filler documents in the prompt
    * @param estimatedTokens the estimate for the prompt sent
-   * @param reportedTokens the server's prompt token count
+   * @param reportedTokens the server's prompt token count, or -1 when it reports none
    * @param truncated whether {@link #isTruncated} says the server cut the prompt
    * @param instructionKept whether the answer ends with {@link #MARKER}
    * @param firstTokenMs time to first token
@@ -428,7 +430,8 @@ public final class ContextWindowLimits {
               count,
               estimated,
               reply.promptTokens(),
-              isTruncated(reply.promptTokens(), estimated, tolerance),
+              // without a count there is nothing to compare, so nothing is claimed
+              reply.promptTokens() >= 0 && isTruncated(reply.promptTokens(), estimated, tolerance),
               reply.text().strip().endsWith(MARKER),
               reply.firstTokenMs(),
               reply.tokensPerSecond()));
@@ -650,8 +653,15 @@ public final class ContextWindowLimits {
             rig.details().supportedContext(),
             rig.serverNumCtx(),
             rig.details().configuredNumCtx() > 0 ? "" : " (assumed: not set, check your version)"));
-    int raised = rig.serverNumCtx() * 4;
-    for (int numCtx : new int[] {rig.serverNumCtx(), raised}) {
+    // four times the server's window, but never more than the model supports
+    long supported = rig.details().supportedContext();
+    long wider = Math.min(rig.serverNumCtx() * 4L, supported > 0 ? supported : Integer.MAX_VALUE);
+    int raised = (int) Math.min(wider, Integer.MAX_VALUE);
+    int[] windows =
+        raised > rig.serverNumCtx()
+            ? new int[] {rig.serverNumCtx(), raised}
+            : new int[] {rig.serverNumCtx()};
+    for (int numCtx : windows) {
       LocalModel model =
           numCtx == rig.serverNumCtx() ? rig.serverModel() : rig.withContext().apply(numCtx);
       var points = sweep(model, sizes, DEFAULT_TOLERANCE_PERCENT);
@@ -661,10 +671,10 @@ public final class ContextWindowLimits {
         out.append(
             String.format(
                 Locale.ROOT,
-                "%4d  %9d  %8d  %-4s  %-9s  %14d  %5.1f%n",
+                "%4d  %9d  %8s  %-4s  %-9s  %14d  %5.1f%n",
                 p.docCount(),
                 p.estimatedTokens(),
-                p.reportedTokens(),
+                p.reportedTokens() < 0 ? "n/a" : Integer.toString(p.reportedTokens()),
                 p.truncated() ? "yes" : "no",
                 p.instructionKept() ? "kept" : "LOST",
                 p.firstTokenMs(),

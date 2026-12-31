@@ -145,13 +145,14 @@ public final class EpisodeStore {
   /**
    * Stores a correctly routed ticket. The text is whitespace-normalised and cut to {@link
    * #MAX_TEXT_CHARS}. Refused (false) when it is blank, looks like a secret, the team is unknown,
-   * or the same ticket and team are already stored.
+   * the same ticket and team are already stored, or the episode counter is used up.
    */
   public boolean addEpisode(String ticket, String team) {
     String text = PromptText.truncate(normalize(ticket), MAX_TEXT_CHARS);
     if (text.isEmpty()
         || !TEAMS.contains(team)
         || LongTermMemoryAgent.containsSecret(text)
+        || nextEpisodeSeq >= MAX_COUNT
         || episodes.stream()
             .anyMatch(e -> e.team.equals(team) && e.ticket.equalsIgnoreCase(text))) {
       return false;
@@ -188,7 +189,7 @@ public final class EpisodeStore {
             .sorted(Comparator.comparingDouble(Scored::score).reversed())
             .limit(k)
             .toList();
-    best.forEach(s -> s.episode().uses++);
+    best.forEach(s -> s.episode().uses = Math.min(s.episode().uses + 1, MAX_COUNT));
     return best.stream()
         .map(s -> new EpisodeView(s.episode().ticket, s.episode().team, s.episode().uses))
         .toList();
@@ -201,7 +202,7 @@ public final class EpisodeStore {
    * to" or names another team (the failure count blames a rule only for the team at its end, so a
    * rule that steers to another team would never be retired), or the same text is stored already,
    * even as a retired rule: a retired lesson cannot come back by being proposed again ({@link
-   * #forget} removes it for good).
+   * #forget} removes it for good). Also refused when the rule counter is used up.
    *
    * @return the new rule's id, unique across runs
    */
@@ -210,6 +211,7 @@ public final class EpisodeStore {
     if (rule.isEmpty()
         || rule.length() > MAX_TEXT_CHARS
         || !wellFormedRule(rule, team)
+        || nextRuleNumber >= MAX_COUNT
         || LongTermMemoryAgent.containsSecret(rule)
         || rules.stream().anyMatch(r -> r.text.equalsIgnoreCase(rule))) {
       return Optional.empty();
@@ -265,7 +267,9 @@ public final class EpisodeStore {
 
   /** Counts one use on each listed rule (the caller passes each id once per ticket). */
   public void markUsed(List<String> ruleIds) {
-    rules.stream().filter(r -> ruleIds.contains(r.id)).forEach(r -> r.uses++);
+    rules.stream()
+        .filter(r -> ruleIds.contains(r.id))
+        .forEach(r -> r.uses = Math.min(r.uses + 1, MAX_COUNT));
   }
 
   /**
@@ -369,7 +373,10 @@ public final class EpisodeStore {
       e.ticket = requireText(n, "ticket");
       e.team = requireTeam(n);
       e.uses = (int) requireCount(n, "uses");
-      if (!seqs.add(e.seq) || e.ticket.isEmpty() || !e.ticket.equals(normalize(e.ticket))) {
+      if (e.seq >= MAX_COUNT
+          || !seqs.add(e.seq)
+          || e.ticket.isEmpty()
+          || !e.ticket.equals(normalize(e.ticket))) {
         throw new IllegalArgumentException("duplicate or malformed episode");
       }
       if (LongTermMemoryAgent.containsSecret(e.ticket)) {
@@ -401,6 +408,9 @@ public final class EpisodeStore {
         throw new IllegalArgumentException("duplicate or malformed rule");
       }
       r.seq = Long.parseLong(r.id.substring(1));
+      if (r.seq >= MAX_COUNT) {
+        throw new IllegalArgumentException("rule id is out of range");
+      }
       ruleCounter = Math.max(ruleCounter, r.seq + 1);
       if (LongTermMemoryAgent.containsSecret(r.text)
           || LongTermMemoryAgent.containsSecret(r.source)) {

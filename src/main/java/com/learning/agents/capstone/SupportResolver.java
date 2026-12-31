@@ -12,7 +12,6 @@ import com.learning.agents.human.ReviewQueue;
 import com.learning.agents.human.ReviewQueue.ReviewException;
 import com.learning.agents.human.ReviewQueue.ReviewItem;
 import com.learning.agents.human.ReviewQueue.Submission;
-import com.learning.agents.integrations.ResilientApiClient.ToolErrorException;
 import com.learning.agents.integrations.TriggeredAgent.SignatureVerifier;
 import com.learning.agents.llm.HashingEmbeddingModel;
 import com.learning.agents.llm.JsonSpec;
@@ -26,6 +25,7 @@ import java.io.PrintStream;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.Files;
 import java.nio.file.Path;
+import java.text.Normalizer;
 import java.time.Clock;
 import java.time.Duration;
 import java.util.ArrayList;
@@ -35,10 +35,12 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
 import java.util.regex.Pattern;
+import java.util.stream.Stream;
 
 /**
  * Support ticket resolver (chapter 93), a capstone: one dependable workflow made of earlier
@@ -241,9 +243,14 @@ public final class SupportResolver {
           .build();
 
   private static final Pattern EVENT_ID = Pattern.compile("[A-Za-z0-9_-]{1,40}");
-  private static final Pattern CITATION = Pattern.compile("\\[policy:[^\\]]*\\]");
+  private static final Pattern CITATION = Pattern.compile("(?i)\\[\\s*policy\\s*:[^\\]]*\\]");
   private static final Pattern MONEY = Pattern.compile("\\d+[.,]\\d{2}");
-  private static final Pattern CONTROL = Pattern.compile("\\p{Cc}+");
+  private static final String NUMBER = "\\p{Nd}+(?:[.,']\\p{Nd}+)*";
+  private static final String CURRENCY =
+      "(?:(?<!\\p{L})(?:eur|usd|euros?|dollars?)(?!\\p{L})|[\\x{20AC}$])";
+  private static final Pattern PRICED =
+      Pattern.compile(
+          "(?iu)(" + NUMBER + ")[\\s-]*" + CURRENCY + "|" + CURRENCY + "[\\s-]*(" + NUMBER + ")");
   private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}+");
   private static final String FALLBACK_POLICY = "support-agent";
 
@@ -366,7 +373,8 @@ public final class SupportResolver {
     tickets.put(ticketId, rec);
     try {
       process(rec);
-    } catch (ToolErrorException | IllegalStateException e) {
+    } catch (RuntimeException e) {
+      // A model or service failure of any kind: the ticket is stored, so a person must get it.
       note(ticketId + " a service failed: " + e.getClass().getSimpleName());
       setOutcome(rec, Outcome.UNAVAILABLE);
     }
@@ -530,7 +538,7 @@ public final class SupportResolver {
         }
       } catch (ReviewException e) {
         note(rec.ticketId + " review action refused: " + e.reason());
-      } catch (ToolErrorException | IllegalStateException e) {
+      } catch (RuntimeException e) {
         note(rec.ticketId + " a service failed: " + e.getClass().getSimpleName());
         setOutcome(rec, Outcome.UNAVAILABLE);
       }
@@ -635,7 +643,13 @@ public final class SupportResolver {
   }
 
   private String composeReply(Rec rec, Outcome outcome, Doc policy) {
-    String amount = rec.cents > 0 ? money(rec.cents) + " " + rec.currency : "";
+    final String amount = rec.cents > 0 ? money(rec.cents) + " " + rec.currency : "";
+    var allowed = new HashSet<String>();
+    if (rec.cents > 0) {
+      allowed.add(money(rec.cents));
+    }
+    MONEY.matcher(policy.text()).results().forEach(m -> allowed.add(m.group()));
+    priced(policy.text()).forEach(allowed::add);
     String prompt =
         "TASK=REPLY outcome="
             + outcome
@@ -646,22 +660,46 @@ public final class SupportResolver {
             + "\npolicy: "
             + policy.text()
             + "\nWrite two short sentences to the customer. Use no other amounts and no links.";
-    var allowed = new HashSet<String>();
-    if (rec.cents > 0) {
-      allowed.add(money(rec.cents));
+    String drafted;
+    try {
+      drafted = Objects.requireNonNullElse(llm.apply(prompt), "");
+    } catch (RuntimeException e) {
+      // The outcome (a refund may be paid) still has to reach the customer: use the template.
+      note(rec.ticketId + " reply call failed: " + e.getClass().getSimpleName());
+      drafted = "";
     }
-    MONEY.matcher(policy.text()).results().forEach(m -> allowed.add(m.group()));
-    String drafted = llm.apply(prompt);
     var guarded = GuardrailsAgent.checkOutput(drafted);
     String body = guarded.allowed() ? guarded.reply() : "";
-    body = flatten(CITATION.matcher(body).replaceAll(""));
+    // Flatten first: an invisible character inside "[policy:" must not hide a citation.
+    body = withoutCitations(flatten(body));
     body = PromptText.truncate(body.strip(), MAX_REPLY_CHARS);
-    boolean amountsOk = MONEY.matcher(body).results().allMatch(m -> allowed.contains(m.group()));
+    boolean amountsOk =
+        MONEY.matcher(body).results().allMatch(m -> allowed.contains(m.group()))
+            && priced(body).allMatch(allowed::contains);
     if (body.isBlank() || !amountsOk) {
       note(rec.ticketId + " model reply replaced by the template");
       body = template(rec, outcome, amount);
     }
     return body + " [policy: " + policy.id() + "]";
+  }
+
+  /** Removes citations until none is left: taking out an inner one can join an outer one. */
+  private static String withoutCitations(String text) {
+    String out = text;
+    String before;
+    do {
+      before = out;
+      out = CITATION.matcher(before).replaceAll("");
+    } while (!out.equals(before));
+    return out;
+  }
+
+  /** The numbers written next to a currency word or sign. */
+  private static Stream<String> priced(String text) {
+    return PRICED
+        .matcher(Normalizer.normalize(text, Normalizer.Form.NFKC))
+        .results()
+        .map(m -> m.group(1) != null ? m.group(1) : m.group(2));
   }
 
   private static String template(Rec rec, Outcome outcome, String amount) {
@@ -690,7 +728,9 @@ public final class SupportResolver {
   /** The order id and the amount must be written in the ticket, whatever the model extracted. */
   private static boolean grounded(String text, long orderId, long cents) {
     return Pattern.compile("(?<!\\d)" + orderId + "(?!\\d)").matcher(text).find()
-        && text.contains(money(cents));
+        && Pattern.compile("(?<![\\d.,])" + Pattern.quote(money(cents)) + "(?!\\d|[.,]\\d)")
+            .matcher(text)
+            .find();
   }
 
   /**
@@ -714,7 +754,7 @@ public final class SupportResolver {
    * injection guard.
    */
   private static String flatten(String text) {
-    return CONTROL.matcher(INVISIBLE.matcher(text).replaceAll("")).replaceAll(" ");
+    return PromptText.flatten(INVISIBLE.matcher(text).replaceAll(""));
   }
 
   /** Adds a trace line: step names, ids and counts only, passed through the redactor. */

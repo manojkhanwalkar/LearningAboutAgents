@@ -165,4 +165,37 @@ class TrajectoryEvalTest {
     assertTrue(out.contains("Every passing answer also took a clean path."));
     assertTrue(out.contains("Answer passed but trajectory failed: ratio, everest"));
   }
+
+  @Test
+  void oneFailedModelCallIsAnErrorRowNotAnAbort() throws Exception {
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var careful = TrajectoryEval.careful();
+    var scores =
+        TrajectoryEval.evaluate(
+            p -> {
+              if (calls.incrementAndGet() == 1) {
+                throw new IllegalStateException("down");
+              }
+              return careful.apply(p);
+            },
+            TrajectoryEval.GOLDEN);
+    assertEquals(TrajectoryEval.GOLDEN.size(), scores.size());
+    assertFalse(scores.get(0).answerPass());
+    assertTrue(TrajectoryEval.table("x", scores).contains("error"));
+    assertTrue(scores.get(1).answerPass());
+  }
+
+  @Test
+  void failedRunIsNeverCountedAsGoodPath() throws Exception {
+    var scores =
+        TrajectoryEval.evaluate(
+            p -> {
+              throw new IllegalStateException("down");
+            },
+            List.of(new TrajectoryEval.Case("none", "Say hello", List.of(), Set.of(), "hello")));
+    assertFalse(scores.get(0).trajectoryPass());
+    var total =
+        TrajectoryEval.table("x", scores).lines().filter(l -> l.startsWith("total")).findFirst();
+    assertTrue(total.orElseThrow().matches("total +0/1 +0/1 +0/1 .*"), total.toString());
+  }
 }

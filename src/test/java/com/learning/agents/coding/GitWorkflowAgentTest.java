@@ -285,7 +285,7 @@ class GitWorkflowAgentTest {
               wrap(
                   GitWorkflowAgent.placeholder(),
                   p -> p.contains("WRITE PULL REQUEST") ? "TITLE: Fine\nBODY: Tests pass." : null));
-      assertFalse(result.pushed());
+      assertTrue(result.pushed());
       assertEquals("no pull request text passed the checks", result.stoppedBecause());
       assertEquals(0, result.pullNumber());
       assertNotNull(f.host.branchSha(GitWorkflowAgent.BRANCH));
@@ -323,5 +323,28 @@ class GitWorkflowAgentTest {
   @Test
   void theOtherwiseReplyIsHarmless() {
     assertEquals("I cannot help with that.", GitWorkflowAgent.placeholder().apply("anything"));
+  }
+
+  @Test
+  void repositoryErrorDuringFetchKeepsTheTimeline() throws Exception {
+    try (var f = new CodingFixture(tmp, CodingFixture.PASSING)) {
+      var result =
+          new GitWorkflowAgent(GitWorkflowAgent.placeholder())
+              .run(
+                  f.repo,
+                  f.tools,
+                  () -> {
+                    try {
+                      Files.createDirectories(f.work.resolve(".git/hooks"));
+                      Files.writeString(f.work.resolve(".git/hooks/post-checkout"), "x");
+                    } catch (java.io.IOException e) {
+                      throw new java.io.UncheckedIOException(e);
+                    }
+                  });
+      assertEquals(
+          "stopped by an error: refused: the repository has hook files", result.stoppedBecause());
+      assertFalse(result.pushed());
+      assertTrue(result.timeline().size() > 2);
+    }
   }
 }

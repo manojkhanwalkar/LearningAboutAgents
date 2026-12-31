@@ -397,6 +397,28 @@ class JudgeBiasProbeTest {
   }
 
   @Test
+  void onlyScriptedRunsAreCalledScripted() {
+    Effect skipped = JudgeBiasProbe.selfPreferenceRow(null, "a", "b", n -> p -> "", CASES);
+    Function<String, String> real = p -> "";
+    String report = JudgeBiasProbe.run(real, DATA, skipped);
+    assertFalse(report.contains("scripted"), report);
+    assertTrue(report.contains("a real model run"));
+  }
+
+  @Test
+  void invalidVerdictsAndUnansweredCasesAreCountedTheSameForBothJudges() {
+    var written = new java.util.concurrent.atomic.AtomicInteger();
+    Function<String, String> a =
+        p -> p.startsWith("You are a customer") && written.incrementAndGet() == 1 ? "" : "answer";
+    Effect row = JudgeBiasProbe.selfPreference(a, p -> "answer", CASES);
+    int pairs = row.cases();
+    assertTrue(row.before().contains("of " + pairs + ", " + pairs + " invalid), judge B"));
+    assertTrue(row.before().contains("of " + pairs + ", " + pairs + " invalid), 1 cases"));
+    Effect length = JudgeBiasProbe.length(p -> "nonsense", CASES);
+    assertTrue(length.after().endsWith(" invalid"), length.after());
+  }
+
+  @Test
   void theScriptedJudgeAnswersUnknownCasesPlainly() {
     assertEquals("(no such case)", PLACEHOLDER.apply("hello"));
     LabCase c = CASES.get(0);

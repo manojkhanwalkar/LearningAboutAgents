@@ -57,7 +57,9 @@ import java.util.function.Function;
  * A hook that ignores the interrupt keeps its thread until it returns, and a later hook may time
  * out waiting for a free thread: the pool is bounded on purpose, so a stuck hook costs two threads
  * at most and not one thread per call. If the caller's thread is interrupted while it waits, the
- * flag is set again and the run stops with {@link Stop#INTERRUPTED} at the next turn.
+ * flag is set again, the tool of that turn is not run and the run stops with {@link
+ * Stop#INTERRUPTED}. The flag is read at the start of each turn and after the last before-tool
+ * hook.
  *
  * <p><b>Stopping.</b> A {@link Block} refuses a {@code FINAL:} and tells the model what is missing.
  * Two limits keep a block from becoming a trap: at most {@value #MAX_STOP_BLOCKS} blocks per run,
@@ -152,7 +154,9 @@ public final class HookedLoop {
     /** The arguments failed the tool's schema. */
     INVALID_ARGS,
     /** The run ended with a final answer. */
-    FINAL
+    FINAL,
+    /** An interrupt arrived before the tool; it was not run and the run stopped. */
+    INTERRUPTED
   }
 
   /** Why a run ended. */
@@ -272,7 +276,7 @@ public final class HookedLoop {
 
   /** Runs one task to a stop. A model call that throws propagates; the caller owns retries. */
   public Result run(String task) {
-    var run = new Run(PromptText.truncate(task, MAX_TASK_CHARS));
+    var run = new Run(task);
     try {
       return run.execute();
     } finally {
@@ -331,8 +335,10 @@ public final class HookedLoop {
     private final String task;
 
     Run(String task) {
-      this.task = task;
-      history.add(new Message(Role.USER, SecretPatterns.redact(task)));
+      this.task = PromptText.truncate(task, MAX_TASK_CHARS);
+      // redact first: a cut through a key would leave a fragment no rule matches
+      history.add(
+          new Message(Role.USER, PromptText.truncate(SecretPatterns.redact(task), MAX_TASK_CHARS)));
     }
 
     Result execute() {
@@ -506,9 +512,11 @@ public final class HookedLoop {
       entry(Kind.TURN, null, null, null, "");
       String reply = llm.apply(prompt());
       modelCalls++;
-      reply = PromptText.truncate(reply == null ? "" : reply, MAX_REPLY_CHARS);
-      history.add(new Message(Role.ASSISTANT, SecretPatterns.redact(reply)));
-      return switch (ReplyParser.parse(reply)) {
+      String raw = reply == null ? "" : reply;
+      history.add(
+          new Message(
+              Role.ASSISTANT, PromptText.truncate(SecretPatterns.redact(raw), MAX_REPLY_CHARS)));
+      return switch (ReplyParser.parseWhole(raw, MAX_REPLY_CHARS)) {
         case ReplyParser.Final f -> finish(f.answer());
         case ReplyParser.Invalid i -> {
           reject(Step.INVALID_REPLY, i.reason());
@@ -600,6 +608,10 @@ public final class HookedLoop {
           note(s, Verdict.ALLOW, "");
         }
       }
+      if (Thread.currentThread().isInterrupted()) {
+        count(Step.INTERRUPTED); // the loop stops before the next turn
+        return;
+      }
       runTool(tool, args);
     }
 
@@ -651,7 +663,15 @@ public final class HookedLoop {
           changed.add(e.getKey() + sizes);
         }
       }
-      return changed.isEmpty() ? "no change" : "changed " + String.join(", ", changed);
+      var parts = new ArrayList<String>();
+      if (!changed.isEmpty()) {
+        parts.add("changed " + String.join(", ", changed));
+      }
+      var removed = before.keySet().stream().filter(k -> !after.containsKey(k)).toList();
+      if (!removed.isEmpty()) {
+        parts.add("removed " + String.join(", ", removed));
+      }
+      return parts.isEmpty() ? "no change" : String.join("; ", parts);
     }
 
     private void reject(Step step, String why) {

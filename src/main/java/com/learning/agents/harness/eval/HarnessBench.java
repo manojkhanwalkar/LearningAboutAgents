@@ -386,8 +386,7 @@ public final class HarnessBench {
 
   /** Runs the environment, the loop of the configuration and the grader. */
   private static Graded execute(Spec spec, ModelFactory models, Semaphore calls, Recorder rec) {
-    AgentEnvironment env = spec.env().factory().get();
-    try {
+    try (AgentEnvironment env = spec.env().factory().get()) {
       var start = env.reset(spec.seed());
       Function<String, String> model =
           gated(models.create(spec.env(), spec.seed(), spec.trial(), spec.config()), rec, calls);
@@ -417,8 +416,6 @@ public final class HarnessBench {
       }
       Grade grade = env.grade();
       return new Graded(stop, reason, grade.total() > 0 && grade.passed() == grade.total());
-    } finally {
-      env.close();
     }
   }
 

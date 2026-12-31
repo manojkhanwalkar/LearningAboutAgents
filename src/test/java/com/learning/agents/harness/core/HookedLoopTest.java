@@ -41,7 +41,7 @@ class HookedLoopTest {
   private static final String NEL = Character.toString(0x85);
 
   /** A scripted model that remembers every prompt. */
-  private static final class Model implements Function<String, String> {
+  private static class Model implements Function<String, String> {
     final List<String> prompts = new ArrayList<>();
     private final List<String> replies;
 
@@ -152,6 +152,23 @@ class HookedLoopTest {
     assertEquals(1, r.count(Verdict.MODIFY));
     var entry = r.trace().stream().filter(e -> e.verdict() == Verdict.MODIFY).findFirst().get();
     assertEquals("changed text (2 -> 8 chars)", entry.detail());
+  }
+
+  @Test
+  void theTraceNamesAnArgumentThatHookRemoved() {
+    var tool =
+        new Tool(
+            "wipe",
+            "Wipes",
+            List.of(new Tool.Param("dry_run", Tool.Type.BOOLEAN, false)),
+            Tool.Tier.WRITE,
+            args -> "ok");
+    var hook = before("remover", Policy.FAIL_CLOSED, e -> new Modify(Map.of()));
+
+    var r = run(new Model("TOOL: wipe {\"dry_run\": true}", "FINAL: ok"), List.of(hook), tool);
+
+    var entry = r.trace().stream().filter(e -> e.verdict() == Verdict.MODIFY).findFirst().get();
+    assertEquals("removed dry_run", entry.detail());
   }
 
   @Test
@@ -894,6 +911,60 @@ class HookedLoopTest {
       assertNoLineBreak(e.detail());
     }
     assertEquals(Stop.FINAL_ANSWER, r.stop());
+  }
+
+  /** A call, then enough padding to push a second label past the reply cap. */
+  private static String ambiguousLong(String call) {
+    return call + "\n" + "x".repeat(4_500) + "\nFINAL: do not";
+  }
+
+  @Test
+  void anOverLongReplyRunsNoTool() {
+    var result =
+        run(
+            new Model(ambiguousLong("TOOL: echo {\"text\": \"hi\"}"), "FINAL: ok"),
+            List.of(),
+            echo());
+    assertEquals(0, result.toolRuns());
+    assertEquals(List.of(), ran);
+  }
+
+  @Test
+  void theSecretInJsonArgumentsNeverReachesTheNextPrompt() {
+    var model = new Model("TOOL: echo {\"password\": \"hunter2hunter2hunter2\"}", "FINAL: ok");
+
+    run(model, List.of(), echo());
+
+    assertFalse(model.prompts.get(1).contains("hunter2"), model.prompts.get(1));
+  }
+
+  @Test
+  void theKeyAcrossTheTaskCutLeavesNoFragment() {
+    var model = new Model("FINAL: ok");
+    String key = "AKIAABCDEFGHIJKLMNOP";
+    String task = "x".repeat(HookedLoop.MAX_TASK_CHARS - key.length()) + " " + key;
+
+    new HookedLoop(model, ToolRegistry.of(List.of(echo())), List.of(), e -> {}).run(task);
+
+    assertFalse(model.prompts.get(0).contains("AKIA"));
+  }
+
+  @Test
+  void anInterruptDuringTheModelCallRunsNoTool() throws Exception {
+    var model =
+        new Model(call("echo", "text", "hi")) {
+          @Override
+          public String apply(String prompt) {
+            Thread.currentThread().interrupt();
+            return super.apply(prompt);
+          }
+        };
+
+    var result = run(model, List.of(before("open", Policy.FAIL_OPEN, e -> new Allow())), echo());
+
+    assertEquals(List.of(), ran);
+    assertEquals(1, result.steps().get(HookedLoop.Step.INTERRUPTED));
+    assertEquals(HookedLoop.Stop.INTERRUPTED, result.stop());
   }
 
   private static void assertNoLineBreak(String text) {

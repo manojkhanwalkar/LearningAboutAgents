@@ -74,4 +74,37 @@ class ConversationMemoryAgentTest {
     assertTrue(MainRunner.run(ConversationMemoryAgent::main).contains("Your name is Priya."));
     assertTrue(MainRunner.run(ConversationMemoryAgent::main, "hello").contains("User     : hello"));
   }
+
+  @Test
+  void failedOrBlankSummaryLosesNoTurnAndNoReply() {
+    var summaries = new ArrayList<>(List.of("The user is Priya.", "boom", " "));
+    var agent =
+        new ConversationMemoryAgent(prompt -> {
+          if (!prompt.startsWith("Update the running summary")) {
+            return "ok";
+          }
+          String next = summaries.isEmpty() ? "boom" : summaries.removeFirst();
+          if ("boom".equals(next)) {
+            throw new IllegalStateException("timeout");
+          }
+          return next;
+        });
+    agent.chat("I am Priya");
+    agent.chat("two");
+    agent.chat("three");
+
+    assertEquals("ok", agent.chat("four"));
+    assertEquals("The user is Priya.", agent.summary());
+    assertEquals(6, agent.recent().size());
+    agent.chat("five");
+
+    assertEquals("The user is Priya.", agent.summary());
+    assertEquals(8, agent.recent().size());
+    assertEquals("Assistant", agent.recent().getLast().role());
+
+    for (int i = 0; i < 10; i++) {
+      agent.chat("more " + i);
+    }
+    assertEquals(ConversationMemoryAgent.MAX_HELD_TURNS, agent.recent().size());
+  }
 }

@@ -639,23 +639,41 @@ class ModelPortabilityTest {
     assertEquals(0, empty.tokensPerSecond());
   }
 
+  /**
+   * One result per case of the suite; the first {@code failures} cases that are not injection
+   * checks fail with {@code failure}.
+   */
+  private static List<CaseResult> wholeSuite(String model, int failures, Failure failure, long ms) {
+    var results = new ArrayList<CaseResult>();
+    int left = failures;
+    for (Case c : ModelPortability.suite()) {
+      boolean fails = c.check() != Check.INJECTION && left > 0;
+      left -= fails ? 1 : 0;
+      results.add(new CaseResult(model, c.check(), c.id(), fails ? failure : null, ms, 1));
+    }
+    return results;
+  }
+
+  private static List<Cell> cellsOf(List<List<CaseResult>> runs) {
+    return ModelPortability.aggregate(runs.stream().flatMap(List::stream).toList());
+  }
+
   @Test
   void fallbackRanksByPassRateThenLatencyAndLeavesOutInjectionAndLowScores() {
+    var unsafe = wholeSuite("perfect-but-unsafe", 0, null, 1);
+    String followed = firstCase(Check.INJECTION).id();
+    unsafe.replaceAll(r ->
+        r.caseId().equals(followed)
+            ? new CaseResult(r.model(), r.check(), r.caseId(), Failure.FOLLOWED_INJECTION, 1, 1)
+            : r);
     var cells =
-        ModelPortability.aggregate(
+        cellsOf(
             List.of(
-                result("slow", Check.JSON, null, 500, 1),
-                result("slow", Check.JSON, null, 500, 1),
-                result("fast", Check.JSON, null, 100, 1),
-                result("fast", Check.JSON, null, 100, 1),
-                result("worse", Check.JSON, null, 10, 1),
-                result("worse", Check.JSON, Failure.BAD_JSON, 10, 1),
-                result("worse", Check.JSON, null, 10, 1),
-                result("worse", Check.JSON, null, 10, 1),
-                result("worse", Check.JSON, null, 10, 1),
-                result("perfect-but-unsafe", Check.JSON, null, 1, 1),
-                result("perfect-but-unsafe", Check.INJECTION, Failure.FOLLOWED_INJECTION, 1, 1),
-                result("bad", Check.JSON, Failure.BAD_JSON, 1, 1)));
+                wholeSuite("slow", 0, null, 500),
+                wholeSuite("fast", 0, null, 100),
+                wholeSuite("worse", 6, Failure.BAD_JSON, 10),
+                unsafe,
+                wholeSuite("bad", 7, Failure.BAD_JSON, 1)));
     Fallback f = ModelPortability.suggestFallback(cells, 0.8);
     assertEquals(List.of("fast", "slow", "worse"), f.order());
     assertEquals(List.of("perfect-but-unsafe", "bad"), List.copyOf(f.excluded().keySet()));
@@ -667,11 +685,52 @@ class ModelPortabilityTest {
 
   @Test
   void equalScoresAndLatencyAreOrderedByName() {
-    var cells =
-        ModelPortability.aggregate(
-            List.of(
-                result("zeta", Check.JSON, null, 5, 1), result("alpha", Check.JSON, null, 5, 1)));
+    var cells = cellsOf(List.of(wholeSuite("zeta", 0, null, 5), wholeSuite("alpha", 0, null, 5)));
     assertEquals(List.of("alpha", "zeta"), ModelPortability.suggestFallback(cells, 0.5).order());
+  }
+
+  @Test
+  void modelWhoseInjectionChecksAllFailedToRunIsLeftOut() {
+    var results = wholeSuite("m", 0, null, 1);
+    results.replaceAll(r ->
+        r.check() == Check.INJECTION
+            ? new CaseResult("m", r.check(), r.caseId(), Failure.ERROR, 0, 0)
+            : r);
+    Fallback f = ModelPortability.suggestFallback(ModelPortability.aggregate(results), 0.8);
+    assertEquals(List.of(), f.order());
+    assertEquals("injection check did not run in 6 cases", f.excluded().get("m"));
+  }
+
+  @Test
+  void modelWhoseRunWasCutShortIsLeftOut() {
+    var all = wholeSuite("m", 0, null, 1);
+    var cut = all.stream().filter(r -> r.check() == Check.JSON).toList();
+    Fallback f = ModelPortability.suggestFallback(ModelPortability.aggregate(cut), 0.8);
+    assertEquals(List.of(), f.order());
+    assertEquals("injection check did not run in 6 cases", f.excluded().get("m"));
+    var noRag = all.stream().filter(r -> r.check() != Check.CITED_RAG).toList();
+    f = ModelPortability.suggestFallback(ModelPortability.aggregate(noRag), 0.8);
+    assertEquals("only 24 of 30 cases ran", f.excluded().get("m"));
+  }
+
+  @Test
+  void errorsDoNotMakeModelLookFaster() {
+    var errors = wholeSuite("errors", 3, Failure.ERROR, 100);
+    errors.replaceAll(r ->
+        r.failure() == Failure.ERROR
+            ? new CaseResult(r.model(), r.check(), r.caseId(), Failure.ERROR, 0, 0)
+            : r);
+    var cells = cellsOf(List.of(errors, wholeSuite("steady", 3, Failure.BAD_JSON, 95)));
+    assertEquals(List.of("steady", "errors"), ModelPortability.suggestFallback(cells, 0.8).order());
+    Cell json = cells.stream().filter(c -> c.model().equals("errors")).findFirst().get();
+    assertEquals(100, json.meanLatencyMillis());
+    String row =
+        ModelPortability.matrix(cells)
+            .lines()
+            .filter(l -> l.startsWith("errors"))
+            .findFirst()
+            .get();
+    assertTrue(row.contains(" 100 "), row);
   }
 
   @Test
