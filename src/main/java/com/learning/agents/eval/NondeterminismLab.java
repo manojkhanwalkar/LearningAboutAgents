@@ -377,6 +377,9 @@ public final class NondeterminismLab {
     for (LabCase c : all.subList(0, CASES)) {
       String reference = reference(c);
       Set<String> keys = requiredTokens(reference);
+      if (keys.isEmpty()) {
+        throw new IllegalArgumentException("case " + c.id() + " has no fact to check a reply for");
+      }
       result.add(
           new RunCase(
               c.id(),
@@ -841,18 +844,23 @@ public final class NondeterminismLab {
     Outcomes looseB = run(cases, factory, loose, RUNS, SEED, 2);
     out.println();
     out.println("Harness share (temperature 0, seed 42, two experiments, same model seed):");
-    out.println(
-        "  harness seeds fixed:    "
-            + fixedA.differingCells(fixedB)
-            + " of "
-            + fixedA.totalRuns()
-            + " case runs differ");
-    out.println(
-        "  harness unseeded:       "
-            + looseA.differingCells(looseB)
-            + " of "
-            + looseA.totalRuns()
-            + " case runs differ");
+    int failed = fixedA.errors() + fixedB.errors() + looseA.errors() + looseB.errors();
+    if (failed > 0) {
+      out.println("  not measured: " + failed + " calls failed");
+    } else {
+      out.println(
+          "  harness seeds fixed:    "
+              + fixedA.differingCells(fixedB)
+              + " of "
+              + fixedA.totalRuns()
+              + " case runs differ");
+      out.println(
+          "  harness unseeded:       "
+              + looseA.differingCells(looseB)
+              + " of "
+              + looseA.totalRuns()
+              + " case runs differ");
+    }
     out.println();
     int[] passes = base.allPasses();
     for (double width : new double[] {0.15, 0.10}) {

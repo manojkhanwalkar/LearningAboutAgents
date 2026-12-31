@@ -310,12 +310,14 @@ public final class TestSetDesign {
    * what is left after both. The sets share no case id.
    */
   public static Sets design(List<TestCase> pool, long seed) {
-    var regression = stratifiedSample(pool, SAMPLE_SIZE, minimums(MIN_PER_RISK), seed).cases();
+    var regressionSample = stratifiedSample(pool, SAMPLE_SIZE, minimums(MIN_PER_RISK), seed);
+    var regression = regressionSample.cases();
     var used = new HashSet<String>();
     regression.forEach(c -> used.add(c.id()));
     var rest = pool.stream().filter(c -> !used.contains(c.id())).toList();
-    var frozen =
-        stratifiedSample(rest, FROZEN_SIZE, minimums(FROZEN_MIN_PER_RISK), seed + 1).cases();
+    var frozenSample =
+        stratifiedSample(rest, FROZEN_SIZE, minimums(FROZEN_MIN_PER_RISK), seed + 1);
+    var frozen = frozenSample.cases();
     frozen.forEach(c -> used.add(c.id()));
     var hard =
         pool.stream()
@@ -330,9 +332,33 @@ public final class TestSetDesign {
     }
     return new Sets(
         TestSet.create(
-            "regression", regression, "stratified sample of " + SAMPLE_SIZE + ", seed " + seed),
+            "regression",
+            regression,
+            "stratified sample of "
+                + SAMPLE_SIZE
+                + ", seed "
+                + seed
+                + shortfallNote(regressionSample)),
         TestSet.create("challenge", challenge, "hard cases the agent is not yet expected to pass"),
-        TestSet.create("frozen", frozen, "held out for final checks, seed " + (seed + 1)));
+        TestSet.create(
+            "frozen",
+            frozen,
+            "held out for final checks, seed " + (seed + 1) + shortfallNote(frozenSample)));
+  }
+
+  /** The changelog words for the minimums a sample missed, empty when it met them all. */
+  private static String shortfallNote(Sample sample) {
+    var note = new StringBuilder();
+    for (var risk : Risk.values()) {
+      Integer missing = sample.shortfalls().get(risk);
+      if (missing != null) {
+        note.append("; short of the minimum: ")
+            .append(risk.name().toLowerCase(Locale.ROOT))
+            .append(" by ")
+            .append(missing);
+      }
+    }
+    return note.toString();
   }
 
   /** Returns the regression set of the default design (stable, 120 cases). */

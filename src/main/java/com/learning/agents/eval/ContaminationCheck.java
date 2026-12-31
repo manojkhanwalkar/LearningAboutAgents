@@ -10,6 +10,8 @@ import dev.langchain4j.data.segment.TextSegment;
 import dev.langchain4j.model.embedding.EmbeddingModel;
 import java.io.IOException;
 import java.io.PrintStream;
+import java.nio.ByteBuffer;
+import java.nio.charset.CharacterCodingException;
 import java.nio.charset.StandardCharsets;
 import java.nio.file.FileVisitResult;
 import java.nio.file.Files;
@@ -819,8 +821,8 @@ public final class ContaminationCheck {
    * Reads the {@code .md} and {@code .txt} files under {@code root} as targets of one kind. The
    * root is resolved to its real path; symbolic links (files and directories) are not followed; a
    * file whose real path is outside the root is skipped; a file over {@value #MAX_FILE_BYTES} bytes
-   * is skipped; after {@value #MAX_FILES} files the rest are skipped. Skipped files are counted,
-   * never silent. A missing root gives no targets and no error.
+   * is skipped; after {@value #MAX_FILES} files the rest are skipped. A file that is not UTF-8 text is
+   * skipped. Skipped {@code .md} and {@code .txt} files are counted; other files are not looked at. A missing root gives no targets and no error.
    */
   public static Loaded loadDirectory(Kind kind, Path root) throws IOException {
     if (!Files.isDirectory(root)) {
@@ -890,7 +892,20 @@ public final class ContaminationCheck {
     if (!file.toRealPath().startsWith(real)) {
       return null;
     }
-    var text = new String(Files.readAllBytes(file), StandardCharsets.UTF_8);
+    String text;
+    try {
+      // Strict: a UTF-16 or binary file must be counted as skipped, not scanned as garbage.
+      text =
+          StandardCharsets.UTF_8
+              .newDecoder()
+              .decode(ByteBuffer.wrap(Files.readAllBytes(file)))
+              .toString();
+    } catch (CharacterCodingException e) {
+      return null;
+    }
+    if (text.indexOf(0) >= 0) {
+      return null;
+    }
     if (kind == Kind.CASSETTE) {
       text = text.replace("\\n", " ").replace("\\t", " ").replace("\\r", " ").replace("\\\"", "\"");
     }
@@ -908,7 +923,14 @@ public final class ContaminationCheck {
     var frozen = TestSetDesign.frozenSet().cases();
     var other = Map.of("regression", TestSetDesign.regressionSet().cases());
     var embeddings = LlmProvider.resolveEmbeddings(new HashingEmbeddingModel());
-    var clean = cleanTargets();
+    List<ScanTarget> clean;
+    try {
+      clean = cleanTargets();
+    } catch (IllegalStateException e) {
+      System.out.println("Contamination check: " + e.getMessage() + ": exit 2");
+      System.exit(EXIT_BAD_INPUT);
+      return;
+    }
     System.out.println("== Real targets, read only ==");
     final int cleanCode = run(frozen, other, clean, embeddings, System.out);
     var stamped = stampCanaries(frozen, SEED);
@@ -950,10 +972,20 @@ public final class ContaminationCheck {
     }
   }
 
+  /** Loads a folder the demo relies on: a missing one or a skipped file must not read as clean. */
+  static List<ScanTarget> loadAll(Kind kind, Path root) throws IOException {
+    var loaded = loadDirectory(kind, root);
+    if (loaded.targets().isEmpty() || loaded.skipped() > 0) {
+      throw new IllegalStateException(
+          "cannot check " + root + ": missing, empty or " + loaded.skipped() + " files skipped");
+    }
+    return loaded.targets();
+  }
+
   private static List<ScanTarget> cleanTargets() throws IOException {
     var targets = new ArrayList<ScanTarget>();
-    targets.addAll(loadDirectory(Kind.SKILL, Path.of("src/main/resources/skills")).targets());
-    targets.addAll(loadDirectory(Kind.CORPUS, Path.of("src/main/resources/corpus")).targets());
+    targets.addAll(loadAll(Kind.SKILL, Path.of("src/main/resources/skills")));
+    targets.addAll(loadAll(Kind.CORPUS, Path.of("src/main/resources/corpus")));
     targets.add(
         new ScanTarget(
             Kind.PROMPT,

@@ -670,4 +670,20 @@ class ContaminationCheckTest {
         TestCase.Origin.REAL,
         "");
   }
+
+  @Test
+  void fileThatIsNotUtf8TextIsSkippedAndCounted(@TempDir Path root) throws IOException {
+    Files.writeString(root.resolve("ok.md"), "fine text");
+    Files.write(
+        root.resolve("wide.md"), FROZEN.get(0).question().getBytes(StandardCharsets.UTF_16));
+    Files.write(
+        root.resolve("wide2.md"), FROZEN.get(0).question().getBytes(StandardCharsets.UTF_16LE));
+    var loaded = ContaminationCheck.loadDirectory(Kind.SKILL, root);
+    assertEquals(List.of("ok.md"), loaded.targets().stream().map(ScanTarget::name).toList());
+    assertEquals(2, loaded.skipped());
+    assertThrows(IllegalStateException.class, () -> ContaminationCheck.loadAll(Kind.SKILL, root));
+    assertThrows(
+        IllegalStateException.class,
+        () -> ContaminationCheck.loadAll(Kind.SKILL, root.resolve("absent")));
+  }
 }
