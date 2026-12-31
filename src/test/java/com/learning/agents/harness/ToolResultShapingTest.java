@@ -152,7 +152,7 @@ class ToolResultShapingTest {
   void anAnswerWithSecondIdPastTheReplyCapIsNotSuccess() {
     var report =
         run(
-            Mode.values()[0],
+            Mode.RAW,
             p ->
                 p.contains("is over 4000 chars")
                     ? "FINAL: unknown"
