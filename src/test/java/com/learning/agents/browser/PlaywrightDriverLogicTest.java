@@ -174,6 +174,6 @@ class PlaywrightDriverLogicTest {
   void serviceWorkersAreBlockedOnTheContext() {
     var options = PlaywrightDriver.contextOptions();
     assertEquals(ServiceWorkerPolicy.BLOCK, options.serviceWorkers);
-    assertEquals(Boolean.TRUE, options.acceptDownloads);
+    assertTrue(options.acceptDownloads);
   }
 }

@@ -218,7 +218,6 @@ public final class WebNavigatorAgent {
       String action = "(no action)";
       String element = "-";
       String outcome;
-      boolean offOrigin = false;
       if (decision.error() != null) {
         outcome = "refused: " + decision.error();
       } else {
@@ -247,6 +246,7 @@ public final class WebNavigatorAgent {
         record(history, step, action, element, secrets.scrub(outcome), snapshot);
         return new Result(Status.BROWSER_FAILED, "", best, step, calls, history);
       }
+      boolean offOrigin = false;
       if (!origin.allows(url)) {
         offOrigin = true;
         outcome += "; the page left the allowed origin, went back";

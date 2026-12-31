@@ -642,7 +642,13 @@ public final class SupportResolver {
   }
 
   private String composeReply(Rec rec, Outcome outcome, Doc policy) {
-    String amount = rec.cents > 0 ? money(rec.cents) + " " + rec.currency : "";
+    final String amount = rec.cents > 0 ? money(rec.cents) + " " + rec.currency : "";
+    var allowed = new HashSet<String>();
+    if (rec.cents > 0) {
+      allowed.add(money(rec.cents));
+    }
+    MONEY.matcher(policy.text()).results().forEach(m -> allowed.add(m.group()));
+    priced(policy.text()).forEach(allowed::add);
     String prompt =
         "TASK=REPLY outcome="
             + outcome
@@ -653,12 +659,6 @@ public final class SupportResolver {
             + "\npolicy: "
             + policy.text()
             + "\nWrite two short sentences to the customer. Use no other amounts and no links.";
-    var allowed = new HashSet<String>();
-    if (rec.cents > 0) {
-      allowed.add(money(rec.cents));
-    }
-    MONEY.matcher(policy.text()).results().forEach(m -> allowed.add(m.group()));
-    priced(policy.text()).forEach(allowed::add);
     String drafted;
     try {
       drafted = llm.apply(prompt);
