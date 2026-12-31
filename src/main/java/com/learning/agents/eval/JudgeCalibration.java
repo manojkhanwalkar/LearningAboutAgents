@@ -108,7 +108,16 @@ public final class JudgeCalibration {
       double kappa,
       Bootstrap kappaInterval,
       List<Bucket> buckets,
-      List<Disagreement> disagreements) {}
+      List<Disagreement> disagreements) {
+
+    /**
+     * Whether more than {@link PairwiseArena#MAX_INVALID_SHARE} of the replies were invalid: the
+     * other measures cover the valid verdicts only, so such a judge has not been measured.
+     */
+    boolean tooManyInvalid() {
+      return invalid > PairwiseArena.MAX_INVALID_SHARE * items;
+    }
+  }
 
   /** Lists the outputs to judge: every case with every version, in file order. */
   static List<Item> items(LabDataset data) {
@@ -224,9 +233,13 @@ public final class JudgeCalibration {
   /**
    * Applies the verdict rule: recall of score 0 at or above {@link #RECALL_ZERO_MIN} makes a judge
    * "usable to catch score-0 answers", and kappa below {@link #KAPPA_MIN} means "not to tell 1 from
-   * 2". Every number is printed with its sample size, and an undefined one says n/a.
+   * 2". Every number is printed with its sample size, and an undefined one says n/a. A judge with
+   * {@linkplain Result#tooManyInvalid too many invalid replies} gets "not usable" and neither claim.
    */
   static String verdictLine(Result r) {
+    if (r.tooManyInvalid()) {
+      return "not usable: no verdict on " + r.invalid() + " of " + r.items() + " replies";
+    }
     int zeroHits = r.confusion().count(0, 0);
     int zeroTotal = r.confusion().rowTotal(0);
     double recall = r.confusion().recall(0);
@@ -306,6 +319,9 @@ public final class JudgeCalibration {
   }
 
   private static boolean better(Result candidate, Result best) {
+    if (candidate.tooManyInvalid() != best.tooManyInvalid()) {
+      return best.tooManyInvalid();
+    }
     if (Double.isNaN(candidate.kappa())) {
       return false;
     }

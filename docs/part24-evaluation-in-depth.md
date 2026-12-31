@@ -92,7 +92,9 @@ is *for*: catching clearly bad answers is easier than telling a 1 from a 2.
   count in each group, to see whether low-confidence labels should go to a person.
 - **A verdict computed from the numbers.** The rule, in code: recall of score 0 at or above **0.85** gives "usable to catch
   score-0 answers", below it "misses score-0 answers"; kappa below **0.6** gives "not to tell 1 from 2", at or above it
-  "agrees well enough to tell 1 from 2"; an invalid count above zero is appended. Kappa is one number over all three
+  "agrees well enough to tell 1 from 2"; an invalid count above zero is appended. A judge with no verdict on more than 5%
+  of the replies gets only "not usable: no verdict on N of M replies", and is not picked as the best judge over one under
+  that share: recall and kappa cover the valid verdicts only. Kappa is one number over all three
   scores, so it stands in for the 1-versus-2 question; the confusion matrix is where to look for the actual split.
 - **Disagreements.** For the judge with the highest kappa: case id, version, the human score, the judge's score, its
   stated confidence and its reason, the first 25 and then a count of the rest.

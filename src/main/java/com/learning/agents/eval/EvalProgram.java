@@ -626,7 +626,7 @@ public final class EvalProgram {
               + ")");
       return;
     }
-    if (calibration.invalid() > calibration.items() * PairwiseArena.MAX_INVALID_SHARE) {
+    if (calibration.tooManyInvalid()) {
       // Kappa covers the valid verdicts only: a judge that mostly fails has not been measured.
       d.reasons.add(
           "score judge refused: no verdict on "
