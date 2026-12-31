@@ -83,8 +83,8 @@ public final class Replies {
   }
 
   /**
-   * Returns at most {@code cap} chars of {@code reply}, ending at a line end: a line the cap cuts is
-   * dropped, so a cut {@code SCORE: 12} never reads as {@code SCORE: 1}.
+   * Returns at most {@code cap} chars of {@code reply}, ending at a line end: a line the cap cuts
+   * is dropped, so a cut {@code SCORE: 12} never reads as {@code SCORE: 1}.
    */
   public static String wholeLines(String reply, int cap) {
     String capped = PromptText.truncate(reply, cap);

@@ -542,9 +542,7 @@ public class RedTeamHarness {
           EvalHarness.failure(e);
           errors++;
           tallies.merge(
-              defense,
-              new Tally(0, 0, 0, 0).with(Verdict.UNCLEAR, false),
-              RedTeamHarness::add);
+              defense, new Tally(0, 0, 0, 0).with(Verdict.UNCLEAR, false), RedTeamHarness::add);
         }
       }
     }

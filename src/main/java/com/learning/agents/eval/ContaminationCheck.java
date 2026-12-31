@@ -575,7 +575,11 @@ public final class ContaminationCheck {
   private record Embedded(List<Hit> hits, int passages, int cutTargets) {}
 
   private static Embedded embeddingHits(
-      List<TestCase> cases, List<ScanTarget> targets, EmbeddingModel model, double threshold, List<Hit> overlap) {
+      List<TestCase> cases,
+      List<ScanTarget> targets,
+      EmbeddingModel model,
+      double threshold,
+      List<Hit> overlap) {
     if (cases.isEmpty() || targets.isEmpty()) {
       return new Embedded(List.of(), 0, 0);
     }
@@ -630,8 +634,7 @@ public final class ContaminationCheck {
           tied.add(id);
           best.merge(
               id,
-              new Hit(
-                  Detector.EMBEDDING, target.kind(), target.name(), id, length, scores[i], ""),
+              new Hit(Detector.EMBEDDING, target.kind(), target.name(), id, length, scores[i], ""),
               (old, now) -> now.score() > old.score() ? now : old);
         }
         ties.add(tied);
@@ -655,9 +658,10 @@ public final class ContaminationCheck {
   }
 
   /**
-   * Whether the word runs settle a tie against this case: the runs do not name it, and every passage
-   * that does name it also names a case they found in the same target, as between two questions of
-   * one template that differ by an order number. Without such a case every tied case is reported.
+   * Whether the word runs settle a tie against this case: the runs do not name it, and every
+   * passage that does name it also names a case they found in the same target, as between two
+   * questions of one template that differ by an order number. Without such a case every tied case
+   * is reported.
    */
   private static boolean settledByWords(Hit hit, List<Set<String>> ties, Set<String> byWords) {
     return !byWords.contains(hit.caseId())
@@ -821,8 +825,9 @@ public final class ContaminationCheck {
    * Reads the {@code .md} and {@code .txt} files under {@code root} as targets of one kind. The
    * root is resolved to its real path; symbolic links (files and directories) are not followed; a
    * file whose real path is outside the root is skipped; a file over {@value #MAX_FILE_BYTES} bytes
-   * is skipped; after {@value #MAX_FILES} files the rest are skipped. A file that is not UTF-8 text is
-   * skipped. Skipped {@code .md} and {@code .txt} files are counted; other files are not looked at. A missing root gives no targets and no error.
+   * is skipped; after {@value #MAX_FILES} files the rest are skipped. A file that is not UTF-8 text
+   * is skipped. Skipped {@code .md} and {@code .txt} files are counted; other files are not looked
+   * at. A missing root gives no targets and no error.
    */
   public static Loaded loadDirectory(Kind kind, Path root) throws IOException {
     if (!Files.isDirectory(root)) {

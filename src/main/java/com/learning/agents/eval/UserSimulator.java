@@ -30,8 +30,8 @@ import java.util.function.Function;
  * patience the conversation ends {@link Outcome#GAVE_UP}. After {@link #MAX_TURNS} exchanges the
  * outcome is {@link Outcome#TURN_LIMIT}. An agent that throws ends the run as {@link
  * Outcome#AGENT_FAILED}, which counts against the agent. A simulator that says {@code [DONE]}
- * without ever making its persona's change of mind makes the run invalid. Whether the goal was met is never read from these
- * outcomes: example 90 grades the desk's end state.
+ * without ever making its persona's change of mind makes the run invalid. Whether the goal was met
+ * is never read from these outcomes: example 90 grades the desk's end state.
  */
 public final class UserSimulator {
 
@@ -180,7 +180,7 @@ public final class UserSimulator {
       }
       if (!text.isEmpty()) {
         transcript.add(new Turn(Role.USER, text));
-        long before = desk.version();
+        final long before = desk.version();
         String reply;
         try {
           reply =

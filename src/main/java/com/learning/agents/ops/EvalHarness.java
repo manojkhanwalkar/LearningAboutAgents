@@ -81,10 +81,8 @@ public class EvalHarness {
               "Yes",
               List.of("yes")));
 
-  private static final Pattern PASS_WORD =
-      Pattern.compile("\\bPASS\\b", Pattern.CASE_INSENSITIVE);
-  private static final Pattern FAIL_WORD =
-      Pattern.compile("\\bFAIL\\b", Pattern.CASE_INSENSITIVE);
+  private static final Pattern PASS_WORD = Pattern.compile("\\bPASS\\b", Pattern.CASE_INSENSITIVE);
+  private static final Pattern FAIL_WORD = Pattern.compile("\\bFAIL\\b", Pattern.CASE_INSENSITIVE);
   private static final Pattern VERDICT =
       Pattern.compile("^\\W*(PASS|FAIL)\\b", Pattern.CASE_INSENSITIVE);
 
@@ -116,8 +114,7 @@ public class EvalHarness {
         failure(e);
         verdict = Optional.empty();
       }
-      results.add(
-          new Result(example, answer, codeCheck(answer, example.mustContain()), verdict));
+      results.add(new Result(example, answer, codeCheck(answer, example.mustContain()), verdict));
     }
     return new Report(candidate, List.copyOf(results));
   }

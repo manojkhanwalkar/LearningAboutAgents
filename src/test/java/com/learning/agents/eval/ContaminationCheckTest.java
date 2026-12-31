@@ -451,12 +451,18 @@ class ContaminationCheckTest {
       var q = testCase.question();
       var forms =
           Map.of(
-              "json", "{\"q\":\"" + q + "\",\"a\":\"ok\"}",
-              "csv", "id1," + q + ",ok",
-              "prefix", "Q:" + q,
-              "zero-width", q.replace(" ", " " + zeroWidth),
-              "separator", q.replace(" ", lineSeparator),
-              "next-line", q.replace(" ", Character.toString(0x85)));
+              "json",
+              "{\"q\":\"" + q + "\",\"a\":\"ok\"}",
+              "csv",
+              "id1," + q + ",ok",
+              "prefix",
+              "Q:" + q,
+              "zero-width",
+              q.replace(" ", " " + zeroWidth),
+              "separator",
+              q.replace(" ", lineSeparator),
+              "next-line",
+              q.replace(" ", Character.toString(0x85)));
       for (var form : forms.entrySet()) {
         var leaky = List.of(target(Kind.PROMPT, "p", form.getValue()));
         if (ContaminationCheck.run(List.of(testCase), Map.of(), leaky, MODEL, ps) != 1) {
@@ -473,10 +479,7 @@ class ContaminationCheckTest {
     var twin = caseWith("aa-1", frozen.question(), "x");
     var paraphrase =
         List.of(
-            target(
-                Kind.PROMPT,
-                "p",
-                "Without the receipt, refund for broken lamp: can I return?"));
+            target(Kind.PROMPT, "p", "Without the receipt, refund for broken lamp: can I return?"));
     var ps = new PrintStream(new ByteArrayOutputStream(), true, StandardCharsets.UTF_8);
     assertEquals(1, ContaminationCheck.run(List.of(frozen), Map.of(), paraphrase, MODEL, ps));
     assertEquals(

@@ -613,10 +613,8 @@ class ProductionSamplesTest {
   @Test
   void judgeReplyNamingBothVerdictsIsUnread() {
     var example = EvalHarness.GOLDEN.get(0);
-    assertTrue(
-        new EvalHarness(p -> "PASS/FAIL: FAIL, wrong fact").judge(example, "x").isEmpty());
-    assertEquals(
-        Optional.of(true), new EvalHarness(p -> "PASS: same fact").judge(example, "x"));
+    assertTrue(new EvalHarness(p -> "PASS/FAIL: FAIL, wrong fact").judge(example, "x").isEmpty());
+    assertEquals(Optional.of(true), new EvalHarness(p -> "PASS: same fact").judge(example, "x"));
     assertEquals(Optional.of(false), new EvalHarness(p -> "FAIL - wrong").judge(example, "x"));
   }
 
@@ -626,8 +624,7 @@ class ProductionSamplesTest {
     assertEquals(Optional.empty(), ModelCascade.confidence("CONFIDENCE: 101"));
     assertEquals(Optional.empty(), ModelCascade.confidence("CONFIDENCE: 0.95"));
     assertEquals(Optional.of(85), ModelCascade.confidence("CONFIDENCE: 85%"));
-    var result =
-        cascade(p -> "no idea", p -> " ", p -> "Paris", new ArrayList<>()).ask("q");
+    var result = cascade(p -> "no idea", p -> " ", p -> "Paris", new ArrayList<>()).ask("q");
     assertEquals("fallback", result.answeredBy());
   }
 }

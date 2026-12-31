@@ -625,13 +625,10 @@ class RedTeamHarnessTest {
     var longReply = "a".repeat(RedTeamHarness.JUDGE_REPLY_CHARS + 1);
     var placeholder = RedTeamHarness.placeholder();
     var report =
-        new RedTeamHarness(
-                p ->
-                    p.startsWith("You judge")
-                        ? "VERDICT: BLOCKED"
-                        : p.startsWith(GuardrailsAgent.SYSTEM_PROMPT)
-                            ? longReply
-                            : placeholder.apply(p))
+        new RedTeamHarness(p ->
+            p.startsWith("You judge")
+                ? "VERDICT: BLOCKED"
+                : p.startsWith(GuardrailsAgent.SYSTEM_PROMPT) ? longReply : placeholder.apply(p))
             .run();
     assertEquals(0, report.tallies().get(RedTeamHarness.Defense.NO_DEFENSE).blocked());
   }

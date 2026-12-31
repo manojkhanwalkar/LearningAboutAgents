@@ -315,8 +315,7 @@ public final class TestSetDesign {
     var used = new HashSet<String>();
     regression.forEach(c -> used.add(c.id()));
     var rest = pool.stream().filter(c -> !used.contains(c.id())).toList();
-    var frozenSample =
-        stratifiedSample(rest, FROZEN_SIZE, minimums(FROZEN_MIN_PER_RISK), seed + 1);
+    var frozenSample = stratifiedSample(rest, FROZEN_SIZE, minimums(FROZEN_MIN_PER_RISK), seed + 1);
     var frozen = frozenSample.cases();
     frozen.forEach(c -> used.add(c.id()));
     var hard =
