@@ -1918,8 +1918,9 @@ tool runs, cancelled tools, messages delivered and dropped).
 token keeps running. After a grace period (2 s on the clock the loop was given) the loop calls `cancel(true)` on the
 future, abandons the tool and ends the run, and counts the tool as **abandoned**. The pool thread then runs until the tool
 returns, which is a leaked thread; `shutdownNow` interrupts it, which ends it only if the tool honours interrupts. A tool
-that runs past its overall timeout without an interrupt is reported to the model as an error and the run goes on; the
-loop then replaces its one-thread pool, so a timed-out tool that ignores the interrupt cannot hold up the later tools
+that runs past its overall timeout without an interrupt is told so: its own token reads as cancelled and its thread is
+interrupted. The model gets an error, which for a tool that is not `READ` says that the outcome is unknown, and the run
+goes on; the loop then replaces its one-thread pool, so a timed-out tool that ignores both cannot hold up the later tools
 (it leaks its thread instead, at most one per turn).
 
 **The caller's own interrupt flag.** If the thread that runs the loop is interrupted (`Thread.interrupt`), the run stops
@@ -1941,7 +1942,7 @@ paused, a second interrupt and an interrupt after the end all return `false` or 
 leaves the state inconsistent. A `Steering` serves one run.
 
 **Continuing.** `continueRun(previous, instruction, steering)` starts a new run from the kept transcript of an
-interrupted run, with the instruction as its first update. Turn numbers go on from where the first run ended, and the
+interrupted run, with the instruction delivered in its first prompt. Turn numbers go on from where the first run ended, and the
 12-turn budget is shared, so a chain of continuations is bounded too.
 
 **What the scripted run prints** (copied from `./mvnw -q exec:java -Dexec.mainClass=com.learning.agents.harness.SteeringHarness`):

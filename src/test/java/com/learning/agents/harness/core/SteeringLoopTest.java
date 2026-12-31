@@ -1141,6 +1141,70 @@ class SteeringLoopTest {
   }
 
   @Test
+  void timedOutToolSeesItsTokenCancelledAndStops() throws Exception {
+    var effects = new AtomicInteger();
+    var started = new CountDownLatch(1);
+    var finished = new CountDownLatch(1);
+    var stepper =
+        SteerTool.of(
+            "slow",
+            "writes in steps",
+            List.of(),
+            Tool.Tier.WRITE,
+            (a, token) -> {
+              for (int step = 0; step < 40 && !token.isCancelled(); step++) {
+                effects.incrementAndGet();
+                started.countDown();
+                token.awaitCancelled(TimeUnit.SECONDS.toMillis(WAIT_SECONDS));
+              }
+              finished.countDown();
+              return ToolOutput.done("done");
+            });
+    var clock = new Clock();
+    var prompts = new ArrayList<String>();
+    var running =
+        new Running(() ->
+            loop(script(prompts, CALL_SLOW, "FINAL: x"), List.of(stepper), clock, e -> {})
+                .run("t", new Steering()));
+    assertTrue(started.await(WAIT_SECONDS, TimeUnit.SECONDS));
+    long end = System.nanoTime() + TimeUnit.SECONDS.toNanos(WAIT_SECONDS);
+    while (!running.result.isDone() && System.nanoTime() < end) {
+      clock.advance(Duration.ofMinutes(10).toMillis());
+      finished.await(5, TimeUnit.MILLISECONDS);
+    }
+    Result r = running.get();
+
+    assertTrue(finished.await(WAIT_SECONDS, TimeUnit.SECONDS));
+    assertEquals(1, effects.get(), "no step runs after the time-out");
+    assertEquals(1, r.outcomes().get(Outcome.TOOL_ERROR));
+    assertTrue(prompts.get(1).contains("outcome is unknown"), prompts.get(1));
+  }
+
+  @Test
+  void durationUnderOneMillisecondIsRefused() {
+    var d = Duration.ofSeconds(1);
+    assertThrows(
+        IllegalArgumentException.class,
+        () -> new Config(new Clock(), Duration.ofNanos(500_000), d, d, d));
+  }
+
+  @Test
+  void continuationWhoseInstructionCannotBeDeliveredIsRefused() {
+    var l = loop(script(new ArrayList<>(), "FINAL: x"), List.of(fast()), new Clock(), e -> {});
+    var interrupted = new Steering();
+    interrupted.interrupt();
+    Result stopped = l.run("t", interrupted);
+    var full = new Steering();
+    for (int i = 0; i < Steering.MAX_INBOX; i++) {
+      full.post("m" + i);
+    }
+
+    assertThrows(IllegalStateException.class, () -> l.continueRun(stopped, "do this", full));
+    assertThrows(
+        IllegalArgumentException.class, () -> l.continueRun(stopped, " ", new Steering()));
+  }
+
+  @Test
   void callerInterruptGivesCooperativeToolItsGraceAndCountsItCancelled() throws Exception {
     var steering = new Steering();
     var started = new CountDownLatch(1);

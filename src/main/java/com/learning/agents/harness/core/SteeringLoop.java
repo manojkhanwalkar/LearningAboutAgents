@@ -33,8 +33,9 @@ import java.util.function.LongSupplier;
  * <p><b>Threads.</b> The loop and every model call run on the <em>caller</em> thread, one at a
  * time. Other threads touch the run only through its {@link Steering}. Each tool runs on a pool of
  * one daemon thread that belongs to the run and is shut down ({@code shutdownNow}) when the run
- * ends, however it ends. After a tool timed out the pool is replaced, so a tool that ignores the
- * interrupt cannot hold up the later tools of the run (it leaks its thread, at most one per turn).
+ * ends, however it ends. A tool that runs past {@link Config#toolTimeout()} is told so through its
+ * {@link CancelToken} and interrupted; for a tool that is not {@link Tool.Tier#READ} the model is
+ * told the outcome is unknown. The pool is then replaced, so a tool that ignores both cannot hold up the later tools of the run (it leaks its thread, at most one per turn).
  *
  * <p><b>Between turns.</b> Every turn starts the same way: stop if the run was interrupted; pause
  * if a pause was asked for; stop if the turn budget ({@value #MAX_TURNS}) is used; then count the
@@ -145,12 +146,12 @@ public final class SteeringLoop {
       Duration toolTimeout,
       Duration cancelGrace) {
 
-    /** Checks every part is present and positive. */
+    /** Checks every part is present and at least 1 ms (the waits count whole milliseconds). */
     public Config {
       Objects.requireNonNull(clockMs, "clockMs");
       for (Duration d : List.of(pollInterval, maxPause, toolTimeout, cancelGrace)) {
-        if (d == null || d.isNegative() || d.isZero()) {
-          throw new IllegalArgumentException("durations must be positive");
+        if (d == null || d.compareTo(Duration.ofMillis(1)) < 0) {
+          throw new IllegalArgumentException("durations must be at least 1 ms");
         }
       }
     }
@@ -172,7 +173,8 @@ public final class SteeringLoop {
   }
 
   /**
-   * One entry of the transcript, kept cleaned (flattened, cut) and unescaped.
+   * One entry of the transcript, kept unescaped. Updates are flattened to one line and cut; the
+   * task, replies and results are only cut.
    *
    * @param role who wrote it
    * @param text the text
@@ -331,16 +333,24 @@ public final class SteeringLoop {
    * Starts a new run from the transcript of one that stopped without finishing, the way a person
    * answers "stop" with "do this instead". Turn numbers go on from where {@code previous} ended and
    * the budget of {@value #MAX_TURNS} turns is shared, so a chain of continuations is bounded too.
-   * The instruction is posted to {@code steering} first, so it is the first update delivered.
+   * The instruction is posted to {@code steering} first and is delivered in the first prompt, after
+   * any message already in the inbox.
    *
    * @throws IllegalArgumentException when {@code previous} ended with a final answer or the turn
-   *     budget (nothing to continue)
+   *     budget (nothing to continue), or the instruction is blank
+   * @throws IllegalStateException when {@code steering} refuses the instruction (its inbox is full
+   *     or its run has ended)
    */
   public Result continueRun(Result previous, String instruction, Steering steering) {
     if (previous.stop() == Stop.FINAL_ANSWER || previous.stop() == Stop.MAX_TURNS) {
       throw new IllegalArgumentException("the run ended with " + previous.stop());
     }
-    steering.post(instruction);
+    if (instruction == null || instruction.isBlank()) {
+      throw new IllegalArgumentException("the instruction is blank");
+    }
+    if (!steering.post(instruction)) {
+      throw new IllegalStateException("the steering did not take the instruction");
+    }
     return new Run(steering, previous.transcript(), previous.lastTurn()).execute();
   }
 
@@ -504,7 +514,13 @@ public final class SteeringLoop {
       return switch (end) {
         case Done d -> finishTool(name, d.output());
         case Failed f -> toolError(name, "the tool failed with " + f.errorClass());
-        case TimedOut t -> toolError(name, "the tool timed out");
+        case TimedOut t ->
+            toolError(
+                name,
+                found.spec().tier() == Tool.Tier.READ
+                    ? "the tool timed out"
+                    : "the tool timed out and its outcome is unknown: it may have had its effect."
+                        + " Check the state before repeating it");
         case Stopped s -> stopTool(name, s.abandoned());
       };
     }
@@ -554,8 +570,8 @@ public final class SteeringLoop {
      * and the caller's flag is set again before this returns.
      */
     private ToolEnd runTool(SteerTool tool, Map<String, Object> args) {
-      Future<SteerTool.ToolOutput> future =
-          pool.submit(() -> tool.handler().run(args, steering.token()));
+      var token = new CancelToken(steering);
+      Future<SteerTool.ToolOutput> future = pool.submit(() -> tool.handler().run(args, token));
       long started = config.clockMs().getAsLong();
       long cancelSeen = -1;
       long pollMs = config.pollInterval().toMillis();
@@ -582,10 +598,12 @@ public final class SteeringLoop {
             if (cancelSeen < 0) {
               cancelSeen = now;
             } else if (now - cancelSeen >= config.cancelGrace().toMillis()) {
+              token.timeOut();
               future.cancel(true);
               return new Stopped(true);
             }
           } else if (now - started >= config.toolTimeout().toMillis()) {
+            token.timeOut();
             future.cancel(true);
             replacePool();
             return new TimedOut();

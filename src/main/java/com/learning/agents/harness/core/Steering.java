@@ -133,8 +133,9 @@ public final class Steering {
    * Ends a pause. The instruction, when not blank, joins the inbox like any message (so it is
    * subject to the same limit) and reaches the first prompt after the pause.
    *
-   * @return {@code true} when a pause was in force; {@code false} (and the instruction is ignored)
-   *     when none was, or the run has ended
+   * @return {@code true} when a pause was in force, whether or not the instruction fitted in the
+   *     inbox (see {@link #stats()}); {@code false} (and the instruction is ignored) when none was,
+   *     or the run has ended
    */
   public boolean resume(String instruction) {
     synchronized (lock) {
