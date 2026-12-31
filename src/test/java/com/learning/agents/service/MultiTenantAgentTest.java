@@ -453,8 +453,7 @@ class MultiTenantAgentTest {
       for (String unusable : List.of("<html>", "{}", "{\"name\":\"a\",\"plan\":1}")) {
         body.set(unusable);
         var e =
-            assertThrows(
-                ToolException.class, () -> agent.useTool("acme", "customer_lookup", "1"));
+            assertThrows(ToolException.class, () -> agent.useTool("acme", "customer_lookup", "1"));
         assertEquals("customer service sent an unusable reply", e.getMessage(), unusable);
       }
     } finally {

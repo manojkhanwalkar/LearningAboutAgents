@@ -819,18 +819,16 @@ public final class OnlineEvaluator implements AutoCloseable {
   /** Alerts when most of a day's sample was skipped or dropped before any judge saw it. */
   private Optional<String> sampleLoss(DayMetrics today, List<DayMetrics> baseline) {
     long lost =
-        read(
-            () -> {
-              Window w = windows.get(today.day());
-              return w == null ? 0L : w.lost;
-            });
+        read(() -> {
+          Window w = windows.get(today.day());
+          return w == null ? 0L : w.lost;
+        });
     long chosen = lost + today.sampled();
     if (lost < settings.minCount() || lost <= today.sampled()) {
       return Optional.empty();
     }
     return Optional.of(
-        String.format(
-            Locale.ROOT, "%d of %d sampled sessions were never judged", lost, chosen));
+        String.format(Locale.ROOT, "%d of %d sampled sessions were never judged", lost, chosen));
   }
 
   private AlertRule judgeRule(String judge) {

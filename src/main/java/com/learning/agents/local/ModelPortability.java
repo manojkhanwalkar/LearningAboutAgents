@@ -693,8 +693,7 @@ public final class ModelPortability {
       } else if (t.cases() < suite.size()) {
         excluded.put(
             t.model(),
-            String.format(
-                Locale.ROOT, "only %d of %d cases ran", t.cases(), suite.size()));
+            String.format(Locale.ROOT, "only %d of %d cases ran", t.cases(), suite.size()));
       } else if (t.rate() < minPassRate) {
         excluded.put(
             t.model(),
@@ -715,8 +714,8 @@ public final class ModelPortability {
   // ---------------------------------------------------------------- report
 
   /**
-   * Renders the matrix: one row per model, pass counts per check, mean latency of the cases that got
-   * a reply, speed, failures.
+   * Renders the matrix: one row per model, pass counts per check, mean latency of the cases that
+   * got a reply, speed, failures.
    */
   public static String matrix(List<Cell> cells) {
     Map<String, Map<Check, Cell>> rows = new LinkedHashMap<>();

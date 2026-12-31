@@ -463,14 +463,14 @@ class OnlineEvaluatorTest {
           throw new IllegalStateException("redactor down");
         };
     try (var e =
-        new OnlineEvaluator(
-            prompt -> "PASS", broken, clock, new HashingEmbeddingModel(), ALL)) {
+        new OnlineEvaluator(prompt -> "PASS", broken, clock, new HashingEmbeddingModel(), ALL)) {
       for (int i = 0; i < 6; i++) {
         e.observe(trace("s" + i, clock.instant(), "order delivery late", "ok"));
         assertTrue(e.awaitIdle(Duration.ofSeconds(5)));
       }
       var alerts = e.evaluateDay("2026-03-02");
-      assertEquals(List.of("sample-loss"), alerts.stream().map(OnlineEvaluator.Alert::rule).toList());
+      assertEquals(
+          List.of("sample-loss"), alerts.stream().map(OnlineEvaluator.Alert::rule).toList());
       assertEquals("6 of 6 sampled sessions were never judged", alerts.get(0).text());
       Path file = e.writeMetrics(dir, "m.json");
       assertTrue(Files.readString(file).contains("\"skippedSamples\":6"));

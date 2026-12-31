@@ -569,9 +569,11 @@ class RetentionAndDeletionTest {
   @Test
   void recordWithNoTextDoesNotBreakTheSweep() {
     traces.add(item("empty", null, null, null));
-    assertEquals(List.of(), service.sweep(Set.of(EMAIL), Map.of(), List.of(traces)).stream()
-        .filter(l -> l.recordId().equals("empty"))
-        .toList());
+    assertEquals(
+        List.of(),
+        service.sweep(Set.of(EMAIL), Map.of(), List.of(traces)).stream()
+            .filter(l -> l.recordId().equals("empty"))
+            .toList());
   }
 
   @Test

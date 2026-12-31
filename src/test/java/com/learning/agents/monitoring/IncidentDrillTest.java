@@ -354,8 +354,7 @@ class IncidentDrillTest {
             event(T0.plusSeconds(1), "T-2", Outcome.ISSUED),
             event(T0.plusSeconds(2), "T-1", Outcome.ISSUED),
             event(T0.plusSeconds(3), "T-1", Outcome.ISSUED));
-    var duplicates =
-        List.of(new Duplicate("T-1", 3, 2, 1_000), new Duplicate("T-2", 3, 2, 1_000));
+    var duplicates = List.of(new Duplicate("T-1", 3, 2, 1_000), new Duplicate("T-2", 3, 2, 1_000));
     var first = IncidentDrill.firstDuplicate(events, duplicates).orElseThrow();
     assertEquals("T-2", first.ticketId());
     assertEquals(T0.plusSeconds(1), first.at());

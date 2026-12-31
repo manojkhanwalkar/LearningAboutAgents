@@ -240,7 +240,9 @@ public final class PiiRedaction {
     return new Folded(out.toString(), starts, ends);
   }
 
-  /** The normalised copy of {@code s} that the rules run on; {@link PiiVault} keys numbers by it. */
+  /**
+   * The normalised copy of {@code s} that the rules run on; {@link PiiVault} keys numbers by it.
+   */
   static String foldText(String s) {
     return fold(s).text();
   }

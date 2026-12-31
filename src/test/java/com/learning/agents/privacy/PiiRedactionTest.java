@@ -9,10 +9,10 @@ import java.time.Clock;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneOffset;
-import java.util.List;
-import java.util.Random;
-import java.util.Locale;
 import java.util.ArrayList;
+import java.util.List;
+import java.util.Locale;
+import java.util.Random;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 
@@ -164,10 +164,7 @@ class PiiRedactionTest {
   void runTogetherNumbersLeaveNoDigitsInClearText() {
     assertEquals(
         "call 2026-03-02 <PHONE_UNSTORED>", rules.redact("z", "call 2026-03-02 07700900123"));
-    for (String text :
-        List.of(
-            "020 7946 0321 07700 900123",
-            "Call 020 7946 0321 - 07700 900123")) {
+    for (String text : List.of("020 7946 0321 07700 900123", "Call 020 7946 0321 - 07700 900123")) {
       assertEquals("", digitsOutsideTokens(rules.redact("z", text)), text);
     }
     assertEquals(List.of(), types("The number 4111 1111 1111 1112 was mistyped."));
@@ -183,10 +180,7 @@ class PiiRedactionTest {
           for (int i = 0; i < size; i++) {
             list.add(
                 String.format(
-                    Locale.ROOT,
-                    "020 7%03d %04d",
-                    random.nextInt(1_000),
-                    random.nextInt(10_000)));
+                    Locale.ROOT, "020 7%03d %04d", random.nextInt(1_000), random.nextInt(10_000)));
           }
           String text = String.join(between, list);
           String masked = rules.mask(text);
@@ -239,8 +233,7 @@ class PiiRedactionTest {
     var redaction = withModel(prompt -> "PERSON|Priya");
     assertEquals("[PERSON] ".repeat(25), redaction.mask("Priya ".repeat(25)));
     var shortName = withModel(prompt -> "PERSON|al");
-    assertEquals(
-        "balance ".repeat(25) + "[PERSON]", shortName.mask("balance ".repeat(25) + "al"));
+    assertEquals("balance ".repeat(25) + "[PERSON]", shortName.mask("balance ".repeat(25) + "al"));
   }
 
   @Test

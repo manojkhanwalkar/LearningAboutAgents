@@ -431,8 +431,7 @@ public final class ContextWindowLimits {
               estimated,
               reply.promptTokens(),
               // without a count there is nothing to compare, so nothing is claimed
-              reply.promptTokens() >= 0
-                  && isTruncated(reply.promptTokens(), estimated, tolerance),
+              reply.promptTokens() >= 0 && isTruncated(reply.promptTokens(), estimated, tolerance),
               reply.text().strip().endsWith(MARKER),
               reply.firstTokenMs(),
               reply.tokensPerSecond()));

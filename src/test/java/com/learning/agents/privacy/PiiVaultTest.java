@@ -145,9 +145,7 @@ class PiiVaultTest {
 
   private static String arabic(String ascii) {
     var out = new StringBuilder();
-    ascii
-        .chars()
-        .forEach(c -> out.appendCodePoint(Character.isDigit(c) ? 0x0660 + c - '0' : c));
+    ascii.chars().forEach(c -> out.appendCodePoint(Character.isDigit(c) ? 0x0660 + c - '0' : c));
     return out.toString();
   }
 

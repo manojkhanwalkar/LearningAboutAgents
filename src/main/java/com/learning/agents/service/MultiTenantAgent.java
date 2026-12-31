@@ -63,8 +63,8 @@ import java.util.regex.Pattern;
  * expiry or delete. Where users of one tenant must not see each other's questions, key memory and
  * cache by tenant and user, and give memories a delete.
  *
- * <p>Money is {@code long} micro-dollars, never a {@code double}. The model's tool loop
- * is out of scope: {@link #useTool} runs one tool call on the caller's behalf.
+ * <p>Money is {@code long} micro-dollars, never a {@code double}. The model's tool loop is out of
+ * scope: {@link #useTool} runs one tool call on the caller's behalf.
  */
 public final class MultiTenantAgent {
 
