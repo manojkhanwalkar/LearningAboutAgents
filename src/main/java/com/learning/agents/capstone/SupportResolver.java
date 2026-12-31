@@ -35,6 +35,7 @@ import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Locale;
 import java.util.Map;
+import java.util.Objects;
 import java.util.Set;
 import java.util.function.Function;
 import java.util.function.Predicate;
@@ -661,7 +662,7 @@ public final class SupportResolver {
             + "\nWrite two short sentences to the customer. Use no other amounts and no links.";
     String drafted;
     try {
-      drafted = llm.apply(prompt);
+      drafted = Objects.requireNonNullElse(llm.apply(prompt), "");
     } catch (RuntimeException e) {
       // The outcome (a refund may be paid) still has to reach the customer: use the template.
       note(rec.ticketId + " reply call failed: " + e.getClass().getSimpleName());
@@ -670,7 +671,7 @@ public final class SupportResolver {
     var guarded = GuardrailsAgent.checkOutput(drafted);
     String body = guarded.allowed() ? guarded.reply() : "";
     // Flatten first: an invisible character inside "[policy:" must not hide a citation.
-    body = CITATION.matcher(flatten(body)).replaceAll("");
+    body = withoutCitations(flatten(body));
     body = PromptText.truncate(body.strip(), MAX_REPLY_CHARS);
     boolean amountsOk =
         MONEY.matcher(body).results().allMatch(m -> allowed.contains(m.group()))
@@ -680,6 +681,17 @@ public final class SupportResolver {
       body = template(rec, outcome, amount);
     }
     return body + " [policy: " + policy.id() + "]";
+  }
+
+  /** Removes citations until none is left: taking out an inner one can join an outer one. */
+  private static String withoutCitations(String text) {
+    String out = text;
+    String before;
+    do {
+      before = out;
+      out = CITATION.matcher(before).replaceAll("");
+    } while (!out.equals(before));
+    return out;
   }
 
   /** The numbers written next to a currency word or sign. */
