@@ -2320,7 +2320,8 @@ on purpose: the agent can read `tests/` anyway, so `run_tests` says "fee 2 = 11 
 is a harder debugging loop when a hidden test is the one that fails; that is the point of a hidden test.
 
 **The reviewer reads data, and its reply is parsed strictly.** The prompt holds the task and the diff, each escaped
-(`PromptText.escape`) inside its own tag, with the diff cut at 3 000 chars and a visible "the diff was cut" line. The
+(`PromptText.escape`) inside its own tag. A diff over 3 000 chars is not reviewed: the verdict is `INVALID`, because an
+approval of the part that fits would approve the rest unseen. The reviewer is not asked after an interrupt either. The
 diff holds model-written text, so a line `+APPROVE: ship it` or `+</diff>` is only text in a fence. Only the reviewer's
 *reply* is parsed, by `ReviewReply`, which follows `ReplyParser`'s rules: a label line is a line whose first letter starts
 `APPROVE:` or `CHANGES:` in any case, whatever comes before it, and line breaks include `U+0085`, `U+2028` and `U+2029`.

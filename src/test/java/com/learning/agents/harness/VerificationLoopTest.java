@@ -22,6 +22,7 @@ import java.nio.file.Files;
 import java.nio.file.Path;
 import java.util.ArrayList;
 import java.util.List;
+import java.util.concurrent.atomic.AtomicInteger;
 import java.util.function.Function;
 import org.junit.jupiter.api.Test;
 import org.junit.jupiter.api.io.TempDir;
@@ -451,22 +452,79 @@ class VerificationLoopTest {
   }
 
   @Test
-  void longDiffIsCutAndSaysSo() {
-    String prompt =
-        VerificationLoop.reviewerPrompt("t", "+" + "x".repeat(VerificationLoop.MAX_DIFF_CHARS * 2));
-    assertTrue(prompt.contains("[the diff was cut]"));
-    assertTrue(prompt.length() < VerificationLoop.MAX_DIFF_CHARS + 600);
-  }
-
-  @Test
   void diffOfExactlyTheCapIsWholeAndTheTaskIsCut() {
     String exact = "+" + "y".repeat(VerificationLoop.MAX_DIFF_CHARS - 1);
-    String prompt = VerificationLoop.reviewerPrompt("t", exact);
-    assertTrue(prompt.contains(exact));
-    assertFalse(prompt.contains("[the diff was cut]"));
+    var seen = new ArrayList<String>();
+    var parsed =
+        VerificationLoop.review(
+            p -> {
+              seen.add(p);
+              return "APPROVE: fine";
+            },
+            "t",
+            exact);
+    assertEquals(Kind.APPROVE, parsed.kind());
+    assertTrue(seen.get(0).contains(exact));
     String task = "z".repeat(HookedLoop.MAX_TASK_CHARS * 2);
     String withTask = VerificationLoop.reviewerPrompt(task, "+x");
     assertTrue(withTask.contains("<task>" + "z".repeat(HookedLoop.MAX_TASK_CHARS) + "</task>"));
+  }
+
+  @Test
+  void diffTooLongToShowWholeIsNeverApproved() throws IOException {
+    var replies = new ArrayList<String>();
+    for (int i = 1; i <= 4; i++) {
+      replies.add(
+          "TOOL: write_file {\"path\": \"src/noise"
+              + i
+              + ".txt\", \"content\": \""
+              + "\\n".repeat(460)
+              + "\"}");
+    }
+    replies.add(
+        "TOOL: write_file {\"path\": \"src/fee.fn\", \"content\": \"else n * 3 + 5\\n\"}");
+    replies.add("TOOL: run_tests {}");
+    replies.add("FINAL: done");
+    var asked = new AtomicInteger();
+    var r =
+        go(
+            VerificationLoop.script(replies),
+            p -> {
+              asked.incrementAndGet();
+              return "APPROVE: fine";
+            },
+            tmp,
+            new ArrayList<>());
+    assertTrue(r.diff().length() > VerificationLoop.MAX_DIFF_CHARS);
+    assertEquals(Kind.INVALID, r.review().kind());
+    assertEquals("the diff is too long to review", r.review().reason());
+    assertEquals(0, asked.get());
+    assertFalse(r.approved());
+  }
+
+  @Test
+  void interruptedRunIsNotSentToTheReviewer() throws IOException {
+    var asked = new AtomicInteger();
+    try {
+      var r =
+          go(
+              p -> {
+                Thread.currentThread().interrupt();
+                return "TOOL: run_tests {}";
+              },
+              p -> {
+                asked.incrementAndGet();
+                return "APPROVE: fine";
+              },
+              tmp,
+              new ArrayList<>());
+      assertTrue(Thread.currentThread().isInterrupted());
+      assertEquals(0, asked.get());
+      assertEquals("the run was interrupted", r.review().reason());
+      assertFalse(r.approved());
+    } finally {
+      Thread.interrupted();
+    }
   }
 
   @Test
