@@ -72,7 +72,7 @@ a prompt can come back out.
   stops with "still not allowed", so a tool that declared the wrong scope cannot loop.
 - **Refresh and revocation** (`TokenStore`). An access token that expires within `REFRESH_SKEW = 2 minutes` is
   refreshed before it is used. The server rotates refresh tokens, so the old pair dies at once. After a step-up the store
-  revokes the pair it replaced (a revocation the server cannot take now is tried again on a later call, and an
+  revokes the pair it replaced (a revocation the server cannot take now is tried again at a later store or refresh, after a wait that doubles, and an
   interrupted request keeps the tokens). When the user revokes access, the next call gets 401; the store forgets the
   tokens and the layer asks for consent again (once). A 429 or 5xx from the token endpoint says nothing about consent: the refresh
   fails with an I/O error and the store keeps the pair for the next try, instead of dropping a live refresh token and

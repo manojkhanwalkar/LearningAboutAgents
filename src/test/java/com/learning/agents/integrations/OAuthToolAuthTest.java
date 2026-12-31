@@ -370,8 +370,53 @@ class OAuthToolAuthTest {
     final String old = tokens.current().orElseThrow().refreshToken();
     fakes.oauth().faults().unavailable("/oauth/revoke", 1);
     layer.consent(Set.of("orders:read", "refunds:write"));
+    clock.advance(FakeServices.ACCESS_TTL);
     tokens.accessToken();
     assertThrows(DeviceFlowClient.ConsentDeclinedException.class, () -> flow.refresh(old));
+  }
+
+  @Test
+  void failedRevocationWaitsBeforeItIsTriedAgain() {
+    var layer = layer();
+    layer.consent(OAuthToolAuth.START_SCOPES);
+    final String old = tokens.current().orElseThrow().refreshToken();
+    fakes.oauth().faults().unavailable("/oauth/revoke", 1);
+    layer.consent(Set.of("orders:read", "refunds:write"));
+    trace.clear();
+    for (int i = 0; i < 20; i++) {
+      tokens.accessToken();
+    }
+    assertEquals(0, trace.stream().filter(l -> l.contains("/oauth/revoke")).count());
+
+    clock.advance(FakeServices.ACCESS_TTL);
+    tokens.accessToken();
+    assertThrows(DeviceFlowClient.ConsentDeclinedException.class, () -> flow.refresh(old));
+  }
+
+  @Test
+  void repeatedRevocationFailuresBackOff() {
+    var layer = layer();
+    layer.consent(OAuthToolAuth.START_SCOPES);
+    fakes.oauth().faults().unavailable("/oauth/revoke", 2);
+    layer.consent(Set.of("orders:read", "refunds:write"));
+    var pair = tokens.current().orElseThrow();
+    trace.clear();
+
+    tokens.store(pair);
+    assertEquals(0, revocations());
+    clock.advance(Duration.ofSeconds(30));
+    tokens.store(pair);
+    assertEquals(1, revocations());
+    clock.advance(Duration.ofSeconds(59));
+    tokens.store(pair);
+    assertEquals(1, revocations());
+    clock.advance(Duration.ofSeconds(1));
+    tokens.store(pair);
+    assertEquals(2, revocations());
+  }
+
+  private long revocations() {
+    return trace.stream().filter(l -> l.contains("/oauth/revoke")).count();
   }
 
   @Test

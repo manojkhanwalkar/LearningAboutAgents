@@ -3,6 +3,7 @@ package com.learning.agents.integrations;
 import java.io.UncheckedIOException;
 import java.time.Clock;
 import java.time.Duration;
+import java.time.Instant;
 import java.util.ArrayDeque;
 import java.util.Deque;
 import java.util.Optional;
@@ -32,11 +33,18 @@ public final class TokenStore {
   /** The most replaced refresh tokens kept for another try at revoking them. */
   private static final int MAX_UNREVOKED = 3;
 
+  /** The wait after a failed revocation; it doubles with each failure, up to {@link #MAX_WAIT}. */
+  private static final Duration FIRST_WAIT = Duration.ofSeconds(30);
+
+  private static final Duration MAX_WAIT = Duration.ofMinutes(10);
+
   private final DeviceFlowClient client;
   private final Deque<String> unrevoked = new ArrayDeque<>();
   private final Clock clock;
   private DeviceFlowClient.Tokens tokens;
   private int refreshes;
+  private Instant retryAt = Instant.MIN;
+  private Duration wait = FIRST_WAIT;
 
   /** A store that refreshes through {@code client}. */
   public TokenStore(DeviceFlowClient client, Clock clock) {
@@ -46,7 +54,8 @@ public final class TokenStore {
 
   /**
    * Keeps {@code fresh}, revoking the pair it replaces (a step-up leaves no stray token). If the
-   * server cannot take the revocation now, it is tried again on a later call.
+   * server cannot take the revocation now, it is tried again at a later store or refresh, after a
+   * wait that doubles with each failure.
    */
   public synchronized void store(DeviceFlowClient.Tokens fresh) {
     DeviceFlowClient.Tokens old = tokens;
@@ -60,6 +69,9 @@ public final class TokenStore {
   }
 
   private void retryRevocation() {
+    if (clock.instant().isBefore(retryAt)) {
+      return;
+    }
     String token = unrevoked.poll();
     if (token != null) {
       revoke(token);
@@ -69,12 +81,16 @@ public final class TokenStore {
   private void revoke(String refreshToken) {
     try {
       client.revoke(refreshToken);
+      retryAt = Instant.MIN;
+      wait = FIRST_WAIT;
     } catch (UncheckedIOException e) {
       // The trace shows the failed request; keep the token for another try.
       if (unrevoked.size() >= MAX_UNREVOKED) {
         unrevoked.poll();
       }
       unrevoked.add(refreshToken);
+      retryAt = clock.instant().plus(wait);
+      wait = wait.multipliedBy(2).compareTo(MAX_WAIT) < 0 ? wait.multipliedBy(2) : MAX_WAIT;
     }
   }
 
@@ -105,7 +121,6 @@ public final class TokenStore {
    *     due and there is no refresh token
    */
   public synchronized String accessToken() {
-    retryRevocation();
     if (tokens == null) {
       throw new ConsentNeededException("no tokens: the user has not given consent");
     }
@@ -117,6 +132,8 @@ public final class TokenStore {
       try {
         tokens = client.refresh(tokens.refreshToken(), tokens.scopes());
         refreshes++;
+        // Only here and in store, where the server is being talked to anyway.
+        retryRevocation();
       } catch (DeviceFlowClient.ConsentDeclinedException e) {
         tokens = null;
         throw new ConsentNeededException("the refresh was refused: consent is needed again");
