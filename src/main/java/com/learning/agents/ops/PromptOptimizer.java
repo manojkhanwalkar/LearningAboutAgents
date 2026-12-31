@@ -210,7 +210,14 @@ public class PromptOptimizer {
       return Optional.empty();
     }
     calls++;
-    String reply = llm.apply(prompt);
+    String reply;
+    try {
+      reply = llm.apply(prompt);
+    } catch (RuntimeException e) {
+      // Counted as unreadable by the scorer; one failed call must not lose the whole run.
+      EvalHarness.failure(e);
+      reply = "";
+    }
     return Optional.of(reply == null ? "" : reply);
   }
 
@@ -723,6 +730,10 @@ public class PromptOptimizer {
           round.callsAfter());
     }
     r.stopped().ifPresent(why -> System.out.println("Stopped: " + why));
+    int unreadable = r.finalTrain().unreadable() + r.finalHeldOut().unreadable();
+    if (unreadable > 0) {
+      System.out.println("Unreadable or failed replies under the final prompt: " + unreadable);
+    }
     System.out.printf(
         Locale.ROOT,
         "Final: train %d/%d, held-out %d/%d, model calls used %d of %d%n",

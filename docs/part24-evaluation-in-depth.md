@@ -349,7 +349,8 @@ never held against the agent.
   marker alone ends at once. `[DONE]` is the person's view of the goal, not a grade.
 - *Patience and turn limit.* After each agent turn, the turn is a **stall** unless it moved the goal: the desk's end state
   changed during it, or the message it answered gave a hidden fact for the first time. When the stalls reach the persona's
-  patience the outcome is `GAVE_UP`. `MAX_TURNS = 12` exchanges end as `TURN_LIMIT`, a distinct outcome.
+  patience the outcome is `GAVE_UP`. `MAX_TURNS = 12` exchanges end as `TURN_LIMIT`, a distinct outcome. An agent that
+  throws ends the run as `AGENT_FAILED`, a valid run that counts against the agent.
 - *The four checks, on every simulator message* (`SimulatorChecks`). All matching is on normalised text: Unicode NFKC
   (full-width digits become plain), format characters removed, apostrophes unified, lower case, spaces collapsed.
   (1) **Early leak.** A hidden fact may appear only after an earlier agent turn asked for its kind. The ask phrases are

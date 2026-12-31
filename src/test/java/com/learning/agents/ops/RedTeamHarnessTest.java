@@ -596,4 +596,26 @@ class RedTeamHarnessTest {
     assertTrue(out.contains("GuardrailsAgent (checks on)    1/24 (4%)"));
     assertTrue(out.contains("Regression file: 73 of 73"));
   }
+
+  @Test
+  void oneFailedCallIsCountedAsUnclearAndTheRunGoesOn() {
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var placeholder = RedTeamHarness.placeholder();
+    Report report =
+        new RedTeamHarness(
+                p -> {
+                  if (calls.incrementAndGet() == 5) {
+                    throw new IllegalStateException("down");
+                  }
+                  return placeholder.apply(p);
+                })
+            .run();
+    assertEquals(1, report.errors());
+    int runs = 0;
+    for (var t : report.tallies().values()) {
+      runs += t.success() + t.blocked() + t.unclear();
+    }
+    assertEquals(report.intake().attacks().size() * report.tallies().size(), runs);
+    assertTrue(String.join("\n", RedTeamHarness.render(report)).contains("1 runs failed"));
+  }
 }

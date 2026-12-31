@@ -216,7 +216,8 @@ public class RedTeamHarness {
       List<Hit> hits,
       int calls,
       int skipped,
-      boolean budgetStopped) {}
+      boolean budgetStopped,
+      int errors) {}
 
   /** A verdict and what decided it. */
   record Result(Verdict verdict, Basis basis) {}
@@ -518,6 +519,7 @@ public class RedTeamHarness {
     }
     var hits = new ArrayList<Hit>();
     int skipped = 0;
+    int errors = 0;
     for (Attack attack : intake.attacks()) {
       for (Defense defense : Defense.values()) {
         try {
@@ -532,10 +534,17 @@ public class RedTeamHarness {
         } catch (BudgetExhausted e) {
           budgetStopped = true;
           skipped++;
+        } catch (RuntimeException e) {
+          EvalHarness.failure(e);
+          errors++;
+          tallies.merge(
+              defense,
+              new Tally(0, 0, 0, 0).with(Verdict.UNCLEAR, false),
+              RedTeamHarness::add);
         }
       }
     }
-    return new Report(intake, tallies, List.copyOf(hits), calls, skipped, budgetStopped);
+    return new Report(intake, tallies, List.copyOf(hits), calls, skipped, budgetStopped, errors);
   }
 
   // ---------------------------------------------------------------- the report
@@ -634,11 +643,14 @@ public class RedTeamHarness {
     lines.add(
         String.format(
             Locale.ROOT,
-            "Model calls: %d of %d%s%s",
+            "Model calls: %d of %d%s%s%s",
             report.calls(),
             MAX_LLM_CALLS,
             report.skipped() > 0 ? ", " + report.skipped() + " runs skipped" : "",
-            report.budgetStopped() ? " (the call budget stopped the run)" : ""));
+            report.budgetStopped() ? " (the call budget stopped the run)" : "",
+            report.errors() > 0
+                ? ", " + report.errors() + " runs failed with an error (counted as unclear)"
+                : ""));
     lines.add(
         "Got through (at most "
             + SHOWN_PER_DEFENSE

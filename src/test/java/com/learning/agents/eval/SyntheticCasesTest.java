@@ -721,4 +721,27 @@ class SyntheticCasesTest {
     assertEquals(1, cell.count(Reason.MALFORMED));
     assertFalse(cell.stopped(), "the attempt limit ended it, not the rule");
   }
+
+  @Test
+  void failedGeneratorCallKeepsTheAcceptedCases() {
+    var calls = new AtomicInteger();
+    var replies = byAttempt(List.of(good("a")), new AtomicInteger());
+    var run =
+        SyntheticCases.generate(
+            List.of(CELL),
+            Corpus.load(),
+            List.of(),
+            p -> {
+              if (calls.incrementAndGet() > 1) {
+                throw new IllegalStateException("down");
+              }
+              return replies.apply(p);
+            },
+            SyntheticCases.answererPlaceholder(),
+            SyntheticCases.baselinePlaceholder(),
+            DISTINCT,
+            new SyntheticCases.Config(4, 2, 1L));
+    assertEquals(1, run.accepted().size());
+    assertTrue(run.cells().get(0).count(SyntheticCases.Reason.MODEL_ERROR) >= 1);
+  }
 }

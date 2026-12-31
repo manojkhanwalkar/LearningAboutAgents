@@ -474,4 +474,21 @@ class UserSimulatorTest {
     assertEquals("valid runs: 0.96 (23/24)", lines.get(24));
     assertTrue(lines.get(0).contains("polite"));
   }
+
+  @Test
+  void agentThatThrowsFailsTheRunAndKeepsTheDeskState() {
+    var conversation =
+        ConversationEval.play(
+            Personas.byId("polite"),
+            1,
+            "v",
+            UserSimulator.placeholder(),
+            (desk, id) ->
+                text -> {
+                  throw new IllegalStateException("down");
+                });
+    assertEquals(Outcome.AGENT_FAILED, conversation.run().outcome());
+    assertTrue(conversation.run().valid());
+    assertEquals(2, conversation.states().size());
+  }
 }

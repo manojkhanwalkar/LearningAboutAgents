@@ -98,12 +98,35 @@ public class EvalHarness {
   public Report evaluate(String candidate, Function<String, String> agent, List<Case> dataset) {
     List<Result> results = new ArrayList<>();
     for (Case example : dataset) {
-      String answer = agent.apply(example.question()).strip();
+      String answer;
+      try {
+        answer = agent.apply(example.question()).strip();
+      } catch (RuntimeException e) {
+        results.add(new Result(example, "error: " + failure(e), false, Optional.empty()));
+        continue;
+      }
+      Optional<Boolean> verdict;
+      try {
+        verdict = judge(example, answer);
+      } catch (RuntimeException e) {
+        failure(e);
+        verdict = Optional.empty();
+      }
       results.add(
-          new Result(
-              example, answer, codeCheck(answer, example.mustContain()), judge(example, answer)));
+          new Result(example, answer, codeCheck(answer, example.mustContain()), verdict));
     }
     return new Report(candidate, List.copyOf(results));
+  }
+
+  /**
+   * The class name of a failed call, which is all that is kept of it. An interrupted thread stops
+   * the run instead: the exception is thrown on.
+   */
+  static String failure(RuntimeException e) {
+    if (Thread.currentThread().isInterrupted()) {
+      throw e;
+    }
+    return e.getClass().getSimpleName();
   }
 
   /**

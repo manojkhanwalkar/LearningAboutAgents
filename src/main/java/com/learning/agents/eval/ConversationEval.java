@@ -235,9 +235,12 @@ public final class ConversationEval {
     var agent = agentFactory.apply(desk, version + "-" + persona.id() + "-" + seed);
     Function<String, String> recording =
         text -> {
-          String reply = agent.apply(text);
-          states.add(DeskState.of(desk));
-          return reply;
+          try {
+            return agent.apply(text);
+          } finally {
+            // The agent may have acted before it threw.
+            states.add(DeskState.of(desk));
+          }
         };
     var run = UserSimulator.run(persona, seed, simulator, recording, desk);
     return new Conversation(persona, seed, version, run, states);

@@ -567,4 +567,32 @@ class ProductionSamplesTest {
             .contains("Router, observed"));
     assertTrue(MainRunner.run(EvalHarness::main, "x").contains("Arguments are ignored"));
   }
+
+  @Test
+  void oneFailedAgentOrJudgeCallKeepsTheOtherCases() {
+    var calls = new java.util.concurrent.atomic.AtomicInteger();
+    var strong = EvalHarness.strongCandidate();
+    var report =
+        new EvalHarness(
+                p -> {
+                  if (p.contains("Canberra")) {
+                    throw new IllegalStateException("judge down");
+                  }
+                  return "PASS";
+                })
+            .evaluate(
+                "flaky",
+                q -> {
+                  if (calls.incrementAndGet() == 2) {
+                    throw new IllegalStateException("secret text");
+                  }
+                  return strong.apply(q);
+                },
+                EvalHarness.GOLDEN);
+    assertEquals(EvalHarness.GOLDEN.size(), report.results().size());
+    assertEquals("error: IllegalStateException", report.results().get(1).answer());
+    assertFalse(report.results().get(1).codePass());
+    assertTrue(report.results().get(1).judge().isEmpty());
+    assertTrue(report.results().get(0).judge().isEmpty());
+  }
 }

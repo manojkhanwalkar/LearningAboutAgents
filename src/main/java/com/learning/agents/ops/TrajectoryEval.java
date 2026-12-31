@@ -77,7 +77,24 @@ public class TrajectoryEval {
       boolean anyOrder,
       int redundant,
       int forbidden,
-      boolean answerPass) {
+      boolean answerPass,
+      boolean error) {
+
+    Score(
+        String caseId,
+        boolean exact,
+        boolean inOrder,
+        boolean anyOrder,
+        int redundant,
+        int forbidden,
+        boolean answerPass) {
+      this(caseId, exact, inOrder, anyOrder, redundant, forbidden, answerPass, false);
+    }
+
+    /** This case as one whose run failed: it does not pass on the answer. */
+    Score asError() {
+      return new Score(caseId, exact, inOrder, anyOrder, redundant, forbidden, false, true);
+    }
 
     /**
      * A trajectory passes when the expected calls appear in order, with no repeats or forbidden
@@ -212,14 +229,23 @@ public class TrajectoryEval {
     for (Case c : cases) {
       List<Call> calls = Collections.synchronizedList(new ArrayList<>());
       var graph = ReActAgentGraph.build(llm, recording(ReActTools.defaults(), calls));
-      String answer =
-          graph
-              .invoke(
-                  GraphInput.args(Map.of(ReActState.QUESTION, c.question())),
-                  RunnableConfig.builder().build())
-              .flatMap(ReActState::answer)
-              .orElse("");
-      scores.add(score(c, List.copyOf(calls), answer));
+      String answer;
+      boolean failed = false;
+      try {
+        answer =
+            graph
+                .invoke(
+                    GraphInput.args(Map.of(ReActState.QUESTION, c.question())),
+                    RunnableConfig.builder().build())
+                .flatMap(ReActState::answer)
+                .orElse("");
+      } catch (RuntimeException e) {
+        EvalHarness.failure(e);
+        answer = "";
+        failed = true;
+      }
+      var score = score(c, List.copyOf(calls), answer);
+      scores.add(failed ? score.asError() : score);
     }
     return scores;
   }
@@ -323,7 +349,7 @@ public class TrajectoryEval {
               yesNo(s.anyOrder()),
               s.redundant(),
               s.forbidden(),
-              s.answerPass() ? "pass" : "FAIL"));
+              s.error() ? "error" : s.answerPass() ? "pass" : "FAIL"));
     }
     int n = scores.size();
     out.append(

@@ -38,6 +38,9 @@ import java.util.regex.Pattern;
  *       not produce an answer that has every property the generator said a good answer has.
  * </ol>
  *
+ * <p>An attempt in which a model call failed is rejected as {@link Reason#MODEL_ERROR}; only the
+ * exception class is kept.
+ *
  * <p>A case that passes is kept with origin SYNTHETIC and the generator prompt version, and is
  * marked easy when a baseline agent, with no context, passes its properties on every one of {@value
  * #BASELINE_RUNS} runs. A fifth of the accepted cases are drawn for a person to check, and a cell
@@ -107,7 +110,9 @@ public final class SyntheticCases {
     /** The question is too similar to an existing or accepted one. */
     DUPLICATE,
     /** The second model's answer lacks a required property. */
-    ANSWER_FAILS_PROPERTIES
+    ANSWER_FAILS_PROPERTIES,
+    /** A model call failed. */
+    MODEL_ERROR
   }
 
   /**
@@ -395,13 +400,25 @@ public final class SyntheticCases {
       while (attempts < config.attemptsPerCell() && !stopped) {
         attempts++;
         var prompt = generatorPrompt(cell, docs, attempts, cellIndex, config.seed());
-        var verdict =
-            judge(
-                Optional.ofNullable(generator.apply(prompt)).flatMap(SyntheticCases::parse),
-                retriever,
-                known,
-                answerer,
-                embeddings);
+        Verdict verdict;
+        boolean easy = false;
+        try {
+          verdict =
+              judge(
+                  Optional.ofNullable(generator.apply(prompt)).flatMap(SyntheticCases::parse),
+                  retriever,
+                  known,
+                  answerer,
+                  embeddings);
+          if (verdict.reason() == null) {
+            easy = alwaysSolved(baseline, verdict.candidate());
+          }
+        } catch (RuntimeException e) {
+          if (Thread.currentThread().isInterrupted()) {
+            throw e;
+          }
+          verdict = Verdict.rejected(null, Reason.MODEL_ERROR, e.getClass().getSimpleName());
+        }
         if (verdict.reason() == null) {
           var candidate = verdict.candidate();
           known.add(verdict.embedding().vector());
@@ -423,7 +440,6 @@ public final class SyntheticCases {
                   expected,
                   Origin.synthetic(GENERATOR_VERSION),
                   "");
-          boolean easy = alwaysSolved(baseline, candidate);
           accepted.add(new Accepted(testCase, candidate.properties(), candidate.factId(), easy));
         } else {
           rejections.add(new Rejection(attempts, verdict.reason(), verdict.detail()));
@@ -774,6 +790,9 @@ public final class SyntheticCases {
               + result.rejections().size()
               + (result.stopped() ? ", STOPPED by the rejection rule" : ""));
       for (var reason : Reason.values()) {
+        if (reason == Reason.MODEL_ERROR && result.count(reason) == 0) {
+          continue;
+        }
         System.out.println(
             "  " + reason.name().toLowerCase(Locale.ROOT) + ": " + result.count(reason));
       }
