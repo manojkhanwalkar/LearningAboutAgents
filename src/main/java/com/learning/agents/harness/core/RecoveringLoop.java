@@ -372,12 +372,13 @@ public final class RecoveringLoop {
         return Optional.of(Stop.TOKEN_BUDGET);
       }
       modelCalls++;
-      reply = PromptText.truncate(reply == null ? "" : reply, AgentLoop.MAX_REPLY_CHARS);
-      history.add(new Message(Role.ASSISTANT, reply));
-      if (isEmptyReply(reply)) {
+      String raw = reply == null ? "" : reply;
+      history.add(
+          new Message(Role.ASSISTANT, PromptText.truncate(raw, AgentLoop.MAX_REPLY_CHARS)));
+      if (isEmptyReply(raw)) {
         return handleEmpty();
       }
-      return switch (ReplyParser.parse(reply)) {
+      return switch (ReplyParser.parseWhole(raw, AgentLoop.MAX_REPLY_CHARS)) {
         case ReplyParser.Final f -> {
           answer = f.answer();
           end(Step.FINAL);

@@ -147,4 +147,17 @@ class ToolResultShapingTest {
     assertFalse(out.contains("<task>"));
     assertFalse(out.contains("<result>"));
   }
+
+  @Test
+  void anAnswerWithSecondIdPastTheReplyCapIsNotSuccess() {
+    var report =
+        run(
+            Mode.values()[0],
+            p ->
+                p.contains("is over 4000 chars")
+                    ? "FINAL: unknown"
+                    : "FINAL: B-742" + " ".repeat(4_100) + "A-100");
+
+    assertFalse(report.success());
+  }
 }

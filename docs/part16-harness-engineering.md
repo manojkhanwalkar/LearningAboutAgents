@@ -88,8 +88,8 @@ loop stops. It is the core that the rest of Part 16 extends (`harness.core`).
 - **Tool results are untrusted.** A result is cut to `MAX_RESULT_CHARS = 1000` (with a note saying how much was cut),
   escaped with `PromptText.escape`, and shown inside `<result>` tags. So a result with `</result>` or a line starting
   `FINAL:` stays inert text in the prompt. The model's own replies come back the same way inside `<reply>` tags, and the
-  task inside `<task>` is cut to 1000 characters and escaped. A reply is cut to `MAX_REPLY_CHARS = 4000` before it is
-  parsed, so a label that comes after the cut is never seen. Escaping keeps text from closing its tag; a `FINAL:` line
+  task inside `<task>` is cut to 1000 characters and escaped. A reply over `MAX_REPLY_CHARS = 4000` is rejected
+  without being parsed (the transcript keeps its first 4000 characters), because a cut copy could hide a second label. Escaping keeps text from closing its tag; a `FINAL:` line
   inside a result is still a line of the prompt, and it never acts because the parser reads only the model's reply.
   Neither stops a model from being persuaded by instructions inside a result (it may copy that line into its reply).
 - **Events.** One `AgentEvent` per step, in order, to a listener and in the result: `TURN_STARTED`, `TOOL_CALLED`,

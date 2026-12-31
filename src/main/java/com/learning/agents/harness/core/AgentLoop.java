@@ -40,8 +40,9 @@ import java.util.function.LongSupplier;
  * thread's interrupt flag is read at the start of each turn: if set the run stops with {@link
  * StopReason#INTERRUPTED} and the flag stays set.
  *
- * <p><b>Untrusted text.</b> Replies and tool results are data. They are cut to {@value
- * #MAX_REPLY_CHARS} and {@value #MAX_RESULT_CHARS} chars, escaped with {@link PromptText#escape}
+ * <p><b>Untrusted text.</b> Replies and tool results are data. A reply over {@value
+ * #MAX_REPLY_CHARS} chars is rejected unparsed. In the transcript replies and results are cut to
+ * {@value #MAX_REPLY_CHARS} and {@value #MAX_RESULT_CHARS} chars, escaped with {@link PromptText#escape}
  * and shown to the model inside {@code <reply>} and {@code <result>} tags. That keeps such text
  * from closing its tag. A {@code TOOL:} or {@code FINAL:} line inside a result is still a line of
  * the prompt; it never acts because only the model's reply is parsed. None of this makes a model
@@ -61,7 +62,10 @@ public final class AgentLoop {
   /** A call with the same tool and arguments this many times in a run stops the run. */
   public static final int REPEAT_LIMIT = 3;
 
-  /** A reply is cut to this many chars before it is parsed. */
+  /**
+   * A longer reply is rejected without being parsed; the transcript keeps its first chars, this
+   * many.
+   */
   public static final int MAX_REPLY_CHARS = 4_000;
 
   /** A tool's result (or error report) is cut to this many chars before the model sees it. */
@@ -182,9 +186,9 @@ public final class AgentLoop {
         return Optional.of(StopReason.TOKEN_BUDGET);
       }
       modelCalls++;
-      reply = PromptText.truncate(reply == null ? "" : reply, MAX_REPLY_CHARS);
-      history.add(new Message(Role.ASSISTANT, reply));
-      return switch (ReplyParser.parse(reply)) {
+      String raw = reply == null ? "" : reply;
+      history.add(new Message(Role.ASSISTANT, PromptText.truncate(raw, MAX_REPLY_CHARS)));
+      return switch (ReplyParser.parseWhole(raw, MAX_REPLY_CHARS)) {
         case ReplyParser.Final f -> {
           answer = f.answer();
           count(Outcome.FINAL);

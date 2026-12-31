@@ -434,6 +434,32 @@ class TraceDebuggerTest {
   }
 
   @Test
+  void forkRefusesTheOverLongReplyTheRecordedRunRefused() {
+    String tooLong = "TOOL: look {\"q\": \"x\"}\n" + "y".repeat(4_500) + "\nFINAL: no";
+    var recorded =
+        TraceDebugger.record(
+            CLEAN_TASK,
+            replies(tooLong, "TOOL: look {\"q\": \"a\"}", "FINAL: one"),
+            lookTools(),
+            true,
+            TraceDebugger.steadyClock());
+    Trace loaded = TraceDebugger.parse(bytes(recorded.trace().toLines()));
+
+    var fork =
+        TraceDebugger.fork(
+            loaded,
+            2,
+            "found CHANGED",
+            p -> "FINAL: after",
+            lookTools(),
+            TraceDebugger.steadyClock());
+
+    assertEquals(2, fork.recordedModelCalls());
+    assertEquals(1, fork.replayedToolRuns());
+    assertEquals(1, fork.run().result().outcomes().get(Outcome.INVALID_REPLY));
+  }
+
+  @Test
   void forkAtLaterStepReplaysEarlierResultsAndReplies() {
     Trace t =
         TraceDebugger.record(

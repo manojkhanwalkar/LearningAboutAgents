@@ -321,6 +321,21 @@ class AgentLoopTest {
     assertEquals("ok", result.answer());
   }
 
+  /** A call, then enough padding to push a second label past the reply cap. */
+  private static String ambiguousLong(String call) {
+    return call + "\n" + "x".repeat(4_500) + "\nFINAL: do not";
+  }
+
+  @Test
+  void anOverLongReplyRunsNoToolAndIsNotAnAnswer() {
+    var result =
+        run(new Script(ambiguousLong("TOOL: count {\"n\": 1}"), "FINAL: ok"), "task");
+
+    assertEquals(0, result.toolRuns());
+    assertEquals(1, result.outcomes().get(Outcome.INVALID_REPLY));
+    assertEquals("ok", result.answer());
+  }
+
   @Test
   void hugeReplyIsCutAndTheTranscriptStaysBounded() {
     var script = new Script("y".repeat(1_000_000));

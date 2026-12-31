@@ -65,7 +65,10 @@ public final class TodoLoop {
   /** The name of the built-in tool. */
   public static final String TODO_TOOL = "todo_write";
 
-  /** A reply is cut to this many chars before it is parsed. */
+  /**
+   * A longer reply is rejected without being parsed; the transcript keeps its first chars, this
+   * many.
+   */
   public static final int MAX_REPLY_CHARS = AgentLoop.MAX_REPLY_CHARS;
 
   /** A tool's result is cut to this many chars before the model sees it. */
@@ -255,12 +258,12 @@ public final class TodoLoop {
         return Optional.of(StopReason.TOKEN_BUDGET);
       }
       modelCalls++;
-      reply = PromptText.truncate(reply == null ? "" : reply, MAX_REPLY_CHARS);
-      history.add(new Message(Role.ASSISTANT, reply));
+      String raw = reply == null ? "" : reply;
+      history.add(new Message(Role.ASSISTANT, PromptText.truncate(raw, MAX_REPLY_CHARS)));
       String tool = "";
       TurnOutcome outcome;
       Optional<StopReason> stop = Optional.empty();
-      switch (ReplyParser.parse(reply)) {
+      switch (ReplyParser.parseWhole(raw, MAX_REPLY_CHARS)) {
         case ReplyParser.Final f -> {
           answer = f.answer();
           outcome = TurnOutcome.FINAL;

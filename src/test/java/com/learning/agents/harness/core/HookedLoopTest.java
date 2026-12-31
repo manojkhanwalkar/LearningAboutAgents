@@ -896,6 +896,22 @@ class HookedLoopTest {
     assertEquals(Stop.FINAL_ANSWER, r.stop());
   }
 
+  /** A call, then enough padding to push a second label past the reply cap. */
+  private static String ambiguousLong(String call) {
+    return call + "\n" + "x".repeat(4_500) + "\nFINAL: do not";
+  }
+
+  @Test
+  void anOverLongReplyRunsNoTool() {
+    var result =
+        run(
+            new Model(ambiguousLong("TOOL: echo {\"text\": \"hi\"}"), "FINAL: ok"),
+            List.of(),
+            echo());
+    assertEquals(0, result.toolRuns());
+    assertEquals(List.of(), ran);
+  }
+
   private static void assertNoLineBreak(String text) {
     for (int i = 0; i < text.length(); i++) {
       char c = text.charAt(i);

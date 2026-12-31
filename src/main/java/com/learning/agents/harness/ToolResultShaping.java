@@ -266,8 +266,8 @@ public final class ToolResultShaping {
       return false;
     }
     var ids = new HashSet<String>();
-    // The whole answer is read (the loop caps a reply at 4,000 chars and the scan is linear), so a
-    // second id cannot hide past a cut.
+    // The whole answer is read (the loop rejects a reply over 4,000 chars and the scan is linear),
+    // so a second id cannot hide past a cut.
     Matcher m = ORDER_ID.matcher(answer == null ? "" : answer);
     while (m.find()) {
       ids.add(m.group());

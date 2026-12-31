@@ -79,7 +79,10 @@ public final class SteeringLoop {
   /** The most turns one run (or one run plus its continuations) uses. */
   public static final int MAX_TURNS = 12;
 
-  /** A reply is cut to this many chars before it is parsed. */
+  /**
+   * A longer reply is rejected without being parsed; the transcript keeps its first chars, this
+   * many.
+   */
   public static final int MAX_REPLY_CHARS = 4_000;
 
   /** A tool's result is cut to this many chars before the model sees it. */
@@ -461,13 +464,13 @@ public final class SteeringLoop {
       if (drain.dropped() > 0) {
         history.add(new Entry(Entry.Role.NOTE, droppedNote(drain.dropped())));
       }
-      String reply = PromptText.truncate(raw == null ? "" : raw, MAX_REPLY_CHARS);
-      history.add(new Entry(Entry.Role.REPLY, reply));
+      String whole = raw == null ? "" : raw;
+      history.add(new Entry(Entry.Role.REPLY, PromptText.truncate(whole, MAX_REPLY_CHARS)));
       if (steering.isInterrupted()) {
         count(Outcome.INTERRUPTED);
         return Optional.of(Stop.INTERRUPTED);
       }
-      return switch (ReplyParser.parse(reply)) {
+      return switch (ReplyParser.parseWhole(whole, MAX_REPLY_CHARS)) {
         case ReplyParser.Final f -> {
           answer = f.answer();
           count(Outcome.FINAL);

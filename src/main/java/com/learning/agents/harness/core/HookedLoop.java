@@ -506,9 +506,12 @@ public final class HookedLoop {
       entry(Kind.TURN, null, null, null, "");
       String reply = llm.apply(prompt());
       modelCalls++;
-      reply = PromptText.truncate(reply == null ? "" : reply, MAX_REPLY_CHARS);
-      history.add(new Message(Role.ASSISTANT, SecretPatterns.redact(reply)));
-      return switch (ReplyParser.parse(reply)) {
+      String raw = reply == null ? "" : reply;
+      history.add(
+          new Message(
+              Role.ASSISTANT,
+              PromptText.truncate(SecretPatterns.redact(raw), MAX_REPLY_CHARS)));
+      return switch (ReplyParser.parseWhole(raw, MAX_REPLY_CHARS)) {
         case ReplyParser.Final f -> finish(f.answer());
         case ReplyParser.Invalid i -> {
           reject(Step.INVALID_REPLY, i.reason());

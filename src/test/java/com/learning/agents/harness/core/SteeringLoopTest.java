@@ -1236,15 +1236,41 @@ class SteeringLoopTest {
     var prompts = new ArrayList<String>();
     String longFinal = "FINAL: " + "f".repeat(10_000);
     Result r =
-        loop(script(prompts, "TOOL: exact {}", longFinal), List.of(exact), new Clock(), e -> {})
+        loop(
+                script(prompts, "TOOL: exact {}", longFinal, "FINAL: ok"),
+                List.of(exact),
+                new Clock(),
+                e -> {})
             .run("T".repeat(5_000), new Steering());
     assertEquals(SteeringLoop.MAX_TASK_CHARS, r.transcript().get(0).text().length());
     assertTrue(
         r.transcript().contains(new Entry(Entry.Role.RESULT, "r".repeat(1_000))),
         "a result of exactly the cap is not marked as cut");
-    Entry last = r.transcript().get(r.transcript().size() - 1);
-    assertEquals(SteeringLoop.MAX_REPLY_CHARS, last.text().length());
+    assertEquals(1, r.outcomes().get(SteeringLoop.Outcome.INVALID_REPLY));
+    assertEquals("ok", r.answer());
+    assertTrue(
+        r.transcript().stream()
+            .anyMatch(e -> e.text().length() == SteeringLoop.MAX_REPLY_CHARS),
+        "the long reply is kept cut");
     assertFalse(prompts.get(1).contains("[cut:"));
+  }
+
+  /** A call, then enough padding to push a second label past the reply cap. */
+  private static String ambiguousLong(String call) {
+    return call + "\n" + "x".repeat(4_500) + "\nFINAL: do not";
+  }
+
+  @Test
+  void anOverLongReplyRunsNoTool() {
+    Result r =
+        loop(
+                script(new ArrayList<>(), ambiguousLong("TOOL: fast {}"), "FINAL: ok"),
+                List.of(fast()),
+                new Clock(),
+                e -> {})
+            .run("t", new Steering());
+    assertEquals(0, r.toolRuns());
+    assertEquals(1, r.outcomes().get(SteeringLoop.Outcome.INVALID_REPLY));
   }
 
   @Test

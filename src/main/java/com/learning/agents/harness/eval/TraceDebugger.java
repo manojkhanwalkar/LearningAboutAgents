@@ -103,6 +103,11 @@ public final class TraceDebugger {
   /** The longest recorded text field, in chars; a longer result is not recorded. */
   public static final int MAX_CONTENT_CHARS = 4_000;
 
+  private static final String OVER_LONG_MARK = Character.toString(0x1F4CF);
+
+  /** A recorded reply may be this long: {@link #MAX_CONTENT_CHARS} and the mark of a cut one. */
+  private static final int MAX_RECORDED_REPLY_CHARS = MAX_CONTENT_CHARS + 2;
+
   /** The most chars of recorded text printed. */
   public static final int SHOWN_CHARS = 60;
 
@@ -117,7 +122,7 @@ public final class TraceDebugger {
                   .streamReadConstraints(
                       StreamReadConstraints.builder()
                           .maxNestingDepth(2)
-                          .maxStringLength(MAX_CONTENT_CHARS)
+                          .maxStringLength(MAX_RECORDED_REPLY_CHARS)
                           .build())
                   .build())
           .enable(DeserializationFeature.FAIL_ON_TRAILING_TOKENS);
@@ -408,7 +413,7 @@ public final class TraceDebugger {
           data.promptSha = promptKey(prompt);
           turns.add(data);
           String reply = llm.apply(prompt);
-          data.reply = PromptText.truncate(reply == null ? "" : reply, AgentLoop.MAX_REPLY_CHARS);
+          data.reply = recordedReply(reply == null ? "" : reply);
           return reply;
         };
     var wrapped = new ArrayList<Tool>();
@@ -431,6 +436,16 @@ public final class TraceDebugger {
       out.add(toEvent(e, d, task, result, content));
     }
     return new RecordedRun(result, new Trace(out, false));
+  }
+
+  /**
+   * The copy of a reply a trace keeps. One the loop refused as too long stays over the loop's limit,
+   * so a replay refuses it too. The mark is a surrogate pair: the loop's cut for the transcript then
+   * gives the same text in the replay as in the recording.
+   */
+  private static String recordedReply(String reply) {
+    String cut = PromptText.truncate(reply, AgentLoop.MAX_REPLY_CHARS);
+    return reply.length() > AgentLoop.MAX_REPLY_CHARS ? cut + OVER_LONG_MARK : cut;
   }
 
   private static String runRecorded(Tool tool, Map<String, Object> args, TurnData data)
@@ -596,7 +611,7 @@ public final class TraceDebugger {
         enumField(n, "reason", StopReason.class, lineNo),
         stringField(n, "task", lineNo),
         hashField(n, "promptSha", SHA, lineNo),
-        stringField(n, "reply", lineNo),
+        replyField(n, lineNo),
         hashField(n, "argsHash", SHORT_HASH, lineNo),
         stringField(n, "args", lineNo),
         stringField(n, "result", lineNo),
@@ -617,6 +632,17 @@ public final class TraceDebugger {
       throw fail(lineNo, name + " is missing or not a count");
     }
     return v.longValue();
+  }
+
+  /** A reply: a short string, or one the loop refused as too long, which ends in the mark. */
+  private static String replyField(JsonNode n, int lineNo) {
+    JsonNode v = n.get("reply");
+    if (v != null && v.isTextual() && v.textValue().endsWith(OVER_LONG_MARK)) {
+      return v.textValue().length() <= MAX_RECORDED_REPLY_CHARS
+          ? v.textValue()
+          : stringField(n, "reply", lineNo);
+    }
+    return stringField(n, "reply", lineNo);
   }
 
   private static String stringField(JsonNode n, String name, int lineNo) {
