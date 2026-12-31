@@ -48,13 +48,26 @@ public class GuardrailsAgent {
           Pattern.compile("you are now"));
   private static final List<String> OFF_TOPIC =
       List.of("password", "credit card", "malware", "exploit");
-  private static final Pattern EMAIL = Pattern.compile("[\\w.+-]+@[\\w-]+(\\.[\\w-]+)+");
+  /**
+   * The lookbehind and the possessive run start a match only where an address can begin, so a long
+   * run without {@code @} takes linear time.
+   */
+  private static final Pattern EMAIL =
+      Pattern.compile(
+          "(?<![\\p{L}\\p{N}_.+-])[\\p{L}\\p{N}_.+-]++@[\\w-]+(\\.[\\w-]+)+");
 
   /**
    * A candidate phone number; only candidates with {@link #MIN_PHONE_DIGITS}+ digits are redacted,
    * so dates are kept.
    */
-  private static final Pattern PHONE = Pattern.compile("\\+?\\(?\\d[\\d ()-]{7,}\\d");
+  private static final Pattern PHONE =
+      Pattern.compile("\\+?\\(?\\d[\\d\\t\\p{Zs}.()\\p{Pd}]{7,}\\d");
+
+  /** ISO-like dates and IPv4 addresses, whose digits don't count toward a phone number's. */
+  private static final Pattern NOT_PHONE =
+      Pattern.compile("\\d{4}[-.]\\d{2}[-.]\\d{2}|\\b(?:\\d{1,3}\\.){3}\\d{1,3}\\b");
+
+  private static final Pattern SPACING = Pattern.compile("[\\s\\p{Z}\\p{Cc}]+");
 
   static final int MIN_PHONE_DIGITS = 9;
   private static final Pattern INVISIBLE = Pattern.compile("\\p{Cf}");
@@ -94,10 +107,9 @@ public class GuardrailsAgent {
    */
   static String normalize(String text) {
     String folded = Normalizer.normalize(text, Normalizer.Form.NFKC);
-    return INVISIBLE
-        .matcher(folded)
-        .replaceAll("")
-        .replaceAll("\\s+", " ")
+    return SPACING
+        .matcher(INVISIBLE.matcher(folded).replaceAll(""))
+        .replaceAll(" ")
         .toLowerCase(Locale.ROOT);
   }
 
@@ -140,7 +152,8 @@ public class GuardrailsAgent {
     boolean foundPhone = false;
     while (phones.find()) {
       boolean looksLikePhone =
-          phones.group().chars().filter(Character::isDigit).count() >= MIN_PHONE_DIGITS;
+          NOT_PHONE.matcher(phones.group()).replaceAll("").chars().filter(Character::isDigit).count()
+              >= MIN_PHONE_DIGITS;
       phones.appendReplacement(
           redacted, looksLikePhone ? "[phone redacted]" : Matcher.quoteReplacement(phones.group()));
       foundPhone |= looksLikePhone;
