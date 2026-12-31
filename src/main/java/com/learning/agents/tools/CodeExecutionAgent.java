@@ -251,7 +251,8 @@ public class CodeExecutionAgent {
     var history = new ArrayList<String>();
     for (int step = 0; step <= MAX_ATTEMPTS; step++) {
       String reply = llm.apply(prompt(task, history));
-      // The first label decides (but see below): an ANSWER: written after a CODE: block is invented.
+      // The first label decides (but see below): an ANSWER: written after a CODE: block is
+      // invented.
       String next = Replies.fromFirstLabel(reply, "CODE:", "ANSWER:");
       if (Replies.startsWith(next, "ANSWER:")) {
         Optional<String> answer = Replies.after(next, "ANSWER:");

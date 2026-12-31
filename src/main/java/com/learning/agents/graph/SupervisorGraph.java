@@ -139,9 +139,9 @@ public class SupervisorGraph {
 
   /**
    * Reads "NEXT: agent" from the supervisor's reply: the first word after {@code NEXT:} that is an
-   * agent name or {@code finish}, so "NEXT: call the writer" and "**NEXT:** writer" both work. Empty
-   * if there is no {@code NEXT:}, no such word, or it is {@code finish}, so "NEXT: FINISH. The
-   * writer did well" finishes.
+   * agent name or {@code finish}, so "NEXT: call the writer" and "**NEXT:** writer" both work.
+   * Empty if there is no {@code NEXT:}, no such word, or it is {@code finish}, so "NEXT: FINISH.
+   * The writer did well" finishes.
    */
   static Optional<String> parseNext(String reply) {
     String lower = reply.toLowerCase(Locale.ROOT);

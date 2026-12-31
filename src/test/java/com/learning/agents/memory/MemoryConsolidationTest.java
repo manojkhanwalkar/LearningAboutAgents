@@ -531,14 +531,17 @@ class MemoryConsolidationTest {
   void sameNegationOrNumberSpeltAnotherWayMergesAndSwappedNumbersReplace() throws IOException {
     var cases =
         Map.of(
-            new String[] {"cannot eat gluten.", "can't eat gluten."}, Outcome.MERGED,
-            new String[] {"has 2 children.", "has two children."}, Outcome.MERGED,
+            new String[] {"cannot eat gluten.", "can't eat gluten."},
+            Outcome.MERGED,
+            new String[] {"has 2 children.", "has two children."},
+            Outcome.MERGED,
             new String[] {
-                "collects 1,000 loyalty points at the corner grocery store every single month.",
-                "collects 1000 loyalty points at the corner grocery store every single month."
+              "collects 1,000 loyalty points at the corner grocery store every single month.",
+              "collects 1000 loyalty points at the corner grocery store every single month."
             },
             Outcome.MERGED,
-            new String[] {"has 2 cats and 3 dogs.", "has 3 cats and 2 dogs."}, Outcome.REPLACED);
+            new String[] {"has 2 cats and 3 dogs.", "has 3 cats and 2 dogs."},
+            Outcome.REPLACED);
     for (var c : cases.entrySet()) {
       String[] pair = c.getKey();
       var texts =

@@ -538,10 +538,10 @@ public final class IncrementalIndexer {
   /**
    * Compares the index with the source without embedding anything. Orphan chunks are in the store
    * but not in the manifest; missing chunks are in the manifest but not in the store, or stored
-   * with another text or hash (they are not served, and {@link #run()} repairs them); documents missing
-   * from the index are in the source only, and documents missing from the source are indexed but
-   * gone. {@code staleFor} gives, for every stale document, the time since this check first saw the
-   * source differ from the index (the clock is injected).
+   * with another text or hash (they are not served, and {@link #run()} repairs them); documents
+   * missing from the index are in the source only, and documents missing from the source are
+   * indexed but gone. {@code staleFor} gives, for every stale document, the time since this check
+   * first saw the source differ from the index (the clock is injected).
    */
   public synchronized ConsistencyReport check() {
     Scan scan = scan();

@@ -193,7 +193,7 @@ class ReActAgentGraphTest {
   }
 
   @Test
-  void actionMentionedInAThoughtDoesNotHideTheFinalAnswer() {
+  void actionNamedInThoughtDoesNotHideTheFinalAnswer() {
     var step =
         ReActAgentGraph.parse(
             "Thought: The result of Action: lookup[Eiffel Tower] was 330 metres, so I am done.\n"

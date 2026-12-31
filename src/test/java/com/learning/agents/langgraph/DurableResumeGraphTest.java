@@ -188,7 +188,6 @@ class DurableResumeGraphTest {
 
     assertEquals("published (k)", DurableResumeGraph.publish(file, "k", "hello"));
     assertEquals(
-        "Release notes\nHand-written last line\n[k] hello\n",
-        java.nio.file.Files.readString(file));
+        "Release notes\nHand-written last line\n[k] hello\n", java.nio.file.Files.readString(file));
   }
 }

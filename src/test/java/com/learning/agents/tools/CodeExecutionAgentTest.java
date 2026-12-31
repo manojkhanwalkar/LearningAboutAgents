@@ -272,8 +272,7 @@ class CodeExecutionAgentTest {
   @Test
   void restatedCodeWithItsAnswerIsNotRunAgain() throws Exception {
     var ran = new ArrayList<String>();
-    var replies =
-        new ArrayList<>(List.of("CODE:\n6 * 7", "I ran this:\nCODE:\n6 * 7\nANSWER: 42"));
+    var replies = new ArrayList<>(List.of("CODE:\n6 * 7", "I ran this:\nCODE:\n6 * 7\nANSWER: 42"));
     var agent =
         new CodeExecutionAgent(
             p -> replies.removeFirst(),

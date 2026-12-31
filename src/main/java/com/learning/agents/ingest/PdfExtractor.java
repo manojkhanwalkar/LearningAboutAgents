@@ -302,7 +302,8 @@ public final class PdfExtractor implements Extractor {
 
   /**
    * Like {@link #inflatedTotal}, for the body at {@code from} in the raw file. The inflater and the
-   * buffer are shared and nothing is copied, so a file full of {@code stream} keywords costs little.
+   * buffer are shared and nothing is copied, so a file full of {@code stream} keywords costs
+   * little.
    */
   private static long rawInflatedTotal(
       Inflater inflater, byte[] buffer, byte[] bytes, int from, long total, long cap) {
@@ -328,34 +329,30 @@ public final class PdfExtractor implements Extractor {
   static boolean rawDecodedBytesOver(byte[] bytes, long cap) {
     String text = new String(bytes, StandardCharsets.ISO_8859_1);
     long total = 0;
-    int previous = 0;
     var inflater = new Inflater(true);
     var buffer = new byte[8192];
     try {
-    for (int at = text.indexOf("stream"); at >= 0; at = text.indexOf("stream", at + 6)) {
-      // A dictionary lies after the keyword before it, so each byte is looked at only once.
-      int since = previous;
-      previous = at + 6;
-      if (text.startsWith("end", at - 3)) {
-        continue;
+      for (int at = text.indexOf("stream"); at >= 0; at = text.indexOf("stream", at + 6)) {
+        if (text.startsWith("end", at - 3)) {
+          continue;
+        }
+        int body = at + 6;
+        while (body < bytes.length && (bytes[body] == ' ' || bytes[body] == '\r')) {
+          body++;
+        }
+        if (body < bytes.length && bytes[body] == '\n') {
+          body++;
+        }
+        // Method 8 (deflate) in the first byte, or nothing PDFBox would inflate.
+        if (body >= bytes.length || (bytes[body] & 0x0f) != 8 || isImage(text, at)) {
+          continue;
+        }
+        total = rawInflatedTotal(inflater, buffer, bytes, body, total, cap);
+        if (total > cap) {
+          return true;
+        }
       }
-      int body = at + 6;
-      while (body < bytes.length && (bytes[body] == ' ' || bytes[body] == '\r')) {
-        body++;
-      }
-      if (body < bytes.length && bytes[body] == '\n') {
-        body++;
-      }
-      // Method 8 (deflate) in the first byte, or nothing PDFBox would inflate.
-      if (body >= bytes.length || (bytes[body] & 0x0f) != 8 || isImage(text, since, at)) {
-        continue;
-      }
-      total = rawInflatedTotal(inflater, buffer, bytes, body, total, cap);
-      if (total > cap) {
-        return true;
-      }
-    }
-    return false;
+      return false;
     } finally {
       inflater.end();
     }
@@ -363,10 +360,12 @@ public final class PdfExtractor implements Extractor {
 
   /**
    * Whether the dictionary before the {@code stream} keyword at {@code at} is an image's. Only the
-   * text from {@code since} (the end of the keyword before) is read; a dictionary not found there is
-   * not an image, so its stream is counted.
+   * text from {@code since} (the end of the keyword before) is read; a dictionary not found there
+   * is not an image, so its stream is counted.
    */
-  private static boolean isImage(String text, int since, int at) {
+  private static boolean isImage(String text, int at) {
+    int previous = text.lastIndexOf("stream", at - 1);
+    int since = previous < 0 ? 0 : previous + 6;
     String before = text.substring(Math.max(since, at - MAX_DICTIONARY_BYTES), at);
     int from = objectStartEnd(before);
     if (from < 0) {

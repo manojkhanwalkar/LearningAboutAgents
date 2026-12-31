@@ -147,8 +147,7 @@ class HumanApprovalGraphTest {
               });
 
       assertEquals("ACTION: restart staging", seen.toString(), reply);
-      assertEquals(
-          "Executed (simulated): restart staging", result.result().orElseThrow(), reply);
+      assertEquals("Executed (simulated): restart staging", result.result().orElseThrow(), reply);
     }
   }
 

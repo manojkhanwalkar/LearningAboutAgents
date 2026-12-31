@@ -6,8 +6,8 @@ import static org.bsc.langgraph4j.action.AsyncEdgeAction.edge_async;
 import static org.bsc.langgraph4j.action.AsyncNodeAction.node_async;
 
 import com.learning.agents.llm.LlmProvider;
-import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.PromptText;
+import com.learning.agents.llm.Replies;
 import com.learning.agents.llm.ScriptedLlm;
 import java.io.BufferedReader;
 import java.io.IOException;
@@ -44,8 +44,8 @@ import org.bsc.langgraph4j.checkpoint.MemorySaver;
  *                                     └─ rejected → cancel ──→ END
  * </pre>
  *
- * <p>A reply without exactly one {@code ACTION:} line (read with {@code
- * llm.Replies}) goes from {@code propose} straight to the end, without asking anyone.
+ * <p>A reply without exactly one {@code ACTION:} line (read with {@code llm.Replies}) goes from
+ * {@code propose} straight to the end, without asking anyone.
  */
 public class HumanApprovalGraph {
 

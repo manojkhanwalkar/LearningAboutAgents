@@ -53,7 +53,8 @@ class WriterReviewerGraphTest {
 
   @Test
   void onlyPlainApprovalEndsTheLoop() {
-    for (String feedback : new String[] {
+    for (String feedback :
+        new String[] {
           "APPROVED",
           "APPROVED.",
           "**APPROVED**\nNice work",
@@ -62,7 +63,8 @@ class WriterReviewerGraphTest {
         }) {
       assertTrue(WriterReviewerGraph.isDone(reviewed(feedback)), feedback);
     }
-    for (String feedback : new String[] {
+    for (String feedback :
+        new String[] {
           "Approved with changes: fix the date",
           "NOT APPROVED",
           "APPROVED. But fix the date.",

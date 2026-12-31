@@ -217,8 +217,7 @@ class SelfHealingWebAgentTest {
         d -> {
           // The page moves by itself once the start page has been checked.
           d.urlHook = u -> looks.getAndIncrement() == 0 ? u : "http://evil.example/";
-          d.elementsHook =
-              e -> List.of(PageElement.of("ghost", "button", "Reject all cookies"));
+          d.elementsHook = e -> List.of(PageElement.of("ghost", "button", "Reject all cookies"));
         };
     RunResult r = agent().scriptAlone(stored(), opener());
     assertEquals(0, r.banners());

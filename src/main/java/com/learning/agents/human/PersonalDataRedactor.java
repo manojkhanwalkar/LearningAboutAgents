@@ -62,6 +62,7 @@ public final class PersonalDataRedactor {
   private static final Pattern DIGIT_RUN =
       Pattern.compile("(?<![\\p{L}\\p{N}+])\\+?\\d{7,}(?![\\p{L}\\p{N}])");
   private static final int MAX_PHONE_RUN = 15;
+
   /** A real {@code yyyy-mm-dd} date (years 1900 to 2099), not part of a longer number. */
   private static final Pattern ISO_DATE =
       Pattern.compile(

@@ -216,7 +216,9 @@ public class ReActAgentGraph {
     int lineStart = reply.lastIndexOf('\n', start) + 1;
     int lineEnd = reply.indexOf('\n', end);
     return reply.substring(lineStart, start).chars().anyMatch(Character::isLetterOrDigit)
-        && reply.substring(end, lineEnd < 0 ? reply.length() : lineEnd).chars()
+        && reply
+            .substring(end, lineEnd < 0 ? reply.length() : lineEnd)
+            .chars()
             .anyMatch(Character::isLetterOrDigit);
   }
 
@@ -224,7 +226,8 @@ public class ReActAgentGraph {
   private static Set<List<String>> actionsRun(List<String> transcript) {
     var ran = new HashSet<List<String>>();
     for (String entry : transcript) {
-      if (!entry.startsWith("Observation:") && parse(entry) instanceof Step.Action(_, var t, var in)) {
+      if (!entry.startsWith("Observation:")
+          && parse(entry) instanceof Step.Action(_, var t, var in)) {
         ran.add(List.of(t, in));
       }
     }

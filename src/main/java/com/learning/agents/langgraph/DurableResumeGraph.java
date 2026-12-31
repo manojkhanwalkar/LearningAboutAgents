@@ -183,7 +183,8 @@ public class DurableResumeGraph {
    * record}: a crash cut it off, so it is published again. Any other unfinished line was written by
    * someone else and stays.
    */
-  private static String completeLines(Path output, String marker, String record) throws IOException {
+  private static String completeLines(Path output, String marker, String record)
+      throws IOException {
     byte[] bytes = Files.readAllBytes(output);
     int end = bytes.length;
     while (end > 0 && bytes[end - 1] != '\n') {
@@ -196,7 +197,8 @@ public class DurableResumeGraph {
     boolean cut =
         tail.length > 0
             && (Arrays.equals(tail, 0, tail.length, ours, 0, Math.min(tail.length, ours.length))
-                || Arrays.equals(tail, 0, Math.min(tail.length, start.length), start, 0, start.length));
+                || Arrays.equals(
+                    tail, 0, Math.min(tail.length, start.length), start, 0, start.length));
     if (!cut) {
       return new String(bytes, StandardCharsets.UTF_8);
     }

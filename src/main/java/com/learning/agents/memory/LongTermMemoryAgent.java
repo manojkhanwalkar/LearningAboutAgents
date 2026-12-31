@@ -61,8 +61,8 @@ public class LongTermMemoryAgent {
   private static final Pattern GROUP_GAP = Pattern.compile("[\\s\\p{Z}.\\p{Pd}]{1,3}");
 
   /**
-   * A real ISO date that no digit group continues. It splits groups, so a date range that happens to
-   * pass the Luhn check is not a card.
+   * A real ISO date that no digit group continues. It splits groups, so a date range that happens
+   * to pass the Luhn check is not a card.
    */
   private static final Pattern DATE =
       Pattern.compile(
