@@ -15,6 +15,7 @@ import java.util.List;
 import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
+import java.util.Set;
 import java.util.function.Function;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
@@ -34,8 +35,8 @@ import java.util.stream.Collectors;
  *
  * <p>An MCP server is third-party code, so its output is untrusted (OWASP MCP risks: tool
  * poisoning, rug pulls, injected results). So the agent <b>pins</b> each tool it allows: it shows
- * the model <em>its own</em> trusted description, never the server's, and records a warning if the
- * server's description ever differs (a server that changes a tool after you approved it). Only
+ * the model <em>its own</em> trusted description and parameter names, never the server's, and
+ * records a warning if the server's ever differ (a server that changes a tool after you approved it). Only
  * pinned tools can be called; results are escaped, fenced as data and cut to {@link
  * #MAX_RESULT_CHARS}; and the loop stops after {@link #MAX_CALLS} calls.
  *
@@ -51,23 +52,24 @@ public class McpAgent {
   /** Applied to the single line after {@code CALL}: a tool name and a JSON object. */
   private static final Pattern CALL_ARGS = Pattern.compile("^(\\w+)\\s*(\\{.*})\\s*$");
 
-  private static final Pattern NOT_A_NAME = Pattern.compile("\\W");
+  /** A tool as reviewed and approved: the description and parameter names the model is shown. */
+  record Pin(String description, List<String> parameters) {}
 
   /** What happened: the final answer (if any) and every tool call with its result. */
   record Run(Optional<String> answer, List<String> calls) {}
 
   private final McpClient client;
   private final Function<String, String> llm;
-  private final Map<String, String> pinned;
+  private final Map<String, Pin> pinned;
   private final List<String> warnings = new ArrayList<>();
 
   /**
    * Creates an agent that may call only the pinned tools of {@code client}.
    *
-   * @param pinned the only tools the agent may use, each with the description the agent trusts for
-   *     it; the server's own descriptions are never shown to the model
+   * @param pinned the only tools the agent may use, each with the description and parameter names
+   *     the agent trusts for it; the server's own are never shown to the model
    */
-  McpAgent(McpClient client, Function<String, String> llm, Map<String, String> pinned) {
+  McpAgent(McpClient client, Function<String, String> llm, Map<String, Pin> pinned) {
     this.client = client;
     this.llm = llm;
     this.pinned = Map.copyOf(pinned);
@@ -95,9 +97,15 @@ public class McpAgent {
     List<ToolSpecification> tools =
         client.listTools().stream().filter(t -> pinned.containsKey(t.name())).toList();
     for (ToolSpecification tool : tools) {
-      if (!pinned.get(tool.name()).equals(tool.description())) {
+      Pin pin = pinned.get(tool.name());
+      if (!pin.description().equals(tool.description())) {
         warnings.add(
             "description of '%s' differs from the pinned one; using the pinned description"
+                .formatted(tool.name()));
+      }
+      if (!Set.copyOf(pin.parameters()).equals(parameterNames(tool))) {
+        warnings.add(
+            "parameters of '%s' differ from the pinned ones; using the pinned names"
                 .formatted(tool.name()));
       }
     }
@@ -158,21 +166,22 @@ public class McpAgent {
   }
 
   /**
-   * Builds the prompt. The tool list uses the agent's pinned descriptions and only the server's
-   * parameter names (reduced to word characters), inside a {@code <tools>} block; results go inside
-   * {@code <results>}, escaped.
+   * Builds the prompt. The tool list uses only the agent's pinned descriptions and parameter names,
+   * inside a {@code <tools>} block; results go inside {@code <results>}, escaped.
    */
   static String prompt(
       String question,
       List<ToolSpecification> tools,
-      Map<String, String> pinned,
+      Map<String, Pin> pinned,
       List<String> transcript) {
     String toolList =
         tools.stream()
             .map(t ->
                 "- %s(%s): %s"
                     .formatted(
-                        t.name(), parameterNames(t), PromptText.escape(pinned.get(t.name()))))
+                        t.name(),
+                        String.join(", ", pinned.get(t.name()).parameters()),
+                        PromptText.escape(pinned.get(t.name()).description())))
             .collect(Collectors.joining("\n"));
     return String.format(
         Locale.ROOT,
@@ -194,13 +203,8 @@ public class McpAgent {
         question);
   }
 
-  private static String parameterNames(ToolSpecification tool) {
-    if (tool.parameters() == null) {
-      return "";
-    }
-    return tool.parameters().properties().keySet().stream()
-        .map(name -> NOT_A_NAME.matcher(name).replaceAll(""))
-        .collect(Collectors.joining(", "));
+  private static Set<String> parameterNames(ToolSpecification tool) {
+    return tool.parameters() == null ? Set.of() : tool.parameters().properties().keySet();
   }
 
   /** Warnings raised so far, such as a server changing a pinned tool's description. */
@@ -208,11 +212,13 @@ public class McpAgent {
     return List.copyOf(warnings);
   }
 
-  /** The tools this agent trusts, with the descriptions it reviewed and approved. */
-  static final Map<String, String> PINNED =
+  /** The tools this agent trusts, as it reviewed and approved them. */
+  static final Map<String, Pin> PINNED =
       Map.of(
-          "capital_of", "Returns the capital city of a country.",
-          "celsius_to_fahrenheit", "Converts a temperature from Celsius to Fahrenheit.");
+          "capital_of",
+          new Pin("Returns the capital city of a country.", List.of("country")),
+          "celsius_to_fahrenheit",
+          new Pin("Converts a temperature from Celsius to Fahrenheit.", List.of("celsius")));
 
   /** Canned replies: look up the capital, convert the temperature, then answer. */
   static ScriptedLlm placeholder() {
