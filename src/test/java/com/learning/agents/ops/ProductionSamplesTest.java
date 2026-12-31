@@ -81,6 +81,13 @@ class ProductionSamplesTest {
   }
 
   @Test
+  void codeCheckGuardsNumbersOnlyAtTheDigitEndOfFacts() {
+    assertTrue(EvalHarness.codeCheck("1.Canberra", List.of("canberra")));
+    assertTrue(EvalHarness.codeCheck("Paris,2024", List.of("paris")));
+    assertFalse(EvalHarness.codeCheck("It is 12.5", List.of("12")));
+  }
+
+  @Test
   void evalMainPrintsBothReports() throws Exception {
     String out = MainRunner.run(EvalHarness::main);
     assertTrue(out.contains("candidate A: code check 5/5") && out.contains("← read this one"));

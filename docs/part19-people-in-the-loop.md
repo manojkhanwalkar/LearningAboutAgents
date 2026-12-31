@@ -340,7 +340,8 @@ change. A mistake someone already paid to find then stays fixed.
   escaped with `PromptText.escape` and placed inside `<input>`, `<answer>` and `<feedback>` tags that the prompt calls
   data. The labels are read with `Replies` and checked against the list, so text inside a comment cannot make a label up.
 - **Properties are checks, not strings.** A case holds phrases the answer must contain and phrases it must not, matched as
-  whole words, any case ("refund" does not match "refunded"). A case passes when the code check holds <em>and</em> the
+  whole words, any case ("refund" does not match "refunded"). The two lists err in opposite directions on numbers: a
+  required "49" is missing from "49.00", while a forbidden "49" is found in it. A case passes when the code check holds <em>and</em> the
   strict `PASS`/`FAIL` judge of `EvalHarness` agrees; a judge reply that cannot be read counts as a fail and is counted.
 - **Deduplication.** Two cases of the same kind are duplicates when the mean of the overlap of their property sets and of
   their input word pairs is at least 0.6. Cases are numbered `C-1`, `C-2` and so on; running the same feedback twice adds

@@ -502,6 +502,11 @@ class FeedbackToEvalsTest {
             p, "Our 30-day window applies. Refunded requests go to billing."));
     assertFalse(FeedbackToEvals.satisfies(p, "30-day window, refund: I PROMISE A REFUND."));
     assertTrue(FeedbackToEvals.violatesForbidden(p, "we promise a refund today"));
+    var amount = new Properties(List.of(), List.of("49"));
+    assertTrue(FeedbackToEvals.violatesForbidden(amount, "We refund 49.00 EUR"));
+    var total = new Properties(List.of(), List.of("refund of 50"));
+    assertTrue(FeedbackToEvals.violatesForbidden(total, "a refund of 50.00 EUR"));
+    assertFalse(FeedbackToEvals.violatesForbidden(amount, "order 4900"));
     assertFalse(FeedbackToEvals.violatesForbidden(p, "we promise a refunds table"));
     assertFalse(FeedbackToEvals.satisfies(new Properties(List.of("12"), List.of()), "that is 120"));
     assertEquals(

@@ -537,10 +537,13 @@ public final class FeedbackToEvals {
 
   // ---- running the suite ----
 
-  /** True when the answer contains any phrase the case forbids (whole words, any case). */
+  /**
+   * True when the answer contains any phrase the case forbids (whole words, any case); see {@link
+   * EvalHarness#mentionsForbidden}.
+   */
   public static boolean violatesForbidden(Properties p, String answer) {
     return p.mustNotContain().stream()
-        .anyMatch(phrase -> EvalHarness.codeCheck(answer, List.of(phrase)));
+        .anyMatch(phrase -> EvalHarness.mentionsForbidden(answer, phrase));
   }
 
   /** The code half of a property check: every required phrase present, no forbidden one. */

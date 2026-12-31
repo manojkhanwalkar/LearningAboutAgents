@@ -132,20 +132,46 @@ public class EvalHarness {
   }
 
   /**
-   * True if the answer contains every required fact as whole words, ignoring case, so "12" doesn't
-   * match "120" and "yes" doesn't match "eyes". A number is not found inside a longer one either:
-   * "12" doesn't match "12.5" and "250" doesn't match "1,250", so "49" also fails on "49.00".
+   * The check for required facts: true if the answer contains every one as whole words, ignoring
+   * case, so "12" doesn't match "120" and "yes" doesn't match "eyes". It errs towards "missing": a
+   * fact that starts or ends with a digit is not found inside a longer number either, so "12" doesn't
+   * match "12.5", "250" doesn't match "1,250" and "49" fails on "49.00". For phrases an answer must
+   * not contain, use {@link #mentionsForbidden}, which errs the other way.
    */
   public static boolean codeCheck(String answer, List<String> mustContain) {
     return mustContain.stream()
-        .allMatch(fact ->
-            Pattern.compile(
-                    "(?<![\\p{L}\\p{N}])(?<!\\p{N}[.,])"
-                        + Pattern.quote(fact)
-                        + "(?![\\p{L}\\p{N}])(?![.,]\\p{N})",
-                    Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
-                .matcher(answer)
-                .find());
+        .allMatch(
+            fact -> {
+              boolean startsWithDigit =
+                  !fact.isEmpty() && Character.isDigit(fact.codePointAt(0));
+              boolean endsWithDigit =
+                  !fact.isEmpty() && Character.isDigit(fact.codePointBefore(fact.length()));
+              return wholeWords(
+                  answer,
+                  fact,
+                  startsWithDigit ? "(?<!\\p{N}[.,])" : "",
+                  endsWithDigit ? "(?![.,]\\p{N})" : "");
+            });
+  }
+
+  /**
+   * The check for forbidden phrases: true if the answer contains the phrase as whole words, ignoring
+   * case. It errs towards "found": a forbidden "49" is also found in "49.00" and in "49.5".
+   */
+  public static boolean mentionsForbidden(String answer, String phrase) {
+    return wholeWords(answer, phrase, "", "");
+  }
+
+  private static boolean wholeWords(String answer, String words, String before, String after) {
+    return Pattern.compile(
+            "(?<![\\p{L}\\p{N}])"
+                + before
+                + Pattern.quote(words)
+                + "(?![\\p{L}\\p{N}])"
+                + after,
+            Pattern.CASE_INSENSITIVE | Pattern.UNICODE_CASE)
+        .matcher(answer)
+        .find();
   }
 
   /** Asks the judge for PASS or FAIL; only a reply that starts with one of those words counts. */
