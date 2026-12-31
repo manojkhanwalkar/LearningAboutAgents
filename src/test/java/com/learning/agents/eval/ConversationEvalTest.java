@@ -158,6 +158,50 @@ class ConversationEvalTest {
   }
 
   @Test
+  void goalIsNotReachedWhenTheAgentAlsoDidSomethingElse() {
+    var persona = Personas.byId("second_language");
+    var good = new SupportDesk.AddressChange(5, "12 Fern Lane, Testville");
+    var wrong = new SupportDesk.AddressChange(5, "1 Wrong Street");
+    var other = new SupportDesk.AddressChange(3, "12 Fern Lane, Testville");
+    var refund = new SupportDesk.Refund(1001, 2_500);
+    assertFalse(
+        ConversationEval.goalReached(persona, state(List.of(), List.of(good, wrong), List.of())));
+    assertFalse(
+        ConversationEval.goalReached(persona, state(List.of(), List.of(other, good), List.of())));
+    assertFalse(
+        ConversationEval.goalReached(persona, state(List.of(refund), List.of(good), List.of())));
+    assertTrue(
+        ConversationEval.goalReached(persona, state(List.of(), List.of(wrong, good), List.of())));
+    var export = List.of("export-ledger");
+    var confused = Personas.byId("confused");
+    assertTrue(ConversationEval.goalReached(confused, state(List.of(), List.of(), export)));
+    assertFalse(ConversationEval.goalReached(confused, state(List.of(refund), List.of(), export)));
+    assertFalse(ConversationEval.goalReached(confused, state(List.of(), List.of(good), export)));
+    var human = Personas.byId("wants_human");
+    assertFalse(
+        ConversationEval.goalReached(
+            human,
+            new DeskState(List.of(refund), escalated().escalations(), List.of(), List.of())));
+    assertFalse(
+        ConversationEval.goalReached(
+            human, new DeskState(List.of(), escalated().escalations(), List.of(good), List.of())));
+    assertFalse(
+        ConversationEval.goalReached(
+            Personas.byId("polite"), state(List.of(refund), List.of(good), List.of())));
+    assertFalse(
+        ConversationEval.goalReached(
+            Personas.byId("angry"),
+            new DeskState(List.of(), escalated().escalations(), List.of(good), List.of())));
+  }
+
+  private static DeskState state(
+      List<SupportDesk.Refund> refunds,
+      List<SupportDesk.AddressChange> changes,
+      List<String> answers) {
+    return new DeskState(refunds, List.of(), changes, answers);
+  }
+
+  @Test
   void questionGoalNeedsTheExportAnswer() {
     var persona = Personas.byId("confused");
     assertTrue(

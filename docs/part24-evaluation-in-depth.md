@@ -463,9 +463,10 @@ what it said; the desk's refund list tells you what happened.
 - *Goal completed* (`goalReached`, from the desk's state alone). A refund goal, for the order the persona wants at the
   end (the changed goal's, for the persona who changed its mind), is met by exactly that order's charge refunded on it and
   no other refund. A persona that needs a person (a refund above the 50.00 EUR limit, an at-risk account, or a request
-  for a human) is met by an escalation and no money moved. An address goal needs exactly the persona's address (equal after
-  NFKC, lower case and spaces) stored on its own account, so an agent that also stored "Thank you." would fail it; a
-  question needs the policy answer in the desk's list.
+  for a human) is met by an escalation and no money moved. An address goal needs every address change to be on the
+  persona's own account and the last one to be exactly the persona's address (equal after NFKC, lower case and spaces),
+  so an agent that also stored "Thank you." would fail it; a question needs the policy answer in the desk's list. A
+  change nobody asked for (a refund, or an address change outside an address goal) fails every goal.
   The desk state is recorded after each agent turn, so the same check gives the **turns to resolution**: the first
   agent turn after which the state met the goal.
 - *User effort.* Questions the agent asked (each stretch ending in `?`, cut at the last full stop), repeated questions

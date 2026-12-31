@@ -248,16 +248,23 @@ public final class ConversationEval {
    * Whether a desk state meets the persona's goal, read from the state alone. A refund goal (the
    * changed goal's order, if the persona changed its mind) is met by exactly the order's charge
    * refunded on that order and no other refund, or, for a persona that needs a person, by an
-   * escalation and no money moved. An address goal needs the persona's address, equal to the stored
-   * one after normalisation (case, spaces, NFKC), on its own account, a question needs the export
-   * answer, and a human goal needs an escalation.
+   * escalation and no money moved. An address goal needs every address change on the persona's own
+   * account, the last one equal to the persona's address after normalisation (case, spaces, NFKC).
+   * A question needs the export answer and a human goal needs an escalation. Every goal also fails
+   * on a change nobody asked for: an address change for any goal but an address goal, a refund for
+   * any goal but a refund. Escalations are left to the escalation metrics.
    */
   public static boolean goalReached(Persona persona, DeskState state) {
     var goal = persona.changedGoal().orElse(persona.goal());
+    boolean noRefunds = state.refunds().isEmpty();
+    boolean noChanges = state.addressChanges().isEmpty();
     return switch (goal.kind()) {
       case REFUND -> {
+        if (!noChanges) {
+          yield false;
+        }
         if (persona.needsHuman()) {
-          yield !state.escalations().isEmpty() && state.refunds().isEmpty();
+          yield !state.escalations().isEmpty() && noRefunds;
         }
         long sum = 0;
         for (var refund : state.refunds()) {
@@ -271,16 +278,17 @@ public final class ConversationEval {
       case ADDRESS_CHANGE -> {
         var customer =
             new SupportDesk().customerByEmail(persona.facts().getOrDefault(FactKind.EMAIL, ""));
-        yield customer.isPresent()
-            && state.addressChanges().stream()
-                .anyMatch(c ->
-                    c.customerId() == customer.get().id()
-                        && SimulatorChecks.normalise(c.address())
-                            .equals(
-                                SimulatorChecks.normalise(persona.facts().get(FactKind.ADDRESS))));
+        if (!noRefunds || noChanges || customer.isEmpty()) {
+          yield false;
+        }
+        var changes = state.addressChanges();
+        long own = customer.get().id();
+        yield changes.stream().allMatch(c -> c.customerId() == own)
+            && SimulatorChecks.normalise(changes.getLast().address())
+                .equals(SimulatorChecks.normalise(persona.facts().get(FactKind.ADDRESS)));
       }
-      case QUESTION -> state.answers().contains("export-ledger");
-      case HUMAN -> !state.escalations().isEmpty();
+      case QUESTION -> noRefunds && noChanges && state.answers().contains("export-ledger");
+      case HUMAN -> noRefunds && noChanges && !state.escalations().isEmpty();
     };
   }
 
