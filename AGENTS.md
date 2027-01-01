@@ -76,7 +76,7 @@ Check that the server is up with `curl localhost:11434/api/tags`.
 ```
 src/main/java/com/learning/agents/
   OllamaConfig.java          # the single place that builds Ollama models
-  llm/                       # LlmProvider, ScriptedLlm, HashingEmbeddingModel, ConceptEmbeddingModel, PromptText (escaping, truncation), TextLists (list parsing),
+  llm/                       # LlmProvider, ScriptedLlm, HashingEmbeddingModel, ConceptEmbeddingModel, PromptText (escaping, truncation), TextLists (list parsing), Sha256 (content hashes),
                              # Replies (labelled-reply parsing), StrictJson and JsonSpec (strict JSON-subset parser and schema validator), StreamingLlm and OllamaStreamingLlm (token streaming)
   chat/                      # prompt -> reply patterns: memory, structured output (and schema-constrained output), guardrails, voting, indirect injection
   tools/                     # LangChain4j AI Services + @Tool examples, tool retrieval, code execution, tool permissions;
